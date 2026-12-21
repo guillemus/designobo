@@ -14,6 +14,8 @@ Cli_Topic :: struct {
 
 CLI_INTRO :: `designobo edits the Designobo canvas the user has open; they see changes live.
 Projects hold pages, pages hold frames: HTML designs. Commands take ids; only projects and themes can be named instead.
+The user may paste a reference, designobo:PROJECT:PAGE:FRAME, with any part left out: designobo REFERENCE shows
+what it names, and commands take one wherever they take an id. FRAME can be a layer (412-5) or several (412,415).
 Screens are built from components, frames other frames place by name.
 designobo on its own lists the projects, with what goes in each.
 
@@ -645,8 +647,8 @@ Last it prints the Markdown link that opens the board in the app: close your rep
 	},
 	{
 		"screenshot",
-		"FRAME [-crop X,Y,W,H] [-scale N] [-o FILE]",
-		"render a frame to PNG",
+		"FRAME[-LAYER] [-crop X,Y,W,H] [-scale N] [-o FILE]",
+		"render a frame, or one of its layers, to PNG",
 		`Prints the PNG's path, in the temp folder unless -o. Look at it to check your work.
 Shots bigger than a screen are scaled down to fit; crop a tall frame to read it up close.
 
@@ -655,7 +657,8 @@ Shots bigger than a screen are scaled down to fit; crop a tall frame to read it 
 
 examples:
   designobo screenshot 12 -crop 0,900,1440,900
-  designobo screenshot 12 -crop 0,0,400,300 -scale 2`,
+  designobo screenshot 12 -crop 0,0,400,300 -scale 2
+  designobo screenshot 12-5`,
 	},
 }
 

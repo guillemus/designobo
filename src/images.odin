@@ -18,7 +18,6 @@ import "core:net"
 import "core:os"
 import "core:path/filepath"
 import "core:slice"
-import "core:strconv"
 import "core:strings"
 import "libs:dui"
 
@@ -444,7 +443,7 @@ install_font_files :: proc(paths: []string) -> [dynamic]string {
 	return other_paths
 }
 
-// Files dropped on the window or opened from the Finder or the Dock, and designobo:// links. Images
+// Files dropped on the window or opened from the Finder or the Dock, and designobo: links. Images
 // go where they were dropped on the canvas.
 take_drops :: proc() {
 	ui := dui_host.ui
@@ -461,15 +460,22 @@ take_drops :: proc() {
 
 	paths := make([dynamic]string, tick_alloc())
 	for dropped_path in dropped {
-		if strings.has_prefix(dropped_path, "designobo://") {
+		if strings.has_prefix(dropped_path, REFERENCE_PREFIX) {
 			open_link(dropped_path)
 			continue
 		}
 		append(&paths, dropped_path)
 	}
-	append(&paths, ..opened)
+	for opened_path in opened {
+		// dui takes a link without :// for a path.
+		if strings.has_prefix(opened_path, REFERENCE_PREFIX) {
+			open_link(opened_path)
+			continue
+		}
+		append(&paths, opened_path)
+	}
 	for link in links {
-		if strings.has_prefix(link, "designobo://") {
+		if strings.has_prefix(link, REFERENCE_PREFIX) {
 			open_link(link)
 		}
 	}
@@ -608,91 +614,23 @@ clip_fill :: proc(project: i64, frames: []^Design, reference: string) {
 copy_page_reference :: proc(page_id: i64) {
 	if page_id == 0 do return
 
-	builder := strings.builder_make(tick_alloc())
-	fmt.sbprintf(&builder, "designobo project: %d", app.project.id)
-	for page in app.pages {
-		if page.id == page_id && page.name != "" {
-			fmt.sbprintf(&builder, "\npage: %s", page.name)
-		}
-	}
-
-	clipboard_set(strings.to_string(builder))
+	clipboard_set(reference_text({project = app.project.id, page = page_id}))
 }
 
 design_reference :: proc(selection: []string) -> string {
-	ids := make([dynamic]string, tick_alloc())
+	items := make([dynamic]string, tick_alloc())
 	for id in selection {
 		frame_id := frame_of_node(id)
-		if find_design(app.designs, frame_id) != nil {
-			append(&ids, id)
-		}
+		if find_design(app.designs, frame_id) == nil do continue
+
+		item := id
+		if is_root(id) do item = tprintf("%d", frame_id)
+		append(&items, item)
 	}
 
-	if len(ids) == 0 do return ""
+	if len(items) == 0 do return ""
 
-	builder := strings.builder_make(tick_alloc())
-	fmt.sbprintf(&builder, "designobo project: %d\n", app.project.id)
-	for page in app.pages {
-		if page.id == app.page && page.name != "" {
-			fmt.sbprintf(&builder, "page: %s\n", page.name)
-		}
-	}
-
-	if len(ids) == 1 {
-		id := ids[0]
-		frame_id := frame_of_node(id)
-		frame := find_design(app.designs, frame_id)
-		fmt.sbprintf(&builder, "frame: %s\nframe id: %d", frame.name, frame.id)
-		if !is_root(id) {
-			layer_name, layer_kind := layer_ref(frame, id)
-			fmt.sbprintf(
-				&builder,
-				"\nnode id: %s\nlayer: %s\ntype: %s",
-				id,
-				layer_name,
-				layer_kind,
-			)
-		}
-
-		return strings.to_string(builder)
-	}
-
-	strings.write_string(&builder, "layers:")
-	for id in ids {
-		frame_id := frame_of_node(id)
-		frame := find_design(app.designs, frame_id)
-		if is_root(id) {
-			fmt.sbprintf(&builder, "\n- %s (frame, id %d)", frame.name, frame.id)
-		} else {
-			layer_name, layer_kind := layer_ref(frame, id)
-			fmt.sbprintf(
-				&builder,
-				"\n- %s (%s, id %s, in frame %s)",
-				layer_name,
-				layer_kind,
-				id,
-				frame.name,
-			)
-		}
-	}
-
-	return strings.to_string(builder)
-}
-
-layer_ref :: proc(frame: ^Design, id: string) -> (name, kind: string) {
-	name = id
-	kind = "layer"
-	if !read_design(app.designs, frame) do return name, kind
-
-	node := node_of(frame, id)
-	if node == nil do return name, kind
-
-	base_name := design.base_of(node).name
-	if base_name != "" do name = base_name
-
-	kind = design.type_of(node)
-
-	return name, kind
+	return reference_text({app.project.id, app.page, items[:]})
 }
 
 copied_badge_at: [2]f32
@@ -858,27 +796,26 @@ paste_reference :: proc(text: string) {
 // layer names none, as the web version doesn't paste those either.
 reference_frames :: proc(text: string) -> (project: i64, ids: [dynamic]i64, ok: bool) {
 	ids = make([dynamic]i64, tick_alloc())
-	lines := strings.split_lines(strings.trim_space(text), tick_alloc())
-	if len(lines) == 0 do return 0, ids, false
+	reference, is_reference := reference_parse(text, tick_alloc())
+	if !is_reference do return 0, ids, false
 
-	project_prefix :: "designobo project: "
-	if !strings.has_prefix(lines[0], project_prefix) do return 0, ids, false
-	project_id, project_ok := strconv.parse_i64(lines[0][len(project_prefix):])
-	if !project_ok do return 0, ids, false
+	project = reference.project
+	for item in reference.items {
+		if reference_is_layer(item) do return 0, ids, false
 
-	for line in lines[1:] {
-		switch {
-		case strings.has_prefix(line, "node id:"), strings.contains(line, ", in frame "):
-			return 0, ids, false
-		case strings.has_prefix(line, "frame id: "):
-			if id, id_ok := strconv.parse_i64(line[len("frame id: "):]); id_ok do append(&ids, id)
-		case strings.has_suffix(line, ")") && strings.contains(line, "(frame, id "):
-			listed := line[strings.index(line, "(frame, id ") + len("(frame, id "):]
-			if id, id_ok := strconv.parse_i64(strings.trim_suffix(listed, ")")); id_ok do append(&ids, id)
+		id, _ := reference_item_frame(item)
+		append(&ids, id)
+
+		if project == 0 {
+			frame_project, _, err := db.frame_place(id)
+			if err == nil do project = frame_project
 		}
 	}
 
-	return project_id, ids, len(ids) > 0
+	// Frames that are all gone have no project; pasting then says they're gone.
+	if project == 0 do project = app.project.id
+
+	return project, ids, len(ids) > 0
 }
 
 paste_images :: proc(items: []Image_In) {

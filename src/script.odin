@@ -22,7 +22,7 @@ import "libs:dui"
 //   shot:path.png            save the next frame (path.tif: uncompressed RGBA, much quicker)
 //   record-real:path.mp4     every frame as it happened, in real time, each one in path.log
 //   record-real-stop
-//   home  open:name  page:name  visit:name  select:id,id  deselect  tool:move|hand  frame:name  fit
+//   home  open:name  link:url  page:name  visit:name  select:id,id  deselect  tool:move|hand  frame:name  fit
 //   pan:dx,dy[,ms]           glide the canvas by wheeling at the pointer
 //   coast:dx,dy,frames       move the canvas by dx,dy points on every frame, to measure one
 //   cam:u,v,zoom             centre the canvas on a point of the page's bounds (0..1), at a zoom
@@ -79,6 +79,7 @@ script_init :: proc() {
 		{"layers", step_layers},
 		{"home", step_home},
 		{"open", step_open},
+		{"link", step_link},
 		{"page", step_page},
 		{"visit", step_visit},
 		{"select", step_select},
@@ -265,6 +266,13 @@ step_open :: proc(ui: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 		open_project(app.projects[index].id)
 		dui.script_later(ui, tprintf("idle:%d", OPEN_IDLE_MAX_S))
 	}
+	return .Next
+}
+
+// Opens a link as macOS hands one over.
+@(private = "file")
+step_link :: proc(ui: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
+	dui.input_open_files(ui, {arg})
 	return .Next
 }
 

@@ -342,9 +342,13 @@ cli_run :: proc(command: string, raw: []string) -> string {
 	     "theme delete",
 	     "theme use":
 	case:
-		// designobo PROJECT: its pages and rules.
+		// designobo PROJECT: its pages and rules. designobo REFERENCE: what it names.
 		if len(raw) == 0 && cli_open() == "" {
 			defer db.close()
+			if reference, ok := reference_parse(command); ok {
+				return cli_reference(reference)
+			}
+
 			named: Cli_Args
 			append(&named.positional, command)
 			project, project_err := cli_project(named, 0)
@@ -364,6 +368,10 @@ cli_run :: proc(command: string, raw: []string) -> string {
 	}
 
 	defer db.close()
+
+	if err = cli_take_references(command, &args); err != "" {
+		return err
+	}
 
 	switch command {
 	case "new-project",
@@ -584,6 +592,19 @@ cli_command :: proc(command: string, args: Cli_Args) -> string {
 	case "tree", "html", "write", "styles", "text", "rename", "mode":
 		if err := cli_need(args, 1, command); err != "" {
 			return err
+		}
+
+		if command == "write" {
+			layer_frame, layer, _ := cli_end(args.positional[0])
+			if layer != "" {
+				return fmt.aprintf(
+					"%s is a layer: write %d HTML -into %s adds to it, and -replace %s takes its place",
+					layer,
+					layer_frame,
+					layer,
+					layer,
+				)
+			}
 		}
 
 		frame_id, id_err := cli_id(args, 0)
@@ -1802,7 +1823,9 @@ write_target :: proc(doc: design.Document, args: Cli_Args) -> design.Target {
 
 // cli_screenshot draws the frame alone, as the canvas does.
 cli_screenshot :: proc(args: Cli_Args) -> string {
-	id, err := cli_need_id(args, 1, "screenshot")
+	if err := cli_need(args, 1, "screenshot"); err != "" do return err
+
+	id, layer, err := cli_end(args.positional[0])
 	if err != "" do return err
 
 	designs, frame, frame_err := designs_of_frame(id)
@@ -1811,7 +1834,14 @@ cli_screenshot :: proc(args: Cli_Args) -> string {
 	png_path := args.flags["o"]
 	if png_path == "" {
 		temp_dir, _ := os.temp_directory(context.allocator)
-		png_path = fmt.aprintf("%s/designobo-frame-%d.png", strings.trim_right(temp_dir, "/"), id)
+		file_id := fmt.aprint(id)
+		if layer != "" do file_id, _ = strings.replace_all(layer, "/", "-")
+
+		png_path = fmt.aprintf(
+			"%s/designobo-frame-%s.png",
+			strings.trim_right(temp_dir, "/"),
+			file_id,
+		)
 	}
 
 	absolute_path, path_err := os.get_absolute_path(png_path, context.allocator)
@@ -1819,6 +1849,15 @@ cli_screenshot :: proc(args: Cli_Args) -> string {
 
 	crop, zoom, crop_err := cli_crop(args)
 	if crop_err != "" do return crop_err
+
+	if layer != "" {
+		if crop != nil do return "-crop is in the frame's px: give the frame, or the layer without -crop"
+
+		box, box_err := layer_box(designs, frame, layer)
+		if box_err != "" do return box_err
+
+		crop = box
+	}
 
 	max_size := [2]f64{SCREENSHOT_MAX_W, SCREENSHOT_MAX_H} * PICTURE_DENSITY
 	picture, picture_err := frame_picture(designs, frame, crop, zoom * PICTURE_DENSITY, max_size)

@@ -2,6 +2,7 @@ package designobo
 
 import "app:applog"
 import "app:config"
+import "app:design"
 import "app:prof"
 import "app:render"
 import "base:runtime"
@@ -239,7 +240,7 @@ export_items :: proc() -> (items: [dynamic]Export_Item, selected: bool) {
 		if !drawn do continue
 
 		origin, _ := frame_rect(frame.id)
-		name, _ := layer_ref(frame, id)
+		name := layer_name(frame, id)
 		crop := [4]f64{rect[0] - origin[0], rect[1] - origin[1], rect[2], rect[3]}
 		append(&items, Export_Item{frame = frame, name = name, layer = true, crop = crop})
 	}
@@ -313,4 +314,17 @@ file_safe :: proc(name: string, allocator: runtime.Allocator) -> string {
 		}
 	}
 	return strings.to_string(builder)
+}
+
+@(private = "file")
+layer_name :: proc(frame: ^Design, id: string) -> string {
+	if !read_design(app.designs, frame) do return id
+
+	node := node_of(frame, id)
+	if node == nil do return id
+
+	base_name := design.base_of(node).name
+	if base_name == "" do return id
+
+	return base_name
 }

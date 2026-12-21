@@ -1906,6 +1906,11 @@ prune_history :: proc(files: map[i64]bool) {
 }
 
 open_link :: proc(url: string) {
+	if reference, ok := reference_parse(url, tick_alloc()); ok {
+		open_reference(reference)
+		return
+	}
+
 	rest := strings.trim_prefix(url, "designobo://")
 	path, _, query := strings.partition(rest, "?")
 
@@ -1963,8 +1968,7 @@ open_link :: proc(url: string) {
 		project = found
 	}
 
-	page: i64
-	frame_keys := make([dynamic]string, tick_alloc())
+	frame_ids := make([dynamic]i64, tick_alloc())
 	params := strings.split(query, "&", tick_alloc())
 	for param in params {
 		key, _, value := strings.partition(param, "=")
@@ -1973,16 +1977,53 @@ open_link :: proc(url: string) {
 		id_texts := strings.split(value, ",", tick_alloc())
 		for id_text in id_texts {
 			id := strconv.parse_i64(id_text) or_continue
-			frame_project, frame_page := db.frame_place(id) or_continue
-
-			on_other_page := page != 0 && frame_page != page
-			if frame_project != project || on_other_page {
-				continue
-			}
-
-			page = frame_page
-			append(&frame_keys, strings.clone(frame_key(id), tick_alloc()))
+			append(&frame_ids, id)
 		}
+	}
+
+	open_frames(project, 0, frame_ids[:])
+}
+
+// open_reference opens what a reference names; a layer opens its frame.
+open_reference :: proc(reference: Reference) {
+	reference := reference
+	{
+		context.allocator = tick_alloc()
+		if reference_resolve(&reference) != "" {
+			toast("That isn't here")
+			return
+		}
+	}
+
+	if _, err := db.project_get(reference.project, tick_alloc()); err != nil {
+		toast("That project isn't here")
+		return
+	}
+
+	frame_ids := make([dynamic]i64, tick_alloc())
+	for item in reference.items {
+		id := reference_item_frame(item) or_continue
+		append(&frame_ids, id)
+	}
+
+	open_frames(reference.project, reference.page, frame_ids[:])
+}
+
+// open_frames opens project on the page of the first of frame_ids that is in it, or on page, and
+// selects those on that page.
+open_frames :: proc(project, page: i64, frame_ids: []i64) {
+	page := page
+	frame_keys := make([dynamic]string, tick_alloc())
+	for id in frame_ids {
+		frame_project, frame_page := db.frame_place(id) or_continue
+
+		on_other_page := len(frame_keys) > 0 && frame_page != page
+		if frame_project != project || on_other_page {
+			continue
+		}
+
+		page = frame_page
+		append(&frame_keys, strings.clone(frame_key(id), tick_alloc()))
 	}
 
 	project_open := app.screen == .Editor && app.project.id == project

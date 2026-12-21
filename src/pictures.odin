@@ -4,6 +4,7 @@ import "app:design"
 import "app:platform"
 import "app:render"
 import "base:runtime"
+import "core:fmt"
 import "core:image"
 import "core:image/png"
 import "core:os"
@@ -162,6 +163,24 @@ scene_put :: proc(designs: ^Designs, frame: ^Design) -> bool {
 	expanded := design.expand_frame(frame.doc, &designs.library)
 	render.put_frame(expanded, frame_root(frame, frame_key(frame.id)))
 	return true
+}
+
+// layer_box is where one of frame's layers is, in the frame's px.
+layer_box :: proc(designs: ^Designs, frame: ^Design, layer: string) -> ([4]f64, string) {
+	if err := cli_renderer_open(); err != "" do return {}, err
+
+	node := view_layer(frame, layer)
+	scene_put(designs, frame)
+	scene_lay_out()
+
+	frame_box, _ := frame_rect(frame.id)
+	box, found := render.node_world_rect(node)
+	if !found {
+		return {}, fmt.aprintf("frame %d has no layer %s (tree %d lists them)", frame.id, layer, frame.id)
+	}
+	if box[2] <= 0 || box[3] <= 0 do return {}, fmt.aprintf("layer %s has no size", layer)
+
+	return {box[0] - frame_box[0], box[1] - frame_box[1], box[2], box[3]}, ""
 }
 
 // Waits for the fonts the scene's layout needs.
