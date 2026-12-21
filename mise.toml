@@ -149,7 +149,7 @@ run = "tools/dev.nu"
 
 # mise run screens -- --project NAME --page NAME puts them elsewhere (see tools/screens.nu).
 [tasks.screens]
-description = "Shoot every screen of the app onto the App screens page of the Designobo project"
+description = "Shoot every screen of the app onto the Main page of the Designobo project"
 depends = ["build:fast"]
 run = "tools/screens.nu"
 

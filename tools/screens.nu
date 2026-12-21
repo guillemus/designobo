@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
 # Every screen of the app, shot from hidden runs and laid out as flows on a page of its own.
 #   tools/screens.nu                      shoot them and make the page again
-#       --project NAME --page NAME        where it goes: App screens in Designobo
+#       --project NAME --page NAME        where it goes: Main in Designobo
 #       --db FILE                         in another database than the installed app's
 #   tools/screens.nu shoot OUT [NAME...]  only the pictures, as OUT/NAME.jpg
 use lib.nu repo
@@ -275,7 +275,7 @@ def place [out: string, page: string] {
     }
 }
 
-def main [--project: string = "Designobo", --page: string = "App screens", --db: path] {
+def main [--project: string = "Designobo", --page: string = "Main", --db: path] {
     cd $repo
     # The installed app's own CLI writes to its database, so a newer checkout never migrates it.
     let own = $db == null and ($installed | path exists)
