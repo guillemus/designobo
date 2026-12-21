@@ -371,8 +371,7 @@ palette_go :: proc(item: Palette_Item) {
 		}
 
 		select_only(frame_key(item.frame))
-		// Jumping to a 32px icon shouldn't fill the screen with it.
-		zoom_to_selection(max_zoom = 2)
+		jump_to_frames(item.frame)
 	}
 }
 

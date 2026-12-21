@@ -57,6 +57,8 @@ App :: struct {
 	fit_pending:         bool,
 	outside_checked_at:  f64,
 	camera_before_fit:   [3]f64,
+	jump_frames:         [dynamic]i64, // frames to zoom to once they have loaded
+	camera_before_jump:  [3]f64,
 	camera_moved_at:     f64, // when the camera last moved, 0 when saved
 	focus:               bool, // Focus mode: the canvas without the side panels
 	sidebar_hidden:      bool,
@@ -476,6 +478,7 @@ load_frames :: proc() {
 	}
 
 	fit_settle()
+	jump_settle()
 
 	{
 		prof.zone("loader install")
@@ -786,6 +789,7 @@ open_page :: proc(page: i64) {
 	save_camera_now()
 	end_text_edit()
 	clear_selection()
+	clear(&app.jump_frames)
 
 	{
 		prof.zone("cards snapshot")
@@ -921,6 +925,45 @@ fit_settle :: proc() {
 
 	app.fit_pending = false
 	if cam_now() == app.camera_before_fit do fit_view()
+}
+
+// Jumping to a 32px icon shouldn't fill the screen with it.
+JUMP_MAX_ZOOM :: 2
+
+// jump_to_frames zooms to frames of the open page. Just after it opens they may still be loading:
+// then the jump waits for them, unless the camera moves first.
+jump_to_frames :: proc(frame_ids: ..i64) {
+	clear(&app.jump_frames)
+	append(&app.jump_frames, ..frame_ids)
+	// The frame's end would unsnap it, which jump_settle would take for a move.
+	render.camera_unsnap()
+	app.camera_before_jump = cam_now()
+
+	jump_settle()
+}
+
+jump_settle :: proc() {
+	if len(app.jump_frames) == 0 do return
+
+	if app.screen != .Editor || cam_now() != app.camera_before_jump {
+		clear(&app.jump_frames)
+		return
+	}
+
+	frame_keys := make([dynamic]string, tick_alloc())
+	for id in app.jump_frames {
+		frame := find_design(app.designs, id)
+		if frame == nil || frame.page != app.page do continue
+
+		key := strings.clone(frame_key(id), tick_alloc())
+		if render.frame_slot(key) < 0 do return
+
+		append(&frame_keys, key)
+	}
+
+	clear(&app.jump_frames)
+	app.fit_pending = false
+	zoom_to_nodes(frame_keys[:], JUMP_MAX_ZOOM)
 }
 
 fit_view :: proc(glide := true) {
@@ -2015,6 +2058,7 @@ open_reference :: proc(reference: Reference) {
 open_frames :: proc(project, page: i64, frame_ids: []i64) {
 	page := page
 	frame_keys := make([dynamic]string, tick_alloc())
+	jump_ids := make([dynamic]i64, tick_alloc())
 	for id in frame_ids {
 		frame_project, frame_page := db.frame_place(id) or_continue
 
@@ -2025,6 +2069,7 @@ open_frames :: proc(project, page: i64, frame_ids: []i64) {
 
 		page = frame_page
 		append(&frame_keys, strings.clone(frame_key(id), tick_alloc()))
+		append(&jump_ids, id)
 	}
 
 	project_open := app.screen == .Editor && app.project.id == project
@@ -2038,7 +2083,7 @@ open_frames :: proc(project, page: i64, frame_ids: []i64) {
 
 	nav_leave()
 	select_only(..frame_keys[:])
-	zoom_to_selection(max_zoom = 2)
+	jump_to_frames(..jump_ids[:])
 }
 
 // Opens component's page, fits the view to it and selects node, one of its layers or its root.
@@ -2053,7 +2098,6 @@ go_to_component :: proc(component: i64, node: string) {
 	nav_leave()
 	if app.page != page do open_page(page)
 
-	select_only(frame_key(component))
-	zoom_to_selection(max_zoom = 2)
 	select_only(node)
+	jump_to_frames(component)
 }

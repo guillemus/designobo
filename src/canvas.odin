@@ -873,18 +873,22 @@ center_frame :: proc(frame_id: i64) {
 	app.camera_moved_at = now()
 }
 
-zoom_to_selection :: proc(max_zoom: f64 = render.MAX_ZOOM) {
+zoom_to_selection :: proc() {
 	if len(app.selection) == 0 {
 		fit_view()
 		return
 	}
 
+	zoom_to_nodes(app.selection[:])
+}
+
+zoom_to_nodes :: proc(ids: []string, max_zoom: f64 = render.MAX_ZOOM) {
 	min_x := max(f64)
 	min_y := max(f64)
 	max_x := -max(f64)
 	max_y := -max(f64)
 
-	for id in app.selection {
+	for id in ids {
 		rect := render.node_world_rect(id) or_continue
 
 		min_x = min(min_x, rect[0])
