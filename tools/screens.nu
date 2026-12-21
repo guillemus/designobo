@@ -16,15 +16,34 @@ const licensed = "INSERT INTO prefs VALUES ('license_key', 'DESIGNOBO-FAKE'), ('
     ('license_checked', unixepoch() - DAYS * 86400);"
 const no_projects = "DELETE FROM arrows; DELETE FROM frames; DELETE FROM pages; DELETE FROM favorites; DELETE FROM projects; DELETE FROM prefs;"
 const landing = "open:Fidelity loop;idle;click:@tab:Layers;click:@layer:Landing;idle"
+const welcome = "key:cmd+k;wait:100;type:Welcome and setup;wait:150;key:enter;wait:500"
 const theme = "open:Fidelity loop;idle;click:@tab:Theme;idle"
 
 # One row per screen or state. It starts where `from` ended, with what was given there too, and
 # `label` is what the arrow between them says; without `from`, it starts a section `label` names.
-# `see` must be on screen at the end.
-# given: sql changes the database first, home replaces the home folder, and license, update and
-# fonts pick a made-up answer from the network (src/license.odin, src/fake.odin).
+# `see` must be on screen at the end. A flow fits 9 steps: a wider section passes the 20000px a frame can be.
+# given: sql changes the database first, home replaces the home folder, folders are made in it, and
+# license, update and fonts pick a made-up answer from the network (src/license.odin, src/fake.odin).
 const screens = [
     [name from label do see given];
+
+    [Welcome "" Onboarding $"idle;($welcome)" "" {sql: $no_projects}]
+    ["Welcome hovered" Welcome Hover "hover:720,450;wait:600" "" {}]
+    ["Welcome pieces" Welcome Click "key:enter;wait:900" "" {}]
+    ["Welcome spiral" "Welcome pieces" Wait "wait:2600" "" {}]
+    ["Welcome logo" "Welcome spiral" Wait "wait:2400" "" {}]
+    ["Set up agents" "Welcome logo" Wait "wait:3500;idle" "Install" {}]
+    ["Welcome tour" "Set up agents" Install "click:@Install;wait:1500;idle" "frame:Stereo 01" {}]
+    ["Tour 01 · Welcome" "Welcome tour" "Zoom to frame 1" "frame:Stereo 01 · Welcome;key:shift+2;wait:400;idle" "" {}]
+    ["Tour 02 · Rename the record" "Welcome tour" "Zoom to frame 2" "frame:Stereo 02 · Rename the record;key:shift+2;wait:400;idle" "" {}]
+    ["Tour 03 · Change the color" "Welcome tour" "Zoom to frame 3" "frame:Stereo 03 · Change the color;key:shift+2;wait:400;idle" "" {}]
+    ["Tour 04 · Design a B-side" "Welcome tour" "Zoom to frame 4" "frame:Stereo 04 · Design a B-side;key:shift+2;wait:400;idle" "" {}]
+    ["Tour 05 · New project" "Welcome tour" "Zoom to frame 5" "frame:Stereo 05 · New project;key:shift+2;wait:400;idle" "" {}]
+    ["Setup reopened" "Welcome tour" "Welcome and setup in ⌘K" $"($welcome);key:esc;wait:2500;idle" "button:Done" {}]
+    ["Setup changed" "Setup reopened" "Tick an agent" "click:@Claude Code" "button:Update" {}]
+    ["Agents detected" "Set up agents" "Has agents" "" "" {folders: [.claude .kiro]}]
+    ["Setup failed" "Set up agents" "Can't write" "click:@Install" "Try again" {home: /var/empty}]
+    ["Agent failed" "Agents detected" "Skill already there" "click:@Install" "Try again" {folders: [.claude/skills/designobo .kiro]}]
 
     [Projects "" Projects "idle" "project:Fidelity loop" {}]
     ["No projects" Projects "Nothing yet" "idle" "New project" {sql: $no_projects}]
@@ -152,11 +171,6 @@ const screens = [
     ["Update in the top bar" "Up to date in the top bar" Found "" "Download update" {update: ready}]
     ["Downloading in the top bar" "Update in the top bar" Download "click:@Download update" "" {update: downloading}]
     ["Restart in the top bar" "Update in the top bar" Downloaded "click:@Download update;wait:300" "Restart to update" {}]
-
-    [Welcome "" "First launch" "idle;key:cmd+k;wait:100;type:welcome;wait:100;key:enter;wait:500" "" {sql: $no_projects}]
-    ["Set up agents" Welcome Esc "key:esc;wait:2500;idle" "Install" {}]
-    ["Setup failed" "Set up agents" "Can't write" "click:@Install" "Try again" {home: /var/empty}]
-    ["Welcome tour" "Set up agents" Install "click:@Install;wait:1500;idle" "frame:Stereo 01" {}]
 ]
 
 def bin [] { $env.DESIGNOBO_BIN? | default build/designobo-fast }
@@ -171,7 +185,7 @@ def shoot [out: string, name: string] {
     let given = $path | get given | reduce {|it, all| $all | merge $it }
     let dir = $"($out)/run/($name)"
     let db = $"($dir)/app.db"
-    mkdir $dir
+    mkdir $dir ...($given.folders? | default [] | each {|folder| $"($dir)/($folder)" })
     cp $"($out)/run/base.db" $db
     if $given.sql? != null { ^sqlite3 $db ($given.sql | str replace DAYS ($given.days? | default 2 | into string)) }
 
