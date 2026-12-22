@@ -14,6 +14,7 @@ Dialog_Kind :: enum {
 	Delete_Theme,
 	Delete_Page,
 	Move_Frames,
+	Leave_Theme,
 }
 
 Dialog :: struct {
@@ -27,7 +28,6 @@ Dialog :: struct {
 dialog_state: Dialog
 dialog_mem: Swap
 
-@(private = "file")
 DIALOG_WIDTH :: 430
 
 open_dialog :: proc(kind: Dialog_Kind, id: i64, name: string, uses := 0) {
@@ -45,6 +45,10 @@ close_dialog :: proc() {
 
 dialog :: proc() {
 	if dialog_state.kind == .None do return
+	if dialog_state.kind == .Leave_Theme {
+		theme_leave_dialog()
+		return
+	}
 
 	ui := dui_host.ui
 	open := true
@@ -159,7 +163,7 @@ dialog_confirm :: proc() {
 	project_id := dialog_state.id
 
 	switch dialog_state.kind {
-	case .None:
+	case .None, .Leave_Theme:
 	case .Rename:
 		name := strings.trim_space(dialog_state.name)
 		if name != "" &&

@@ -3,6 +3,7 @@ package designobo
 import "app:db"
 import "app:design"
 import "app:look"
+import "app:platform"
 import "app:render"
 import "app:theme"
 import "core:fmt"
@@ -36,27 +37,43 @@ right_panel :: proc() {
 	dk_field_state.scope = scope
 	defer dk_field_state.scope = 0
 
+	change_count := 0
+	body_h := rect.h
+	if theme_tab_shown() {
+		change_count = theme_change_count()
+	} else {
+		theme_editor.pop = .None
+	}
+	if change_count > 0 do body_h -= THEME_SAVE_BAR_H
+
 	panel := floating_box(rect)
 	panel.height = dui.fit(0, rect.h)
-	if dui.scroll(ui, panel, keys = .None) {
-		_, _, inspector_state.panel = dk_scroll_at()
-		_ = dui.enter(ui, {width = dui.grow()})
-		inspector_tabs()
-		if theme_panel.tab == .Theme {
-			theme_tab()
-		} else if len(app.selection) == 0 {
-			page_section()
-		} else {
-			inspector()
+	if dui.column(ui, panel) {
+		inspector_state.panel = dk_scroll_view(dui.current_node(ui).id)
+
+		body := dui.Box {
+			width  = dui.grow(),
+			height = dui.fit(0, body_h),
 		}
-		dui.leave(ui)
+		if dui.scroll(ui, body, keys = .None) {
+			_ = dui.enter(ui, {width = dui.grow()})
+			inspector_tabs()
+			if theme_panel.tab == .Theme {
+				theme_tab()
+			} else if len(app.selection) == 0 {
+				page_section()
+			} else {
+				inspector()
+			}
+			dui.leave(ui)
+		}
+		if change_count > 0 do theme_save_bar(change_count)
 	}
 
-	theme_editor_ui()
-	if !theme_editor.open {
-		color_picker()
-		font_picker_ui()
-	}
+	if !platform.state.down do theme_editor.dragging = .None
+	editor_popover()
+	color_picker()
+	font_picker_ui(font_picker.target)
 }
 
 @(private = "file")

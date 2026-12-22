@@ -62,7 +62,12 @@ Designs :: struct {
 	hashed_names:        i64,
 	hashed_names_gen:    u64,
 	far_cards_requested: bool,
+	// The project's theme as saved, and with its unsaved changes (theme_draft_apply).
 	theme:               design.Theme,
+	theme_edited:        design.Theme,
+	theme_id:            i64,
+	theme_guidelines:    string,
+	theme_saved_rev:     i64,
 	theme_rev:           i64,
 	placed:              map[i64]bool,
 	placed_gen:          u64,
@@ -292,6 +297,7 @@ load_designs :: proc(project: i64) -> ^Designs {
 
 load_theme :: proc(designs: ^Designs) {
 	designs.library.theme = nil
+	designs.theme_id = 0
 	designs.theme_rev = 0
 
 	project, project_err := db.project_get(designs.project, context.temp_allocator)
@@ -310,8 +316,10 @@ load_theme :: proc(designs: ^Designs) {
 	for value in db.theme_vars(theme_id, designs.allocator) or_else nil {
 		designs.theme.vars[value.name] = {value.light, value.dark}
 	}
-	designs.library.theme = &designs.theme
-	designs.theme_rev = row.rev
+	designs.theme_id = theme_id
+	designs.theme_guidelines = row.guidelines
+	designs.theme_saved_rev = row.rev
+	theme_draft_apply(designs)
 }
 
 // read_design parses frame's stored form, once; the components it places are read first.

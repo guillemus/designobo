@@ -241,7 +241,7 @@ fp_nearest :: proc(font: design.Font, weight: int) -> int {
 
 @(private = "file")
 fp_still_valid :: proc() -> bool {
-	if font_picker.target == .Theme_Var do return theme_editor.open
+	if font_picker.target == .Theme_Var do return theme_editor.open || theme_tab_shown()
 
 	if font_picker.page != app.page || app.focus || theme_editor.open {
 		return false
@@ -656,7 +656,7 @@ font_picker_ui :: proc(target := Font_Pick_Target.Layer) {
 	ui := dui_host.ui
 	id := dui.make_id(ui, #location(), 0)
 	keep: Rect
-	if target == .Layer do keep = inspector_state.panel
+	if !theme_editor.open do keep = inspector_state.panel
 
 	if panel_pressed_outside(id, font_picker.opened_tick, keep) {
 		font_picker_close()
@@ -669,7 +669,7 @@ font_picker_ui :: proc(target := Font_Pick_Target.Layer) {
 		TITLE_H,
 		max(platform.state.h - FP_H - INSET, TITLE_H),
 	)
-	if target == .Theme_Var {
+	if theme_editor.open {
 		max_x := max(platform.state.w - FP_W - INSET, INSET)
 		panel_x = clamp(font_picker.anchor.x + FP_THEME_INDENT, INSET, max_x)
 		below := font_picker.anchor.y + font_picker.anchor.h + 8

@@ -378,7 +378,12 @@ drawn_in_full :: proc(key: string) -> bool {
 	return slot >= 0 && !render.frame_is_stub(slot)
 }
 
+// deps_edited says whether a frame drawn from deps shows changes that aren't saved.
 deps_edited :: proc(designs: ^Designs, deps: [][2]i64) -> bool {
+	return theme_drafted(designs) || frames_edited(designs, deps)
+}
+
+frames_edited :: proc(designs: ^Designs, deps: [][2]i64) -> bool {
 	for dep in deps {
 		dependency := find_design(designs, dep[0])
 		if dependency != nil && dependency.edited {
@@ -481,21 +486,32 @@ load_frames :: proc() {
 	jump_settle()
 
 	{
+		prof.zone("theme")
+		theme_stale_draw()
+	}
+
+	{
 		prof.zone("loader install")
 		loader_install(designs)
 	}
 }
 
 frame_in_reach :: proc(slot: int) -> bool {
+	bounds := render.state.frames[slot].nodes[0].bounds
+	zoom := render.state.camera.zoom
+	if f64(max(bounds.w, bounds.h)) * zoom < SELECTED_FULL_PX {
+		return false
+	}
+
+	return frame_on_canvas(slot)
+}
+
+frame_on_canvas :: proc(slot: int) -> bool {
 	drawn_frame := &render.state.frames[slot]
 	bounds := drawn_frame.nodes[0].bounds
 	zoom := render.state.camera.zoom
-
 	w := f64(bounds.w) * zoom
 	h := f64(bounds.h) * zoom
-	if max(w, h) < SELECTED_FULL_PX {
-		return false
-	}
 
 	x := (drawn_frame.x + f64(bounds.x) - render.state.camera.x) * zoom
 	y := (drawn_frame.y + f64(bounds.y) - render.state.camera.y) * zoom
@@ -803,6 +819,7 @@ open_page :: proc(page: i64) {
 	{
 		prof.zone("clear scene")
 		clear_scene()
+		clear(&theme_stale)
 	}
 
 	{

@@ -72,12 +72,28 @@ Theme_Choice :: struct {
 	dots:   [4]Color,
 }
 
-Theme_Panel :: struct {
-	tab:        Inspector_Tab,
-	dark:       bool,
-	choices:    [dynamic]Theme_Choice,
-	choice_mem: Swap,
+// What the theme menu does to the project's theme, once its unsaved changes are saved or discarded.
+Theme_Action :: enum u8 {
+	Use,
+	Duplicate,
+	New,
+	Paste,
 }
+
+Theme_Panel :: struct {
+	tab:                 Inspector_Tab,
+	dark:                bool,
+	choices:             [dynamic]Theme_Choice,
+	choice_mem:          Swap,
+	naming:              bool, // the theme's name is a field
+	naming_started:      bool,
+	name_field:          strings.Builder,
+	guidelines_revision: u64,
+	action:              Theme_Action, // waiting for the leave dialog
+	action_choice:       Theme_Choice,
+}
+
+THEME_SAVE_BAR_H :: f32(52)
 
 theme_end :: proc(ok: bool) {
 	if ok do dui.leave(dui_host.ui)
@@ -108,6 +124,11 @@ app_theme :: proc() -> ^design.Theme {
 	if app.designs == nil do return nil
 
 	return app.designs.library.theme
+}
+
+theme_tab_shown :: proc() -> bool {
+	in_editor := app.screen == .Editor && inspector_shown()
+	return in_editor && theme_panel.tab == .Theme && app_theme() != nil
 }
 
 other_group :: proc(name: string) -> string {
@@ -273,15 +294,132 @@ theme_db_vars :: proc(
 	return db_vars[:]
 }
 
-current_guidelines :: proc() -> string {
-	row, _ := db.theme_get(current_theme_id(), tick_alloc())
-	return row.guidelines
+theme_action_start :: proc(action: Theme_Action, choice := Theme_Choice{}) {
+	theme_panel.action = action
+	theme_panel.action_choice = choice
+
+	if theme_change_count() > 0 {
+		color_picker_close()
+		theme_editor.pop = .None
+		open_dialog(.Leave_Theme, app.designs.theme_id, app_theme().name)
+		return
+	}
+	theme_action_run()
 }
 
-current_theme_id :: proc() -> i64 {
-	project := db.project_get(app.project.id, tick_alloc()) or_else db.Project_Row{}
-	theme_id := project.theme.? or_else 0
-	return theme_id
+theme_action_run :: proc() {
+	switch theme_panel.action {
+	case .Use:
+		use_theme_choice(theme_panel.action_choice)
+	case .Duplicate:
+		vars := app_theme()
+		theme_create(tprintf("%s copy", vars.name), vars.vars, app.designs.theme_guidelines)
+	case .New:
+		neutral, _ := design.theme_from_css(PRESETS[0].css, tick_alloc())
+		theme_create("New theme", neutral, PRESET_GUIDELINES)
+	case .Paste:
+		parsed, err := design.theme_from_css(platform_clipboard(), tick_alloc())
+		if err != "" {
+			toast(tprintf("Copy shadcn CSS variables first: %s", err))
+			return
+		}
+		theme_create("Imported theme", parsed, PRESET_GUIDELINES)
+	}
+}
+
+// theme_create makes a theme for the project and leaves its name ready to type over.
+@(private = "file")
+theme_create :: proc(name: string, vars: map[string]design.Theme_Var, guidelines: string) {
+	free_name := free_theme_name(name)
+	db_vars := theme_db_vars(vars, tick_alloc())
+	if !db_saved(theme_create_tx(free_name, db_vars, guidelines), "Can't create theme") do return
+
+	theme_reload()
+	theme_name_edit()
+}
+
+@(private = "file")
+theme_create_tx :: proc(
+	name: string,
+	vars: []db.Theme_Var,
+	guidelines: string,
+) -> (
+	err: db.Error,
+) {
+	db.begin() or_return
+	defer if err != nil do db.rollback()
+
+	theme_id := db.theme_create(name, vars, guidelines) or_return
+	db.project_set_theme(app.project.id, theme_id) or_return
+	db.project_touch(app.project.id) or_return
+	return db.commit()
+}
+
+theme_name_edit :: proc() {
+	vars := app_theme()
+	if vars == nil do return
+
+	theme_panel.naming = true
+	theme_panel.naming_started = false
+	strings.builder_reset(&theme_panel.name_field)
+	strings.write_string(&theme_panel.name_field, vars.name)
+}
+
+@(private = "file")
+theme_name_save :: proc(typed: string) {
+	name := strings.trim_space(typed)
+	if name == "" || name == app_theme().name do return
+
+	theme_id := app.designs.theme_id
+	other, err := db.theme_named(name, tick_alloc())
+	if err == nil && other.id != theme_id {
+		toast(tprintf("There's already a theme called %s", other.name))
+		return
+	}
+
+	if !db_saved(db.theme_rename(theme_id, name), "Can't rename the theme") do return
+	load_theme(app.designs)
+	theme_stale_mark()
+}
+
+theme_leave_dialog :: proc() {
+	ui := dui_host.ui
+	open := true
+	discard: bool
+	cancel: bool
+	save: bool
+
+	// Enter presses the last button, Save.
+	if dui.dialog(ui, &open, {no_close = true, width = DIALOG_WIDTH, alert = true}) {
+		if dui.row(ui, {height = dui.fixed(24), align = .Center}) {
+			dk_label(tprintf("Save changes to %s?", dialog_state.name), {weight = .Semibold})
+		}
+
+		dui.gap(ui, 8)
+		message := "You changed 1 value."
+		count := theme_change_count()
+		if count != 1 do message = tprintf("You changed %d values.", count)
+		dk_text(message, {tone = .Muted, width = dui.grow()})
+
+		dui.gap(ui, 24)
+		if dui.row(ui, {width = dui.grow(), gap = 8, justify = .End}) {
+			discard = dk_button("Discard", .Ghost, pad = 16)
+			cancel = dk_button("Cancel", pad = 16)
+			save = dk_button("Save", .Inverse, pad = 16)
+		}
+	}
+
+	if discard {
+		theme_draft_drop()
+	} else if save {
+		if !theme_draft_save() do return
+	} else {
+		if cancel || !open do close_dialog()
+		return
+	}
+
+	close_dialog()
+	theme_action_run()
 }
 
 inspector_tabs :: proc() {
@@ -314,7 +452,9 @@ inspector_tabs :: proc() {
 
 			tab_box := dui.Box {
 				height    = dui.fixed(30),
+				dir       = .Row,
 				padding   = dui.pad(10, 0),
+				gap       = 6,
 				align     = .Center,
 				justify   = .Center,
 				radius    = theme.RADIUS_MD,
@@ -326,11 +466,12 @@ inspector_tabs :: proc() {
 			}
 			dui.enter_node(ui, tab_id, tab_box)
 			dk_label(text, {variant = .Compact, weight = .Semibold, tone = label_tone})
+			if tab == .Theme && !selected && theme_change_count() > 0 do changed_dot()
 			dui.leave(ui)
 		}
 
 		_ = dui.leaf(ui, {width = dui.grow()})
-		if vars := app_theme(); vars != nil {
+		if vars := app_theme(); vars != nil && theme_panel.tab == .Design {
 			draw_dots(theme_dots(vars, false))
 			dk_label(vars.name, {variant = .Compact, tone = .Muted})
 		}
@@ -341,53 +482,21 @@ theme_tab :: proc() {
 	ui := dui_host.ui
 	vars := app_theme()
 	if dui.column(ui, {width = dui.grow(), padding = dui.all(12), gap = 8}) {
-		picker_id := dui.make_id(ui, #location())
-		menu_id := dui.sub_id(picker_id, 1)
-		result := dui.interact(ui, picker_id)
-		picker_box := dui.Box {
-			dir       = .Row,
-			width     = dui.grow(),
-			height    = dui.fixed(32),
-			padding   = dui.pad(8, 0),
-			gap       = 8,
-			align     = .Center,
-			radius    = theme.RADIUS_MD,
-			fill      = theme.SURFACE_RAISED,
-			clickable = true,
-			cursor    = .Pointer,
-			role      = .Button,
-			label     = "Choose theme",
-		}
-		if result.hovered || dui.menu_open(ui, menu_id) {
-			picker_box.border = theme.LINE
-			picker_box.border_width = 1
-		}
-
-		dui.enter_node(ui, picker_id, picker_box)
-		if vars != nil {
-			draw_dots(theme_dots(vars, false))
-			dk_label(vars.name, {variant = .Compact, weight = .Semibold, width = dui.grow()})
+		if theme_panel.naming && vars != nil {
+			theme_name_field(vars)
 		} else {
-			dk_label("No theme", {variant = .Compact, tone = .Muted, width = dui.grow()})
+			theme_picker(vars)
 		}
-		dk_icon(.Chevron_Down, theme.MUTED, 12)
-		dui.leave(ui)
-
-		if dk_press(result) {
-			theme_choices_load()
-			dui.toggle_menu(ui, menu_id)
-		}
-		theme_menu(menu_id, picker_id)
 
 		if vars != nil {
-			if dui.row(ui, {width = dui.grow(), gap = 8, align = .Center}) {
-				if dui.row(ui, {width = dui.grow()}) {
-					mode_idx := int(theme_panel.dark)
-					dui.segmented(ui, &mode_idx, {"Light", "Dark"}, dk_segments())
-					theme_panel.dark = mode_idx == 1
-				}
-				if dk_button("Edit theme", .Inverse, icon = .Pencil, height = 32) {
-					theme_editor_open(current_theme_id())
+			if dui.row(ui, {width = dui.grow()}) {
+				mode_idx := int(theme_panel.dark)
+				dui.segmented(ui, &mode_idx, {"Light", "Dark"}, dk_segments())
+
+				picked_dark := mode_idx == 1
+				if picked_dark != theme_panel.dark {
+					theme_panel.dark = picked_dark
+					color_picker_close()
 				}
 			}
 		}
@@ -432,10 +541,213 @@ theme_tab :: proc() {
 				continue
 			}
 			for name, name_idx in rows {
-				theme_tab_value_row(vars, name, u64(name_idx))
+				_, is_color := design.theme_color(vars, name, theme_panel.dark)
+				if is_color {
+					theme_tab_color_row(vars, name, u64(name_idx))
+				} else {
+					theme_tab_value_row(vars, name, u64(name_idx))
+				}
 			}
 		}
 	}
+
+	if token_section("Guidelines for agents", 200) do theme_guidelines_field()
+}
+
+@(private = "file")
+theme_picker :: proc(vars: ^design.Theme) {
+	ui := dui_host.ui
+	picker_id := dui.make_id(ui, #location())
+	menu_id := dui.sub_id(picker_id, 1)
+	result := dui.interact(ui, picker_id)
+	picker_box := theme_picker_box()
+	picker_box.clickable = true
+	picker_box.cursor = .Pointer
+	picker_box.role = .Button
+	picker_box.label = "Choose theme"
+	if result.hovered || dui.menu_open(ui, menu_id) {
+		picker_box.border = theme.LINE
+	}
+
+	dui.enter_node(ui, picker_id, picker_box)
+	if vars != nil {
+		draw_dots(theme_dots(vars, false))
+		dk_label(vars.name, {variant = .Compact, weight = .Semibold, width = dui.grow()})
+	} else {
+		dk_label("No theme", {variant = .Compact, tone = .Muted, width = dui.grow()})
+	}
+	dk_icon(.Chevron_Down, theme.MUTED, 12)
+	dui.leave(ui)
+
+	if dk_press(result) {
+		theme_choices_load()
+		dui.toggle_menu(ui, menu_id)
+	}
+	theme_menu(menu_id, picker_id)
+}
+
+@(private = "file")
+theme_picker_box :: proc() -> dui.Box {
+	return {
+		dir = .Row,
+		width = dui.grow(),
+		height = dui.fixed(32),
+		padding = dui.pad(8, 0),
+		gap = 8,
+		align = .Center,
+		radius = theme.RADIUS_MD,
+		border_width = 1,
+		fill = theme.SURFACE_RAISED,
+	}
+}
+
+@(private = "file")
+theme_name_field :: proc(vars: ^design.Theme) {
+	ui := dui_host.ui
+	box := theme_picker_box()
+	box.border = theme.ACCENT
+	if dui.row(ui, box) {
+		draw_dots(theme_dots(vars, false))
+
+		cancel := dui.key_pressed(ui, .Escape)
+		field_id := dui.make_id(ui, #location())
+		// As with the project's name: asked for until the field has it.
+		if !theme_panel.naming_started do dui.focus(ui, field_id, prevent_scroll = true)
+
+		style := dk_field_style(28, 0, bare = true)
+		style.hover_fill = {}
+		style.focus_fill = {}
+		style.text = dui_text_style({variant = .Compact, weight = .Semibold})
+		field := dui.Field {
+			id              = field_id,
+			width           = dui.grow(),
+			style           = style,
+			label           = "Theme name",
+			select_on_focus = true,
+		}
+		result := dui.field(ui, &theme_panel.name_field, field)
+
+		blurred := theme_panel.naming_started && !result.focused
+		if result.focused do theme_panel.naming_started = true
+		if result.submitted || blurred || cancel {
+			theme_panel.naming = false
+			if !cancel do theme_name_save(strings.to_string(theme_panel.name_field))
+		}
+	}
+}
+
+@(private = "file")
+theme_guidelines_field :: proc() {
+	style := new_clone(dui_host.ui.styles.field, tick_alloc())
+	style.padding = dui.pad(10, 8)
+	style.radius = theme.RADIUS_MD
+	style.border_width = 1
+	style.fill = theme.SURFACE_RAISED
+	style.hover_fill = {}
+	style.focus_fill = {}
+	style.border = {}
+	style.hover_border = theme.LINE
+	style.focus_border = theme.ACCENT
+	style.text = dui_text_style({variant = .Compact})
+
+	guidelines := theme_guidelines()
+	typed, done := dk_field(
+		guidelines,
+		{
+			name = "theme-guidelines",
+			multiline = true,
+			rows = 3,
+			max_rows = 12,
+			label = "Guidelines for agents",
+			placeholder = "One guideline per line.",
+			look = style,
+			revision = theme_panel.guidelines_revision,
+		},
+	)
+	if done && typed != guidelines do theme_guidelines_set(typed)
+}
+
+theme_save_bar :: proc(change_count: int) {
+	ui := dui_host.ui
+	count_text := "1 change"
+	if change_count != 1 do count_text = tprintf("%d changes", change_count)
+
+	bar := dui.Box {
+		width = dui.grow(),
+		height = dui.fixed(THEME_SAVE_BAR_H),
+		padding = {left = 20, right = 12},
+		gap = 4,
+		align = .Center,
+		fill = theme.SURFACE_RAISED,
+		border = theme.LINE,
+		border_sides = {top = hairline()},
+		role = .Status,
+		label = count_text,
+	}
+	if dui.row(ui, bar) {
+		dk_label(count_text, {variant = .Compact, tone = .Secondary, width = dui.grow()})
+
+		if dk_button("Discard", .Ghost, height = 28) do theme_draft_drop()
+		if dk_button("Save", .Inverse, height = 28) do theme_draft_save()
+	}
+}
+
+changed_dot :: proc(loc := #caller_location) {
+	dot := dui.Box {
+		width  = dui.fixed(6),
+		height = dui.fixed(6),
+		radius = 3,
+		fill   = theme.ACCENT,
+	}
+	_ = dui.leaf(dui_host.ui, dot, loc)
+}
+
+// theme_row opens a value's row and says whether it was pressed, and where it is. dui.leave
+// closes it.
+@(private = "file")
+theme_row :: proc(
+	label: string,
+	box: dui.Box,
+	selected: bool,
+	loc := #caller_location,
+) -> (
+	pressed: bool,
+	anchor: Rect,
+) {
+	ui := dui_host.ui
+	id := dui.make_id(ui, loc, box.key)
+	result := dui.interact(ui, id)
+	if previous, ok := dui.prev_get(ui, id); ok {
+		anchor = dui_rect(previous.rect)
+	}
+
+	row := box
+	row.clickable = true
+	row.cursor = .Pointer
+	row.role = .Button
+	row.label = tprintf("Change %s", label)
+	row.border_width = 1
+	if selected {
+		row.border = theme.ACCENT
+		if row.fill.a == 0 do row.fill = theme.ACCENT_SOFT
+	} else if row.fill.a == 0 {
+		row.hover = {
+			fill = theme.SURFACE_RAISED,
+		}
+	} else {
+		row.hover = {
+			border = theme.MUTED,
+		}
+	}
+	dui.enter_node(ui, id, row)
+
+	return dk_press(result), anchor
+}
+
+@(private = "file")
+theme_color_pick :: proc(name: string, color: Color, anchor: Rect) {
+	theme_editor.pop = .None
+	color_picker_toggle(.Theme_Var, "", name, name, color, anchor)
 }
 
 SHADOW_LEVELS := [?][2]string {
@@ -535,6 +847,8 @@ chart_strip :: proc(vars: ^design.Theme, dark: bool) {
 	if dui.row(ui, strip) {
 		for chart_number in 1 ..= CHART_COUNT {
 			name := tprintf("chart-%d", chart_number)
+			if name not_in vars.vars do continue
+
 			if dui.column(
 				ui,
 				{width = dui.grow(), gap = 4, align = .Center, key = u64(chart_number)},
@@ -545,11 +859,17 @@ chart_strip :: proc(vars: ^design.Theme, dark: bool) {
 					radius = 5,
 					fill   = theme_tone(vars, name, dark),
 				}
-				_ = dui.leaf(ui, bar)
-				dk_label(
-					tprintf("%d", chart_number),
-					{family = MONO_FONT, variant = .Label, tone = .Muted},
-				)
+				pressed, anchor := theme_row(name, bar, picker_targets(.Theme_Var, "", name))
+				dui.leave(ui)
+				if pressed do theme_color_pick(name, bar.fill, anchor)
+
+				if dui.row(ui, {gap = 4, align = .Center}) {
+					dk_label(
+						tprintf("%d", chart_number),
+						{family = MONO_FONT, variant = .Label, tone = .Muted},
+					)
+					if theme_value_changed(name) do changed_dot()
+				}
 			}
 		}
 	}
@@ -567,24 +887,20 @@ shadow_strip :: proc(vars: ^design.Theme, dark: bool) {
 		radius = 8,
 		fill = backdrop,
 	}
-	if dui.row(ui, strip) {
-		for level, level_idx in SHADOW_LEVELS {
-			if dui.column(
-				ui,
-				{width = dui.grow(), gap = 6, align = .Center, key = u64(level_idx)},
-			) {
-				paint := theme_shadow(vars, level[0], dark)
-				paint.fill = card
-				paint.radius = 4
+	pressed, anchor := theme_row("shadows", strip, editor_pop_is(.Shadows))
 
-				if shadow_box({width = dui.fixed(22), height = dui.fixed(18)}, paint) {}
-				dk_label(
-					level[1],
-					{family = MONO_FONT, size = 10, variant = .Label, tone = .Muted},
-				)
-			}
+	for level, level_idx in SHADOW_LEVELS {
+		if dui.column(ui, {width = dui.grow(), gap = 6, align = .Center, key = u64(level_idx)}) {
+			paint := theme_shadow(vars, level[0], dark)
+			paint.fill = card
+			paint.radius = 4
+
+			if shadow_box({width = dui.fixed(22), height = dui.fixed(18)}, paint) {}
+			dk_label(level[1], {family = MONO_FONT, size = 10, variant = .Label, tone = .Muted})
 		}
 	}
+	dui.leave(ui)
+	if pressed do editor_pop_toggle(.Shadows, anchor, "shadow")
 }
 
 font_family_of :: proc(value: string) -> string {
@@ -610,46 +926,75 @@ theme_tab_value_row :: proc(vars: ^design.Theme, name: string, key: u64) {
 		}
 	}
 
+	is_font := strings.has_prefix(name, "font-")
+	pop := Editor_Pop.Text
+	pop_var := name
+	switch {
+	case is_font:
+		pop = .Font
+	case strings.has_prefix(name, "radius"):
+		pop = .Corners
+		if strings.contains(value, "var(--radius)") do pop_var = "radius"
+	case name == "spacing":
+		pop = .Spacing
+	case name == "tracking-normal":
+		pop = .Tracking
+	}
+
+	selected := editor_pop_is(pop) && theme_editor.pop_var == name
+	if is_font do selected = font_picker_targets(name, .Theme_Var)
+
 	row := dui.Box {
+		dir     = .Row,
 		width   = dui.grow(),
 		height  = dui.fixed(30),
-		padding = dui.pad(4, 0),
+		padding = dui.pad(8, 0),
 		gap     = 10,
 		align   = .Center,
+		radius  = theme.RADIUS_MD,
 		key     = key,
 	}
-	if dui.row(ui, row) {
-		icon_cell := dui.Box {
-			width   = dui.fixed(28),
-			align   = .Center,
-			justify = .Center,
-		}
+	pressed, anchor := theme_row(name, row, selected)
 
-		switch {
-		case strings.has_prefix(name, "font-"):
-			chip := icon_cell
-			chip.height = dui.fixed(22)
-			chip.radius = 5
-			chip.fill = theme.SURFACE_RAISED
-			if dui.column(ui, chip) {
-				dk_label("Aa", {family = font_family_of(value), variant = .Compact})
-			}
-		case name == "radius":
-			if dui.column(ui, icon_cell) {
-				dk_icon(.Radius, theme.INK_SECONDARY, 16)
-			}
-		case strings.has_prefix(name, "spacing"):
-			if dui.column(ui, icon_cell) {
-				dk_icon(.Move_Horizontal, theme.MUTED, 16)
-			}
-		case strings.has_prefix(name, "tracking"):
-			if dui.column(ui, icon_cell) {
-				dk_label("Aa", {variant = .Compact, tone = .Muted})
-			}
-		}
+	icon_cell := dui.Box {
+		width   = dui.fixed(28),
+		align   = .Center,
+		justify = .Center,
+	}
 
-		dk_label(name, {variant = .Compact, width = dui.grow()})
-		dk_label(shown, {family = MONO_FONT, variant = .Label, tone = .Muted})
+	switch {
+	case strings.has_prefix(name, "font-"):
+		chip := icon_cell
+		chip.height = dui.fixed(22)
+		chip.radius = 5
+		chip.fill = theme.SURFACE_RAISED
+		if dui.column(ui, chip) {
+			dk_label("Aa", {family = font_family_of(value), variant = .Compact})
+		}
+	case name == "radius":
+		if dui.column(ui, icon_cell) {
+			dk_icon(.Radius, theme.INK_SECONDARY, 16)
+		}
+	case strings.has_prefix(name, "spacing"):
+		if dui.column(ui, icon_cell) {
+			dk_icon(.Move_Horizontal, theme.MUTED, 16)
+		}
+	case strings.has_prefix(name, "tracking"):
+		if dui.column(ui, icon_cell) {
+			dk_label("Aa", {variant = .Compact, tone = .Muted})
+		}
+	}
+
+	dk_label(name, {variant = .Compact, width = dui.grow()})
+	if theme_value_changed(name) do changed_dot()
+	dk_label(shown, {family = MONO_FONT, variant = .Label, tone = .Muted})
+	dui.leave(ui)
+
+	if !pressed do return
+	if is_font {
+		theme_font_pick(name, anchor)
+	} else {
+		editor_pop_toggle(pop, anchor, pop_var)
 	}
 }
 
@@ -669,11 +1014,13 @@ token_section :: proc(label: string, key: u64, loc := #caller_location) -> bool 
 	heading := dui.Box {
 		width   = dui.grow(),
 		height  = dui.fixed(22),
-		padding = dui.pad(4, 0),
+		padding = dui.pad(8, 0),
+		gap     = 6,
 		align   = .Center,
 	}
 	if dui.row(ui, heading) {
 		dk_label(label, {variant = .Label, weight = .Semibold, tone = .Secondary})
+		if label == "Shadows" && theme_shadows_changed() do changed_dot()
 	}
 
 	return true
@@ -684,25 +1031,30 @@ theme_tab_color_row :: proc(vars: ^design.Theme, name: string, key: u64) {
 	shown := Color{color.r, color.g, color.b, color.a}
 
 	row := dui.Box {
+		dir     = .Row,
 		width   = dui.grow(),
-		height  = dui.fixed(28),
-		padding = dui.pad(4, 0),
+		height  = dui.fixed(30),
+		padding = dui.pad(8, 0),
 		gap     = 10,
 		align   = .Center,
+		radius  = theme.RADIUS_MD,
 		key     = key,
 	}
-	if dui.row(dui_host.ui, row) {
-		token_swatch(shown)
-		dk_label(name, {variant = .Compact, width = dui.grow()})
-		dk_label(color_text(shown), {family = MONO_FONT, variant = .Label, tone = .Muted})
-	}
+	pressed, anchor := theme_row(name, row, picker_targets(.Theme_Var, "", name))
+	token_swatch(shown)
+	dk_label(name, {variant = .Compact, width = dui.grow()})
+	if theme_value_changed(name) do changed_dot()
+	dk_label(color_text(shown), {family = MONO_FONT, variant = .Label, tone = .Muted})
+	dui.leave(dui_host.ui)
+
+	if pressed do theme_color_pick(name, shown, anchor)
 }
 
 theme_menu :: proc(menu_id, anchor: dui.Id) {
 	ui := dui_host.ui
 	picked: Maybe(Theme_Choice)
 	if dui.menu(ui, {}, {id = menu_id, anchor = anchor, width = 268}) {
-		current := current_theme_id()
+		current := app.designs.theme_id
 
 		dui.menu_label(ui, "Your themes")
 		for choice in theme_panel.choices {
@@ -720,35 +1072,25 @@ theme_menu :: proc(menu_id, anchor: dui.Id) {
 
 		dui.menu_separator(ui)
 		if vars := app_theme(); vars != nil {
+			rename_label := tprintf("Rename %s", vars.name)
+			if dui.menu_item(ui, rename_label, {icon_svg = look.ICON_SVG[.Pencil]}) {
+				theme_name_edit()
+			}
 			duplicate_label := tprintf("Duplicate %s", vars.name)
 			if dui.menu_item(ui, duplicate_label, {icon_svg = look.ICON_SVG[.Copy]}) {
-				copy_name := tprintf("%s copy", vars.name)
-				theme_editor_new(vars, copy_name, current_guidelines())
+				theme_action_start(.Duplicate)
 			}
 		}
 		if dui.menu_item(ui, "New theme", {icon_svg = look.ICON_SVG[.Plus]}) {
-			neutral, _ := design.theme_from_css(PRESETS[0].css, tick_alloc())
-			vars := design.Theme {
-				vars = neutral,
-			}
-			theme_editor_new(&vars, "New theme", PRESET_GUIDELINES)
+			theme_action_start(.New)
 		}
 		if dui.menu_item(ui, "Paste CSS variables", {icon_svg = look.ICON_SVG[.Clipboard]}) {
-			clipboard := platform_clipboard()
-			parsed, err := design.theme_from_css(clipboard, tick_alloc())
-			if err != "" {
-				toast(tprintf("Copy shadcn CSS variables first: %s", err))
-			} else {
-				vars := design.Theme {
-					vars = parsed,
-				}
-				theme_editor_new(&vars, "Imported theme", PRESET_GUIDELINES)
-			}
+			theme_action_start(.Paste)
 		}
 	}
 
 	if choice, ok := picked.?; ok {
-		use_theme_choice(choice)
+		theme_action_start(.Use, choice)
 	}
 }
 
@@ -961,7 +1303,7 @@ picker_theme_list :: proc() {
 	dk_rule()
 	if edit_theme_row() {
 		color_picker_close()
-		theme_editor_open(current_theme_id())
+		theme_panel.tab = .Theme
 	}
 }
 

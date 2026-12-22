@@ -36,6 +36,7 @@ Editor_Pop :: enum u8 {
 	Font,
 	Spacing,
 	Tracking,
+	Text,
 }
 
 Editor_Slider :: enum u8 {
@@ -62,13 +63,28 @@ Theme_Editor :: struct {
 	email:      string,
 	dark:       bool,
 	pop:        Editor_Pop,
+	pop_var:    string, // the value it edits, for .Corners and .Text
 	pop_anchor: Rect,
 	pop_tick:   u64,
 	dragging:   Editor_Slider,
 	mem:        Swap,
+	pop_mem:    Swap,
 }
 
 theme_editor: Theme_Editor
+
+// The theme being edited: the sheet's on the dashboard, else the project's, in the Theme tab.
+editor_theme :: proc() -> ^design.Theme {
+	if theme_editor.open do return &theme_editor.draft
+
+	return app_theme()
+}
+
+editor_dark :: proc() -> bool {
+	if theme_editor.open do return theme_editor.dark
+
+	return theme_panel.dark
+}
 
 COLOUR_CARDS := [?]string {
 	"background",
@@ -203,6 +219,11 @@ guideline_lines :: proc(text: string) -> string {
 }
 
 theme_editor_set :: proc(name, value: string) {
+	if !theme_editor.open {
+		theme_draft_set(name, value)
+		return
+	}
+
 	allocator := swap_alloc(&theme_editor.mem)
 	current := theme_editor.draft.vars[name]
 
@@ -227,17 +248,17 @@ is_mode_free :: proc(name: string) -> bool {
 }
 
 theme_editor_color :: proc(name: string) -> Color {
-	color, _ := design.theme_color(&theme_editor.draft, name, theme_editor.dark)
+	color, _ := design.theme_color(editor_theme(), name, editor_dark())
 	return {color.r, color.g, color.b, color.a}
 }
 
 editor_value :: proc(name: string) -> string {
-	value, _ := design.theme_value(&theme_editor.draft, name, theme_editor.dark)
+	value, _ := design.theme_value(editor_theme(), name, editor_dark())
 	return value
 }
 
 editor_px :: proc(name: string, fallback: f64 = 0) -> f64 {
-	return theme_px(&theme_editor.draft, name, theme_editor.dark, fallback)
+	return theme_px(editor_theme(), name, editor_dark(), fallback)
 }
 
 theme_px :: proc(vars: ^design.Theme, name: string, dark: bool, fallback: f64 = 0) -> f64 {
@@ -330,34 +351,19 @@ theme_editor_save :: proc() {
 	vars := theme_db_vars(theme_editor.draft.vars, tick_alloc())
 	guidelines := guideline_lines(theme_editor.guidelines)
 
-	on_dashboard := app.screen == .Dashboard
-	if !db_saved(theme_save_tx(name, vars, guidelines, on_dashboard), "Can't save theme") do return
+	if !db_saved(theme_save_tx(name, vars, guidelines), "Can't save theme") do return
 
 	theme_editor.open = false
-	if on_dashboard {
-		open_dashboard()
-	} else {
-		theme_reload()
-	}
+	open_dashboard()
 }
 
 @(private = "file")
-theme_save_tx :: proc(
-	name: string,
-	vars: []db.Theme_Var,
-	guidelines: string,
-	on_dashboard: bool,
-) -> (
-	err: db.Error,
-) {
+theme_save_tx :: proc(name: string, vars: []db.Theme_Var, guidelines: string) -> (err: db.Error) {
 	db.begin() or_return
 	defer if err != nil do db.rollback()
 
 	if theme_editor.creating {
-		new_theme_id := db.theme_create(name, vars, guidelines) or_return
-		if !on_dashboard {
-			db.project_set_theme(app.project.id, new_theme_id) or_return
-		}
+		_ = db.theme_create(name, vars, guidelines) or_return
 	} else {
 		old_vars := db.theme_vars(theme_editor.theme_id, tick_alloc()) or_return
 		for value in vars {
@@ -378,12 +384,10 @@ theme_save_tx :: proc(
 			db.theme_set_guidelines(theme_editor.theme_id, guidelines) or_return
 		}
 	}
-	if !on_dashboard {
-		db.project_touch(app.project.id) or_return
-	}
 	return db.commit()
 }
 
+// The sheet the dashboard edits a theme in.
 theme_editor_ui :: proc() {
 	if !theme_editor.open {
 		if font_picker_targets_any(.Theme_Var) do font_picker_close()
@@ -543,7 +547,7 @@ editor_section :: proc(title: string, loc := #caller_location) -> bool {
 }
 
 has_var :: proc(name: string) -> bool {
-	_, found := design.theme_value(&theme_editor.draft, name, false)
+	_, found := design.theme_value(editor_theme(), name, false)
 	return found
 }
 
@@ -1191,13 +1195,14 @@ editor_pop_is :: proc(pop: Editor_Pop) -> bool {
 	return theme_editor.pop == pop
 }
 
-editor_pop_toggle :: proc(pop: Editor_Pop, anchor: Rect) {
-	if editor_pop_is(pop) {
+editor_pop_toggle :: proc(pop: Editor_Pop, anchor: Rect, var := "radius") {
+	if editor_pop_is(pop) && theme_editor.pop_var == var {
 		theme_editor.pop = .None
 		return
 	}
 
 	theme_editor.pop = pop
+	theme_editor.pop_var = swap_clone(&theme_editor.pop_mem, var)
 	theme_editor.pop_anchor = anchor
 	theme_editor.pop_tick = clock.ticks
 	color_picker_close()
@@ -1572,15 +1577,25 @@ preview_input_look :: proc() -> ^dui.Field_Style {
 editor_popover :: proc() {
 	if theme_editor.pop == .None do return
 
+	in_sheet := theme_editor.open
+	picking := picker.target != .None
+	if !in_sheet && !picking && !dui_typing() && take_key(.Escape) {
+		theme_editor.pop = .None
+		return
+	}
+
 	ui := dui_host.ui
 	id := dui.make_id(ui, #location())
 	previous, has_rect := dui.prev_get(ui, id)
 
+	mouse := dui.pointer_pos(ui)
+	in_panel := !in_sheet && contains(inspector_state.panel, mouse)
 	pressed_outside :=
 		ui.pointer.pressed[.Left] &&
 		has_rect &&
-		!dui.rect_contains(previous.rect, dui.pointer_pos(ui)) &&
-		!color_picker_contains(dui.pointer_pos(ui))
+		!dui.rect_contains(previous.rect, mouse) &&
+		!color_picker_contains(mouse) &&
+		!in_panel
 	just_opened := clock.ticks == theme_editor.pop_tick
 	if pressed_outside && !just_opened && theme_editor.dragging == .None {
 		theme_editor.pop = .None
@@ -1598,6 +1613,10 @@ editor_popover :: proc() {
 	y := anchor.y + anchor.h + EDITOR_POP_GAP
 	if y + height > platform.state.h - EDITOR_POP_MARGIN {
 		y = max(anchor.y - height - EDITOR_POP_GAP, EDITOR_POP_MARGIN)
+	}
+	if !in_sheet {
+		x = inspector_rect().x - INSET - EDITOR_POP_W
+		y = clamp(anchor.y, TITLE_H, max(platform.state.h - height - INSET, TITLE_H))
 	}
 
 	panel := dui.Box {
@@ -1629,7 +1648,9 @@ editor_popover :: proc() {
 		title = "Spacing"
 	case .Tracking:
 		title = "Letter spacing"
+	case .Text:
 	}
+	if !in_sheet && theme_editor.pop != .Shadows do title = theme_editor.pop_var
 	if dui.row(ui, {width = dui.grow(), height = dui.fixed(20), align = .Center}) {
 		dk_label(title, {variant = .Label, weight = .Semibold, tone = .Ink, width = dui.grow()})
 		if dk_icon_button(.Close, "Close", size = 20) do theme_editor.pop = .None
@@ -1638,10 +1659,13 @@ editor_popover :: proc() {
 	switch theme_editor.pop {
 	case .None, .Font:
 	case .Corners:
-		radius := editor_px("radius", 10)
+		name := theme_editor.pop_var
+		radius := editor_px(name, 10)
 		if value, changed := editor_slider("Radius", .Radius, radius, 0, 32, "px"); changed {
-			theme_editor_set("radius", tprintf("%spx", trim_num(value)))
+			theme_editor_set(name, tprintf("%spx", trim_num(value)))
 		}
+	case .Text:
+		editor_text_value(theme_editor.pop_var)
 	case .Spacing:
 		rem := editor_px("spacing", 4) / EDITOR_FONT_SIZE
 		value, changed := editor_slider(
@@ -1685,6 +1709,23 @@ editor_popover :: proc() {
 		editor_color_bar("shadow-color", "Shadow colour", shadow_base_color(), x)
 	}
 	dui.layer_end(ui)
+}
+
+editor_text_value :: proc(name: string) {
+	value := editor_value(name)
+	typed, done := dk_field(
+		value,
+		{
+			name = tprintf("theme-value-%s", name),
+			style = .Input,
+			variant = .Compact,
+			label = tprintf("Value of %s", name),
+			height = dui.fixed(ROW_H),
+		},
+	)
+
+	new_value := strings.trim_space(typed)
+	if done && new_value != "" && new_value != value do theme_editor_set(name, new_value)
 }
 
 editor_color_bar :: proc(name, title: string, color: Color, pop_x: f32) {

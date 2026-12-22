@@ -340,7 +340,7 @@ install_parsed :: proc(designs: ^Designs, parsed: ^Parsed) {
 		parsed.ok &&
 		parsed.fonts == fonts.hash &&
 		deps_current(designs, parsed.deps[:]) &&
-		!deps_edited(designs, parsed.deps[:]) &&
+		!frames_edited(designs, parsed.deps[:]) &&
 		(!parsed.named || parsed.names == names_hash(designs))
 	if !current {
 		frame.load_in_place = true
@@ -351,7 +351,9 @@ install_parsed :: proc(designs: ^Designs, parsed: ^Parsed) {
 	if parsed.named do names_version = parsed.names
 
 	root := frame_root(frame, key)
-	root.version = view_version(parsed.deps[:], parsed.fonts, names_version)
+	if !theme_drafted(designs) {
+		root.version = view_version(parsed.deps[:], parsed.fonts, names_version)
+	}
 	root.lazy = true
 	drawn_slot := render.put_frame(parsed.doc, root)
 	frame_drawn(designs, frame, key, drawn_slot, parsed.deps[:], parsed.named)
@@ -451,9 +453,9 @@ index_build :: proc(designs: ^Designs, hash: i64) -> ^Frame_Index {
 	index.names = names[:]
 	if designs.library.theme != nil {
 		theme := new(design.Theme)
-		theme.name = clone(designs.theme.name)
-		theme.vars = make(map[string]design.Theme_Var, len(designs.theme.vars))
-		for name, value in designs.theme.vars {
+		theme.name = clone(designs.library.theme.name)
+		theme.vars = make(map[string]design.Theme_Var, len(designs.library.theme.vars))
+		for name, value in designs.library.theme.vars {
 			theme.vars[clone(name)] = {clone(value.light), clone(value.dark)}
 		}
 		index.theme = theme

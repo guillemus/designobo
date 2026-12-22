@@ -116,7 +116,8 @@ picker_apply :: proc() {
 @(private = "file")
 picker_still_valid :: proc() -> bool {
 	if picker.target == .Theme_Var {
-		return theme_editor.open && (picker.prop != "shadow-color" || theme_editor.pop == .Shadows)
+		shown := theme_editor.open || theme_tab_shown()
+		return shown && (picker.prop != "shadow-color" || theme_editor.pop == .Shadows)
 	}
 	if picker.page != app.page || app.focus || theme_editor.open {
 		return false
@@ -142,7 +143,8 @@ color_picker :: proc() {
 		return
 	}
 
-	if picker.target != .Theme_Var && !dui_typing() && take_key(.Escape) {
+	in_sheet := picker.target == .Theme_Var && theme_editor.open
+	if !in_sheet && !dui_typing() && take_key(.Escape) {
 		if picker.eyedropping {
 			picker.eyedropping = false
 		} else {
@@ -155,7 +157,7 @@ color_picker :: proc() {
 	id := dui.make_id(ui, #location(), 0)
 	previous, has_rect := dui.prev_get(ui, id)
 	keep := inspector_state.panel
-	if picker.target == .Theme_Var do keep = {}
+	if in_sheet do keep = {}
 
 	if !picker.eyedropping && panel_pressed_outside(id, picker.opened_tick, keep) {
 		color_picker_close()
@@ -171,7 +173,10 @@ color_picker :: proc() {
 	}
 	picker_x := inspector_rect().x - INSET - PICKER_W
 	picker_y := clamp(picker.anchor.y, TITLE_H, max(platform.state.h - picker_h - INSET, TITLE_H))
-	if picker.target == .Theme_Var {
+	if picker.target == .Theme_Var && picker.prop == "shadow-color" {
+		picker_x -= EDITOR_POP_W + INSET
+	}
+	if in_sheet {
 		picker_x = picker.anchor.x + picker.anchor.w + 8
 		if picker_x + PICKER_W > platform.state.w - INSET {
 			picker_x = picker.anchor.x - PICKER_W - 8
@@ -207,13 +212,13 @@ color_picker :: proc() {
 			picker.title,
 			{variant = .Label, weight = .Semibold, tone = .Secondary, width = dui.grow()},
 		)
-		if picker.target == .Theme_Var {
+		if in_sheet {
 			mode := "light"
 			if theme_editor.dark do mode = "dark"
 
 			dk_label(tprintf("--%s · %s", picker.prop, mode), {variant = .Label, tone = .Muted})
 		} else {
-			if custom {
+			if custom && picker.target != .Theme_Var {
 				clicked := dk_icon_button(
 					.Eyedropper,
 					"Pick a color from the canvas",
