@@ -36,6 +36,7 @@ Pic :: struct {
 	used:       u64,
 	incomplete: bool,
 	retry:      bool,
+	missing:    bool, // it has an image that failed to load
 }
 
 NO_PIC :: Pic {
@@ -363,7 +364,8 @@ pic_fits :: proc(pic: Pic, need: f32) -> bool {
 
 @(private = "file")
 pic_settled :: proc(pic: Pic) -> bool {
-	return !(pic.incomplete && (pic.retry || pic.loads != state.loads))
+	still_coming := pic.incomplete && (pic.retry || pic.loads != state.loads)
+	return !still_coming && !image_recovered(pic.missing, pic.loads)
 }
 
 @(private = "file")
@@ -560,7 +562,11 @@ preview_draw :: proc(frame: ^Frame, rect: Rect) -> bool {
 	}
 
 	sharp := pic_sharp(pic, frame, need)
-	if sharp && frame.lazy && base_ok(screen, frame, need) && !grows(frame, need) {
+	// A stub uses no images, so stripping a frame that waits for one would drop it half loaded and
+	// start over, for ever.
+	waiting := pic.incomplete && pending_loads() > 0
+	can_strip := frame.lazy && !waiting && !grows(frame, need)
+	if sharp && can_strip && base_ok(screen, frame, need) {
 		frame.strip = true
 		previews.any_strip = true
 	}
@@ -954,6 +960,7 @@ pic_render :: proc(frame: ^Frame, tier: Tier, bucket: f32) {
 
 	more_frames_before := state.more_frames
 	unready_before := state.unready
+	missing_before := state.missing_drawn
 	state.more_frames = false
 	first = len(state.batch.commands)
 	state.picturing = true
@@ -987,6 +994,7 @@ pic_render :: proc(frame: ^Frame, tier: Tier, bucket: f32) {
 		loads      = state.loads,
 		incomplete = needs_more_frames || state.unready != unready_before || frame.text_pending,
 		retry      = needs_more_frames,
+		missing    = state.missing_drawn != missing_before,
 	}
 
 	old_pic := screen.pics[tier]

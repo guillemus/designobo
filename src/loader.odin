@@ -10,6 +10,7 @@ import "base:runtime"
 import "core:log"
 import "core:mem/virtual"
 import "core:os"
+import "core:slice"
 import "core:sync"
 import "core:thread"
 import "libs:dui"
@@ -200,7 +201,16 @@ loader_pending :: proc() -> bool {
 	)
 }
 
-loader_request :: proc(designs: ^Designs, ids: []i64) {
+// loader_skip_view has frame id parsed, its kept view being of an older form.
+loader_skip_view :: proc(id: i64) {
+	sync.lock(&loader.mutex)
+	defer sync.unlock(&loader.mutex)
+	loader.no_view[id] = true
+}
+
+// loader_request has the threads read these frames, in this order, and no longer the ones asked
+// for before unless more.
+loader_request :: proc(designs: ^Designs, ids: []i64, more := false) {
 	if !loader.running do return
 
 	new_index: ^Frame_Index
@@ -237,15 +247,16 @@ loader_request :: proc(designs: ^Designs, ids: []i64) {
 	}
 
 	loader.fonts = fonts.hash
-	clear(&loader.pending)
-	clear(&loader.rank)
+	if !more {
+		clear(&loader.pending)
+		clear(&loader.rank)
+	}
 	for id, rank in ids {
 		loader.rank[id] = rank
 	}
 	#reverse for id in ids {
-		if id not_in loader.busy {
-			append(&loader.pending, id)
-		}
+		asked := id in loader.busy || (more && slice.contains(loader.pending[:], id))
+		if !asked do append(&loader.pending, id)
 	}
 
 	sync.cond_broadcast(&loader.work)
@@ -323,7 +334,9 @@ install_parsed :: proc(designs: ^Designs, parsed: ^Parsed) {
 
 	key := frame_key(frame.id)
 	slot := render.frame_slot(key)
-	if !render.frame_is_stub(slot) do return
+	flash, redraw := app.redraws[frame.id]
+	if redraw && user_busy() do return
+	if !redraw && !render.frame_is_stub(slot) do return
 
 	if parsed.view != nil {
 		if install_view(designs, frame, key, parsed) {
@@ -344,6 +357,7 @@ install_parsed :: proc(designs: ^Designs, parsed: ^Parsed) {
 		(!parsed.named || parsed.names == names_hash(designs))
 	if !current {
 		frame.load_in_place = true
+		if redraw do redraw_now(frame)
 		return
 	}
 
@@ -354,11 +368,17 @@ install_parsed :: proc(designs: ^Designs, parsed: ^Parsed) {
 	if !theme_drafted(designs) {
 		root.version = view_version(parsed.deps[:], parsed.fonts, names_version)
 	}
-	root.lazy = true
+	root.lazy = render.frame_is_stub(slot) || render.state.frames[slot].lazy
+	render.flash_armed = flash
 	drawn_slot := render.put_frame(parsed.doc, root)
+	render.flash_armed = false
 	frame_drawn(designs, frame, key, drawn_slot, parsed.deps[:], parsed.named)
-	render.frame_set_lazy(drawn_slot, true)
+	render.frame_set_lazy(drawn_slot, root.lazy)
 	render.layout_one(drawn_slot)
+	if redraw {
+		delete_key(&app.redraws, frame.id)
+		prune_selection()
+	}
 
 	sync.lock(&loader.mutex)
 	delete_key(&loader.no_view, frame.id)
@@ -386,10 +406,7 @@ install_view :: proc(designs: ^Designs, frame: ^Design, key: string, parsed: ^Pa
 		return false
 	}
 
-	frame.drawn_deps = make([]i64, len(parsed.view_deps), design_alloc())
-	for dep, i in parsed.view_deps {
-		frame.drawn_deps[i] = dep[0]
-	}
+	drawn_from(frame, parsed.view_deps, parsed.view_names)
 	card_drawn(frame, parsed.view_deps, parsed.fonts, parsed.view_names)
 
 	slot := render.frame_slot(key)

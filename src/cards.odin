@@ -128,10 +128,7 @@ card_place :: proc(designs: ^Designs, frame: ^Design, root: render.Frame_Root) -
 	}
 
 	if frame.card.has_view {
-		frame.drawn_deps = make([]i64, len(frame.card.deps), design_alloc())
-		for dep, i in frame.card.deps {
-			frame.drawn_deps[i] = dep[0]
-		}
+		drawn_from(frame, frame.card.deps, frame.card.names)
 	}
 
 	return true
@@ -188,7 +185,9 @@ cards_snapshot :: proc() {
 	}
 }
 
-cards_request :: proc(designs: ^Designs) {
+// cards_request asks for the cards missing on the open page and, once, on the others too unless
+// near_only.
+cards_request :: proc(designs: ^Designs, near_only := false) {
 	if designs == nil || !loader_ready() {
 		return
 	}
@@ -203,7 +202,7 @@ cards_request :: proc(designs: ^Designs) {
 		}
 
 		on_open_page := frame.page == app.page
-		if !on_open_page && designs.far_cards_requested {
+		if !on_open_page && (near_only || designs.far_cards_requested) {
 			continue
 		}
 		if on_open_page && render.frame_slot(frame_key(frame.id)) >= 0 {
@@ -220,7 +219,7 @@ cards_request :: proc(designs: ^Designs) {
 		}
 	}
 
-	designs.far_cards_requested = true
+	if !near_only do designs.far_cards_requested = true
 
 	Ranked :: struct {
 		frame:    ^Design,

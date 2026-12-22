@@ -59,6 +59,7 @@ Bake :: struct {
 	loads:        u64,
 	incomplete:   bool,
 	retry:        bool,
+	missing:      bool, // it has an image that failed to load
 	blurs:        [dynamic]Baked_Blur,
 	count:        int, // of blurs, the ones in use
 	images:       [dynamic]Baked_Image,
@@ -133,6 +134,7 @@ bake_update :: proc(frame: ^Frame, bake: ^Bake) {
 	same_screen :=
 		bake.version == frame.version && bake.gen == frame.gen && bake.edits == frame.edits
 	still_coming := bake.incomplete && (bake.retry || bake.loads != state.loads)
+	still_coming ||= image_recovered(bake.missing, bake.loads)
 	if same_screen && !still_coming && bake_valid(bake) do return
 
 	bake.version = frame.version
@@ -142,6 +144,7 @@ bake_update :: proc(frame: ^Frame, bake: ^Bake) {
 	bake.loads = state.loads
 	bake.incomplete = false
 	bake.retry = false
+	bake.missing = false
 	bake.count = 0
 	bake.base_end = 0
 	clear(&bake.images)
@@ -282,6 +285,7 @@ bake_draw :: proc(frame: ^Frame, bake: ^Bake, transform: Xform, view: Rect) {
 	more_frames := state.more_frames
 	partial := state.partial
 	unready := state.unready
+	missing_drawn := state.missing_drawn
 	flushes := state.flushes
 	state.more_frames = false
 	state.partial = false
@@ -311,6 +315,7 @@ bake_draw :: proc(frame: ^Frame, bake: ^Bake, transform: Xform, view: Rect) {
 
 	bake.retry ||= state.more_frames || state.partial || state.flushes != flushes
 	bake.incomplete ||= bake.retry || state.unready != unready || frame.text_pending
+	bake.missing ||= state.missing_drawn != missing_drawn
 	state.more_frames = more_frames || bake.retry
 	state.partial = partial
 }

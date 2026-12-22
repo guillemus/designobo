@@ -1,5 +1,8 @@
 # Profiling
 
+To see whether a change made some kind of design slower to draw, run `mise bench`
+([tests/bench](../tests/bench/README.md)), or `mise bench:canvas` for panning, zooming and editing. This page is about finding out why.
+
 The quick way, about 10 s once built (a build after a change in `src` adds about 17 s):
 
 ```sh

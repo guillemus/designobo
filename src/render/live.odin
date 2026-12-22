@@ -29,6 +29,7 @@ Live_Entry :: struct {
 	loads:         u64,
 	incomplete:    bool,
 	retry:         bool,
+	missing:       bool, // it has an image that failed to load
 	buffer:        dui.Gpu_Buffer, // its own draw commands are in commands
 	count:         int,
 	commands:      [dynamic]Draw_Command,
@@ -234,6 +235,10 @@ live_state :: proc(frame: ^Frame, frame_rect: Rect) -> (Live_State, [4]f32) {
 		return .Stale, transform
 	}
 
+	if image_recovered(entry.missing, entry.loads) {
+		return .Stale, transform
+	}
+
 	if scale * live_ahead() < 1 / LIVE_ZOOM_DRIFT {
 		return .Stale, transform
 	}
@@ -354,6 +359,7 @@ live_emit :: proc(frame: ^Frame, keep: bool) -> i32 {
 
 	more_frames := state.more_frames
 	unready := state.unready
+	missing_drawn := state.missing_drawn
 	partial := state.partial
 	state.more_frames = false
 	state.partial = false
@@ -414,6 +420,7 @@ live_emit :: proc(frame: ^Frame, keep: bool) -> i32 {
 	entry.loads = state.loads
 	entry.incomplete = incomplete
 	entry.retry = retry
+	entry.missing = state.missing_drawn != missing_drawn || bake.missing
 	entry.count = len(recorded.instances)
 	entry.magnification = max(state.cell_magnification, 1)
 	entry.gap = state.cell_gap

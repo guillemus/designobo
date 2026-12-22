@@ -65,6 +65,8 @@ App :: struct {
 	db_version:          i64,
 	outside:             Outside_Diff,
 	outside_version:     i64,
+	// Frames changed from outside that still show their old drawing, and whether to flash the new.
+	redraws:             map[i64]bool,
 	pending_views:       [dynamic]db.View,
 	pending_view_frames: [dynamic]View_Of,
 	views_arena:         ^virtual.Arena,
@@ -250,6 +252,8 @@ draw_frame :: proc(frame: ^Design, key := "", detail := false) {
 	source_doc, read := peek_design(designs, frame, virtual.arena_allocator(&scratch))
 	if !read {
 		designs.deps_recorder = nil
+		// A name it couldn't find may turn up.
+		frame.drawn.names = names_hash(designs)
 		return
 	}
 
@@ -266,6 +270,7 @@ draw_frame :: proc(frame: ^Design, key := "", detail := false) {
 
 	slot := render.put_frame(expanded_doc, root)
 	frame_drawn(designs, frame, key, slot, deps, uses_names)
+	if own_key do delete_key(&app.redraws, frame.id)
 }
 
 view_version :: proc(deps: [][2]i64, font_hash, names_version: i64) -> u64 {
@@ -310,18 +315,15 @@ frame_drawn :: proc(
 	deps: [][2]i64,
 	uses_names: bool,
 ) {
-	frame.drawn_deps = make([]i64, len(deps), design_alloc())
-	for dep, i in deps {
-		frame.drawn_deps[i] = dep[0]
-	}
+	names_version: i64 = 0
+	if uses_names do names_version = names_hash(designs)
+	drawn_from(frame, deps, names_version)
 
 	if deps_edited(designs, deps) {
 		card_forget(frame)
 		return
 	}
 
-	names_version: i64 = 0
-	if uses_names do names_version = names_hash(designs)
 	card_drawn(frame, deps, fonts.hash, names_version)
 
 	views_allocator := views_mem()
@@ -339,6 +341,16 @@ frame_drawn :: proc(
 		uid = render.state.frames[slot].uid,
 	}
 	append(&app.pending_view_frames, view_of)
+}
+
+drawn_from :: proc(frame: ^Design, deps: [][2]i64, names: i64) {
+	frame.drawn = Drawn {
+		deps  = make([]i64, len(deps), design_alloc()),
+		names = names,
+	}
+	for dep, i in deps {
+		frame.drawn.deps[i] = dep[0]
+	}
 }
 
 draw_view :: proc(designs: ^Designs, frame: ^Design, root: render.Frame_Root) -> bool {
@@ -361,10 +373,7 @@ draw_view :: proc(designs: ^Designs, frame: ^Design, root: render.Frame_Root) ->
 		return false
 	}
 
-	frame.drawn_deps = make([]i64, len(view.deps), design_alloc())
-	for dep, i in view.deps {
-		frame.drawn_deps[i] = dep[0]
-	}
+	drawn_from(frame, view.deps, view.names)
 
 	if !deps_edited(designs, view.deps) {
 		card_drawn(frame, view.deps, view.fonts, view.names)
@@ -475,6 +484,11 @@ load_frames :: proc() {
 	if fresh {
 		prof.zone("loader request")
 		loader_request(designs, parse_ids[:])
+	}
+
+	if redraw_ids := redraws_due(); len(redraw_ids) > 0 {
+		prof.zone("loader request")
+		loader_request(designs, redraw_ids, more = true)
 	}
 
 	{
@@ -683,7 +697,7 @@ redraw :: proc(files: map[i64]bool) {
 	context.allocator = tick_alloc()
 	for frame in app.frames {
 		uses := files[frame.id]
-		for id in frame.drawn_deps {
+		for id in frame.drawn.deps {
 			uses ||= files[id]
 		}
 
@@ -1626,14 +1640,7 @@ outside_changes :: proc() -> bool {
 	}
 	if data_version == app.db_version do return false
 
-	editing_text := dui_typing() || render.state.text_edit.active
-	user_busy :=
-		editing_text ||
-		app.change_depth > 0 ||
-		platform.state.down ||
-		dialog_state.kind != .None ||
-		rules.editing
-	if user_busy do return false
+	if user_busy() do return false
 
 	app.db_version = data_version
 	defer outside_clear()
@@ -1649,6 +1656,65 @@ outside_changes :: proc() -> bool {
 
 	render.scene_changed()
 	return true
+}
+
+// True while a frame changing under the user would get in their way.
+user_busy :: proc() -> bool {
+	editing_text := dui_typing() || render.state.text_edit.active
+	return(
+		editing_text ||
+		app.change_depth > 0 ||
+		platform.state.down ||
+		dialog_state.kind != .None ||
+		rules.editing \
+	)
+}
+
+// redraw_later leaves frame's old drawing up until the parse threads have read its new form, as
+// reading a big one here would hold the frame up.
+redraw_later :: proc(frame: ^Design, flash: bool) -> bool {
+	if render.frame_slot(frame_key(frame.id)) < 0 || !loader_can_parse(frame) {
+		return false
+	}
+
+	context.allocator = runtime.default_allocator()
+	app.redraws[frame.id] = flash
+	loader_skip_view(frame.id)
+	return true
+}
+
+redraw_now :: proc(frame: ^Design) {
+	render.flash_armed = app.redraws[frame.id]
+	draw_frame(frame)
+	render.flash_armed = false
+	delete_key(&app.redraws, frame.id)
+	prune_selection()
+}
+
+// redraws_due lists the frames of app.redraws to parse, and draws or drops the ones that can't be.
+redraws_due :: proc() -> []i64 {
+	if len(app.redraws) == 0 || user_busy() {
+		return nil
+	}
+
+	due := make([dynamic]i64, tick_alloc())
+	waiting, _ := slice.map_keys(app.redraws, tick_alloc())
+	for id in waiting {
+		frame := find_design(app.designs, id)
+		gone := frame == nil || frame.page != app.page
+		if gone || render.frame_slot(frame_key(id)) < 0 {
+			delete_key(&app.redraws, id)
+			continue
+		}
+
+		if loader_can_parse(frame) {
+			append(&due, id)
+		} else {
+			redraw_now(frame)
+		}
+	}
+
+	return due[:]
 }
 
 shown_page_gone :: proc() -> bool {
@@ -1691,12 +1757,25 @@ reload_page :: proc() {
 	for id in app.outside.content {
 		diff.content[id] = true
 	}
-	diff.names ||= app.outside.names
 	diff.order ||= app.outside.order
 
-	drawn_deps_before := make(map[i64][]i64, allocator = tick_alloc())
+	for id in app.redraws {
+		diff.files[id] = true
+		diff.content[id] = true
+	}
+	clear(&app.redraws)
+
+	drawn_before := make(map[i64]Drawn, allocator = tick_alloc())
 	for frame in app.frames {
-		drawn_deps_before[frame.id] = slice.clone(frame.drawn_deps, tick_alloc())
+		// One still loading is asked for again.
+		if frame.card_wait && render.frame_slot(frame_key(frame.id)) < 0 {
+			continue
+		}
+
+		drawn_before[frame.id] = Drawn {
+			deps  = slice.clone(frame.drawn.deps, tick_alloc()),
+			names = frame.drawn.names,
+		}
 	}
 	was_empty := len(app.frames) == 0
 
@@ -1727,43 +1806,55 @@ reload_page :: proc() {
 		}
 	}
 
+	unplaced := false
 	if diff.order {
 		clear_scene()
 		for frame in app.frames {
 			place_frame(frame)
+			unplaced ||= render.frame_slot(frame_key(frame.id)) < 0
 		}
-	} else if diff.names {
-		for frame in app.frames {
-			old_deps, had_before := drawn_deps_before[frame.id]
-			render.flash_armed = had_before && (diff.files[frame.id] || content_of(diff, old_deps))
-			draw_frame(frame)
-		}
-		render.flash_armed = false
 	} else {
 		for frame in app.frames {
-			old_deps, had_before := drawn_deps_before[frame.id]
-			if had_before && !diff.files[frame.id] && !content_of(diff, old_deps) {
-				frame.drawn_deps = slice.clone(old_deps, design_alloc())
+			before, had_before := drawn_before[frame.id]
+			if !had_before {
+				place_frame(frame)
+				unplaced ||= render.frame_slot(frame_key(frame.id)) < 0
 				continue
 			}
 
-			render.flash_armed = had_before
+			frame.drawn = Drawn {
+				deps  = slice.clone(before.deps, design_alloc()),
+				names = before.names,
+			}
+
+			content_changed := diff.content[frame.id] || content_of(diff, before.deps)
+			names_changed := before.names != 0 && before.names != names_hash(app.designs)
+			edited := diff.files[frame.id] || content_changed
+			if !edited && !names_changed do continue
+
+			if (content_changed || names_changed) && redraw_later(frame, edited) {
+				continue
+			}
+
+			render.flash_armed = edited
 			draw_frame(frame)
 			render.flash_armed = false
 		}
 	}
 
+	if unplaced do cards_request(app.designs, near_only = true)
+
 	prune_history(diff.files)
 	prune_selection()
 	if was_empty && len(app.frames) > 0 {
-		fit_view()
+		app.fit_pending = true
+		app.camera_before_fit = cam_now()
 	}
 }
 
 Outside_Diff :: struct {
 	files:   map[i64]bool,
 	content: map[i64]bool,
-	names:   bool,
 	order:   bool,
 }
 
@@ -1788,16 +1879,12 @@ outside_diff :: proc(rows: []db.Frame) -> Outside_Diff {
 		if frame == nil {
 			diff.files[row.id] = true
 			diff.content[row.id] = true
-			diff.names = true
 			continue
 		}
 
 		if frame.rev != row.rev {
 			diff.files[row.id] = true
 			diff.content[row.id] = true
-			if frame.name != row.name {
-				diff.names = true
-			}
 		}
 
 		moved := frame.page != row.page || frame.x != row.x || frame.y != row.y
@@ -1815,7 +1902,6 @@ outside_diff :: proc(rows: []db.Frame) -> Outside_Diff {
 
 			diff.files[frame.id] = true
 			diff.content[frame.id] = true
-			diff.names = true
 		}
 	}
 
@@ -1833,7 +1919,6 @@ outside_note :: proc(id: i64, content: bool) {
 outside_clear :: proc() {
 	clear(&app.outside.files)
 	clear(&app.outside.content)
-	app.outside.names = false
 	app.outside.order = false
 }
 
@@ -1859,7 +1944,6 @@ outside_refresh :: proc() {
 
 	designs := app.designs
 	context.allocator = design_alloc()
-	app.outside.names ||= diff.names
 	app.outside.order ||= diff.order
 
 	for row in rows {

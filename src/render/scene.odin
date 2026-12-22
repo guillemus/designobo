@@ -779,6 +779,8 @@ install_frame :: proc(new_frame: Frame) -> int {
 	frame.pic = screen_attach(root_id)
 
 	slot := frame_slot(root_id)
+	// Not when a stub's own screen loads: that comes with looking around, and changes nothing.
+	changed := slot < 0 || state.frames[slot].version != frame.version
 	if slot >= 0 && armed {
 		before: map[string]u64
 		if state.frames[slot].stub {
@@ -802,7 +804,7 @@ install_frame :: proc(new_frame: Frame) -> int {
 
 	index_frame(slot)
 	sweep_mark(&state.frames[slot])
-	if !frame.stub do retry_failed_resources()
+	if changed do retry_failed_resources()
 
 	scene_moved_slot(slot)
 	return slot
@@ -845,6 +847,8 @@ clear_frames :: proc() {
 canvas_closed :: proc() {
 	previews_forget()
 	lives_clear()
+	slice.fill(state.image_missing[:], false)
+	state.sweep = true
 	gpu_trim()
 }
 

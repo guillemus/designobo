@@ -26,6 +26,7 @@ State :: struct {
 	images:                    dui.Image_Cache,
 	decoder:                   dui.Decoder,
 	image_used:                [dynamic]bool, // sweep mark, by image id
+	image_missing:             [dynamic]bool, // whether its last load failed, by image id
 	svgs:                      [dynamic]Svg,
 	svg_ids:                   map[string]int,
 	svg_free:                  [dynamic]int,
@@ -40,7 +41,9 @@ State :: struct {
 	preview:                   Previews,
 	next_uid:                  u64,
 	loads:                     u64,
+	recovered_at:              u64, // loads when a missing image last came after all
 	unready:                   int,
+	missing_drawn:             int, // boxes drawn grey for an image that's missing
 	hover:                     [dynamic]u8, // '\n' separated ids, owned copies
 	selection:                 [dynamic]u8,
 	selected:                  map[string]struct{},
@@ -666,11 +669,15 @@ frame_end :: proc() -> bool {
 	return state.more_frames
 }
 
-// A scene change is a chance for resources that failed before (a network blip) to load: images
-// retry the next time they are drawn, fonts right away.
+// A scene change is a chance for resources that failed before (a network blip) to load. Images are
+// asked for here, as the screens showing them are only drawn again once they have come.
 retry_failed_resources :: proc() {
-	for &image in state.images.list {
-		if image.state == .Failed do image.state = .Idle
+	for &image, id in state.images.list {
+		if image.state != .Failed do continue
+
+		image.state = .Idle
+		drawn_px := max(image.need, image.need_last)
+		dui.image_cache_draw(&state.images, id, drawn_px)
 	}
 
 	fonts_retry_failed()
@@ -807,7 +814,9 @@ sweep_step :: proc() {
 	state.sweep_index = -1
 
 	for &image, i in state.images.list {
-		if !state.image_used[i] && image.src != "" {
+		// Pictures of screens that are stubs now may still wait for a missing one.
+		wanted := state.image_used[i] || state.image_missing[i]
+		if !wanted && image.src != "" {
 			image_release(i)
 		}
 	}

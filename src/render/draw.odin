@@ -1317,6 +1317,7 @@ push_box :: proc(
 		// Fill already drawn before the children.
 	} else if node.kind == .Image || node.fill_kind == .Image {
 		ready := false
+		missing := false
 		if node.image >= 0 {
 			request_w := box.w
 			request_h := box.h
@@ -1352,10 +1353,16 @@ push_box :: proc(
 				}
 				ready = true
 			}
+			missing = state.image_missing[node.image]
 		}
 
 		if !ready {
-			state.unready += 1
+			// A missing image may never come: pictures waiting for it would be drawn again for ever.
+			if missing {
+				state.missing_drawn += 1
+			} else {
+				state.unready += 1
+			}
 			instance.meta[1] = u8(Instance_Fill.Solid)
 			instance.color0 = PLACEHOLDER_COLOR
 		}

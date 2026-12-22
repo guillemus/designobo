@@ -18,6 +18,7 @@ images_init :: proc(allocator: runtime.Allocator) {
 	cache.source = image_source
 	state.decoder.thread_context = applog.thread_context()
 	state.image_used = make([dynamic]bool, 0, 64, allocator)
+	state.image_missing = make([dynamic]bool, 0, 64, allocator)
 }
 
 @(private = "file")
@@ -48,7 +49,10 @@ image_source :: proc(url: string, allocator: runtime.Allocator) -> ([]u8, bool) 
 image_intern :: proc(url: string) -> int {
 	context.allocator = state.allocator
 	id := dui.image_cache_intern(&state.images, url)
-	if id >= len(state.image_used) do resize(&state.image_used, id + 1)
+	if id >= len(state.image_used) {
+		resize(&state.image_used, id + 1)
+		resize(&state.image_missing, id + 1)
+	}
 	state.image_used[id] = true
 	return id
 }
@@ -91,22 +95,40 @@ images_poll :: proc() -> (arrived: bool) {
 		state.loads += 1
 		weight := dui.decoded_weight(decoded)
 		id := int(decoded.image)
-		if id >= 0 &&
-		   id < len(state.images.list) &&
-		   state.images.list[id].ticket == decoded.ticket {
-			scene_moved()
-		}
+		awaited :=
+			id >= 0 &&
+			id < len(state.images.list) &&
+			state.images.list[id].ticket == decoded.ticket
+		if awaited do scene_moved()
 
 		dui.sched_unit_begin(sched, dui.UNIT_IMAGE)
 		dui.image_cache_arrive(&state.images, &decoded)
 		dui.sched_unit_end(sched, weight)
+		if awaited do image_arrived(id)
 	}
 	return arrived
+}
+
+@(private = "file")
+image_arrived :: proc(id: int) {
+	#partial switch state.images.list[id].state {
+	case .Failed:
+		state.image_missing[id] = true
+	case .Ready:
+		if state.image_missing[id] do state.recovered_at = state.loads
+		state.image_missing[id] = false
+	}
+}
+
+// Whether something drawn after loads loads, with a missing image in it, can show that image now.
+image_recovered :: proc(missing: bool, loads: u64) -> bool {
+	return missing && loads < state.recovered_at
 }
 
 image_release :: proc(id: int) {
 	context.allocator = state.allocator
 	dui.image_cache_forget(&state.images, id)
+	state.image_missing[id] = false
 }
 
 // UV rect mapping the node box onto the image. Contain yields coordinates outside [0, 1],

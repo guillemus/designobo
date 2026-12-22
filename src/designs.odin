@@ -36,11 +36,18 @@ Design :: struct {
 	key_name:      string,
 	uses:          [dynamic]i64,
 	named:         bool,
-	drawn_deps:    []i64,
+	drawn:         Drawn,
 	load_in_place: bool,
 	card:          Card,
 	card_src:      Card_Src,
 	card_wait:     bool,
+}
+
+// Drawn is what a frame's drawing was made from: the frames it read, and the names_hash then when
+// it looked any up by name, else 0.
+Drawn :: struct {
+	deps:  []i64,
+	names: i64,
 }
 
 Read_State :: enum {
