@@ -61,3 +61,36 @@ export def collections [root: string = $repo] {
         "-define:DSQL_SQLITE_LIB=../../build/lib/libsqlite3.a"
     ]
 }
+
+# Points `cli` at a database: the installed app's, or db. The installed app's own CLI writes to its
+# database, so a newer checkout never migrates it.
+export def --env use-cli [db?: path] {
+    let installed = "/Applications/Designobo.app/Contents/MacOS/designobo"
+    let own = $db == null and ($installed | path exists)
+    let built = $env.DESIGNOBO_BIN? | default $"($repo)/build/designobo-fast"
+
+    $env.DESIGNOBO_DB = $db | default ($env.HOME | path join "Library/Application Support/Designobo/main.db")
+    $env.DESIGNOBO_CLI = if $own { $installed } else { $built }
+}
+
+export def --wrapped cli [...args: string] {
+    let run = ^($env.DESIGNOBO_CLI) ...$args | complete
+    if $run.exit_code != 0 { error make {msg: $"designobo ($args | str join ' '): ($run.stderr)"} }
+    $run.stdout
+}
+
+# A page's id, making the project and the page if they aren't there.
+export def find-page [project: string, name: string, about: string] {
+    let projects = cli projects | lines | split column "\t" id name
+    if $project in $projects.name {
+        let found = cli pages $project | parse -r '(?m)^page (?<id>\d+) "(?<name>.*)" \d+ frames' | where name == $name | get id.0?
+        if $found != null { return $found }
+
+        cli pages new $project $name -describe $about | parse -r 'page (?<id>\d+)' | get id.0
+    } else {
+        let first = cli new-project $project | parse -r 'page (?<id>\d+)' | get id.0
+        cli pages rename $first $name | ignore
+        cli describe -page $first $about | ignore
+        $first
+    }
+}

@@ -10,7 +10,7 @@ Page :: struct {
 
 page_list :: proc(project: i64, allocator := context.allocator) -> ([dynamic]Page, Error) {
 	query :: `
-		SELECT id, project, name, position, cam_x, cam_y, zoom, rules, description
+		SELECT id, project, name, position, cam_x, cam_y, zoom, rules, description, opened_at
 		FROM pages
 		WHERE project = ?
 		ORDER BY position, id`
@@ -29,7 +29,7 @@ page_list :: proc(project: i64, allocator := context.allocator) -> ([dynamic]Pag
 
 page_get :: proc(id: i64, allocator := context.allocator) -> (Page_Row, Error) {
 	query :: `
-		SELECT id, project, name, position, cam_x, cam_y, zoom, rules, description
+		SELECT id, project, name, position, cam_x, cam_y, zoom, rules, description, opened_at
 		FROM pages
 		WHERE id = ?`
 
@@ -117,22 +117,33 @@ page_save_camera :: proc(page: i64, camera: [3]f64) -> Error {
 	return dsql.exec(conn, query, camera.x, camera.y, camera.z, page)
 }
 
+// Later than every other page, so pages opened within a second keep their order.
+page_set_opened :: proc(page: i64) -> Error {
+	query :: `
+		UPDATE pages
+		SET opened_at = max(?, (SELECT coalesce(max(opened_at), 0) + 1 FROM pages))
+		WHERE id = ?`
+
+	return dsql.exec(conn, query, now_unix(), page)
+}
+
 Page_Find :: struct {
 	page, project:      i64,
 	name, project_name: string,
-	edited:             i64,
-	pages:              int,
+	opened:             bool,
+	pages:              int, // in its project
 }
 
+// Every page of every project, the last opened first.
 page_find :: proc(allocator := context.allocator) -> ([dynamic]Page_Find, Error) {
 	query :: `
 		SELECT g.id AS page, g.name AS name, p.id AS project,
 			coalesce(nullif(p.name, ''), 'Untitled project') AS project_name,
-			p.updated_at AS edited,
+			g.opened_at IS NOT NULL AS opened,
 			(SELECT count(*) FROM pages h WHERE h.project = p.id) AS pages
 		FROM pages g
 		JOIN projects p ON p.id = g.project
-		ORDER BY p.updated_at DESC, g.position, g.id`
+		ORDER BY g.opened_at DESC NULLS LAST, p.updated_at DESC, g.position, g.id`
 
 	found := make([dynamic]Page_Find, allocator)
 	err := dsql.select(conn, &found, query)

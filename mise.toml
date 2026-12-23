@@ -163,8 +163,14 @@ description = "Shoot every screen of the app onto the Main page of the Designobo
 depends = ["build:fast"]
 run = "tools/screens.nu"
 
+# After merging a change to src/db/schema.sql (see src/db/AGENTS.md).
+[tasks.schema]
+description = "Bring the Database schema page of the Designobo project up to date"
+depends = ["build:fast"]
+run = "tools/schema.nu"
+
 [tasks.check]
-description = "Type-check the app, the CSS test, the benchmark, tools/motion and the Nu scripts"
+description = "Type-check the app, the CSS test, the benchmark, tools/motion, the Nu scripts and the schema map"
 depends = ["build:sqlite", "libs:dui"]
 run = [
   '''
@@ -177,6 +183,7 @@ run = [
   "odin check tests/bench $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
   "odin check tools/motion $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
   "nu --no-config-file -c 'for f in (glob **/*.nu --exclude [**/target/** build/** tmp/**]) { nu-check --debug $f | ignore }'",
+  "tools/schema.nu check",
 ]
 
 [tasks.test]

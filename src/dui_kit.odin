@@ -264,8 +264,35 @@ dk_kbd :: proc(text: string, loc := #caller_location) {
 		justify = .Center,
 	}
 	if dui.row(dui_host.ui, key_box, loc) {
-		dk_label(text, {variant = .Label, tone = .Secondary})
+		dk_keys(text, {variant = .Label, tone = .Secondary})
 	}
+}
+
+// Keys written as "⇧⌘F". The app's fonts draw ⌃, ⌥ and ⇧ tiny or not at all, so those are icons.
+dk_keys :: proc(text: string, text_style: Dk_Text, icon_size: f32 = 12) {
+	color := dk_text_options(text_style).color
+	rest := text
+	for {
+		icon := look.Icon.None
+		mod_len := 0
+		for mod in ([?]struct {
+				glyph: string,
+				icon:  look.Icon,
+			}{{"⌃", .Key_Control}, {"⌥", .Key_Option}, {"⇧", .Key_Shift}}) {
+			if strings.has_prefix(rest, mod.glyph) {
+				icon = mod.icon
+				mod_len = len(mod.glyph)
+			}
+		}
+		if icon == .None do break
+
+		if dui.row(dui_host.ui, {key = u64(len(rest))}) {
+			dk_icon(icon, color, icon_size)
+		}
+		rest = rest[mod_len:]
+	}
+
+	if rest != "" do dk_label(rest, text_style)
 }
 
 dk_tooltip :: proc(tip: string, target: dui.Id, above := false, loc := #caller_location) {

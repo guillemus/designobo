@@ -523,6 +523,7 @@ prefs_load :: proc() {
 	if sort_pref == "name" do dashboard_state.sort = .Name
 
 	perf_load()
+	shortcuts_load()
 	canvas_color_load()
 }
 
@@ -633,6 +634,7 @@ open_page :: proc(page: i64) {
 	app.page = page
 	app.project.page = page
 	db_saved(db.project_set_page(app.project.id, page), "Can't remember the page")
+	db_saved(db.page_set_opened(page), "Can't remember the page")
 
 	{
 		prof.zone("clear scene")

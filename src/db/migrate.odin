@@ -25,6 +25,7 @@ migrations := [?]string {
 	FRAME_IDS_KEPT,
 	ARROW_IDS_KEPT,
 	IMAGES_OWNED,
+	PAGES_OPENED,
 }
 
 @(private)
@@ -356,6 +357,16 @@ IMAGES_OWNED :: `
 
 	DELETE FROM images
 	WHERE sha NOT IN (SELECT image FROM frame_images);
+`
+
+// When the user last opened each page, for ⌘K. Pages opened before this (they have a camera) start
+// from their last edit.
+@(private)
+PAGES_OPENED :: `
+	ALTER TABLE pages ADD COLUMN opened_at INTEGER;
+	UPDATE pages
+	SET opened_at = (SELECT max(updated_at) FROM frames WHERE page = pages.id)
+	WHERE zoom IS NOT NULL;
 `
 
 @(private)

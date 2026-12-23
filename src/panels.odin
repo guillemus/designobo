@@ -225,10 +225,10 @@ top_bar :: proc() {
 		dui.gap(dui_host.ui, 8, 0)
 
 		icon := look.Icon.Panel_Close
-		tooltip := "Hide sidebar  ⌘B"
+		tooltip := shortcut_tip("Hide sidebar", .Sidebar)
 		if !sidebar_shown() {
 			icon = .Panel_Open
-			tooltip = "Show sidebar  ⌘B"
+			tooltip = shortcut_tip("Show sidebar", .Sidebar)
 		}
 		if dk_icon_button(icon, tooltip, size = ROW_H) {
 			toggle_sidebar()
@@ -290,8 +290,8 @@ view_toggle :: proc() {
 			_ = dk_label(mode, {variant = .Label, weight = weight, tone = tone})
 			dui.leave(ui)
 
-			tooltip := "Show the panels  F"
-			if is_focus_mode do tooltip = "Hide the panels  F"
+			tooltip := shortcut_tip("Show the panels", .Focus)
+			if is_focus_mode do tooltip = shortcut_tip("Hide the panels", .Focus)
 			dk_tooltip(tooltip, id)
 		}
 	}
@@ -1403,7 +1403,10 @@ Tool_Button :: struct {
 
 // Select and Hand in a rail beside the sidebar.
 tool_rail :: proc() {
-	tools := [?]Tool_Button{{.Move, .Move, "Select  V"}, {.Hand, .Hand, "Hand  H"}}
+	tools := [?]Tool_Button {
+		{.Move, .Move, shortcut_tip("Select", .Move_Tool)},
+		{.Hand, .Hand, shortcut_tip("Hand", .Hand_Tool)},
+	}
 
 	rect := rail_rect()
 	rail := floating_box(rect)
@@ -1467,7 +1470,13 @@ zoom_control :: proc() {
 	}
 	zoom_bar := dui.make_id(ui, #location())
 	dui.enter_node(ui, zoom_bar, bar)
-	if dk_icon_button(.Minus, "Zoom out  ⌘-", tip_above = true, press = true, size = ROW_H - 4) {
+	if dk_icon_button(
+		.Minus,
+		shortcut_tip("Zoom out", .Zoom_Out),
+		tip_above = true,
+		press = true,
+		size = ROW_H - 4,
+	) {
 		zoom_center(1 / ZOOM_STEP)
 	}
 
@@ -1497,7 +1506,13 @@ zoom_control :: proc() {
 	dui.leave(ui)
 	dk_tooltip("Zoom", id, true)
 
-	if dk_icon_button(.Plus, "Zoom in  ⌘+", tip_above = true, press = true, size = ROW_H - 4) {
+	if dk_icon_button(
+		.Plus,
+		shortcut_tip("Zoom in", .Zoom_In),
+		tip_above = true,
+		press = true,
+		size = ROW_H - 4,
+	) {
 		zoom_center(ZOOM_STEP)
 	}
 	dui.leave(ui)

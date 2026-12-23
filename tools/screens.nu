@@ -4,11 +4,10 @@
 #       --project NAME --page NAME        where it goes: Main in Designobo
 #       --db FILE                         in another database than the installed app's
 #   tools/screens.nu shoot OUT [NAME...]  only the pictures, as OUT/NAME.jpg
-use lib.nu repo
+use lib.nu [repo use-cli cli find-page]
 
 # On the page's description. Only a page with it is emptied.
 const marker = "tools/screens.nu"
-const installed = "/Applications/Designobo.app/Contents/MacOS/designobo"
 
 const activate = "click:@License key;type:DESIGNOBO-FAKE;click:@Activate"
 const licensed = "INSERT INTO prefs VALUES ('license_key', 'DESIGNOBO-FAKE'), ('license_activation', 'fake'),
@@ -56,7 +55,7 @@ const screens = [
     ["Project duplicated" "Project menu" Duplicate "click:@Duplicate project;idle" "" {}]
     [Favorites "Card hovered" Star "click:@Star Fidelity loop;idle" "" {}]
     [Palette Projects "⌘K" "key:cmd+k" "" {}]
-    ["Palette results" Palette Type "type:fid" "" {}]
+    ["Palette results" Palette Type "type:comp" "" {}]
     ["Palette without results" Palette "No match" "type:zzzz" "Nothing matches." {}]
 
     [Themes "" Themes "idle;click:@Themes;idle" "theme:Neutral" {}]
@@ -92,6 +91,7 @@ const screens = [
     [Full Editor Full "click:@button:Full;idle" "" {}]
     ["Hand tool" Editor H "click:@button:Hand" "" {}]
     ["Palette in a project" Editor "⌘K" "key:cmd+k" "" {}]
+    ["Frame search" Editor "⌘F" "key:cmd+f" "" {}]
 
     ["Nothing selected" "" "Design tab" "open:Fidelity loop;idle" "Pick background color" {}]
     ["Background picker" "Nothing selected" "Click the color" "click:@Pick background color" "" {}]
@@ -163,6 +163,17 @@ const screens = [
     ["License not checked" "" "License offline" "idle;wait:300" "License not checked" {license: offline, sql: $"($licensed)", days: 15}]
     ["License not checked in Settings" "License not checked" "Click the button" "click:@License not checked" "status:Not checked for 14 days" {}]
 
+    [Shortcuts "" Shortcuts "idle;key:cmd+/;idle" "Search shortcuts" {}]
+    ["Shortcut search" Shortcuts Type "type:zoom;wait:100" "Zoom to fit" {}]
+    ["Shortcuts without results" Shortcuts "No match" "type:zzzz;wait:100" "Nothing matches." {}]
+    ["Shortcut hovered" Shortcuts Hover "hover:@label:Search frames;wait:100" "Remove shortcut" {}]
+    ["Shortcut recorder" Shortcuts "Click its keys" "click:@Record the shortcut of Search frames;wait:300" "Press the new shortcut" {}]
+    ["Shortcut pressed" "Shortcut recorder" "Press keys" "key:shift+cmd+f;wait:700" "" {}]
+    ["Shortcut taken" "Shortcut recorder" "Another command has it" "key:cmd+k;wait:100" "button:Replace" {}]
+    ["Shortcut not allowed" "Shortcut recorder" "Can't be used" "key:cmd+z;wait:100" "“Undo” always has it" {}]
+    ["Shortcut changed" "Shortcut pressed" "Wait, or ↵" "key:enter;wait:300;move:20,20;idle" "Reset all" {}]
+    ["Shortcut replaced" "Shortcut taken" Replace "click:@button:Replace;wait:300;move:20,20;idle" "button:Reset to ⌘K" {}]
+
     ["About" "" "Updates in Settings" "idle:1;key:cmd+,;click:@About" "button:Check for updates" {update: current}]
     ["Update channel" About "Click the channel" "click:@Nightly" "menuitem:Stable" {}]
     ["Ahead of stable" "Update channel" Stable "click:@menuitem:Stable;wait:300" "" {update: behind}]
@@ -232,33 +243,11 @@ def "main shoot" [out: string, ...names: string] {
     if ($results | any { str starts-with FAIL }) { exit 1 }
 }
 
-def --wrapped cli [...args: string] {
-    let run = ^($env.SCREENS_CLI) ...$args | complete
-    if $run.exit_code != 0 { error make {msg: $"designobo ($args | str join ' '): ($run.stderr)"} }
-    $run.stdout
-}
-
 # A column per step and a row per ending; a screen sits level with its first way on.
 def tree [name: string, col: int, row: int] {
     $screens | where from == $name | reduce --fold [{name: $name, col: $col, row: $row}] {|it, placed|
         let next = if ($placed | length) == 1 { $row } else { ($placed | get row | math max) + 1 }
         $placed | append (tree $it.name ($col + 1) $next)
-    }
-}
-
-# The page's id, making the project and the page if they aren't there.
-def find-page [project: string, name: string] {
-    let about = $"Every screen of the app, shot by ($marker). Each run makes it again."
-    let projects = cli projects | lines | split column "\t" id name
-    if $project in $projects.name {
-        let found = cli pages $project | parse -r '(?m)^page (?<id>\d+) "(?<name>.*)" \d+ frames' | where name == $name | get id.0?
-        if $found != null { return $found }
-        cli pages new $project $name -describe $about | parse -r 'page (?<id>\d+)' | get id.0
-    } else {
-        let first = cli new-project $project | parse -r 'page (?<id>\d+)' | get id.0
-        cli pages rename $first $name | ignore
-        cli describe -page $first $about | ignore
-        $first
     }
 }
 
@@ -299,12 +288,9 @@ def place [out: string, page: string] {
 
 def main [--project: string = "Designobo", --page: string = "Main", --db: path] {
     cd $repo
-    # The installed app's own CLI writes to its database, so a newer checkout never migrates it.
-    let own = $db == null and ($installed | path exists)
-    $env.DESIGNOBO_DB = $db | default ($env.HOME | path join "Library/Application Support/Designobo/main.db")
-    $env.SCREENS_CLI = if $own { $installed } else { bin }
+    use-cli $db
 
-    let id = find-page $project $page
+    let id = find-page $project $page $"Every screen of the app, shot by ($marker). Each run makes it again."
     if not (cli ls -page $id | lines | any {|line| ($line | str starts-with "  description:") and ($line | str contains $marker) }) {
         error make {msg: $"page ($id) \"($page)\" wasn't made by ($marker), so it stays as it is: use another --page"}
     }

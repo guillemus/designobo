@@ -65,7 +65,7 @@ perf_load :: proc() {
 }
 
 perf_keys :: proc() {
-	if !take_key(.F, {.Ctrl}) {
+	if !take_shortcut(.Performance) {
 		return
 	}
 

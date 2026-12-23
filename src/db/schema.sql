@@ -26,7 +26,8 @@ CREATE TABLE pages (
     cam_y REAL,
     zoom REAL,
     rules TEXT NOT NULL DEFAULT '',
-    description TEXT NOT NULL DEFAULT ''
+    description TEXT NOT NULL DEFAULT '',
+    opened_at INTEGER
 );
 
 CREATE INDEX pages_project

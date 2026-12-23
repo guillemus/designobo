@@ -696,6 +696,8 @@ canvas_keys :: proc() {
 	if event == nil do return
 
 	event.handled = true
+	if canvas_command(shortcut_command(shortcut_of_event(event^))) do return
+
 	key := event.key
 	mods := event.mods
 	is_arrow := key == .Left || key == .Right || key == .Up || key == .Down
@@ -734,8 +736,6 @@ canvas_keys :: proc() {
 		undo()
 	case key == .Z && mods == {.Cmd, .Shift}:
 		redo()
-	case key == .D && mods == {.Cmd}:
-		duplicate_selection()
 	case key == .C && mods == {.Cmd}:
 		copy_selection()
 		show_copied()
@@ -750,24 +750,6 @@ canvas_keys :: proc() {
 			append(&ids, frame_key(frame.id))
 		}
 		select_only(..ids[:])
-	case (key == .N1 && mods == {.Shift}) || (key == .N0 && mods == {.Cmd}):
-		fit_view()
-	case key == .N0 && mods == {.Shift}:
-		zoom_center(1 / render.state.camera.zoom)
-	case key == .N2 && mods == {.Shift}:
-		zoom_to_selection()
-	case key == .Equals && (mods == {.Cmd} || mods == {.Cmd, .Shift}):
-		zoom_center(ZOOM_STEP)
-	case key == .Minus && mods == {.Cmd}:
-		zoom_center(1 / ZOOM_STEP)
-	case key == .V && mods == {}:
-		app.tool = .Move
-	case key == .F && mods == {}:
-		set_focus(!app.focus)
-	case key == .B && mods == {.Cmd}:
-		toggle_sidebar()
-	case key == .H && mods == {}:
-		app.tool = .Hand
 
 	case key == .Tab && plain_or_shift:
 		if len(app.selection) == 1 {
@@ -806,6 +788,36 @@ canvas_keys :: proc() {
 	case:
 		event.handled = false
 	}
+}
+
+// Runs command if it's one of the canvas's own.
+canvas_command :: proc(command: Command) -> bool {
+	#partial switch command {
+	case .Move_Tool:
+		app.tool = .Move
+	case .Hand_Tool:
+		app.tool = .Hand
+	case .Focus:
+		set_focus(!app.focus)
+	case .Sidebar:
+		toggle_sidebar()
+	case .Zoom_In:
+		zoom_center(ZOOM_STEP)
+	case .Zoom_Out:
+		zoom_center(1 / ZOOM_STEP)
+	case .Zoom_Fit:
+		fit_view()
+	case .Zoom_Selection:
+		zoom_to_selection()
+	case .Zoom_100:
+		zoom_center(1 / render.state.camera.zoom)
+	case .Duplicate:
+		duplicate_selection()
+	case:
+		return false
+	}
+
+	return true
 }
 
 nudge :: proc(dx, dy: f64) {

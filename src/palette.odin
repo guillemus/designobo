@@ -10,9 +10,15 @@ import "core:slice"
 import "core:strings"
 import "libs:dui"
 
-// ⌘K, from anywhere: one box to jump to any project, page or frame of the database by typing a
-// few letters of it, and to run the main commands. Frames open on their page, selected and zoomed
-// to.
+// ⌘K, from anywhere: one box to jump to any project or page of the database by typing a few letters
+// of it, and to run the main commands. Results come in a section per kind. Frames aren't here:
+// there are thousands, mostly named by agents, and they bury the rest. ⌘F is the same box for the
+// open page's frames alone; the one picked is selected and zoomed to.
+
+Palette_Scope :: enum {
+	Everywhere, // ⌘K
+	Frames, // ⌘F
+}
 
 Palette_Kind :: enum {
 	Project,
@@ -25,33 +31,34 @@ Palette_Action :: enum {
 	None,
 	New_Project,
 	Dashboard,
-	Focus,
-	Fit,
+	Search_Frames,
 	Onboarding,
 	Settings,
-	License,
+	Shortcuts,
 	About,
 }
 
 Palette_Item :: struct {
 	kind:    Palette_Kind,
 	label:   string,
-	detail:  string, // where it is: "Fidelity loop · Main"
-	keys:    string, // an action's shortcut
+	detail:  string, // also searched: a page's project, a lone page's name, a frame's section, a command's other names
+	command: Command, // whose shortcut an action shows
 	project: i64,
 	page:    i64,
 	frame:   i64,
+	pages:   int, // in its project
+	opened:  bool, // a page the user has opened
 	action:  Palette_Action,
-	edited:  i64,
 	score:   int,
 }
 
 Palette :: struct {
 	open:       bool,
+	scope:      Palette_Scope,
 	opened_at:  f64,
 	arena:      virtual.Arena,
 	items:      [dynamic]Palette_Item, // everything there is, in the arena
-	shown:      [dynamic]int, // what matches, best first
+	shown:      [dynamic]int, // what matches, a section after another, the best first in each
 	selected:   int,
 	last_query: string,
 	mouse:      [2]f32,
@@ -64,23 +71,36 @@ palette_state: Palette
 PALETTE_MAX :: 60
 
 @(private = "file")
-PALETTE_RECENT_FRAMES :: 8
+PALETTE_RECENT_PAGES :: 4
 
 @(private = "file")
-PALETTE_RECENT_PROJECTS :: 6
+PALETTE_RECENT_PROJECTS :: 3
 
 @(private = "file")
 PALETTE_FADE_S :: 0.12
 
-palette_open :: proc() {
-	if palette_state.open do return
+@(private = "file")
+PALETTE_ROW_H :: f32(40)
+
+@(private = "file")
+PALETTE_HEADING_H :: f32(32)
+
+palette_open :: proc(scope := Palette_Scope.Everywhere) {
+	if palette_state.open && palette_state.scope == scope {
+		return
+	}
+
+	// Going from one scope to the other doesn't fade in again.
+	opened_at := clock.time
+	if palette_state.open do opened_at = palette_state.opened_at
 
 	arena.reset(&palette_state.arena)
 	query := palette_state.query
 	strings.builder_reset(&query)
 	palette_state = {
 		open      = true,
-		opened_at = clock.time,
+		scope     = scope,
+		opened_at = opened_at,
 		arena     = palette_state.arena,
 		mouse     = platform.state.mouse,
 		query     = query,
@@ -91,7 +111,12 @@ palette_open :: proc() {
 	palette_state.shown = make([dynamic]int, allocator)
 
 	end_text_edit()
-	palette_load(allocator)
+	switch scope {
+	case .Everywhere:
+		palette_load(allocator)
+	case .Frames:
+		palette_load_frames()
+	}
 	palette_filter("")
 }
 
@@ -102,82 +127,101 @@ palette_close :: proc() {
 
 @(private = "file")
 palette_load :: proc(allocator := context.allocator) {
-	actions := [?]struct {
-		label, keys: string,
-		action:      Palette_Action,
-		editor:      bool,
-	} {
-		{"New project", "⌘N", .New_Project, false},
-		{"All projects", "", .Dashboard, true},
-		{"Fit all frames", "⇧1", .Fit, true},
-		{"Focus: hide the panels", "F", .Focus, true},
-		{"Welcome and setup", "", .Onboarding, false},
-		{"Settings", "⌘,", .Settings, false},
-		{"License", "", .License, false},
-		{"About Designobo", "", .About, false},
-	}
-
-	for action in actions {
-		if action.editor && app.screen != .Editor {
-			continue
-		}
-
-		action_item := Palette_Item {
-			kind   = .Action,
-			label  = action.label,
-			keys   = action.keys,
-			action = action.action,
-		}
-		append(&palette_state.items, action_item)
-	}
+	found_pages, _ := db.page_find(allocator)
 
 	for project in db.project_list(allocator = allocator) or_else nil {
-		label := project.name
-		if label == "" do label = "Untitled project"
-
 		project_item := Palette_Item {
 			kind    = .Project,
-			label   = label,
-			detail  = "Project",
+			label   = project.name,
 			project = project.id,
-			edited  = project.updated_at,
 		}
+		if project.name == "" do project_item.label = "Untitled project"
+
+		for found_page in found_pages {
+			if found_page.project != project.id do continue
+
+			project_item.pages = found_page.pages
+			if found_page.pages == 1 do project_item.detail = found_page.name
+			break
+		}
+
 		append(&palette_state.items, project_item)
 	}
 
-	for found_page in db.page_find(allocator) or_else nil {
-		// A project's only page is the project itself.
-		if found_page.pages < 2 do continue
-
+	for found_page in found_pages {
 		page_item := Palette_Item {
 			kind    = .Page,
 			label   = found_page.name,
 			detail  = found_page.project_name,
-			page    = found_page.page,
 			project = found_page.project,
-			edited  = found_page.edited,
+			page    = found_page.page,
+			pages   = found_page.pages,
+			opened  = found_page.opened,
 		}
 		append(&palette_state.items, page_item)
 	}
 
-	for found_frame in db.frame_find(allocator) or_else nil {
-		detail := found_frame.project_name
-		if found_frame.pages > 1 {
-			detail = strings.concatenate(
-				{found_frame.project_name, " · ", found_frame.page_name},
-				allocator,
-			)
+	actions := [?]Palette_Item {
+		{label = "New project", action = .New_Project},
+		{
+			label = "All projects",
+			detail = "dashboard",
+			command = .All_Projects,
+			action = .Dashboard,
+		},
+		{
+			label = "Search frames",
+			detail = "find",
+			command = .Search_Frames,
+			action = .Search_Frames,
+		},
+		{label = "Settings", detail = "license", command = .Settings, action = .Settings},
+		{
+			label = "Keyboard shortcuts",
+			detail = "hotkeys keybindings",
+			command = .Shortcuts,
+			action = .Shortcuts,
+		},
+		{label = "Welcome and setup", action = .Onboarding},
+		{label = "About Designobo", action = .About},
+	}
+	for action in actions {
+		editor_only := action.action == .Dashboard || action.action == .Search_Frames
+		if editor_only && app.screen != .Editor {
+			continue
 		}
+
+		action_item := action
+		action_item.kind = .Action
+		append(&palette_state.items, action_item)
+	}
+}
+
+// The open page's frames, the last changed first. Notes and sections aren't frames to look for, but
+// a section's name finds the frames in it.
+@(private = "file")
+palette_load_frames :: proc() {
+	frames := slice.clone(app.frames[:], tick_alloc())
+	slice.stable_sort_by(frames, proc(a, b: ^Design) -> bool {
+		return a.rev > b.rev
+	})
+
+	allocator := virtual.arena_allocator(&palette_state.arena)
+	for frame in frames {
+		if !is_design(frame) do continue
 
 		frame_item := Palette_Item {
 			kind    = .Frame,
-			label   = found_frame.name,
-			detail  = detail,
-			frame   = found_frame.frame,
-			page    = found_frame.page,
-			project = found_frame.project,
-			edited  = found_frame.edited,
+			label   = strings.clone(frame.name, allocator),
+			project = app.project.id,
+			page    = app.page,
+			frame   = frame.id,
 		}
+		parent := find_design(app.designs, frame.parent)
+		if parent != nil && is_section(parent) {
+			frame_item.detail = strings.clone(parent.name, allocator)
+		}
+
 		append(&palette_state.items, frame_item)
 	}
 }
@@ -262,40 +306,23 @@ palette_filter :: proc(query: string) {
 	lower_query := strings.to_lower(strings.trim_space(query), tick_alloc())
 
 	if lower_query == "" {
-		// Nothing typed: what's at hand. This project's frames, the recent projects, the commands.
-		shown_count := 0
-		for item, i in palette_state.items {
-			is_open_page_frame :=
-				item.kind == .Frame && app.screen == .Editor && item.page == app.page
-			if !is_open_page_frame do continue
-
-			append(&palette_state.shown, i)
-			shown_count += 1
-			if shown_count == PALETTE_RECENT_FRAMES do break
-		}
-
-		shown_count = 0
-		for item, i in palette_state.items {
-			is_open_project := app.screen == .Editor && item.project == app.project.id
-			if item.kind != .Project || is_open_project {
-				continue
-			}
-
-			append(&palette_state.shown, i)
-			shown_count += 1
-			if shown_count == PALETTE_RECENT_PROJECTS do break
-		}
-
-		for item, i in palette_state.items {
-			if item.kind == .Action {
+		switch palette_state.scope {
+		case .Everywhere:
+			palette_show_recent()
+		case .Frames:
+			for i in 0 ..< min(len(palette_state.items), PALETTE_MAX) {
 				append(&palette_state.shown, i)
 			}
 		}
-
 		return
 	}
 
 	for &item, i in palette_state.items {
+		// A project's only page is the project itself.
+		if item.kind == .Page && item.pages < 2 {
+			continue
+		}
+
 		item.score = palette_score(item, lower_query)
 		if item.score < 0 do continue
 
@@ -314,11 +341,109 @@ palette_filter :: proc(query: string) {
 		return palette_state.items[a].score > palette_state.items[b].score
 	}
 
-	// Stable, so the database's own order (recent projects first) breaks ties.
+	// Stable, so the database's own order (last opened, edited or changed first) breaks ties.
 	slice.stable_sort_by(palette_state.shown[:], by_score)
 
 	if len(palette_state.shown) > PALETTE_MAX {
 		resize(&palette_state.shown, PALETTE_MAX)
+	}
+
+	// The section with the best match goes first, so Enter opens that match.
+	matches := slice.clone(palette_state.shown[:], tick_alloc())
+	clear(&palette_state.shown)
+	placed: bit_set[Palette_Kind]
+	for best_match in matches {
+		kind := palette_state.items[best_match].kind
+		if kind in placed do continue
+
+		placed += {kind}
+		for item_index in matches {
+			if palette_state.items[item_index].kind == kind {
+				append(&palette_state.shown, item_index)
+			}
+		}
+	}
+}
+
+// Nothing typed: the pages and projects the user would go back to, and the commands.
+@(private = "file")
+palette_show_recent :: proc() {
+	in_editor := app.screen == .Editor
+
+	page_count := 0
+	for item, i in palette_state.items {
+		is_open_page := in_editor && item.page == app.page
+		if item.kind != .Page || !item.opened || is_open_page {
+			continue
+		}
+
+		append(&palette_state.shown, i)
+		page_count += 1
+		if page_count == PALETTE_RECENT_PAGES do break
+	}
+
+	project_count := 0
+	for item, i in palette_state.items {
+		is_open_project := in_editor && item.project == app.project.id
+		if item.kind != .Project || is_open_project {
+			continue
+		}
+
+		append(&palette_state.shown, i)
+		project_count += 1
+		if project_count == PALETTE_RECENT_PROJECTS do break
+	}
+
+	for item, i in palette_state.items {
+		if item.kind == .Action {
+			append(&palette_state.shown, i)
+		}
+	}
+}
+
+// Whether a row is the first of its section, under the section's heading. Frames alone need none.
+@(private = "file")
+palette_starts_section :: proc(row: int) -> bool {
+	if palette_state.scope == .Frames do return false
+	if row == 0 do return true
+
+	item := palette_state.items[palette_state.shown[row]]
+	item_above := palette_state.items[palette_state.shown[row - 1]]
+	return item.kind != item_above.kind
+}
+
+@(private = "file")
+palette_heading :: proc(kind: Palette_Kind, row: int) {
+	ui := dui_host.ui
+
+	title: string
+	switch kind {
+	case .Project:
+		title = "Projects"
+	case .Page:
+		title = "Pages"
+		if palette_state.last_query == "" do title = "Recent pages"
+	case .Frame:
+		title = "Frames"
+	case .Action:
+		title = "Commands"
+	}
+
+	heading_id := dui.make_id(ui, #location(), u64(row))
+	heading_box := dui.Box {
+		width = dui.grow(),
+		height = dui.fixed(PALETTE_HEADING_H),
+		padding = {left = 10, bottom = 6},
+		justify = .End,
+	}
+	dui.enter_node(ui, heading_id, heading_box)
+	dk_label(title, {variant = .Label, weight = .Semibold, tone = .Muted})
+	dui.leave(ui)
+
+	// The first row brings its heading into view with it.
+	if row == 0 && palette_state.selected == 0 && palette_state.reveal {
+		ui.reveal = heading_id
+		palette_state.reveal = false
 	}
 }
 
@@ -333,14 +458,14 @@ palette_go :: proc(item: Palette_Item) {
 			new_project()
 		case .Dashboard:
 			open_dashboard()
-		case .Fit:
-			fit_view()
-		case .Focus:
-			set_focus(!app.focus)
+		case .Search_Frames:
+			palette_open(.Frames)
 		case .Onboarding:
 			open_onboarding()
-		case .Settings, .License:
+		case .Settings:
 			open_settings(.License)
+		case .Shortcuts:
+			open_settings(.Shortcuts)
 		case .About:
 			open_settings(.About)
 		case .None:
@@ -360,18 +485,41 @@ palette_go :: proc(item: Palette_Item) {
 		}
 
 	case .Frame:
+		// It may have been deleted from outside since the list was made.
+		if find_design(app.designs, item.frame) == nil do return
+
 		nav_leave()
-
-		if app.screen == .Editor && app.project.id == item.project {
-			if app.page != item.page {
-				open_page(item.page)
-			}
-		} else {
-			open_project(item.project, item.page)
-		}
-
 		select_only(frame_key(item.frame))
 		jump_to_frames(item.frame)
+	}
+}
+
+// The scope whose shortcut was pressed. The dashboard has no frames to search, so no ⌘F.
+@(private = "file")
+palette_shortcut :: proc(pressed: proc(command: Command) -> bool) -> (Palette_Scope, bool) {
+	if pressed(.Search) do return .Everywhere, true
+	if app.screen == .Editor && pressed(.Search_Frames) do return .Frames, true
+
+	return .Everywhere, false
+}
+
+// Where ⌘F looks: the open page's name, before the field.
+@(private = "file")
+palette_page_chip :: proc() {
+	page_name := ""
+	for page in app.pages {
+		if page.id == app.page do page_name = page.name
+	}
+
+	chip := dui.Box {
+		height  = dui.fixed(26),
+		padding = dui.pad(9, 0),
+		radius  = theme.RADIUS_MD,
+		fill    = theme.SELECTED,
+		align   = .Center,
+	}
+	if dui.row(dui_host.ui, chip) {
+		dk_label(page_name, {weight = .Medium, width = dui.fit(0, 240)})
 	}
 }
 
@@ -381,20 +529,30 @@ palette :: proc() {
 		focus_free := ui.focus == 0 || ui.focus == canvas.id
 		can_open :=
 			focus_free && dialog_state.kind == .None && !rules.editing && app.screen != .Welcome
-		if !can_open || !take_key(.K, {.Cmd}) {
-			return
-		}
+		if !can_open do return
+
+		scope, scope_pressed := palette_shortcut(take_shortcut)
+		if !scope_pressed do return
 
 		// Built this tick too, so its field has focus by the next one.
-		palette_open()
-		_ = dui.key_pressed(ui, .K, {.Cmd})
+		palette_open(scope)
+		_ = shortcut_pressed(.Search)
+		_ = shortcut_pressed(.Search_Frames)
 	}
 
 	// Keys before the field, which takes every plain key typed into it.
-	if dui.key_pressed(ui, .Escape) || dui.key_pressed(ui, .K, {.Cmd}) {
+	if dui.key_pressed(ui, .Escape) {
 		palette_close()
 		return
 	}
+
+	// Its own shortcut closes it, the other one goes to the other scope.
+	scope, scope_pressed := palette_shortcut(shortcut_pressed)
+	if scope_pressed && scope == palette_state.scope {
+		palette_close()
+		return
+	}
+	if scope_pressed do palette_open(scope)
 
 	shown_count := len(palette_state.shown)
 	if dui.key_pressed(ui, .Down) && shown_count > 0 {
@@ -423,8 +581,12 @@ palette :: proc() {
 	}
 
 	palette_w := min(f32(640), platform.state.w - 48)
-	ROW_H :: f32(40)
-	list_h := min(f32(max(shown_count, 1)) * ROW_H + 12, platform.state.h * 0.6)
+	list_h := f32(max(shown_count, 1)) * PALETTE_ROW_H + 12
+	for row in 0 ..< shown_count {
+		if palette_starts_section(row) do list_h += PALETTE_HEADING_H
+	}
+	list_h = min(list_h, platform.state.h * 0.75)
+
 	chosen_row := -1
 
 	backdrop := dui.Layer_Options {
@@ -467,9 +629,15 @@ palette :: proc() {
 		}
 		if dui.row(ui, header) {
 			dk_icon(.Search)
+			placeholder := "Search projects and pages"
+			if palette_state.scope == .Frames {
+				placeholder = "Search frames"
+				palette_page_chip()
+			}
+
 			field_options := dui.Field {
 				label       = "Palette",
-				placeholder = "Search projects, pages and frames",
+				placeholder = placeholder,
 				width       = dui.grow(),
 				style       = dk_field_style(36, 10, bare = true),
 				autofocus   = true,
@@ -501,13 +669,16 @@ palette :: proc() {
 					ui,
 					{height = dui.fixed(40), padding = {left = 14}, justify = .Center},
 				) {
-					dk_text("Nothing matches.", {tone = .Muted})
+					nothing := "Nothing matches."
+					if palette_state.last_query == "" do nothing = "No frames on this page."
+					dk_text(nothing, {tone = .Muted})
 				}
 			}
 
 			for item_index, row in palette_state.shown {
 				item := palette_state.items[item_index]
 				is_selected := row == palette_state.selected
+				if palette_starts_section(row) do palette_heading(item.kind, row)
 
 				row_id := dui.make_id(ui, #location(), u64(row))
 				result := dui.interact(ui, row_id)
@@ -524,7 +695,7 @@ palette :: proc() {
 				row_box := dui.Box {
 					dir = .Row,
 					width = dui.grow(),
-					height = dui.fixed(ROW_H),
+					height = dui.fixed(PALETTE_ROW_H),
 					padding = {left = 10, right = 12},
 					gap = 12,
 					align = .Center,
@@ -539,16 +710,10 @@ palette :: proc() {
 				}
 				dui.enter_node(ui, row_id, row_box)
 
-				icon := look.Icon.Frame
-				switch item.kind {
-				case .Project:
-					icon = .Grid
-				case .Page:
-					icon = .Folder
-				case .Frame:
-				case .Action:
-					icon = .Chevron_Right
-				}
+				icon := look.Icon.Chevron_Right
+				if item.kind == .Project do icon = .Grid
+				if item.kind == .Page do icon = .Folder
+				if item.kind == .Frame do icon = .Frame
 
 				icon_color := theme.MUTED
 				label_tone := look.Tone.Secondary
@@ -558,8 +723,23 @@ palette :: proc() {
 				}
 
 				dk_icon(icon, icon_color)
-				dk_label(item.label, {weight = .Medium, tone = label_tone})
-				if item.detail != "" {
+				if item.kind == .Page {
+					if dui.row(ui, {gap = 7, align = .Center}) {
+						dk_label(
+							item.detail,
+							{tone = .Muted, width = dui.fit(0, palette_w * 0.45)},
+						)
+						_ = dk_text("/", {tone = .Muted, nowrap = true})
+						dk_label(item.label, {weight = .Medium, tone = label_tone})
+					}
+				} else {
+					dk_label(item.label, {weight = .Medium, tone = label_tone})
+				}
+
+				// A lone page's name only matters when it's what matched.
+				searching := palette_state.last_query != ""
+				shows_detail := item.kind == .Frame || (item.kind == .Project && searching)
+				if shows_detail && item.detail != "" {
 					dk_label(
 						item.detail,
 						{variant = .Label, tone = .Muted, width = dui.fit(0, palette_w * 0.45)},
@@ -567,8 +747,13 @@ palette :: proc() {
 				}
 
 				dui.spacer(ui)
-				if item.keys != "" {
-					dk_kbd(item.keys)
+				if item.kind == .Project {
+					page_count := tprintf("%d pages", item.pages)
+					if item.pages == 1 do page_count = "1 page"
+					_ = dk_text(page_count, {variant = .Label, tone = .Muted, nowrap = true})
+				}
+				if keys := shortcut_text(item.command); keys != "" {
+					dk_kbd(keys)
 				}
 				dui.leave(ui)
 			}

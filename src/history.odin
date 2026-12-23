@@ -6,7 +6,7 @@ import "app:render"
 import "base:runtime"
 import "core:strings"
 
-// Back and forward between places, like a browser: the mouse's side buttons, or ⌘[ and ⌘].
+// Back and forward between places, like a browser: the mouse's side buttons, or ⌘[ and ⌘] by default.
 // A place is the dashboard, or a page of a project with its camera and selection. Jumps add
 // places (opening a project, a page, the dashboard, a palette result); panning and selecting
 // don't. In memory only.
@@ -147,10 +147,10 @@ nav_keys :: proc() {
 
 	if render.state.text_edit.active do return
 
-	if take_key(.Left_Bracket, {.Cmd}) {
+	if take_shortcut(.Back) {
 		nav_go(-1)
 	}
-	if take_key(.Right_Bracket, {.Cmd}) {
+	if take_shortcut(.Forward) {
 		nav_go(1)
 	}
 }

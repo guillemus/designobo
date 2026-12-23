@@ -257,26 +257,3 @@ frame_delete :: proc(id: i64) -> (err: Error) {
 	if opened do commit() or_return
 	return nil
 }
-
-Frame_Find :: struct {
-	frame, page, project:          i64,
-	name, page_name, project_name: string,
-	edited:                        i64,
-	pages:                         int,
-}
-
-frame_find :: proc(allocator := context.allocator) -> ([dynamic]Frame_Find, Error) {
-	query :: `
-		SELECT f.id AS frame, f.name AS name, g.id AS page, g.name AS page_name, p.id AS project,
-			coalesce(nullif(p.name, ''), 'Untitled project') AS project_name,
-			p.updated_at AS edited,
-			(SELECT count(*) FROM pages h WHERE h.project = p.id) AS pages
-		FROM frames f
-		JOIN pages g ON g.id = f.page
-		JOIN projects p ON p.id = g.project
-		ORDER BY p.updated_at DESC, g.position, f.position, f.id`
-
-	found := make([dynamic]Frame_Find, allocator)
-	err := dsql.select(conn, &found, query)
-	return found, err
-}

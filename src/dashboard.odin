@@ -213,19 +213,6 @@ dashboard :: proc() {
 
 	favorite_ghost()
 	theme_editor_ui()
-
-	if dialog_state.kind == .None && !license_ui.settings && !theme_editor.open {
-		if dui.key_pressed(ui, .N, {.Cmd}) {
-			if dashboard_state.view == .Themes {
-				new_theme()
-			} else {
-				new_project()
-			}
-		}
-		if dui.key_pressed(ui, .F, {.Cmd}) {
-			palette_open()
-		}
-	}
 }
 
 @(private = "file")
@@ -281,7 +268,7 @@ settings_button :: proc() {
 	dui.enter_node(ui, id, top_bar_button_box("Settings", result.hovered))
 	dk_icon(.Settings, icon_color, 16)
 	dui.leave(ui)
-	dk_tooltip("Settings (⌘,)", id, false)
+	dk_tooltip(shortcut_tip("Settings", .Settings), id, false)
 }
 
 @(private = "file")
@@ -401,7 +388,7 @@ dashboard_header :: proc() {
 	}
 }
 
-// Opens the ⌘K palette (palette.odin), which finds projects, pages and frames alike.
+// Opens the ⌘K palette (palette.odin), which finds projects and pages.
 search_button :: proc(width: f32 = 240) {
 	ui := dui_host.ui
 	id := dui.make_id(ui, #location())
@@ -427,8 +414,8 @@ search_button :: proc(width: f32 = 240) {
 	}
 	dui.enter_node(ui, id, box)
 	dk_icon(.Search)
-	_ = dk_label("Search projects", {tone = .Muted, width = dui.grow()})
-	dk_kbd("⌘K")
+	_ = dk_label("Search projects and pages", {tone = .Muted, width = dui.grow()})
+	if keys := shortcut_text(.Search); keys != "" do dk_kbd(keys)
 	dui.leave(ui)
 }
 

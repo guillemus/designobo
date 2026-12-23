@@ -101,7 +101,7 @@ def --env editor [] {
 	pan:0,-200,500;cmdwheel:900,450|-120;wait:300;
 	shot:($out)/edited.png;
 	click:@button:New page;wait:200;status;
-	home;wait:200;key:cmd+n;wait:200;status"
+	home;wait:200;click:@New project;wait:200;status"
     let moved = open --raw $log
         | parse -r '103-0 at (?<at>-?\d+,-?\d+) size'
         | get at
@@ -115,7 +115,7 @@ def --env editor [] {
     expect $log 'selection: 103-21' "double clicks descend to the headline"
     expect $log 'page "Page 2" (2 pages), 0 frames' "a new page opens empty"
     expect $log 'focus true' "F switches to Focus"
-    expect $log 'at project "Untitled project", page "Page 1" (1 pages), 0 frames' "cmd+N starts an empty project"
+    expect $log 'at project "Untitled project", page "Page 1" (1 pages), 0 frames' "New project starts an empty project"
 
     # Reopened: the app comes back to the last project, and the edits are in the file.
     let log = $"($out)/reopen.log"
@@ -173,7 +173,8 @@ def --env session [] {
     $"($missed)\n" | save --append $log
     session-tool $log do home idle "hover:@project:Lumen design" "click:@button:Star Lumen design" "hover:@project:Astryx" "click:@button:Star Astryx" idle status
     session-tool $log do "press:@project:Astryx" "glide:500,300" "glide:150,288" "release" wait:300 home idle status
-    session-tool $log do key:cmd+k "type:astryx button" wait:100 key:enter idle status
+    session-tool $log do key:cmd+k "type:library astryx" wait:100 key:enter idle status
+    session-tool $log do "link:designobo:2:5:79" idle status
     "-- back\n" | save --append $log
     session-tool $log do home idle "bclick:4|@window" idle status
     "-- forward\n" | save --append $log
@@ -186,7 +187,8 @@ def --env session [] {
     expect $log 'missing target failed the command' "aiming at nothing fails"
     expect $log 'favorites: Fidelity loop, Lumen design, Astryx' "starring a project adds it to Favorites"
     expect $log 'favorites: Astryx, Fidelity loop, Lumen design' "a favorite dragged onto another takes its place"
-    expect $log 'selection: 79-0' "⌘K jumps to a frame of another project by a few words of it"
+    expect $log 'page "Astryx (Meta)"' "⌘K jumps to a page by a word of its project and one of its name"
+    expect $log 'selection: 79-0' "a link jumps to a frame"
     let back = section $log back
     is (($back | str contains 'zoom 2.000') and ($back | str contains 'selection: 79-0')) "back returns to the frame, camera and selection left"
     expect $log 'toast "Project deleted"' "a dialog's buttons take clicks"

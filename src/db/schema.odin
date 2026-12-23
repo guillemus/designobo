@@ -32,6 +32,7 @@ Page_Row :: struct {
 	zoom:        Maybe(f64),
 	rules:       string,
 	description: string,
+	opened_at:   Maybe(i64),
 }
 
 Frame_Row :: struct {

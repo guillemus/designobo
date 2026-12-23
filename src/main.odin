@@ -435,14 +435,16 @@ global_keys :: proc() {
 	}
 
 	if license_ui.settings {
-		if take_key(.W, {.Cmd}) {
+		// The recorder says that ⌘W is taken.
+		if shortcuts_ui.recording == .None && take_key(.W, {.Cmd}) {
 			close_settings()
 		}
 		return
 	}
 
-	if app.screen != .Welcome && take_key(.Comma, {.Cmd}) {
-		open_settings()
+	if app.screen != .Welcome {
+		if take_shortcut(.Settings) do open_settings()
+		if take_shortcut(.Shortcuts) do open_settings(.Shortcuts)
 	}
 
 	perf_keys()
@@ -456,7 +458,7 @@ global_keys :: proc() {
 		}
 	}
 
-	if app.screen == .Editor && take_key(.Escape, {.Cmd}) {
+	if app.screen == .Editor && take_shortcut(.All_Projects) {
 		open_dashboard()
 	}
 }

@@ -27,20 +27,16 @@ let target = cli new-frame $page Zebra -x 0 -y 9000 -w 400 -h 300 | id frame
 for i in 1..200 {
     cli new-frame $page $"Part ($i)" -x ($i * 600 | into string) -y 0 -w 400 -h 300 | ignore
 }
+let link = $"link:designobo:($project_id):($page):($target)"
 project Elsewhere | ignore
 
 open-project Elsewhere
-steps key:cmd+k type:Zebra key:enter
+steps $link
 expect-shown "a first visit" $target
 
 for round in 1..3 {
     steps cam:0.9,0,1 wait:1500 idle
     open-project Elsewhere
-    steps key:cmd+k type:Zebra key:enter
-    expect-shown $"search, round ($round)," $target
+    steps $link
+    expect-shown $"a link, round ($round)," $target
 }
-
-steps cam:0.9,0,1 wait:1500 idle
-open-project Elsewhere
-steps $"link:designobo:($project_id):($page):($target)"
-expect-shown "a link" $target

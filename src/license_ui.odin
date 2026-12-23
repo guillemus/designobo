@@ -27,6 +27,7 @@ SETTINGS_NAV_W :: 220
 
 Settings_Section :: enum {
 	License,
+	Shortcuts,
 	About,
 }
 
@@ -176,10 +177,13 @@ open_settings :: proc(section := Settings_Section.License) {
 	license_reload()
 	license_ui.settings = true
 	license_ui.section = section
+	shortcuts_ui.focus = section == .Shortcuts
+	strings.builder_reset(&shortcuts_ui.query)
 	license_set_error("")
 }
 
 close_settings :: proc() {
+	shortcuts_ui.recording = .None
 	license_ui.settings = false
 }
 
@@ -249,6 +253,9 @@ work_banner :: proc() {
 settings :: proc() {
 	if !license_ui.settings do return
 
+	// Before anything else here takes them.
+	shortcut_recorder_keys()
+
 	ui := dui_host.ui
 	open := true
 	close := false
@@ -263,18 +270,21 @@ settings :: proc() {
 				height = dui.grow(),
 				padding = {left = 32, right = 32, top = 22, bottom = 32},
 			}
-			if dui.scroll(ui, content) {
-				if dui.row(ui, {width = dui.grow(), height = dui.fixed(32), align = .Center}) {
-					title := "License"
-					if license_ui.section == .About {
-						title = "About"
-					}
-					dk_label(title, {weight = .Semibold, width = dui.grow()})
-					if dk_icon_button(.Close, "Close") do close = true
+			if license_ui.section == .Shortcuts {
+				// Only its list scrolls, under the search field.
+				content.padding.bottom = 0
+				if dui.column(ui, content) {
+					close = settings_header("Shortcuts")
+					shortcuts_pane()
 				}
+			} else if dui.scroll(ui, content) {
+				title := "License"
+				if license_ui.section == .About {
+					title = "About"
+				}
+				close = settings_header(title)
 
-				dui.gap(dui_host.ui, 16, 0)
-				switch license_ui.section {
+				#partial switch license_ui.section {
 				case .License:
 					if license_licensed() {
 						close ||= license_active_pane()
@@ -289,6 +299,19 @@ settings :: proc() {
 	}
 
 	if close || !open do close_settings()
+}
+
+@(private = "file")
+settings_header :: proc(title: string) -> bool {
+	ui := dui_host.ui
+	close := false
+	if dui.row(ui, {width = dui.grow(), height = dui.fixed(32), align = .Center}) {
+		dk_label(title, {weight = .Semibold, width = dui.grow()})
+		if dk_icon_button(.Close, "Close") do close = true
+	}
+	dui.gap(ui, 16, 0)
+
+	return close
 }
 
 @(private = "file")
@@ -309,6 +332,7 @@ settings_nav :: proc() {
 		}
 		dui.gap(dui_host.ui, 4, 0)
 		settings_nav_item(.License, .Key, "License")
+		settings_nav_item(.Shortcuts, .Keyboard, "Shortcuts")
 		settings_nav_item(.About, .Info, "About")
 	}
 }
@@ -318,7 +342,10 @@ settings_nav_item :: proc(section: Settings_Section, icon: look.Icon, text: stri
 	ui := dui_host.ui
 	id := dui.make_id(ui, #location(), u64(section))
 	result := dui.interact(ui, id)
-	if result.clicked do license_ui.section = section
+	if result.clicked {
+		license_ui.section = section
+		shortcuts_ui.focus = section == .Shortcuts
+	}
 
 	on := license_ui.section == section
 	item := dui.Box {
