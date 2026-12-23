@@ -403,6 +403,7 @@ Text_Info :: struct {
 	font:             u16,
 	features:         u16, // OpenType feature set (feature_intern), 0 for the font's defaults
 	wrap:             design.Text_Wrap,
+	lists:            bool, // the lines a list item wraps to hang under its words
 	// text-shadow in fr.shadows, the first on top.
 	shadow_first:     u32,
 	shadow_count:     u32,

@@ -22,7 +22,7 @@ import "libs:dui"
 //   shot:path.png            save the next frame (path.tif: uncompressed RGBA, much quicker)
 //   record-real:path.mp4     every frame as it happened, in real time, each one in path.log
 //   record-real-stop
-//   home  open:name  link:url  page:name  visit:name  select:id,id  deselect  tool:move|hand  frame:name  fit
+//   home  open:name  link:url  page:name  visit:name  select:id,id  deselect  tool:move|hand|note  frame:name  fit
 //   pan:dx,dy[,ms]           glide the canvas by wheeling at the pointer
 //   coast:dx,dy,frames       move the canvas by dx,dy points on every frame, to measure one
 //   cam:u,v,zoom             centre the canvas on a point of the page's bounds (0..1), at a zoom
@@ -322,6 +322,8 @@ step_tool :: proc(_: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 		app.tool = .Move
 	case "hand":
 		app.tool = .Hand
+	case "note":
+		app.tool = .Note
 	}
 	return .Next
 }

@@ -480,33 +480,44 @@ example:
 		"PAGE TEXT|- [-w W] [-right-of ID ...]",
 		"put words on the board: a title, an idea, a point",
 		`A note is text on the canvas, sized to read when the page is zoomed out, without a frame
-name or outline. Each line is a paragraph, and a line's start gives it a role:
+name or outline. It's what the user gets by typing it, and they edit it the same way: one text,
+whose lines and blank lines stay as you write them. A line's start gives it a role:
 
   # Title       a big title (a page's own title is the title command)
   ## Heading    a heading
   ### Small     a smaller heading
+  - Point       a bullet point; 1. makes a numbered one
   ^ Eyebrow     a small colored label over a heading
-  + Lede        the line under a title that sets the board up
   ! Claim       one big sentence: what the board shows
-  = Answer      the plain answer to the question the board asks
-  - Point       a bullet point
-  > Quiet       a quiet line, for asides and sources
+  = Answer      in bold, the plain answer to the question the board asks
+  > Quiet       a small line, for asides and sources
+
+These stand as layers of their own between the texts:
+
   $ 41% | yardstick
                 a big number over what it measures; $ lines in a row sit side by side
   | A | B |     table rows; the first is the head
   @ Start       a marker pill
   ---           a rule
 
-A heading that starts with a step number (## 2a Wrong code) shows the number in grey.
+A heading that starts with a step number (## 2a Wrong code) shows the number in a lighter weight.
+
+Links work in any line but ^, @ and a table's head; the user opens one with a click:
+  [[412]]                    frame 412, by its name
+  [the plan](designobo:3:14:412)
+                             a frame, as "Copy reference" gives it
+  [docs](https://x.dev/a)    a web page, or mailto:
+In HTML, write one as <a href="designobo:3:14:412" style="...">; only links in notes open. The
+frames linked to list the note under "Linked from".
 
 \n in TEXT starts a line. With - it reads stdin. Prints the note's id.
 
-  -w W          width in px, 1440 by default` +
+  -w W          width in px, 1440 by default; the text wraps in it and sets the height` +
 		PLACE_HELP +
 		`
 
 example:
-  designobo note 4 '## Open question\nDoes search stay on mobile?' -below 12`,
+  designobo note 4 '## Open question\nDoes search stay on mobile? See [[12]].' -below 12`,
 	},
 	{
 		"title",
@@ -519,7 +530,12 @@ the roles note gives them, so '= ' adds the answer.
 example:
   designobo title 30 'Sign-in review'`,
 	},
-	{"edit-note", "NOTE TEXT|- [-w W]", "rewrite a note or caption", "Takes TEXT as note does."},
+	{
+		"edit-note",
+		"NOTE TEXT|- [-w W]",
+		"rewrite a note or caption",
+		"Takes TEXT as note does. The note keeps its text size.",
+	},
 	{
 		"caption",
 		"FRAME TEXT|-",
@@ -664,9 +680,17 @@ Last it prints the Markdown link that opens the board in the app: close your rep
 	},
 	{
 		"open",
-		"PROJECT [PAGE]",
-		"open the app on a project",
-		"Starts this build of the app on the same database, at the project (and page), past onboarding.",
+		"PROJECT [PAGE] | -frame FRAME[,FRAME]",
+		"show a project, page or frame in the app",
+		`Goes there in the app already open on this database and brings it to the front, or starts this
+build of the app there, past onboarding. A frame is selected and zoomed to. It moves the user's
+view: run it when they ask to see something.
+
+examples:
+  designobo open 7
+  designobo open 7 28
+  designobo open -frame 412
+  designobo open designobo:7:28:412`,
 	},
 	{
 		"add-font",

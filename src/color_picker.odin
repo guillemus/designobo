@@ -129,7 +129,7 @@ picker_still_valid :: proc() -> bool {
 	case .Page:
 		return len(app.selection) == 0
 	case .Css:
-		return len(app.selection) == 1 && app.selection[0] == picker.id
+		return inspector_shows(picker.id)
 	case .Theme_Var:
 	}
 	return false

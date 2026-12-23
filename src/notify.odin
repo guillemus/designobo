@@ -12,7 +12,10 @@ import "core:thread"
 import "core:time"
 import sdl "libs:dui/libs/sdl3"
 
+// Each open app listens on the first of these ports that is free: several can be open, each on a
+// database of its own. A write tells them all, and they keep the messages about theirs.
 NOTIFY_PORT :: 47432
+NOTIFY_PORTS :: 16
 NOTIFY_BUFFER_SIZE :: 4096
 
 Notify :: struct {
@@ -39,7 +42,12 @@ notify_db_file :: proc(allocator := context.allocator) -> string {
 notify_listen :: proc() {
 	if db.path() == ":memory:" do return
 
-	listen_socket, err := net.listen_tcp({net.IP4_Loopback, NOTIFY_PORT})
+	listen_socket: net.TCP_Socket
+	err: net.Network_Error
+	for i in 0 ..< NOTIFY_PORTS {
+		listen_socket, err = net.listen_tcp({net.IP4_Loopback, NOTIFY_PORT + i})
+		if err == nil do break
+	}
 	if err != nil do return
 
 	posix.fcntl(posix.FD(listen_socket), .SETFD, i32(posix.FD_CLOEXEC))
@@ -93,12 +101,14 @@ notify_serve :: proc(listen_socket: net.TCP_Socket) {
 }
 
 notify_post :: proc() {
-	connection, err := net.dial_tcp_from_endpoint({net.IP4_Loopback, NOTIFY_PORT})
-	if err != nil do return
-
-	defer net.close(connection)
-
 	db_file := notify_db_file(context.temp_allocator)
 	message := strings.concatenate({db_file, "\n"}, context.temp_allocator)
-	_, _ = net.send_tcp(connection, transmute([]u8)message)
+
+	for i in 0 ..< NOTIFY_PORTS {
+		connection, err := net.dial_tcp_from_endpoint({net.IP4_Loopback, NOTIFY_PORT + i})
+		if err != nil do continue
+
+		_, _ = net.send_tcp(connection, transmute([]u8)message)
+		net.close(connection)
+	}
 }

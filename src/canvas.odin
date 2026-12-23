@@ -24,6 +24,7 @@ Gesture_Kind :: enum u8 {
 	Resize,
 	Marquee,
 	Text_Select,
+	Note_New, // the note tool: a click starts a note there, a drag gives it a width
 }
 
 Gesture :: struct {
@@ -40,6 +41,7 @@ Gesture :: struct {
 	base_selection:  [dynamic]string, // the selection before a shift-marquee
 	select_on_click: string, // a click without a drag selects this
 	deselect:        bool,
+	link:            string, // a click without a drag opens this
 	resized_rect:    [4]f64, // a resized frame's rect
 }
 
@@ -47,6 +49,10 @@ gesture_arena: virtual.Arena
 
 gesture: Gesture
 DRAG_SLOP :: 3
+
+// A shorter drag with the note tool is a click.
+@(private = "file")
+NOTE_DRAG_MIN :: 24
 
 PINCH_WHEEL_PX :: 600
 ZOOM_FIT_MARGIN :: 128
@@ -259,7 +265,12 @@ canvas_input :: proc() {
 				clear_selection()
 			}
 
+			link := strings.clone(gesture.link, tick_alloc())
 			gesture_reset()
+			if link != "" {
+				click_spent = true
+				link_open(link)
+			}
 		}
 
 	case .Frames:
@@ -303,12 +314,36 @@ canvas_input :: proc() {
 		}
 
 	case .Resize:
-		resize_to(mouse)
+		if !note_drag_step(mouse) do resize_to(mouse)
 		set_cursor(handle_cursor(gesture.handle))
 
-		if canvas.went_up[.Left] {
-			resize_end()
+		cancelled := note_drag_cancelled()
+		if canvas.went_up[.Left] || cancelled {
+			if !note_drag_end(cancelled) do resize_end()
 			gesture_reset()
+		}
+
+	case .Note_New:
+		set_cursor(.Text)
+		dragged := abs(mouse.x - gesture.start.x) >= NOTE_DRAG_MIN
+		if dragged {
+			render.marquee_set(gesture.start.x, gesture.start.y, mouse.x, mouse.y)
+		} else {
+			render.marquee_set(0, 0, 0, 0)
+		}
+
+		cancelled := dui.key_pressed(dui_host.ui, .Escape)
+		if canvas.went_up[.Left] || cancelled {
+			at := gesture.start
+			width := 0.0
+			if dragged {
+				at.x = min(at.x, mouse.x)
+				width = f64(abs(mouse.x - gesture.start.x)) / render.state.camera.zoom
+			}
+
+			render.marquee_set(0, 0, 0, 0)
+			gesture_reset()
+			if !cancelled do note_write(at, width)
 		}
 
 	case .Marquee:
@@ -379,6 +414,12 @@ hover_at :: proc(mouse: [2]f32) {
 		return
 	}
 
+	if app.tool == .Note {
+		set_cursor(.Text)
+		render.set_highlight_ids(0, "")
+		return
+	}
+
 	pick_flags: render.Pick_Flags = {}
 	if .Cmd in canvas.mods {
 		pick_flags = {.Deep}
@@ -387,6 +428,8 @@ hover_at :: proc(mouse: [2]f32) {
 	editing := render.state.text_edit.active
 	if editing && render.text_edit_contains(f64(mouse.x), f64(mouse.y)) {
 		set_cursor(.Text)
+		on_link := .Cmd in canvas.mods && render.text_edit_link_at(mouse.x, mouse.y) != ""
+		if on_link do set_cursor(.Pointer)
 		render.set_highlight_ids(0, "")
 		return
 	}
@@ -402,11 +445,19 @@ hover_at :: proc(mouse: [2]f32) {
 		frame := find_design(app.designs, frame_of_node(id))
 		section := zone == .Node && is_root(id) && frame != nil && is_section(frame)
 		render.set_highlight_ids(0, "" if section else id)
+		if zone == .Node && canvas.mods == {} && link_at(mouse, id) != "" {
+			set_cursor(.Pointer)
+		}
 	case .Body, .None:
 		set_cursor(.Default)
 		render.set_highlight_ids(0, "")
 	}
 }
+
+// The last click opened a link or closed a picker, so a second one, of a double-click, does
+// nothing: the view may have moved under it.
+@(private = "file")
+click_spent: bool
 
 canvas_press :: proc() {
 	mouse := canvas_mouse()
@@ -426,9 +477,28 @@ canvas_press :: proc() {
 	}
 	if !pressed do return
 
+	after_spent := click_spent && platform.state.clicks >= 2
+	click_spent = false
+	if after_spent do return
+
+	// A click outside an open picker only closes it: what it was picking for stays selected.
+	if picker.target != .None || font_picker.open {
+		color_picker_close()
+		font_picker_close()
+		click_spent = true
+		return
+	}
+
 	// Clicks in the edited text move its caret; elsewhere they end editing.
 	if render.state.text_edit.active {
 		if render.text_edit_contains(f64(mouse.x), f64(mouse.y)) {
+			link := ""
+			if mods == {.Cmd} do link = render.text_edit_link_at(mouse.x, mouse.y)
+			if link != "" {
+				link_open(strings.clone(link, tick_alloc()))
+				return
+			}
+
 			render.text_edit_pointer(mouse.x, mouse.y, i32(platform.state.clicks), .Shift in mods)
 			gesture.kind = .Text_Select
 			clock.caret_time = clock.time
@@ -436,6 +506,15 @@ canvas_press :: proc() {
 		}
 
 		end_text_edit()
+	}
+
+	if app.tool == .Note {
+		note_press(mouse)
+		return
+	}
+	if platform.state.clicks == 2 && note_room_at(mouse) {
+		note_write(mouse)
+		return
 	}
 
 	if platform.state.clicks >= 2 && len(app.selection) > 0 {
@@ -488,6 +567,10 @@ canvas_press :: proc() {
 		return
 	}
 
+	if zone == .Node && mods == {} {
+		gesture.link = strings.clone(link_at(mouse, picked_id), gesture_alloc())
+	}
+
 	switch zone {
 	case .Handle:
 		gesture.kind = .Resize
@@ -495,6 +578,7 @@ canvas_press :: proc() {
 		gesture.node = strings.clone(picked_id, gesture_alloc())
 		gesture.edges = handle_edges(handle)
 		gesture.start_rect, _ = render.node_world_rect(picked_id)
+		_ = note_drag_start(picked_id)
 
 	case .Label, .Node:
 		if .Shift in mods {
@@ -520,6 +604,39 @@ canvas_press :: proc() {
 		}
 		gesture.kind = .Marquee
 	}
+}
+
+// note_press is a click with the note tool: a note's text is edited where it was clicked, and
+// anywhere else a new note starts.
+@(private = "file")
+note_press :: proc(mouse: [2]f32) {
+	zone, _, picked_id := render.pick(f64(mouse.x), f64(mouse.y), "", {.Deep})
+	frame := find_design(app.designs, frame_of_node(picked_id))
+	if zone != .Node || frame == nil || !is_note(frame) || !is_text(picked_id) {
+		gesture.kind = .Note_New
+		gesture.start = mouse
+		return
+	}
+
+	app.tool = .Move
+	id := strings.clone(picked_id, tick_alloc())
+	select_only(id)
+	begin_text_edit(id, false)
+	render.text_edit_pointer(mouse.x, mouse.y, 1, false)
+}
+
+// note_room_at says whether a double-click at mouse is on the bare canvas or a section's, where it
+// starts a note.
+@(private = "file")
+note_room_at :: proc(mouse: [2]f32) -> bool {
+	if canvas.mods != {} do return false
+
+	zone, _, picked_id := render.pick(f64(mouse.x), f64(mouse.y), first_selected(), {})
+	if zone == .None do return true
+	if zone != .Body && zone != .Node do return false
+
+	frame := find_design(app.designs, frame_of_node(picked_id))
+	return frame != nil && is_section(frame) && is_root(picked_id)
 }
 
 in_selection_box :: proc(mouse: [2]f32) -> bool {
@@ -677,11 +794,13 @@ begin_text_edit :: proc(id: string, select_all: bool) {
 	}
 
 	render.layout_dirty_frames()
-	if !render.text_edit_begin(raw_data(id), i32(len(id)), nil, 0) {
+	text_session_begin()
+	if !text_edit_start(id) {
+		text_session_end()
 		return
 	}
+	text_session.version = render.state.text_edit.version
 
-	text_edit_started(id)
 	clock.caret_time = clock.time
 	if select_all do render.text_edit_select_all()
 	// Typed and composed text reaches the canvas while it has focus.
@@ -724,6 +843,13 @@ canvas_keys :: proc() {
 	case key == .Enter && mods == {}:
 		if len(app.selection) == 1 {
 			id := app.selection[0]
+			frame := find_design(app.designs, frame_of_node(id))
+			if frame != nil && is_note(frame) && read_design(app.designs, frame) {
+				// A note of one text is that text.
+				if text := note_only_text(frame); text != nil do id = strings.clone(text.id, tick_alloc())
+				if id != app.selection[0] do select_only(id)
+			}
+
 			if is_text(id) {
 				begin_text_edit(id, true)
 			} else if render.node_children(id) > 0 {
@@ -797,6 +923,8 @@ canvas_command :: proc(command: Command) -> bool {
 		app.tool = .Move
 	case .Hand_Tool:
 		app.tool = .Hand
+	case .Note_Tool:
+		app.tool = .Note
 	case .Focus:
 		set_focus(!app.focus)
 	case .Sidebar:
@@ -1187,7 +1315,7 @@ CARET_ON_S :: 0.6
 CARET_WAKE_S :: 0.25
 
 // Puts text at the caret, as much of it as a text node has room for.
-type_text :: proc(text: string) {
+type_text :: proc(text: string, typed := false) {
 	text := dui.clean_text(text, tick_alloc())
 	edit := &render.state.text_edit
 	room := design.MAX_TEXT_BYTES - len(edit.text) + abs(edit.caret - edit.anchor)
@@ -1201,7 +1329,7 @@ type_text :: proc(text: string) {
 	}
 
 	if fits > 0 {
-		render.text_edit_insert(raw_data(text), i32(fits))
+		render.text_edit_insert(text[:fits], typed)
 	}
 }
 
@@ -1225,11 +1353,16 @@ text_edit_keys :: proc() {
 		marked    = marked,
 		caret     = {caret.x - canvas.rect.x, caret.y - canvas.rect.y, caret.w, caret.h},
 	}
+	// Once a shortcut has put other characters than the typed ones, later ranges are off.
+	ranges_hold := true
+	bracket_typed := false
 	for edit in dui.region_text_input(ui, canvas, input) {
 		switch edit.kind {
 		case .Insert:
-			render.text_edit_select(edit.range[0], edit.range[1])
-			type_text(edit.text)
+			if ranges_hold do render.text_edit_select(edit.range[0], edit.range[1])
+			type_text(edit.text, typed = true)
+			bracket_typed = strings.has_suffix(edit.text, "[")
+			ranges_hold &&= render.state.text_edit.caret == edit.range[0] + len(edit.text)
 		case .Mark:
 			_ = render.text_edit_mark(edit)
 		case .Unmark:
@@ -1241,6 +1374,9 @@ text_edit_keys :: proc() {
 	if gesture.kind == .Text_Select {
 		clock.caret_time = clock.time
 	}
+
+	if bracket_typed do link_pick_typed()
+	text_session_step()
 
 	// Scripted runs keep the caret on, so idle settles and shots are the same each time.
 	if ui.system.caret_blink == 0 || dui.scripted(ui) {
@@ -1263,8 +1399,13 @@ text_edit_key :: proc(event: ^dui.Event) -> bool {
 		id := strings.clone(string(render.state.text_edit.id[:]), tick_alloc())
 		end_text_edit()
 		select_only(id)
-	case key == .Enter && mods == {}:
-		type_text("\n")
+		prune_selection()
+	case key == .Enter && (mods == {} || mods == {.Shift}):
+		if len(render.state.text_edit.text) >= design.MAX_TEXT_BYTES {
+			type_text("\n")
+		} else {
+			render.text_edit_newline(plain = mods == {.Shift})
+		}
 	case key == .Enter && mods == {.Cmd}:
 		end_text_edit()
 	case key == .Backspace:
@@ -1323,11 +1464,30 @@ text_edit_key :: proc(event: ^dui.Event) -> bool {
 
 	case key == .V && mods == {.Cmd}:
 		pasted := clipboard_get(tick_alloc())
-		type_text(pasted)
+		if !link_paste(pasted) do type_text(pasted)
 
 	case key == .Z && mods == {.Cmd}:
-		end_text_edit()
-		undo()
+		render.text_edit_undo()
+	case key == .Z && mods == {.Cmd, .Shift}:
+		render.text_edit_redo()
+	case key == .B && mods == {.Cmd}:
+		render.text_edit_mark_toggle(.Bold)
+	case key == .I && mods == {.Cmd}:
+		render.text_edit_mark_toggle(.Italic)
+	case key == .U && mods == {.Cmd, .Shift}:
+		link_pick_selection()
+	case key == .N0 && mods == {.Cmd, .Alt}:
+		render.text_edit_heading(0)
+	case key == .N1 && mods == {.Cmd, .Alt}:
+		render.text_edit_heading(1)
+	case key == .N2 && mods == {.Cmd, .Alt}:
+		render.text_edit_heading(2)
+	case key == .N3 && mods == {.Cmd, .Alt}:
+		render.text_edit_heading(3)
+	case key == .N7 && mods == {.Cmd, .Shift}:
+		render.text_edit_list(ordered = true)
+	case key == .N8 && mods == {.Cmd, .Shift}:
+		render.text_edit_list(ordered = false)
 	case:
 		return false
 	}

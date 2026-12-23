@@ -23,7 +23,7 @@ expect-not $found "All projects" "and nothing else"
 steps "click:@Close" wait:200 | ignore
 
 # It saves on its own, and the old keys stop working.
-record "Search projects and pages" key:cmd+j wait:1800 | ignore
+record "Search projects, pages and notes" key:cmd+j wait:1800 | ignore
 expect (saved) "Search=cmd+j" "a recorded shortcut saves after a moment"
 steps "click:@Close" wait:200 | ignore
 expect-not (steps key:cmd+k wait:200 snapshot) 'option "' "the old shortcut does nothing"
@@ -32,7 +32,7 @@ expect-not (steps key:cmd+j wait:200 snapshot) 'option "' "and closes it again"
 
 # One that another command has moves only with Replace.
 let taken = record "Search frames" key:cmd+j wait:1800 snapshot
-expect $taken "“Search projects and pages” has it" "the recorder says who has it"
+expect $taken "“Search projects, pages and notes” has it" "the recorder says who has it"
 expect-not (saved) "Search_Frames" "and waits"
 steps "click:@button:Replace" wait:200 | ignore
 expect (saved) "Search_Frames=cmd+j" "Replace takes it"

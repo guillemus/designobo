@@ -1,4 +1,4 @@
-# ⌘K finds projects and pages, never frames, and starts with the pages last opened.
+# ⌘K finds projects, pages and notes, never frames, and starts with the pages last opened.
 use ../lib.nu *
 
 def expect-at [state: string, project: string, page: string, what: string] {
@@ -36,6 +36,23 @@ expect (steps key:enter wait:500 idle status) $"selection: ($barn)-0" "Enter sel
 
 steps key:esc "key:cmd+f" type:animals key:enter wait:500 idle | ignore
 expect (steps status) $"selection: ($barn)-0" "a section's name finds its frames"
+
+# ⌘K has notes, by name or words, under the projects and pages that match.
+let found = steps key:cmd+k type:door wait:100 snapshot
+expect $found '"Barn door"' "a note by its name"
+steps key:esc | ignore
+cli note $library "Garden\nseeds" | ignore
+steps wait:500 idle | ignore
+expect-at (steps key:cmd+k type:garden key:enter idle status) Garden "Page 1" "a project goes before a note of the same name"
+
+cli pages new Library "Tall apple iris" -describe "x" | ignore
+cli note $library "Ledger\nthe tapir sleeps" | ignore
+steps wait:500 idle | ignore
+let found = steps key:cmd+k type:tapir wait:100 snapshot
+let options = $found | lines | where { $in | str contains "option " }
+expect $options.0 '"Ledger"' "a note with the word goes before a page with only its letters"
+expect ($options | str join "\n") '"Tall apple iris"' "which is still there"
+steps key:esc | ignore
 
 # The two shortcuts go from one to the other, and each closes its own.
 expect-not (steps key:cmd+k key:cmd+f wait:100 snapshot) '"New project"' "⌘F in ⌘K leaves only frames"

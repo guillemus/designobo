@@ -724,6 +724,46 @@ shown_text :: proc(text: string, transform: design.Text_Transform) -> string {
 	return design.apply_transform(text, transform)
 }
 
+// span_from_design is how a run of a text styled as typography draws, without its range.
+span_from_design :: proc(typography: design.Typography, design_span: design.Span) -> Span {
+	family := "Inter"
+	if typography.font_family != "" do family = typography.font_family
+
+	weight := 400
+	if typography.font_weight != 0 do weight = typography.font_weight
+
+	span_family := design_span.font_family.? or_else family
+	span_weight := design_span.font_weight.? or_else weight
+	span_italic := design_span.italic.? or_else typography.italic
+	span_size := design_span.font_size.? or_else typography.font_size
+	span_color := design_span.color.? or_else typography.color
+	features := design_span.font_features.? or_else typography.font_features
+
+	span := Span {
+		font     = font_ref(span_family, i32(span_weight), span_italic),
+		color    = rgba(span_color),
+		features = feature_ref(string(features)),
+		size     = round2_f32(span_size),
+		shift    = round2_f32(design_span.shift.? or_else 0),
+	}
+	if span.size <= 0 do span.size = round2_f32(typography.font_size)
+	if span.size <= 0 do span.size = 16
+	if align, ok := design_span.align.?; ok {
+		span.align = Inline_Align(int(align) + 1)
+	}
+
+	// CSS decorations propagate to descendants and cannot be removed by them.
+	text_lines := text_decoration_of(typography.decoration)
+	span.decoration = text_lines
+	span_decoration, has_decoration := design_span.decoration.?
+	if has_decoration && span_decoration.lines != {} {
+		span.decoration = text_decoration_of(span_decoration)
+	}
+	span.decoration.lines += text_lines.lines
+
+	return span
+}
+
 @(private = "file")
 text_from_design :: proc(frame: ^Frame, node: ^Node, text: ^design.Text) {
 	typography := text.typography
@@ -755,6 +795,7 @@ text_from_design :: proc(frame: ^Frame, node: ^Node, text: ^design.Text) {
 	text_info.decoration = text_decoration_of(typography.decoration)
 	text_info.features = feature_ref(string(typography.font_features))
 	text_info.wrap = typography.wrap
+	text_info.lists = text.lists
 	text_info.shadow_first = u32(len(frame.shadows))
 	for shadow in typography.shadows.shadows[:typography.shadows.count] {
 		append(
@@ -798,44 +839,9 @@ text_from_design :: proc(frame: ^Frame, node: ^Node, text: ^design.Text) {
 		transformed ||= shown != design_span.text
 		str_put(frame, shown)
 
-		span_family := design_span.font_family.? or_else family
-		own_weight := design_span.font_weight.? or_else int(weight)
-		span_weight := i32(own_weight)
-		span_italic := design_span.italic.? or_else typography.italic
-		span_font := font_ref(span_family, span_weight, span_italic)
-
-		span := Span {
-			start    = span_start,
-			end      = span_start + u32(len(shown)),
-			font     = span_font,
-			color    = node.fill,
-			features = text_info.features,
-			size     = text_info.font_size,
-			shift    = round2_f32(design_span.shift.? or_else 0),
-		}
-		if size, ok := design_span.font_size.?; ok && size > 0 {
-			span.size = round2_f32(size)
-		}
-		if align, ok := design_span.align.?; ok {
-			span.align = Inline_Align(int(align) + 1)
-		}
-
-		if color, ok := design_span.color.?; ok {
-			span.color = rgba(color)
-		}
-
-		// CSS decorations propagate to descendants and cannot be removed by them.
-		span.decoration = text_info.decoration
-		span_decoration, has_decoration := design_span.decoration.?
-		if has_decoration && span_decoration.lines != {} {
-			span.decoration = text_decoration_of(span_decoration)
-		}
-		span.decoration.lines += text_info.decoration.lines
-
-		if features, ok := design_span.font_features.?; ok {
-			span.features = feature_ref(string(features))
-		}
-
+		span := span_from_design(typography, design_span)
+		span.start = span_start
+		span.end = span_start + u32(len(shown))
 		append(&frame.spans, span)
 	}
 

@@ -756,7 +756,11 @@ paste :: proc() {
 		return
 	}
 
-	paste_reference(text)
+	if _, is_reference := reference_parse(text, tick_alloc()); is_reference {
+		paste_reference(text)
+	} else {
+		paste_note(text)
+	}
 }
 
 // paste_reference pastes the frames a copied reference names, read from the database, as if they

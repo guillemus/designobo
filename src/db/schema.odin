@@ -60,6 +60,11 @@ Frame_Image_Row :: struct {
 	image: string,
 }
 
+Frame_Link_Row :: struct {
+	frame:  i64,
+	target: i64,
+}
+
 Font_Row :: struct {
 	key:   string,
 	bytes: []u8,
@@ -126,6 +131,7 @@ schema_rows := [?]struct {
 	{"frames", Frame_Row},
 	{"images", Image_Row},
 	{"frame_images", Frame_Image_Row},
+	{"frame_links", Frame_Link_Row},
 	{"fonts", Font_Row},
 	{"prefs", Pref_Row},
 	{"arrows", Arrow_Row},

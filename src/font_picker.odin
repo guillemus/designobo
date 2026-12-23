@@ -247,7 +247,7 @@ fp_still_valid :: proc() -> bool {
 		return false
 	}
 
-	return len(app.selection) == 1 && app.selection[0] == font_picker.id
+	return inspector_shows(font_picker.id)
 }
 
 @(private = "file")

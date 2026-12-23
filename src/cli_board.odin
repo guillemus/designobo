@@ -23,10 +23,12 @@ Board :: struct {
 	want_keys:     [dynamic]string,
 }
 
-NOTE_INK :: "#f4f5f7"
-NOTE_BODY :: "#c9cdd4"
-NOTE_MUTED :: "#8a909b"
-NOTE_ACCENT :: "#5aaeff"
+// What sections, drawn as dark panels, say.
+SECTION_INK :: "#f4f5f7"
+SECTION_BODY :: "#c9cdd4"
+
+NOTE_ACCENT :: "#4078e8"
+NOTE_SMALL :: 0.7 // of the text's size
 
 TYPE_DISPLAY :: "font: 650 200px/1.04 Inter; letter-spacing: -5px"
 TYPE_HEADING :: "font: 650 128px/1.08 Inter; letter-spacing: -3px"
@@ -487,6 +489,7 @@ cli_place_new :: proc(page: i64, frame: ^Design, args: Cli_Args) -> string {
 }
 
 TITLE_W :: 3200.0
+TITLE_SIZE :: 84.0
 TITLE_GAP :: 400.0
 
 title_of :: proc(board: ^Board) -> ^Design {
@@ -594,11 +597,12 @@ html_escape :: proc(text: string) -> string {
 	return strings.to_string(builder)
 }
 
-NOTE_RULE :: "rgba(255, 255, 255, 0.14)"
+NOTE_RULE :: "rgba(123, 125, 130, 0.4)"
 
 NOTE_NAME_MAX :: 48
 NOTE_NAME_CUT :: 45
 
+// note_numeral is a heading's text, with the step number it starts with set lighter.
 note_numeral :: proc(body: string) -> string {
 	numeral_end := 0
 	for numeral_end < len(body) && body[numeral_end] >= '0' && body[numeral_end] <= '9' {
@@ -613,14 +617,13 @@ note_numeral :: proc(body: string) -> string {
 	if has_letter do numeral_end += 1
 
 	has_numeral := numeral_end > 0 && numeral_end < len(body) && body[numeral_end] == ' '
-	if !has_numeral do return html_escape(body)
+	if !has_numeral do return note_inline(body)
 
 	rest := strings.trim_left(body[numeral_end:], " ·")
 	return fmt.aprintf(
-		`<span style="color: %s">%s  </span>%s`,
-		NOTE_MUTED,
+		`<span style="font-weight: 400">%s  </span>%s`,
 		body[:numeral_end],
-		html_escape(rest),
+		note_inline(rest),
 	)
 }
 
@@ -634,21 +637,72 @@ table_cells :: proc(line: string) -> []string {
 	return cells
 }
 
-note_html :: proc(text: string) -> (string, string) {
+// The lines of a note's text not written yet.
+@(private = "file")
+Note_Lines :: struct {
+	html:  strings.Builder,
+	bytes: int,
+	spans: int, // at most
+	blank: int, // lines, written once more text follows
+}
+
+@(private = "file")
+note_lines_flush :: proc(builder: ^strings.Builder, lines: ^Note_Lines, size: f64) {
+	if lines.bytes > 0 do note_text_html(builder, strings.to_string(lines.html), size)
+
+	lines^ = {}
+}
+
+// note_lines_add adds a line to the text, or starts another if it wouldn't fit in one.
+@(private = "file")
+note_lines_add :: proc(
+	builder: ^strings.Builder,
+	lines: ^Note_Lines,
+	line, line_html: string,
+	size: f64,
+) {
+	bytes := len(line) + lines.blank + len("•  \n")
+	spans := 2 * strings.count(line_html, "<") + 2
+	too_long := lines.bytes + bytes > design.MAX_TEXT_BYTES
+	if too_long || lines.spans + spans > design.MAX_SPANS {
+		note_lines_flush(builder, lines, size)
+	}
+
+	if lines.html.buf == nil do lines.html = strings.builder_make()
+	if lines.bytes > 0 {
+		for _ in 0 ..= lines.blank {
+			strings.write_string(&lines.html, "<br>")
+		}
+	}
+	strings.write_string(&lines.html, line_html)
+
+	lines.bytes += bytes
+	lines.spans += spans
+	lines.blank = 0
+}
+
+// note_html is the HTML of a note agents write, and its name: what typing the lines by hand makes,
+// with what can't be typed, such as a table, between the texts.
+note_html :: proc(text: string, size: f64) -> (string, string) {
 	builder := strings.builder_make()
 	name := ""
 	note_text, _ := strings.replace_all(text, "\\n", "\n")
 
-	lines := make([dynamic]string)
-	for raw_line in strings.split_lines(note_text) {
-		line := strings.trim_space(raw_line)
-		if line != "" do append(&lines, line)
+	text_lines: Note_Lines
+	lines := strings.split_lines(note_text)
+	for &line in lines {
+		line = strings.trim_space(line)
 	}
 
 	for i := 0; i < len(lines); i += 1 {
 		line := lines[i]
+		if line == "" {
+			text_lines.blank += 1
+			continue
+		}
 
 		if strings.has_prefix(line, "$ ") {
+			note_lines_flush(&builder, &text_lines, size)
 			strings.write_string(
 				&builder,
 				`<div data-name="Stats" style="display: flex; gap: 120px; align-items: flex-start">`,
@@ -666,7 +720,7 @@ note_html :: proc(text: string) -> (string, string) {
 					&builder,
 					`<p data-name="Value" style="margin: 0; %s; color: %s">%s</p>`,
 					TYPE_DISPLAY,
-					NOTE_INK,
+					NOTE_COLOR,
 					html_escape(value),
 				)
 				if yardstick != "" {
@@ -674,7 +728,7 @@ note_html :: proc(text: string) -> (string, string) {
 						&builder,
 						`<p data-name="Yardstick" style="margin: 0; %s; color: %s">%s</p>`,
 						TYPE_SMALL,
-						NOTE_MUTED,
+						NOTE_COLOR,
 						html_escape(yardstick),
 					)
 				}
@@ -688,6 +742,7 @@ note_html :: proc(text: string) -> (string, string) {
 		}
 
 		if strings.has_prefix(line, "|") {
+			note_lines_flush(&builder, &text_lines, size)
 			strings.write_string(
 				&builder,
 				`<div data-name="Table" style="display: flex; flex-direction: column">`,
@@ -711,18 +766,19 @@ note_html :: proc(text: string) -> (string, string) {
 
 				for cell in cells {
 					font: string
-					cell_text := cell
+					cell_html: string
 					if is_head {
-						font = fmt.aprintf("%s; color: %s", TYPE_LABEL, NOTE_MUTED)
-						cell_text = strings.to_upper(cell)
+						font = fmt.aprintf("%s; color: %s", TYPE_LABEL, NOTE_COLOR)
+						cell_html = html_escape(strings.to_upper(cell))
 					} else {
-						font = fmt.aprintf("%s; color: %s", TYPE_BODY, NOTE_BODY)
+						font = fmt.aprintf("%s; color: %s", TYPE_BODY, NOTE_COLOR)
+						cell_html = note_inline(cell)
 					}
 					fmt.sbprintf(
 						&builder,
 						`<p style="margin: 0; flex: 1; %s">%s</p>`,
 						font,
-						html_escape(cell_text),
+						cell_html,
 					)
 				}
 
@@ -735,13 +791,14 @@ note_html :: proc(text: string) -> (string, string) {
 		}
 
 		if strings.has_prefix(line, "@ ") {
+			note_lines_flush(&builder, &text_lines, size)
 			marker := strings.to_upper(line[2:])
 			fmt.sbprintf(
 				&builder,
 				`<div data-name="Marker" style="display: flex; align-self: flex-start; padding: 20px 44px; border: 4px solid %s; border-radius: 999px"><p style="margin: 0; %s; color: %s">%s</p></div>`,
-				NOTE_MUTED,
+				NOTE_COLOR,
 				TYPE_LABEL,
-				NOTE_INK,
+				NOTE_COLOR,
 				html_escape(marker),
 			)
 			if name == "" do name = marker
@@ -749,6 +806,7 @@ note_html :: proc(text: string) -> (string, string) {
 		}
 
 		if strings.trim_left(line, "-") == "" && len(line) >= 3 {
+			note_lines_flush(&builder, &text_lines, size)
 			fmt.sbprintf(
 				&builder,
 				`<div data-name="Rule" style="height: 3px; background: %s"></div>`,
@@ -757,74 +815,61 @@ note_html :: proc(text: string) -> (string, string) {
 			continue
 		}
 
-		role := "Text"
-		style := ""
 		body := line
 		inner := ""
+		is_name := true
 		switch {
 		case strings.has_prefix(line, "### "):
-			role = "Subheading"
 			body = line[4:]
-			style = fmt.aprintf("%s; color: %s", TYPE_SUBHEADING, NOTE_INK)
-			inner = note_numeral(body)
+			inner = note_heading_html(note_numeral(body), 3, size)
 		case strings.has_prefix(line, "## "):
-			role = "Heading"
 			body = line[3:]
-			style = fmt.aprintf("%s; color: %s", TYPE_HEADING, NOTE_INK)
-			inner = note_numeral(body)
+			inner = note_heading_html(note_numeral(body), 2, size)
 		case strings.has_prefix(line, "# "):
-			role = "Title"
 			body = line[2:]
-			style = fmt.aprintf("%s; color: %s", TYPE_DISPLAY, NOTE_INK)
+			inner = note_heading_html(note_inline(body), 1, size)
 		case strings.has_prefix(line, "! "):
-			role = "Claim"
 			body = line[2:]
-			style = fmt.aprintf("%s; color: %s", TYPE_HEADING, NOTE_INK)
+			inner = note_heading_html(note_inline(body), 2, size)
 		case strings.has_prefix(line, "= "):
-			role = "Answer"
 			body = line[2:]
-			style = fmt.aprintf("%s; font-weight: 500; color: %s", TYPE_BODY, NOTE_INK)
+			inner = fmt.aprintf(
+				`<span style="font-weight: %d">%s</span>`,
+				design.BOLD_WEIGHT,
+				note_inline(body),
+			)
 		case strings.has_prefix(line, "+ "):
-			role = "Lede"
 			body = line[2:]
-			style = fmt.aprintf("%s; color: %s", TYPE_BODY, NOTE_BODY)
+			inner = note_inline(body)
 		case strings.has_prefix(line, "^ "):
-			role = "Eyebrow"
 			body = strings.to_upper(line[2:])
-			style = fmt.aprintf("%s; color: %s", TYPE_LABEL, NOTE_ACCENT)
+			inner = fmt.aprintf(
+				`<span style="font-weight: 600; font-size: %vpx; color: %s">%s</span>`,
+				math.round(size * NOTE_SMALL),
+				NOTE_ACCENT,
+				html_escape(body),
+			)
+			is_name = false
 		case strings.has_prefix(line, "- "):
-			role = "Point"
-			body = fmt.aprintf("•  %s", line[2:])
-			style = fmt.aprintf("%s; color: %s", TYPE_BODY, NOTE_BODY)
-		case strings.has_prefix(line, "> "):
-			role = "Quiet"
 			body = line[2:]
-			style = fmt.aprintf("%s; color: %s", TYPE_SMALL, NOTE_MUTED)
+			inner = fmt.aprintf("•  %s", note_inline(body))
+		case strings.has_prefix(line, "> "):
+			body = line[2:]
+			inner = fmt.aprintf(
+				`<span style="font-size: %vpx">%s</span>`,
+				math.round(size * NOTE_SMALL),
+				note_inline(body),
+			)
 		case:
-			style = fmt.aprintf("%s; color: %s", TYPE_BODY, NOTE_BODY)
+			inner = note_inline(body)
 		}
 
-		if inner == "" {
-			inner = html_escape(body)
-		}
-		if name == "" && role != "Eyebrow" {
-			name = strings.trim_space(body)
-		}
-
-		fmt.sbprintf(
-			&builder,
-			`<p data-name="%s" style="margin: 0; %s">%s</p>`,
-			role,
-			style,
-			inner,
-		)
+		note_lines_add(&builder, &text_lines, body, inner, size)
+		if name == "" && is_name do name = note_words(body)
 	}
+	note_lines_flush(&builder, &text_lines, size)
 
-	if len(name) > NOTE_NAME_MAX {
-		name = fmt.aprintf("%s…", strings.trim_space(name[:NOTE_NAME_CUT]))
-	}
-
-	return strings.to_string(builder), name
+	return strings.to_string(builder), note_name(name)
 }
 
 NOTE_ROOT :: "display: flex; flex-direction: column; gap: 28px; background: transparent; height: fit-content"
@@ -834,7 +879,15 @@ NEW_FRAME_GAP :: 400.0
 SECTION_MIN_H :: 400.0
 
 fill_note :: proc(board: ^Board, frame: ^Design, text: string, width: f64) -> string {
-	html, name := note_html(text)
+	if err := note_links_check(text); err != "" do return err
+
+	// Rewritten, it keeps its size.
+	size := note_body_size(frame.doc)
+	if size == 0 {
+		size = BOARD_NOTE_SIZE
+		if frame.kind == "title" do size = TITLE_SIZE
+	}
+	html, name := note_html(text, size)
 	if html == "" do return "a note needs some text"
 
 	if err := fill_html(board, frame, html, width); err != "" {
@@ -1086,7 +1139,7 @@ section_html :: proc(name, text: string) -> string {
 		&builder,
 		`<p data-name="Heading" style="margin: 0; %s; color: %s">%s</p>`,
 		TYPE_HEADING,
-		NOTE_INK,
+		SECTION_INK,
 		html_escape(name),
 	)
 
@@ -1095,7 +1148,7 @@ section_html :: proc(name, text: string) -> string {
 			&builder,
 			`<p data-name="Description" style="margin: 0; %s; color: %s; max-width: 3200px">%s</p>`,
 			TYPE_BODY,
-			NOTE_BODY,
+			SECTION_BODY,
 			html_escape(text),
 		)
 	}

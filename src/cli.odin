@@ -1872,35 +1872,50 @@ cli_screenshot :: proc(args: Cli_Args) -> string {
 }
 
 cli_open_app :: proc(args: Cli_Args) -> string {
-	if err := cli_need(args, 1, "open"); err != "" {
-		return err
-	}
+	reference: Reference
+	if frame_text, has_frame := args.flags["frame"]; has_frame {
+		if len(args.positional) > 0 do return "open takes a project and page, or -frame, not both"
 
-	project, err := cli_project(args, 0)
-	if err != "" do return err
-
-	if err := cli_has_project(project); err != "" {
-		return err
-	}
-
-	if len(args.positional) > 1 {
-		page, page_err := cli_id(args, 1)
-		if page_err != "" do return page_err
-
-		page_row, page_row_err := db.page_get(page, context.temp_allocator)
-		if page_row_err != nil || page_row.project != project {
-			return fmt.aprintf("no page %d in project %d", page, project)
+		reference.items = strings.split(frame_text, ",")
+		for item in reference.items {
+			if _, ok := reference_item_frame(item); !ok {
+				return fmt.aprintf("%q is not a frame's id", item)
+			}
 		}
+	} else {
+		if err := cli_need(args, 1, "open"); err != "" do return err
 
-		if db_err := db.project_set_page(project, page); db_err != nil do return cli_db_error(db_err)
+		project, err := cli_project(args, 0)
+		if err != "" do return err
+		if err = cli_has_project(project); err != "" do return err
+
+		reference.project = project
+		if len(args.positional) > 1 {
+			reference.page, err = cli_id(args, 1)
+			if err != "" do return err
+		}
+	}
+	if err := reference_resolve(&reference); err != "" do return err
+
+	if reference.page != 0 {
+		db_err := db.project_set_page(reference.project, reference.page)
+		if db_err != nil do return cli_db_error(db_err)
 	}
 
+	project := reference.project
 	if db_err := db.pref_set("project", fmt.aprintf("%d", project)); db_err != nil {
 		return cli_db_error(db_err)
 	}
 	onboarded := db.pref_get("onboarded") or_else ""
 	if onboarded == "" {
 		if db_err := db.pref_set("onboarded", "1"); db_err != nil do return cli_db_error(db_err)
+	}
+
+	shown, ask_err := open_ask(reference)
+	if ask_err != nil do return cli_db_error(ask_err)
+	if shown {
+		fmt.printf("showed %s in the open app on %s\n", reference_text(reference), db.path())
+		return ""
 	}
 
 	binary_path, binary_err := os.get_executable_path(context.allocator)
@@ -1924,6 +1939,6 @@ cli_open_app :: proc(args: Cli_Args) -> string {
 		return fmt.aprint("the app failed to start:", start_err)
 	}
 
-	fmt.printf("opened project %d in the app on %s\n", project, db.path())
+	fmt.printf("opened %s in the app on %s\n", reference_text(reference), db.path())
 	return ""
 }

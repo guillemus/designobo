@@ -110,6 +110,7 @@ const screens = [
     ["Frame in dark" "Frame with a theme" Dark "click:@radio:Dark;idle" "" {}]
     ["Text selected" "Nothing selected" "Click a text" "select:103-69;wait:300;idle" "Font weight" {}]
     ["Text being edited" "Text selected" Enter "key:shift+2;idle;key:enter" "" {}]
+    ["Note selected" "Nothing selected" "Write a note" "camon:103-0,1;key:t;click:700,800;type:A note;key:esc;idle" "Font weight" {}]
     ["Weight menu" "Text selected" "Click the weight" "click:@Font weight" "menuitem:Bold" {}]
     ["Text color picker" "Text selected" "Click the color" "click:@Pick text color color" "" {}]
     ["Component selected" "Nothing selected" "Click an instance" "open:Notes v2 — components;page:Screens;idle;select:161-1;wait:300;idle" "" {}]

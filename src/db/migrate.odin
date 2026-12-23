@@ -26,6 +26,7 @@ migrations := [?]string {
 	ARROW_IDS_KEPT,
 	IMAGES_OWNED,
 	PAGES_OPENED,
+	FRAME_LINKS,
 }
 
 @(private)
@@ -367,6 +368,44 @@ PAGES_OPENED :: `
 	UPDATE pages
 	SET opened_at = (SELECT max(updated_at) FROM frames WHERE page = pages.id)
 	WHERE zoom IS NOT NULL;
+`
+
+// The rows of frames that already link to others: rest is what follows each href="designobo:, up to
+// its frame, whose layer or further frames the cast drops.
+@(private)
+FRAME_LINKS :: `
+	CREATE TABLE frame_links (
+		frame INTEGER NOT NULL REFERENCES frames(id),
+		target INTEGER NOT NULL,
+		PRIMARY KEY (frame, target)
+	) WITHOUT ROWID;
+	CREATE INDEX frame_links_target
+		ON frame_links (target);
+
+	WITH RECURSIVE linking (frame, rest) AS (
+		SELECT id, replace(html, 'href=''designobo:', 'href="designobo:')
+		FROM frames
+		WHERE instr(html, 'designobo:') > 0
+		UNION ALL
+		SELECT frame, substr(rest, instr(rest, 'href="designobo:') + 16)
+		FROM linking
+		WHERE instr(rest, 'href="designobo:') > 0
+	),
+	projects_cut (frame, project, rest) AS (
+		SELECT frame, substr(rest, 1, instr(rest, ':') - 1), substr(rest, instr(rest, ':') + 1)
+		FROM linking
+		WHERE instr(rest, ':') > 0
+	),
+	pages_cut (frame, project, page, target) AS (
+		SELECT frame, project, substr(rest, 1, instr(rest, ':') - 1),
+			CAST(substr(rest, instr(rest, ':') + 1, 20) AS INTEGER)
+		FROM projects_cut
+		WHERE instr(rest, ':') > 0
+	)
+	INSERT OR IGNORE INTO frame_links (frame, target)
+	SELECT frame, target
+	FROM pages_cut
+	WHERE target > 0 AND project NOT GLOB '*[^0-9]*' AND page NOT GLOB '*[^0-9]*';
 `
 
 @(private)

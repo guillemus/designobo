@@ -3,6 +3,7 @@ package db
 
 import "base:runtime"
 import "core:fmt"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import "libs:dsql"
@@ -260,4 +261,37 @@ test_images_owned_step :: proc(t: ^testing.T) {
 	testing.expect_value(t, count(`SELECT count(*) FROM images`), 2)
 	testing.expect(t, count(`SELECT rev FROM frames WHERE id = 3`) > 1)
 	testing.expect_value(t, count(`SELECT rev FROM frames WHERE id = 4`), 1)
+}
+
+// Frames that linked to others before there was a table get their rows.
+@(test)
+test_frame_links_step :: proc(t: ^testing.T) {
+	links_step, found := slice.linear_search(steps, FRAME_LINKS)
+	testing.expect(t, found)
+
+	open_err: Error
+	conn, open_err = dsql.open(":memory:")
+	testing.expect_value(t, open_err, Error.None)
+	defer close()
+
+	shipped := with_steps(steps[:links_step])
+	defer steps = shipped
+	run(#load("testdata/schema_v0.sql", string))
+	testing.expect(t, migrate(":memory:", 0) == nil)
+
+	run(`INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (1, 'p', 0, 0, 2)`)
+	run(`INSERT INTO pages (id, project, name, position) VALUES (2, 1, 'Page 1', 0)`)
+	html := `<p style="color: red">designobo:1:2:9 <a href="designobo:1:2:12-5,13">a</a><a href='designobo:::14'>b</a><a href="designobo:1:2">page</a><i style="font:20:30px">x</i><a href="https://x.dev:1:2:3">c</a></p>`
+	insert :: `
+		INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at, rev)
+		VALUES (3, 2, 'A', 0, 0, 0, ?, 1, 0, 1)`
+	dsql.exec(conn, insert, html)
+
+	steps = shipped
+	testing.expect(t, migrate(":memory:", 0) == nil)
+
+	stored := make([dynamic]i64, context.temp_allocator)
+	dsql.select(conn, &stored, `SELECT target FROM frame_links WHERE frame = 3 ORDER BY target`)
+	testing.expectf(t, slice.equal(stored[:], []i64{12, 14}), "the step: %v", stored)
+	testing.expectf(t, slice.equal(link_targets(html), []i64{12, 14}), "%v", link_targets(html))
 }

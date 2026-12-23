@@ -62,6 +62,8 @@ Text_Scratch :: struct {
 	levels:   [dynamic]u8,
 	// The atomic inlines of the node being measured or laid out, set by layout (text_atoms).
 	atoms:    [dynamic]Atom,
+	// hang indents the lines of the paragraph being laid out after its first, px (para_hang).
+	hang:     f32,
 }
 
 text_scratch_init :: proc(scratch: ^Text_Scratch, allocator: runtime.Allocator) {
@@ -610,6 +612,8 @@ layout_para :: proc(
 	breaks := make([dynamic]int, context.temp_allocator)
 	indent: f32
 	if len(frame.lines) == int(text_info.line_first) do indent = first_line_indent(text_info, box_w)
+	scratch.hang = 0
+	if text_info.lists && wrap do scratch.hang = para_hang(glyphs, para, box_w)
 	if wrap do wrap_lines(glyphs, para, box_w, indent, text_info.wrap, &breaks)
 
 	line_start := 0
@@ -639,6 +643,7 @@ layout_para :: proc(
 	ink := line_ink(glyphs, line_start, len(glyphs))
 	last_indent: f32
 	if line_count == 0 do last_indent = indent
+	if line_start > 0 do last_indent = scratch.hang
 	overflows := ink > box_w - last_indent + WIDTH_TOLERANCE
 
 	if hard_end {
@@ -695,7 +700,7 @@ wrap_lines :: proc(
 	greedy_breaks(
 		glyphs,
 		para,
-		box_w + WIDTH_TOLERANCE,
+		box_w - state.text.hang + WIDTH_TOLERANCE,
 		box_w - indent + WIDTH_TOLERANCE,
 		wrap,
 		breaks,
@@ -866,6 +871,29 @@ first_line_indent :: proc(text_info: ^Text_Info, box_w: f32) -> f32 {
 	return text_info.indent_px + text_info.indent_pct * box_w
 }
 
+// para_hang is how far the lines a list item wraps to are indented: the width of its marker. It
+// needs state.text.glyph_x.
+@(private = "file")
+para_hang :: proc(glyphs: []Shaped_Glyph, para: string, box_w: f32) -> f32 {
+	marker := design.line_marker(para)
+	if marker.length == 0 do return 0
+
+	for glyph, i in glyphs {
+		if glyph.level & 1 == 1 do return 0
+		if int(glyph.cluster) < marker.length do continue
+
+		hang := state.text.glyph_x[i]
+		if hang > box_w * MAX_HANG do return 0
+		return hang
+	}
+
+	return 0
+}
+
+// A marker wider than this part of its text doesn't indent the lines after it.
+@(private = "file")
+MAX_HANG :: 0.5
+
 // Lays out glyphs[line_from:line_to] as one line, in visual order. With `ellipsis` the line is cut
 // so that it plus "…" fits the box (CSS text-overflow: ellipsis).
 emit_line :: proc(
@@ -891,6 +919,7 @@ emit_line :: proc(
 
 	indent: f32
 	if len(frame.lines) == int(text_info.line_first) do indent = first_line_indent(text_info, box_w)
+	if line_from > 0 do indent = scratch.hang
 	avail := box_w - indent
 
 	// Logical items of the line.
@@ -1026,6 +1055,13 @@ emit_line :: proc(
 	}
 
 	above, below := line_box(text_info, spans, scratch.items[:], line_height)
+	if state.text_edit.capturing && len(glyphs) == 0 {
+		if typing, ok := text_edit_typing_span(para_from); ok {
+			typing_above, typing_below := span_extent(text_info, typing, line_height)
+			above = max(above, typing_above)
+			below = max(below, typing_below)
+		}
+	}
 
 	// What is aligned to the line's top or bottom grows the line to fit, in order, as in Chrome.
 	for item in scratch.items {

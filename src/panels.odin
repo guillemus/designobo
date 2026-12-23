@@ -32,7 +32,7 @@ EXPORT_H :: f32(82)
 RAIL_W :: f32(40)
 
 @(private = "file")
-RAIL_H :: f32(73)
+RAIL_H :: f32(107)
 
 @(private = "file")
 TOGGLE_W :: f32(100)
@@ -1401,11 +1401,12 @@ Tool_Button :: struct {
 	tooltip: string,
 }
 
-// Select and Hand in a rail beside the sidebar.
+// Select, Hand and Note in a rail beside the sidebar.
 tool_rail :: proc() {
 	tools := [?]Tool_Button {
 		{.Move, .Move, shortcut_tip("Select", .Move_Tool)},
 		{.Hand, .Hand, shortcut_tip("Hand", .Hand_Tool)},
+		{.Note, .Text, shortcut_tip("Note", .Note_Tool)},
 	}
 
 	rect := rail_rect()

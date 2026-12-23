@@ -328,6 +328,14 @@ pick :: proc(
 		y0 := points[0].y
 		x1 := points[4].x
 		y1 := points[4].y
+
+		// Too short for all its edges, such as a line of text from afar, a node still has its sides.
+		is_line := y1 - y0 < 4 * HANDLE_PX && y1 - y0 >= HANDLE_PX && x1 - x0 >= 4 * HANDLE_PX
+		if is_line && abs(screen_y - points[3].y) <= (y1 - y0) / 4 {
+			if abs(screen_x - x1) <= HANDLE_SLOP do return .Handle, 3, selected_id
+			if abs(screen_x - x0) <= HANDLE_SLOP do return .Handle, 7, selected_id
+		}
+
 		if handle_shown(selected_span, 1) {
 			between_y := screen_y > y0 && screen_y < y1
 			between_x := screen_x > x0 && screen_x < x1

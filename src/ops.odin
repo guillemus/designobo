@@ -4,7 +4,6 @@ package designobo
 import "app:design"
 import "app:render"
 import "core:math"
-import "core:strconv"
 import "core:strings"
 
 // The edits the canvas and panels make, each as one undoable change of the frames' designs,
@@ -457,35 +456,60 @@ frame_width :: proc(key: string) -> f64 {
 	return FALLBACK_FRAME_WIDTH
 }
 
-// The text the open edit began with, to tell whether the agent changed it since.
+// The text as the open edit last read or saved it, to tell whether the agent changed it since, and
+// with its runs, to tell whether there is anything to save.
 text_edit_from: string
+text_edit_saved: string
 text_edit_from_mem: Swap
 
-text_edit_started :: proc(id: string) {
-	text: string
-	frame := find_design(app.designs, frame_of_node(id))
-	if frame != nil && read_design(app.designs, frame) {
-		if text_node, is_text := node_of(frame, id).(^design.Text); is_text {
-			text = design.plain_text(text_node)
-		}
-	}
-	text_edit_from = swap_clone(&text_edit_from_mem, text)
+text_edit_sync :: proc(text: string) {
+	state_length := render.text_edit_state()
+	allocator := swap(&text_edit_from_mem)
+	text_edit_from = strings.clone(text, allocator)
+	text_edit_saved = strings.clone(string(render.state.editor.out[:state_length]), allocator)
 }
 
-// What text editing leaves: the node's text, and its spans when it has runs in several formats.
-commit_text_edit :: proc() {
+// text_edit_start opens text id for editing, with the formatting its element writes.
+text_edit_start :: proc(id: string) -> bool {
+	frame := find_design(app.designs, frame_of_node(id))
+	text_node: ^design.Text
+	if frame != nil && read_design(app.designs, frame) {
+		text_node, _ = node_of(frame, id).(^design.Text)
+	}
+
+	if text_node == nil {
+		if !render.text_edit_begin(id) do return false
+
+		text_edit_sync("")
+		return true
+	}
+
+	base := design.text_base(text_node)
+	formats := design.text_formats(text_node, tick_alloc())
+	if !render.text_edit_begin(id, base, formats, is_note(frame)) do return false
+
+	if !render.state.text_edit.rich {
+		// The canvas shows an older drawing, whose runs aren't the text's.
+		draw_frame(frame, detail = true)
+		if !render.text_edit_begin(id, base, formats, is_note(frame)) do return false
+	}
+
+	text_edit_sync(design.plain_text(text_node))
+	return true
+}
+
+// commit_text_edit saves the edited text with its runs. final: the edit ends, so a text left empty
+// goes, and a note with nothing else in it too.
+commit_text_edit :: proc(final := false) {
 	text_edit := &render.state.text_edit
 	if !text_edit.active do return
 
-	id := string(text_edit.id[:])
+	id := strings.clone(string(text_edit.id[:]), tick_alloc())
+	content := strings.clone(string(text_edit.text[:]), design_alloc())
 	state_length := render.text_edit_state()
-
-	// editor.out is the renderer's scratch buffer; the document keeps the text, so it gets a copy.
-	edit_state := strings.clone(string(render.state.editor.out[:state_length]), design_alloc())
-	head, _, content := strings.partition(edit_state, "\n")
-	if len(head) == len(edit_state) {
-		return
-	}
+	unchanged := string(render.state.editor.out[:state_length]) == text_edit_saved
+	if content == "" && !final do return
+	if content != "" && unchanged do return
 
 	// The agent's writes since the edit began: read the frame again, not the copy from before them.
 	outside_refresh()
@@ -496,39 +520,34 @@ commit_text_edit :: proc() {
 
 	text_node, is_text := node_of(frame, id).(^design.Text)
 	if !is_text {
-		commit_instance_text(frame, id, content)
+		if !unchanged do commit_instance_text(frame, id, content)
 		return
 	}
 
+	if content == "" && note_emptied(frame, id) {
+		old_text := design.plain_text(text_node)
+		agent_wrote := old_text != text_edit_from
+		if unchanged && agent_wrote do return
+
+		tx_begin()
+		remove_design(frame.id)
+		tx_commit()
+		return
+	}
+	if unchanged do return
+
 	old_text := design.plain_text(text_node)
-	if old_text == content || content == text_edit_from do return
 	agent_changed := old_text != text_edit_from
 
-	// Runs are "end\tformat" with formats indexing the spans as they were.
-	spans := make([dynamic]design.Span, tick_alloc())
-	if len(text_node.spans) > 0 {
-		from := 0
-		for run in strings.split(head, ",", tick_alloc()) {
-			end_text, _, format_text := strings.partition(run, "\t")
-			end, _ := strconv.parse_int(end_text)
-			format, _ := strconv.parse_int(format_text)
-			end = clamp(end, from, len(content))
-			if end == from do continue
-
-			format_index := clamp(format, 0, len(text_node.spans) - 1)
-			span := text_node.spans[format_index]
-			span.text = content[from:end]
-			append(&spans, span)
-			from = end
-		}
-	}
-
+	was := note_text_of(frame)
 	tx_begin()
 	if editing(frame.id) != nil {
 		context.allocator = design_alloc()
-		has_spans := len(text_node.spans) > 0
-		doc, err := design.edit_text(frame.doc, id, old_text, content, spans[:], has_spans)
+		spans := render.text_edit_spans()
+		doc, err := design.edit_text(frame.doc, id, old_text, content, spans, text_edit.rich)
 		if edited(frame, doc, err) {
+			note_rename(frame, was)
+			note_height_free(frame)
 			if agent_changed do toast("The agent changed this text while you typed. Kept yours.")
 		} else {
 			draw_frame(frame)
@@ -536,6 +555,15 @@ commit_text_edit :: proc() {
 	}
 
 	tx_commit()
+	text_edit_sync(content)
+}
+
+@(private = "file")
+note_text_of :: proc(frame: ^Design) -> string {
+	if frame.kind != "note" do return ""
+
+	context.allocator = tick_alloc()
+	return note_text(frame)
 }
 
 // An instance shows a text of its component through a text prop, which the edit sets.

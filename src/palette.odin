@@ -4,6 +4,7 @@ import "app:arena"
 import "app:db"
 import "app:look"
 import "app:platform"
+import "app:render"
 import "app:theme"
 import "core:mem/virtual"
 import "core:slice"
@@ -12,19 +13,34 @@ import "libs:dui"
 
 // ⌘K, from anywhere: one box to jump to any project or page of the database by typing a few letters
 // of it, and to run the main commands. Results come in a section per kind. Frames aren't here:
-// there are thousands, mostly named by agents, and they bury the rest. ⌘F is the same box for the
+// there are thousands, mostly named by agents, and they bury the rest. Notes come up once something
+// is typed, by their name or their words, a few of them after the rest. ⌘F is the same box for the
 // open page's frames alone; the one picked is selected and zoomed to.
+// Writing a note, it picks what a link in it goes to, any frame of the database.
 
 Palette_Scope :: enum {
 	Everywhere, // ⌘K
 	Frames, // ⌘F
+	Link, // what a note links to
 }
 
 Palette_Kind :: enum {
 	Project,
 	Page,
 	Frame,
+	Note,
 	Action,
+	// Only when picking what a note links to.
+	Address,
+	New_Note,
+	Unlink,
+}
+
+// Link_Pick is the part of the edited note the picker makes a link of.
+Link_Pick :: struct {
+	from, to: int,
+	keeps:    bool, // links the text there; else what's picked is put in its place
+	linked:   bool, // it's a link already
 }
 
 Palette_Action :: enum {
@@ -49,6 +65,8 @@ Palette_Item :: struct {
 	pages:   int, // in its project
 	opened:  bool, // a page the user has opened
 	action:  Palette_Action,
+	text:    string, // a note's words, lowercase
+	found:   string, // the ones that matched, when nothing else did
 	score:   int,
 }
 
@@ -64,6 +82,9 @@ Palette :: struct {
 	mouse:      [2]f32,
 	query:      strings.Builder,
 	reveal:     bool,
+	link:       Link_Pick,
+	notes_read: bool,
+	item_count: int, // of items, without the ones made for the query
 }
 
 palette_state: Palette
@@ -76,6 +97,14 @@ PALETTE_RECENT_PAGES :: 4
 @(private = "file")
 PALETTE_RECENT_PROJECTS :: 3
 
+// Frames of the open page, when picking a link.
+@(private = "file")
+PALETTE_RECENT_FRAMES :: 8
+
+// Notes found, so they don't bury projects and pages.
+@(private = "file")
+PALETTE_NOTES_MAX :: 8
+
 @(private = "file")
 PALETTE_FADE_S :: 0.12
 
@@ -84,6 +113,13 @@ PALETTE_ROW_H :: f32(40)
 
 @(private = "file")
 PALETTE_HEADING_H :: f32(32)
+
+// palette_open_link opens it to pick what a part of the edited note links to.
+palette_open_link :: proc(pick: Link_Pick) {
+	palette_open(.Link)
+	palette_state.link = pick
+	palette_filter("")
+}
 
 palette_open :: proc(scope := Palette_Scope.Everywhere) {
 	if palette_state.open && palette_state.scope == scope {
@@ -110,19 +146,27 @@ palette_open :: proc(scope := Palette_Scope.Everywhere) {
 	palette_state.items = make([dynamic]Palette_Item, allocator)
 	palette_state.shown = make([dynamic]int, allocator)
 
-	end_text_edit()
+	if scope != .Link do end_text_edit()
 	switch scope {
 	case .Everywhere:
 		palette_load(allocator)
 	case .Frames:
 		palette_load_frames()
+	case .Link:
+		palette_load_linkable(allocator)
 	}
+	palette_state.item_count = len(palette_state.items)
 	palette_filter("")
 }
 
 palette_close :: proc() {
 	palette_state.last_query = ""
 	palette_state.open = false
+
+	// Back to writing.
+	if palette_state.scope == .Link && canvas.id != 0 {
+		dui.focus(dui_host.ui, canvas.id, prevent_scroll = true)
+	}
 }
 
 @(private = "file")
@@ -226,10 +270,46 @@ palette_load_frames :: proc() {
 	}
 }
 
+// What a note can link to: every frame and note but itself.
+@(private = "file")
+palette_load_linkable :: proc(allocator := context.allocator) {
+	linking_frame := frame_of_node(string(render.state.text_edit.id[:]))
+	for found_frame in db.frame_find(allocator) or_else nil {
+		if found_frame.frame != linking_frame {
+			append(&palette_state.items, palette_frame_item(found_frame, .Frame, allocator))
+		}
+	}
+}
+
+@(private = "file")
+palette_frame_item :: proc(
+	found_frame: db.Frame_Find,
+	kind: Palette_Kind,
+	allocator := context.allocator,
+) -> Palette_Item {
+	item := Palette_Item {
+		kind    = kind,
+		label   = found_frame.name,
+		detail  = found_frame.project_name,
+		project = found_frame.project,
+		page    = found_frame.page,
+		frame   = found_frame.frame,
+	}
+	if found_frame.pages > 1 {
+		item.detail = strings.concatenate(
+			{found_frame.project_name, " · ", found_frame.page_name},
+			allocator,
+		)
+	}
+
+	return item
+}
+
 // How well query matches: every word of it in the label, or else in where it is, the label's
 // letters in order at worst. -1 for no match.
 @(private = "file")
-palette_score :: proc(item: Palette_Item, query: string) -> int {
+palette_score :: proc(item: ^Palette_Item, query: string) -> int {
+	item.found = ""
 	label := strings.to_lower(item.label, tick_alloc())
 	detail := strings.to_lower(item.detail, tick_alloc())
 	total := 0
@@ -253,8 +333,12 @@ palette_score :: proc(item: Palette_Item, query: string) -> int {
 			}
 		} else if strings.contains(detail, word) {
 			word_score = 400
-		} else if letters_score := subsequence(label, word); letters_score >= 0 {
-			word_score = letters_score
+		} else {
+			word_score = subsequence(label, word)
+			if text_at := strings.index(item.text, word); text_at >= 0 && word_score < TEXT_SCORE {
+				word_score = TEXT_SCORE
+				if item.found == "" do item.found = found_words(item.text, text_at, len(word))
+			}
 		}
 
 		if word_score < 0 do return -1
@@ -263,6 +347,75 @@ palette_score :: proc(item: Palette_Item, query: string) -> int {
 	}
 
 	return total
+}
+
+// A word in a note's text counts for less than one in a name.
+@(private = "file")
+TEXT_SCORE :: 200
+
+// note_score puts a note under the projects, pages and commands with the words in their name or
+// place, but over those that only have the letters.
+@(private = "file")
+note_score :: proc(score: int) -> int {
+	return 200 + score / 10
+}
+
+@(private = "file")
+FOUND_BEFORE :: 24
+
+@(private = "file")
+FOUND_AFTER :: 40
+
+// found_words is the text around a match, to show why it's there.
+@(private = "file")
+found_words :: proc(text: string, at, length: int) -> string {
+	from := max(at - FOUND_BEFORE, 0)
+	if from > 0 {
+		space := strings.index_byte(text[from:at], ' ')
+		from = at if space < 0 else from + space + 1
+	}
+
+	to := min(at + length + FOUND_AFTER, len(text))
+	for to < len(text) && text[to] & 0xC0 == 0x80 {
+		to += 1
+	}
+
+	before := ""
+	after := ""
+	if from > 0 do before = "…"
+	if to < len(text) do after = "…"
+
+	return strings.concatenate(
+		{before, text[from:to], after},
+		virtual.arena_allocator(&palette_state.arena),
+	)
+}
+
+// palette_read_notes gives the notes their words, the first time something is looked for. In ⌘K it
+// also adds them.
+@(private = "file")
+palette_read_notes :: proc() {
+	if palette_state.notes_read || palette_state.scope == .Frames {
+		return
+	}
+
+	palette_state.notes_read = true
+	allocator := virtual.arena_allocator(&palette_state.arena)
+	if palette_state.scope == .Everywhere {
+		for found_frame in db.frame_find(allocator) or_else nil {
+			if found_frame.kind == "note" {
+				append(&palette_state.items, palette_frame_item(found_frame, .Note, allocator))
+			}
+		}
+		palette_state.item_count = len(palette_state.items)
+	}
+
+	texts, err := db.note_list_text(allocator)
+	if err != nil do return
+
+	for &item in palette_state.items {
+		if item.frame != 0 do item.text = texts[item.frame]
+	}
 }
 
 // Points for word's letters found in order in text, more when they run together or start words.
@@ -303,7 +456,9 @@ palette_filter :: proc(query: string) {
 	clear(&palette_state.shown)
 	palette_state.selected = 0
 	palette_state.reveal = true
+	resize(&palette_state.items, palette_state.item_count)
 	lower_query := strings.to_lower(strings.trim_space(query), tick_alloc())
+	if lower_query != "" do palette_read_notes()
 
 	if lower_query == "" {
 		switch palette_state.scope {
@@ -313,6 +468,9 @@ palette_filter :: proc(query: string) {
 			for i in 0 ..< min(len(palette_state.items), PALETTE_MAX) {
 				append(&palette_state.shown, i)
 			}
+		case .Link:
+			palette_show_page_frames()
+			palette_link_items("")
 		}
 		return
 	}
@@ -323,7 +481,7 @@ palette_filter :: proc(query: string) {
 			continue
 		}
 
-		item.score = palette_score(item, lower_query)
+		item.score = palette_score(&item, lower_query)
 		if item.score < 0 do continue
 
 		// Projects first among equals, then what's in the open project.
@@ -333,6 +491,7 @@ palette_filter :: proc(query: string) {
 		if app.screen == .Editor && item.project == app.project.id {
 			item.score += 30
 		}
+		if item.kind == .Note do item.score = note_score(item.score)
 
 		append(&palette_state.shown, i)
 	}
@@ -343,6 +502,18 @@ palette_filter :: proc(query: string) {
 
 	// Stable, so the database's own order (last opened, edited or changed first) breaks ties.
 	slice.stable_sort_by(palette_state.shown[:], by_score)
+
+	note_count := 0
+	for i := 0; i < len(palette_state.shown); {
+		if palette_state.items[palette_state.shown[i]].kind == .Note {
+			note_count += 1
+			if note_count > PALETTE_NOTES_MAX {
+				ordered_remove(&palette_state.shown, i)
+				continue
+			}
+		}
+		i += 1
+	}
 
 	if len(palette_state.shown) > PALETTE_MAX {
 		resize(&palette_state.shown, PALETTE_MAX)
@@ -362,6 +533,75 @@ palette_filter :: proc(query: string) {
 				append(&palette_state.shown, item_index)
 			}
 		}
+	}
+
+	palette_link_items(strings.trim_space(query))
+}
+
+// Nothing typed yet for a link: the first frames of the open page.
+@(private = "file")
+palette_show_page_frames :: proc() {
+	for item, i in palette_state.items {
+		if item.page != app.page do continue
+
+		append(&palette_state.shown, i)
+		if len(palette_state.shown) == PALETTE_RECENT_FRAMES do break
+	}
+}
+
+// palette_link_items adds what else can be picked for a link: the address typed, first, a new note
+// called like the query, last, and taking the link away.
+@(private = "file")
+palette_link_items :: proc(query: string) {
+	if palette_state.scope != .Link do return
+
+	allocator := virtual.arena_allocator(&palette_state.arena)
+	if address, is_address := link_target_of(query); is_address {
+		address_item := Palette_Item {
+			kind   = .Address,
+			label  = strings.clone(address, allocator),
+			detail = "Link to this address",
+		}
+		append(&palette_state.items, address_item)
+		inject_at(&palette_state.shown, 0, len(palette_state.items) - 1)
+	} else if query != "" {
+		note_item := Palette_Item {
+			kind   = .New_Note,
+			label  = strings.clone(query, allocator),
+			detail = "New note",
+		}
+		append(&palette_state.items, note_item)
+		append(&palette_state.shown, len(palette_state.items) - 1)
+	}
+
+	if palette_state.link.linked && query == "" {
+		append(&palette_state.items, Palette_Item{kind = .Unlink, label = "Remove link"})
+		inject_at(&palette_state.shown, 0, len(palette_state.items) - 1)
+	}
+}
+
+// palette_link makes the link picked.
+@(private = "file")
+palette_link :: proc(item: Palette_Item) {
+	pick := palette_state.link
+	palette_close()
+
+	#partial switch item.kind {
+	case .Frame:
+		link_put(pick, item.label, frame_link(item.project, item.page, item.frame))
+	case .Address:
+		link := item.label
+		label := link
+		if frame := link_frame(link); frame != 0 {
+			stored, err := db.frame_stored(frame, tick_alloc())
+			if err == nil do label = stored.name
+		}
+		link_put(pick, label, link)
+	case .New_Note:
+		link := note_new_beside(item.label)
+		if link != "" do link_put(pick, item.label, link)
+	case .Unlink:
+		link_put(pick, "", "")
 	}
 }
 
@@ -404,7 +644,7 @@ palette_show_recent :: proc() {
 // Whether a row is the first of its section, under the section's heading. Frames alone need none.
 @(private = "file")
 palette_starts_section :: proc(row: int) -> bool {
-	if palette_state.scope == .Frames do return false
+	if palette_state.scope != .Everywhere do return false
 	if row == 0 do return true
 
 	item := palette_state.items[palette_state.shown[row]]
@@ -425,8 +665,11 @@ palette_heading :: proc(kind: Palette_Kind, row: int) {
 		if palette_state.last_query == "" do title = "Recent pages"
 	case .Frame:
 		title = "Frames"
+	case .Note:
+		title = "Notes"
 	case .Action:
 		title = "Commands"
+	case .Address, .New_Note, .Unlink:
 	}
 
 	heading_id := dui.make_id(ui, #location(), u64(row))
@@ -449,9 +692,15 @@ palette_heading :: proc(kind: Palette_Kind, row: int) {
 
 @(private = "file")
 palette_go :: proc(item: Palette_Item) {
+	if palette_state.scope == .Link {
+		palette_link(item)
+		return
+	}
+
 	palette_close()
 
 	switch item.kind {
+	case .Address, .New_Note, .Unlink:
 	case .Action:
 		switch item.action {
 		case .New_Project:
@@ -489,6 +738,17 @@ palette_go :: proc(item: Palette_Item) {
 		if find_design(app.designs, item.frame) == nil do return
 
 		nav_leave()
+		select_only(frame_key(item.frame))
+		jump_to_frames(item.frame)
+
+	case .Note:
+		nav_leave()
+		if app.screen == .Editor && app.project.id == item.project {
+			if app.page != item.page do open_page(item.page)
+		} else {
+			open_project(item.project, item.page)
+		}
+
 		select_only(frame_key(item.frame))
 		jump_to_frames(item.frame)
 	}
@@ -629,10 +889,13 @@ palette :: proc() {
 		}
 		if dui.row(ui, header) {
 			dk_icon(.Search)
-			placeholder := "Search projects and pages"
+			placeholder := "Search projects, pages and notes"
 			if palette_state.scope == .Frames {
 				placeholder = "Search frames"
 				palette_page_chip()
+			}
+			if palette_state.scope == .Link {
+				placeholder = "Link to a frame, a new note or an address"
 			}
 
 			field_options := dui.Field {
@@ -714,6 +977,10 @@ palette :: proc() {
 				if item.kind == .Project do icon = .Grid
 				if item.kind == .Page do icon = .Folder
 				if item.kind == .Frame do icon = .Frame
+				if item.kind == .Note do icon = .Text
+				if item.kind == .Address do icon = .Link
+				if item.kind == .New_Note do icon = .Plus
+				if item.kind == .Unlink do icon = .Close
 
 				icon_color := theme.MUTED
 				label_tone := look.Tone.Secondary
@@ -738,10 +1005,14 @@ palette :: proc() {
 
 				// A lone page's name only matters when it's what matched.
 				searching := palette_state.last_query != ""
-				shows_detail := item.kind == .Frame || (item.kind == .Project && searching)
-				if shows_detail && item.detail != "" {
+				shows_detail := item.kind != .Action && item.kind != .Page
+				if item.kind == .Project && !searching do shows_detail = false
+
+				detail := item.detail
+				if item.found != "" do detail = item.found
+				if shows_detail && detail != "" {
 					dk_label(
-						item.detail,
+						detail,
 						{variant = .Label, tone = .Muted, width = dui.fit(0, palette_w * 0.45)},
 					)
 				}

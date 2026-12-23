@@ -26,6 +26,8 @@ Inherited :: struct {
 	invisible:   bool,
 	theme:       ^Theme,
 	dark:        bool,
+	// link is the href of the <a> around what is parsed.
+	link:        string,
 }
 
 root_inherited :: proc(theme: ^Theme = nil, dark := false) -> Inherited {

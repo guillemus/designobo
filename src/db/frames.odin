@@ -1,5 +1,6 @@
 package db
 
+import "core:strings"
 import "libs:dsql"
 
 Frame :: struct {
@@ -227,6 +228,7 @@ frame_write :: proc(frame: Frame, html: string) -> (rev: i64, err: Error) {
 		frame.parent,
 	) or_return
 	frame_set_images(frame.id, html) or_return
+	frame_set_links(frame.id, html) or_return
 
 	if opened do commit() or_return
 	return rev, nil
@@ -252,8 +254,131 @@ frame_delete :: proc(id: i64) -> (err: Error) {
 	defer if err != nil && opened do rollback()
 
 	frame_drop_images(id) or_return
+	frame_drop_links(id) or_return
 	dsql.exec(conn, query, id) or_return
 
 	if opened do commit() or_return
 	return nil
+}
+
+// note_list_text gives the words of every note, lowercase, by frame.
+note_list_text :: proc(allocator := context.allocator) -> (map[i64]string, Error) {
+	query :: `
+		SELECT id, html
+		FROM frames
+		WHERE id IN (SELECT id FROM frames WHERE kind = 'note')`
+
+	texts := make(map[i64]string, allocator = allocator)
+	rows, open_err := dsql.rows_open(conn, query)
+	if open_err != nil do return texts, open_err
+	defer dsql.rows_close(&rows)
+
+	note: struct {
+		id:   i64,
+		html: string,
+	}
+	for dsql.rows_next(&rows) {
+		dsql.rows_scan(&rows, &note) or_break
+		texts[note.id] = html_words(note.html, allocator)
+	}
+
+	return texts, rows.err
+}
+
+// html_words is the text of html, lowercase, a space for each run of tags and white space.
+html_words :: proc(html: string, allocator := context.allocator) -> string {
+	words := make([]u8, len(html), context.temp_allocator)
+	count := 0
+	all_ascii := true
+	in_tag := false
+	quote: u8
+
+	for i := 0; i < len(html); i += 1 {
+		char := html[i]
+		switch {
+		case in_tag && quote != 0:
+			if char == quote do quote = 0
+			continue
+		case in_tag && (char == '"' || char == '\''):
+			quote = char
+			continue
+		case in_tag:
+			in_tag = char != '>'
+			continue
+		case char == '<':
+			in_tag = true
+			// Formatting doesn't split a word.
+			tag := strings.trim_prefix(html[i + 1:], "/")
+			inline := strings.has_prefix(tag, "span") || strings.has_prefix(tag, "a ")
+			if inline || strings.has_prefix(tag, "a>") do continue
+			char = ' '
+		case char == '&':
+			entity, length := html_entity(html[i:])
+			if length > 0 {
+				char = entity
+				i += length - 1
+			}
+		}
+
+		blank := char == ' ' || char == '\n' || char == '\t' || char == '\r'
+		if blank {
+			if count == 0 || words[count - 1] == ' ' do continue
+			char = ' '
+		}
+		if char >= 'A' && char <= 'Z' do char += 'a' - 'A'
+		all_ascii &&= char < 0x80
+
+		words[count] = char
+		count += 1
+	}
+
+	text := strings.trim_space(string(words[:count]))
+	if all_ascii do return strings.clone(text, allocator)
+
+	return strings.to_lower(text, allocator)
+}
+
+@(private = "file")
+html_entity :: proc(text: string) -> (char: u8, length: int) {
+	entities := [?]struct {
+		name: string,
+		char: u8,
+	} {
+		{"&amp;", '&'},
+		{"&lt;", '<'},
+		{"&gt;", '>'},
+		{"&quot;", '"'},
+		{"&#34;", '"'},
+		{"&#39;", '\''},
+		{"&nbsp;", ' '},
+	}
+	for entity in entities {
+		if strings.has_prefix(text, entity.name) do return entity.char, len(entity.name)
+	}
+
+	return 0, 0
+}
+
+Frame_Find :: struct {
+	frame, page, project:          i64,
+	name, page_name, project_name: string,
+	kind:                          string,
+	edited:                        i64,
+	pages:                         int,
+}
+
+frame_find :: proc(allocator := context.allocator) -> ([dynamic]Frame_Find, Error) {
+	query :: `
+		SELECT f.id AS frame, f.name AS name, f.kind AS kind, g.id AS page, g.name AS page_name, p.id AS project,
+			coalesce(nullif(p.name, ''), 'Untitled project') AS project_name,
+			p.updated_at AS edited,
+			(SELECT count(*) FROM pages h WHERE h.project = p.id) AS pages
+		FROM frames f
+		JOIN pages g ON g.id = f.page
+		JOIN projects p ON p.id = g.project
+		ORDER BY p.updated_at DESC, g.position, f.position, f.id`
+
+	found := make([dynamic]Frame_Find, allocator)
+	err := dsql.select(conn, &found, query)
+	return found, err
 }

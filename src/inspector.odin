@@ -171,6 +171,11 @@ inspector :: proc() {
 		return
 	}
 
+	// A note of one text is that text to the user: selecting either shows both as one thing.
+	note := is_note(frame)
+	note_text := note_only_text(frame)
+	if note_text != nil do id = design.base_of(frame.doc.root).id
+
 	node := node_of(frame, id)
 	if node == nil {
 		drawn_layer(id)
@@ -184,6 +189,10 @@ inspector :: proc() {
 	if root && design_placed(app.designs, frame.id) {
 		icon_name = "component"
 		kind = "Component"
+	}
+	if root && note {
+		icon_name = "text"
+		kind = "Note"
 	}
 	if !root {
 		kind = strings.to_pascal_case(design.type_of(node), tick_alloc())
@@ -203,27 +212,21 @@ inspector :: proc() {
 	drawn_node := &drawn_frame.nodes[ref.node]
 	parent_box := drawn_frame.nodes[drawn_node.parent].box
 
-	shown_x := world_box[0]
-	shown_y := world_box[1]
-	if !root {
-		shown_x = f64(drawn_node.box.x - parent_box.x)
-		shown_y = f64(drawn_node.box.y - parent_box.y)
-	}
-
-	if section("Position") {
-		if pair() {
-			if new_x, ok := num_field("X", "insp-x", shown_x, "X"); ok {
-				if root {
-					move_frames_by({id}, new_x - world_box[0], 0)
-				} else if drawn_node.absolute {
+	// What sits on the canvas, frames and notes, is moved by dragging it.
+	if !root && !note {
+		// Read before the fields, as an edit draws the frame again.
+		shown_x := f64(drawn_node.box.x - parent_box.x)
+		shown_y := f64(drawn_node.box.y - parent_box.y)
+		absolute := drawn_node.absolute
+		if section("Position") {
+			if !absolute {
+				position_shown(shown_x, shown_y)
+			} else if pair() {
+				if new_x, ok := num_field("X", "insp-x", shown_x, "X"); ok {
 					set_css(id, "left", design.css_px(new_x, tick_alloc()))
 				}
-			}
 
-			if new_y, ok := num_field("Y", "insp-y", shown_y, "Y"); ok {
-				if root {
-					move_frames_by({id}, 0, new_y - world_box[1])
-				} else if drawn_node.absolute {
+				if new_y, ok := num_field("Y", "insp-y", shown_y, "Y"); ok {
 					set_css(id, "top", design.css_px(new_y, tick_alloc()))
 				}
 			}
@@ -233,43 +236,61 @@ inspector :: proc() {
 	if text, is_text := node.(^design.Text); is_text {
 		typography_section(id, text)
 	}
+	if note_text != nil do typography_section(note_text.id, note_text)
 
 	if section("Layout") {
 		if group("Dimensions") {
 			if pair() {
+				// A note is as tall as its words, and its texts are as wide as it is.
+				_, is_text := node.(^design.Text)
+				is_note_text := is_text && is_top_layer(frame, id)
+				has_shape := (root || is_note_text) && note_has_shape(frame)
 				new_w, w_ok := num_field("W", "insp-w", world_box[2], "Width")
 				if w_ok && new_w >= 1 {
-					if root {
+					if has_shape {
+						note_shape_set(frame.id, frame.x, frame.y, note_size(frame.doc), new_w)
+					} else if root {
 						commit_frame_box(frame.id, world_box[0], world_box[1], new_w, world_box[3])
 					} else {
 						set_css(id, "width", design.css_px(new_w, tick_alloc()))
 					}
 				}
 
-				new_h, h_ok := num_field("H", "insp-h", world_box[3], "Height")
-				if h_ok && new_h >= 1 {
-					if root {
-						commit_frame_box(frame.id, world_box[0], world_box[1], world_box[2], new_h)
-					} else {
-						set_css(id, "height", design.css_px(new_h, tick_alloc()))
+				if has_shape {
+					_ = dui.leaf(dui_host.ui, {width = dui.fixed(HALF_W)})
+				} else {
+					new_h, h_ok := num_field("H", "insp-h", world_box[3], "Height")
+					if h_ok && new_h >= 1 {
+						if root {
+							commit_frame_box(
+								frame.id,
+								world_box[0],
+								world_box[1],
+								world_box[2],
+								new_h,
+							)
+						} else {
+							set_css(id, "height", design.css_px(new_h, tick_alloc()))
+						}
 					}
 				}
 			}
 		}
 
-		if box, is_box := node.(^design.Box); is_box && box.layout != .None {
+		box, is_box := node.(^design.Box)
+		if is_box && box.layout != .None && !(root && note) {
 			if group(tprintf("Auto layout · %v", box.layout)) {
 				if pair() {
 					if new_gap, ok := num_field("Gap", "insp-gap", box.gap, "Gap"); ok {
 						set_css(id, "gap", design.css_px(max(new_gap, 0), tick_alloc()))
 					}
 
-					new_padding, padding_ok := num_field(
-						"Padding",
-						"insp-pad",
-						box.padding[0],
-						"Padding",
-					)
+					// Layout counts the stroke as padding; the CSS padding doesn't.
+					padding := box.padding[0]
+					if stroke, has_stroke := box.paint.stroke.?; has_stroke {
+						padding = max(padding - stroke.width[0], 0)
+					}
+					new_padding, padding_ok := num_field("Padding", "insp-pad", padding, "Padding")
 					if padding_ok {
 						set_css(id, "padding", design.css_px(max(new_padding, 0), tick_alloc()))
 					}
@@ -279,6 +300,7 @@ inspector :: proc() {
 	}
 
 	if root do frame_theme_section(frame)
+	if root || note do linked_from_section(frame.id)
 
 	paint: ^design.Paint
 	#partial switch layer in node {
@@ -316,7 +338,7 @@ inspector :: proc() {
 				}
 			}
 
-			if paint != nil {
+			if paint != nil && !(root && note) {
 				if group("Corner radius", HALF_W) {
 					radius_field(frame, id, paint.radius[0])
 				}
@@ -328,9 +350,68 @@ inspector :: proc() {
 
 	if paint == nil do return
 
+	// A note is its words: a fill or stroke shows only where there is one already.
+	only_set := root && note
+	fill_section(id, paint, only_set)
+	stroke_section(id, paint, only_set)
+}
+
+// inspector_shows says whether the panel is about layer id: the selected one, or the other half of
+// a note of one text.
+inspector_shows :: proc(id: string) -> bool {
+	if len(app.selection) != 1 do return false
+	if app.selection[0] == id do return true
+
+	frame := find_design(app.designs, frame_of_node(id))
+	if frame == nil ||
+	   frame_of_node(app.selection[0]) != frame.id ||
+	   !read_design(app.designs, frame) {
+		return false
+	}
+
+	return note_only_text(frame) != nil
+}
+
+@(private = "file")
+fill_section :: proc(id: string, paint: ^design.Paint, only_set: bool) {
+	hidden_fill, hidden := inspector_state.hidden_fills[id]
+	has_fill := paint.fill != nil
+	if only_set && !has_fill && !hidden do return
+
 	if app_theme() != nil {
 		if section("Fill") do color_row(id, "background", paint.fill, "Fill")
-		stroke, has_stroke := paint.stroke.?
+		return
+	}
+
+	action := Section_Action.Remove
+	if !has_fill && !hidden do action = .Add
+
+	acted := false
+	if section("Fill", action, &acted) {
+		if has_fill {
+			fill_row(id, paint.fill, false)
+		} else if hidden {
+			hidden_color, _ := design.parse_color(hidden_fill)
+			fill_row(id, design.Solid{hidden_color}, true)
+		}
+	}
+	if !acted do return
+
+	if action == .Add {
+		set_css(id, "background", "#ffffff")
+		return
+	}
+
+	delete_key(&inspector_state.hidden_fills, id)
+	if has_fill do set_css(id, "background", "")
+}
+
+@(private = "file")
+stroke_section :: proc(id: string, paint: ^design.Paint, only_set: bool) {
+	stroke, has_stroke := paint.stroke.?
+	if only_set && !has_stroke do return
+
+	if app_theme() != nil {
 		if section("Stroke") {
 			if !has_stroke {
 				color_row(id, "border-color", nil, "Stroke")
@@ -342,25 +423,27 @@ inspector :: proc() {
 		return
 	}
 
-	hidden_fill, fill_hidden := inspector_state.hidden_fills[id]
-	has_fill := paint.fill != nil
-	fill_added := false
-	if section("Fill", add = !has_fill && !fill_hidden, added = &fill_added) {
-		if fill_hidden && !has_fill {
-			hidden_color, _ := design.parse_color(hidden_fill)
-			fill_row(id, design.Solid{hidden_color}, true)
-		} else if has_fill {
-			fill_row(id, paint.fill, false)
+	action := Section_Action.Remove
+	if !has_stroke do action = .Add
+
+	acted := false
+	if section("Stroke", action, &acted) {
+		if has_stroke {
+			if pair() {
+				color_row(id, "border-color", design.Solid{stroke.color}, "Stroke")
+				stroke_width_field(id, stroke)
+			}
 		}
 	}
-	if fill_added do set_css(id, "background", "#ffffff")
+	if !acted do return
 
-	stroke, has_stroke := paint.stroke.?
-	stroke_added := false
-	if section("Stroke", add = !has_stroke, added = &stroke_added) {
-		if has_stroke do stroke_row(id, stroke)
-	}
-	if stroke_added do set_css(id, "border", "1px solid #000000")
+	// What the pickers set on their own goes too, or it would colour the next stroke.
+	styles := make(design.Styles, allocator = tick_alloc())
+	styles["border-color"] = ""
+	styles["border-width"] = ""
+	styles["border"] = ""
+	if action == .Add do styles["border"] = "1px solid #000000"
+	set_styles(id, styles)
 }
 
 @(private = "file")
@@ -392,16 +475,6 @@ fill_row :: proc(id: string, fill: design.Fill, hidden: bool) {
 }
 
 @(private = "file")
-stroke_row :: proc(id: string, stroke: design.Stroke) {
-	if dui.row(dui_host.ui, {width = dui.grow(), gap = 8, align = .Center}) {
-		color_row(id, "border-color", design.Solid{stroke.color}, "Stroke")
-		stroke_width_field(id, stroke)
-
-		if row_action(.Minus, "Remove stroke") do set_css(id, "border", "")
-	}
-}
-
-@(private = "file")
 stroke_width_field :: proc(id: string, stroke: design.Stroke) {
 	typed, done := dk_field(
 		format_num(stroke.width[0]),
@@ -425,7 +498,6 @@ row_action :: proc(
 	icon: look.Icon,
 	tip: string,
 	height := ROW_H,
-	tooltip := true,
 	loc := #caller_location,
 ) -> bool {
 	ui := dui_host.ui
@@ -449,7 +521,7 @@ row_action :: proc(
 
 	dk_icon(icon, ink, 16)
 	dui.leave(ui)
-	if tooltip do dk_tooltip(tip, id)
+	dk_tooltip(tip, id)
 	return result.clicked
 }
 
@@ -556,7 +628,14 @@ typography_section :: proc(id: string, text: ^design.Text) {
 
 			new_size, size_ok := num_field("Size", "insp-size", text.font_size, "Font size")
 			if size_ok && new_size > 0 {
-				set_css(id, "font-size", design.css_px(new_size, tick_alloc()))
+				frame := find_design(app.designs, frame_of_node(id))
+				if frame != nil && note_has_shape(frame) && note_only_text(frame) != nil {
+					// Its headings follow.
+					width := frame_width(frame_key(frame.id))
+					note_shape_set(frame.id, frame.x, frame.y, new_size, width)
+				} else {
+					set_css(id, "font-size", design.css_px(new_size, tick_alloc()))
+				}
 			}
 		}
 
@@ -629,6 +708,86 @@ drawn_layer :: proc(id: string) {
 	component_link(component, source, "This layer comes from a component.")
 }
 
+@(private = "file")
+Linked_From :: struct {
+	frame:     i64,
+	scene_gen: u64,
+	frames:    []db.Frame_Linking,
+	mem:       Swap,
+}
+
+@(private = "file")
+linked_from: Linked_From
+
+@(private = "file")
+LINKED_FROM_MAX :: 20
+
+// linked_from_section lists the frames whose text links to frame.
+@(private = "file")
+linked_from_section :: proc(frame: i64) {
+	scene_gen := render.state.scene_gen
+	if linked_from.frame != frame || linked_from.scene_gen != scene_gen {
+		linked_from.frame = frame
+		linked_from.scene_gen = scene_gen
+		linking, err := db.frame_list_linking(frame, swap(&linked_from.mem))
+		linked_from.frames = linking[:]
+		if err != nil do linked_from.frames = nil
+	}
+	if len(linked_from.frames) == 0 do return
+
+	ui := dui_host.ui
+	chosen := -1
+	if section("Linked from") {
+		if dui.column(ui, {width = dui.grow(), gap = 2}) {
+			for linking, i in linked_from.frames {
+				if i == LINKED_FROM_MAX {
+					more := tprintf("%d more", len(linked_from.frames) - i)
+					dk_label(more, {variant = .Label, tone = .Muted})
+					break
+				}
+
+				row_id := dui.make_id(ui, #location(), u64(linking.frame))
+				row := dui.interact(ui, row_id)
+				if row.clicked do chosen = i
+
+				row_box := dui.Box {
+					dir       = .Row,
+					width     = dui.grow(),
+					height    = dui.fixed(ROW_H),
+					padding   = dui.pad(8, 0),
+					gap       = 8,
+					align     = .Center,
+					radius    = theme.RADIUS_MD,
+					clickable = true,
+					cursor    = .Pointer,
+					role      = .Button,
+					label     = linking.name,
+				}
+				if row.hovered do row_box.fill = theme.SURFACE_RAISED
+				dui.enter_node(ui, row_id, row_box)
+				dk_icon(.Link, theme.MUTED, 14)
+				dk_label(linking.name, {variant = .Compact, width = dui.grow()})
+
+				place := ""
+				if linking.project != app.project.id {
+					place = linking.project_name
+				} else if linking.page != app.page {
+					place = linking.page_name
+				}
+				if place != "" {
+					dk_label(place, {variant = .Label, tone = .Muted, width = dui.fit(0, HALF_W)})
+				}
+				dui.leave(ui)
+			}
+		}
+	}
+
+	if chosen >= 0 {
+		linking := linked_from.frames[chosen]
+		open_frames(linking.project, linking.page, {linking.frame})
+	}
+}
+
 // A button that opens the component on its page and selects node there, under note if any.
 @(private = "file")
 // component_link goes to a component; detach, an instance's id, adds a button that detaches it.
@@ -662,8 +821,22 @@ component_link :: proc(component: i64, node: string, note := "", detach := "") {
 	}
 }
 
+@(private = "file")
+Section_Action :: enum u8 {
+	None,
+	Add,
+	Remove,
+}
+
+// section is a titled part of the panel. With Add its whole title is the button; with Remove only
+// the minus is, where the plus was. acted says it was clicked.
 @(deferred_out = insp_end)
-section :: proc(label: string, add := false, added: ^bool = nil, loc := #caller_location) -> bool {
+section :: proc(
+	label: string,
+	action := Section_Action.None,
+	acted: ^bool = nil,
+	loc := #caller_location,
+) -> bool {
 	ui := dui_host.ui
 	box := dui.Box {
 		width = dui.grow(),
@@ -674,20 +847,42 @@ section :: proc(label: string, add := false, added: ^bool = nil, loc := #caller_
 	}
 	dui.enter(ui, box, loc)
 
-	if dui.row(ui, {width = dui.grow(), height = dui.fixed(20), align = .Center}) {
-		dk_label(
-			label,
-			{variant = .Label, weight = .Semibold, tone = .Secondary, width = dui.grow()},
-		)
-		if add {
-			add_label := tprintf("Add %s", strings.to_lower(label, tick_alloc()))
-			if row_action(.Plus, add_label, 20, false) && added != nil {
-				added^ = true
-			}
+	title := dui.Box {
+		dir    = .Row,
+		width  = dui.grow(),
+		height = dui.fixed(20),
+		align  = .Center,
+	}
+	if action == .Add {
+		title_id := dui.make_id(ui, #location())
+		result := dui.interact(ui, title_id)
+		title.clickable = true
+		title.cursor = .Pointer
+		title.role = .Button
+		title.label = tprintf("Add %s", strings.to_lower(label, tick_alloc()))
+		dui.enter_node(ui, title_id, title)
+
+		ink := theme.MUTED
+		if result.hovered do ink = theme.INK
+
+		section_label(label)
+		dk_icon(.Plus, ink, 16)
+		dui.leave(ui)
+		if result.clicked do acted^ = true
+	} else if dui.row(ui, title) {
+		section_label(label)
+		if action == .Remove {
+			remove_label := tprintf("Remove %s", strings.to_lower(label, tick_alloc()))
+			if row_action(.Minus, remove_label, 20) do acted^ = true
 		}
 	}
 
 	return true
+}
+
+@(private = "file")
+section_label :: proc(label: string) {
+	dk_label(label, {variant = .Label, weight = .Semibold, tone = .Secondary, width = dui.grow()})
 }
 
 @(deferred_out = insp_end)
@@ -708,6 +903,37 @@ group :: proc(label: string, width: f32 = 0, loc := #caller_location) -> bool {
 pair :: proc(loc := #caller_location) -> bool {
 	dui.enter(dui_host.ui, {dir = .Row, width = dui.grow(), gap = 8}, loc)
 	return true
+}
+
+// position_shown is where layout put a layer: numbers to read, as only layout can change them.
+@(private = "file")
+position_shown :: proc(x, y: f64) {
+	ui := dui_host.ui
+	id := dui.make_id(ui, #location())
+	dui.enter_node(ui, id, {dir = .Row, width = dui.grow(), gap = 8, block_pointer = true})
+
+	number_shown :: proc(prefix: string, value: f64, key: u64) {
+		box := dui.Box {
+			dir = .Row,
+			width = dui.grow(),
+			height = dui.fixed(ROW_H),
+			align = .Center,
+			gap = 6,
+			padding = {left = 8, right = 8},
+			key = key,
+		}
+		if dui.box(dui_host.ui, box) {
+			if dui.column(dui_host.ui, {width = dui.fit(12), align = .Center}) {
+				dk_label(prefix, {variant = .Label, weight = .Medium, tone = .Muted})
+			}
+			dk_label(format_num(value), {variant = .Compact, tone = .Muted})
+		}
+	}
+	number_shown("X", x, 0)
+	number_shown("Y", y, 1)
+
+	dui.leave(ui)
+	dk_tooltip("Placed by the layout", id)
 }
 
 set_css :: proc(id, prop, value: string) {

@@ -73,6 +73,17 @@ CREATE TABLE frame_images (
 CREATE INDEX frame_images_image
     ON frame_images (image);
 
+-- Which frame links to which, as href="designobo:PROJECT:PAGE:FRAME" in its html. frame_write
+-- keeps it. target may be gone: the link is broken, and works again if undo brings it back.
+CREATE TABLE frame_links (
+    frame INTEGER NOT NULL REFERENCES frames(id),
+    target INTEGER NOT NULL,
+    PRIMARY KEY (frame, target)
+) WITHOUT ROWID;
+
+CREATE INDEX frame_links_target
+    ON frame_links (target);
+
 CREATE TABLE fonts (
     key TEXT PRIMARY KEY,
     bytes BLOB NOT NULL

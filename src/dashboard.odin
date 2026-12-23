@@ -414,7 +414,7 @@ search_button :: proc(width: f32 = 240) {
 	}
 	dui.enter_node(ui, id, box)
 	dk_icon(.Search)
-	_ = dk_label("Search projects and pages", {tone = .Muted, width = dui.grow()})
+	_ = dk_label("Search projects, pages and notes", {tone = .Muted, width = dui.grow()})
 	if keys := shortcut_text(.Search); keys != "" do dk_kbd(keys)
 	dui.leave(ui)
 }

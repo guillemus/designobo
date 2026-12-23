@@ -351,6 +351,19 @@ Text :: struct {
 	// children are the atomic inlines on the text's lines (inline-blocks, images, svgs), each
 	// where the text has an OBJECT_CHAR.
 	children:         [dynamic]Node,
+	// link is where the element itself, or one around it, goes as a link; its spans' are inside it.
+	link:             string,
+	// folded is the format all of the text shares, which typography has too; nil when none.
+	folded:           ^Folded_Format,
+	// lists hangs the lines a list item of the text wraps to under its words (data-lists).
+	lists:            bool,
+}
+
+// Folded_Format is a format inside a text's element that its whole text shares: base is the
+// element's own style, which the span's fields are relative to.
+Folded_Format :: struct {
+	base: Typography,
+	span: Span,
 }
 
 Image :: struct {
@@ -867,6 +880,8 @@ Span :: struct {
 	// align places the span by the font metrics of the text or the line (vertical-align: middle,
 	// text-top, text-bottom, top, bottom).
 	align:         Maybe(Inline_Align),
+	// link is where the run's <a href> goes, "" for none. The run's look is its own style.
+	link:          string,
 }
 
 Inline_Align :: enum u8 {

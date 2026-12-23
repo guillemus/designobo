@@ -149,6 +149,9 @@ first_screen :: proc() {
 	} else {
 		open_dashboard()
 	}
+
+	open_take()
+	_ = open_asked()
 }
 
 // Between frames, each time the loop wakes: what other processes and threads changed.
@@ -372,6 +375,7 @@ tick :: proc() {
 			canvas_input()
 		}
 
+		links_check()
 		render.state.camera_target = cam_headed()
 		render.camera_snap()
 		render.frame_begin()

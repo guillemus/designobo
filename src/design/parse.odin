@@ -694,6 +694,7 @@ parse_element :: proc(
 	}
 
 	style := compute_style(tag, decls, parent, scope)
+	if href, is_link := link_href(el); is_link do style.inherit.link = href
 	// A display: none element is a hidden layer laid out as without it, for a prop to show.
 	hide := style.display == "none"
 
@@ -1234,6 +1235,7 @@ text_element :: proc(
 	if !style_has_box(style) && !clips {
 		text := new(Text)
 		text.base = parser_base(parser, el, "")
+		_, text.lists = html_attr(el, "data-lists")
 		apply_text(style, text, parent, scope)
 
 		text_context := parent
@@ -1404,6 +1406,7 @@ collect_runs :: proc(
 
 			child_context := parent
 			child_context.inherit = style.inherit
+			if href, is_link := link_href(node); is_link do child_context.inherit.link = href
 			collect_runs(parser, child_nodes(node), child_context, scope, runs, depth)
 		}
 	}
@@ -1478,6 +1481,7 @@ fill_text :: proc(
 		buffers.busy = false
 	}
 
+	text.link = parent.inherit.link
 	collect_runs(parser, nodes, parent, scope, &runs, depth)
 	set_runs(text, runs[:], scope)
 }
@@ -1569,6 +1573,7 @@ set_runs :: proc(text: ^Text, runs: []Run, scope: Scope) {
 		span := span_for("", run_typography, text.typography)
 		if run.inherited.shift != 0 do span.shift = round2(run.inherited.shift)
 		span.align = run.inherited.align
+		if run.inherited.link != text.link do span.link = run.inherited.link
 		append(&sizes, sizing_of(run.inherited))
 
 		span_count := len(spans)
@@ -1603,6 +1608,7 @@ set_runs :: proc(text: ^Text, runs: []Run, scope: Scope) {
 
 	text.text = ""
 	text.spans = nil
+	text.folded = nil
 	if len(spans) == 0 do return
 
 	all_text := strings.clone(string(content[:]))
@@ -1622,6 +1628,14 @@ set_runs :: proc(text: ^Text, runs: []Run, scope: Scope) {
 		}
 
 		return
+	}
+
+	if shared != {} {
+		text.folded = new(Folded_Format)
+		text.folded^ = {
+			base = text.typography,
+			span = shared,
+		}
 	}
 
 	apply_span_format(text, shared)
@@ -1771,7 +1785,8 @@ same_format :: proc(a, b: Span) -> bool {
 		a.font_features == b.font_features &&
 		a.font_size == b.font_size &&
 		a.shift == b.shift &&
-		a.align == b.align \
+		a.align == b.align &&
+		a.link == b.link \
 	)
 }
 

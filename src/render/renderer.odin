@@ -54,6 +54,7 @@ State :: struct {
 	solo:                      [dynamic]u8, // draw only the frame holding this node id
 	editor:                    Editor,
 	text_edit:                 Text_Edit,
+	broken_runs:               [dynamic]Broken_Run,
 	clip_stack:                [dynamic]Clip_Frame,
 	// Text drawn in one color instead of its own: shadows and background-clip: text masks.
 	ink:                       Maybe(Color),

@@ -231,8 +231,11 @@ writer_node :: proc(
 			writer_node(&atom_writer, child, atom_context, 0, "")
 			atoms[i] = strings.trim_right_space(strings.to_string(atom_writer.builder))
 		}
+		link := layer.link
+		if layer.folded != nil && link == "" do link = layer.folded.span.link
+
 		paragraph := strings.concatenate(
-			{"<", tag, attrs, ">", rich_text(layer, atoms), "</", tag, ">\n"},
+			{"<", tag, attrs, ">", rich_text(layer, atoms, link), "</", tag, ">\n"},
 		)
 		strings.write_string(builder, paragraph)
 
@@ -288,6 +291,10 @@ mark_attrs :: proc(node: Node) -> string {
 				strings.concatenate({` data-slot="`, escape_attr(slot_name), `"`}),
 			)
 		}
+	}
+
+	if text, ok := node.(^Text); ok && text.lists {
+		strings.write_string(&builder, " data-lists")
 	}
 
 	if base.hidden do strings.write_string(&builder, " hidden")
@@ -420,9 +427,15 @@ atom_text :: proc(text: string, atoms: []string, next: ^int) -> string {
 }
 
 // rich_text is a text's content as inline HTML; atoms are the HTML of its children.
-rich_text :: proc(text: ^Text, atoms: []string = nil) -> string {
+// link is for all of the text, when the element written around it isn't one.
+rich_text :: proc(text: ^Text, atoms: []string = nil, link := "") -> string {
 	next := 0
-	if len(text.spans) == 0 do return atom_text(text.text, atoms, &next)
+	if len(text.spans) == 0 {
+		content := atom_text(text.text, atoms, &next)
+		if link == "" do return content
+
+		return strings.concatenate({`<a href="`, escape_attr(link), `">`, content, "</a>"})
+	}
 
 	builder := strings.builder_make()
 	for span in text.spans {
@@ -459,15 +472,28 @@ rich_text :: proc(text: ^Text, atoms: []string = nil) -> string {
 			append(&decls, Decl{"vertical-align", INLINE_ALIGN_NAMES[align]})
 		}
 
-		if len(decls) == 0 {
-			strings.write_string(&builder, atom_text(span.text, atoms, &next))
+		span_link := span.link
+		if span_link == "" do span_link = link
+
+		content := atom_text(span.text, atoms, &next)
+		if len(decls) == 0 && span_link == "" {
+			strings.write_string(&builder, content)
 			continue
 		}
 
-		style := escape_attr(style_attr(decls[:]))
-		span_html := strings.concatenate(
-			{`<span style="`, style, `">`, atom_text(span.text, atoms, &next), "</span>"},
-		)
+		tag := "span"
+		href := ""
+		if span_link != "" {
+			tag = "a"
+			href = strings.concatenate({` href="`, escape_attr(span_link), `"`})
+		}
+
+		style := ""
+		if len(decls) > 0 {
+			style = strings.concatenate({` style="`, escape_attr(style_attr(decls[:])), `"`})
+		}
+
+		span_html := strings.concatenate({"<", tag, href, style, ">", content, "</", tag, ">"})
 		strings.write_string(&builder, span_html)
 	}
 

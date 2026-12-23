@@ -633,12 +633,32 @@ inherit_change :: proc(text: ^Text, old_inherited, new_inherited: Inherited) {
 	}
 }
 
-// normalize_spans merges spans with the same formatting and folds formatting shared by all of
-// them into the node.
-normalize_spans :: proc(text: ^Text) {
-	merged: [dynamic]Span
+// text_base is the style of a text's own element, which its spans are relative to.
+text_base :: proc(text: ^Text) -> Typography {
+	if text.folded != nil do return text.folded.base
 
-	for span in text.spans {
+	return text.typography
+}
+
+// text_formats are the formats of a text's runs as its element holds them, one per span, or one
+// for all of the text.
+text_formats :: proc(text: ^Text, allocator := context.allocator) -> []Span {
+	if len(text.spans) > 0 {
+		formats := make([]Span, len(text.spans), allocator)
+		copy(formats, text.spans[:])
+		return formats
+	}
+
+	formats := make([]Span, 1, allocator)
+	if text.folded != nil do formats[0] = text.folded.span
+
+	return formats
+}
+
+// merge_spans joins neighbours with the same formatting.
+merge_spans :: proc(spans: []Span) -> [dynamic]Span {
+	merged: [dynamic]Span
+	for span in spans {
 		merged_count := len(merged)
 		if merged_count > 0 && same_format(merged[merged_count - 1], span) {
 			last := &merged[merged_count - 1]
@@ -649,14 +669,7 @@ normalize_spans :: proc(text: ^Text) {
 		append(&merged, span)
 	}
 
-	if len(merged) == 1 {
-		apply_span_format(text, merged[0])
-		text.text = merged[0].text
-		text.spans = nil
-		return
-	}
-
-	text.spans = merged
+	return merged
 }
 
 // set_text replaces a text node's content with plain text or inline-formatted HTML (b, strong,
@@ -682,9 +695,9 @@ set_text :: proc(doc: Document, node_id, content: string) -> (Document, [dynamic
 }
 
 // edit_text sets a text node's content the way the canvas's text editing draws it, for the
-// text was it started from. Spans, when given, are the whole text with each run's formatting;
-// runs of the same formatting merge, and one left folds into the node. Without spans (has_spans
-// false) the text keeps the node's formatting. White space is kept.
+// text was it started from. Spans, when given, are the whole text with each run's formatting,
+// relative to text_base; runs of the same formatting merge. Without spans (has_spans false) the
+// text has no formatting but its element's. White space is kept.
 edit_text :: proc(
 	doc: Document,
 	node_id, was, content: string,
@@ -723,9 +736,7 @@ edit_text :: proc(
 		edited.text = content
 		edited.spans = nil
 	case:
-		edited.spans = make([dynamic]Span, len(spans))
-		copy(edited.spans[:], spans)
-		normalize_spans(edited)
+		edited.spans = merge_spans(spans)
 	}
 
 	// Its atomic inlines stay as written, where the edit left their characters.

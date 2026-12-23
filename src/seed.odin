@@ -41,6 +41,7 @@ seed :: proc() -> bool {
 
 	if db_err := db.exec_script(string(sql)); db_err != nil do return seed_abort(db_err)
 	if db_err := db.images_index(); db_err != nil do return seed_abort(db_err)
+	if db_err := db.links_index(); db_err != nil do return seed_abort(db_err)
 	if db_err := db.pref_set("onboarded", "1"); db_err != nil do return seed_abort(db_err)
 	if db_err := db.commit(); db_err != nil do return seed_abort(db_err)
 

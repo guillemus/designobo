@@ -171,6 +171,7 @@ REFERENCE_FLAGS := [?]string {
 	"before",
 	"after",
 	"replace",
+	"frame",
 }
 
 // cli_take_references puts ids in place of the references among a command's arguments. What each
@@ -212,11 +213,20 @@ cli_take_references :: proc(command: string, args: ^Cli_Args) -> string {
 		}
 	}
 
-	// designobo open designobo:7:28 opens the page too.
+	// designobo open designobo:7:28 opens the page too, and designobo:7:28:412 the frame.
 	if command == "open" && len(args.positional) == 1 {
 		reference, is_reference := reference_parse(args.positional[0])
-		names_page := reference.page != 0 || len(reference.items) > 0
-		if is_reference && names_page do append(&args.positional, args.positional[0])
+		names_page := reference.page != 0
+		if is_reference && len(reference.items) > 0 {
+			ids, err := reference_ids(args.positional[0], .Items)
+			if err != "" do return err
+
+			args.flags["frame"] = ids
+			clear(&args.positional)
+			return ""
+		} else if is_reference && names_page {
+			append(&args.positional, args.positional[0])
+		}
 	}
 
 	wants := make([dynamic]Reference_Want)

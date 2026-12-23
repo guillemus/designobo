@@ -2164,6 +2164,7 @@ draw_highlights :: proc() {
 
 	outline_nodes(string(state.selection[:]), 1, SELECT_COLOR)
 
+	draw_broken_runs()
 	draw_text_edit()
 	draw_editor()
 }

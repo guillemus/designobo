@@ -26,6 +26,7 @@ Screen :: enum u8 {
 Tool :: enum u8 {
 	Move,
 	Hand,
+	Note,
 }
 
 App :: struct {
@@ -97,6 +98,8 @@ Change :: struct {
 	detached:      map[i64][dynamic]map[string]string,
 	selection:     [dynamic]string,
 	arena:         ^virtual.Arena,
+	// session is the text edit the change is part of (Text_Session), 0 for none.
+	session:       u64,
 }
 
 tprintf :: proc(format: string, args: ..any) -> string {
@@ -1116,6 +1119,7 @@ tx_commit :: proc() {
 		append(&app.open_change.after, snap_of(&app.open_change, snap.id))
 	}
 	append(&app.undo, app.open_change)
+	change_join()
 
 	for &change in app.redo {
 		change_free(&change)
@@ -1155,6 +1159,62 @@ after_change :: proc(files: map[i64]bool) {
 	order_scene()
 
 	prune_selection()
+	render.text_edit_redrawn()
+}
+
+// change_prepend makes change start from before earlier, the change just before it.
+change_prepend :: proc(change, earlier: ^Change) {
+	context.allocator = virtual.arena_allocator(change.arena)
+
+	before := make([dynamic]Snap)
+	seen := make(map[i64]bool, allocator = tick_alloc())
+	for snap in earlier.before {
+		seen[snap.id] = true
+		append(&before, snap_clone(snap))
+	}
+	for snap in change.before {
+		if !seen[snap.id] do append(&before, snap)
+	}
+
+	clear(&seen)
+	for snap in change.after {
+		seen[snap.id] = true
+	}
+	for snap in earlier.after {
+		if !seen[snap.id] do append(&change.after, snap_clone(snap))
+	}
+	change.before = before
+
+	for arrow in earlier.arrows_before {
+		append(&change.arrows_before, arrow_clone(arrow))
+	}
+	for arrow in earlier.arrows_after {
+		append(&change.arrows_after, arrow_clone(arrow))
+	}
+
+	clear(&change.selection)
+	for id in earlier.selection {
+		append(&change.selection, strings.clone(id))
+	}
+}
+
+snap_clone :: proc(snap: Snap) -> Snap {
+	cloned := snap
+	cloned.name = strings.clone(snap.name)
+	cloned.kind = strings.clone(snap.kind)
+	cloned.stored = clone_stored(snap.stored)
+	return cloned
+}
+
+arrow_clone :: proc(arrow: db.Arrow) -> db.Arrow {
+	cloned := arrow
+	cloned.from_side = strings.clone(arrow.from_side)
+	cloned.to_node = strings.clone(arrow.to_node)
+	cloned.to_side = strings.clone(arrow.to_side)
+	cloned.label = strings.clone(arrow.label)
+	cloned.color = strings.clone(arrow.color)
+	cloned.heads = strings.clone(arrow.heads)
+	return cloned
 }
 
 change_free :: proc(change: ^Change) {
@@ -1415,8 +1475,9 @@ history_clash :: proc(change: ^Change, verb: string) {
 end_text_edit :: proc() {
 	if !render.state.text_edit.active do return
 
-	commit_text_edit()
+	commit_text_edit(final = true)
 	render.text_edit_stop()
+	text_session_end()
 }
 
 // --- Writes from outside: the CLI, run by an agent, on the same database.
@@ -1444,8 +1505,9 @@ outside_changes :: proc() -> bool {
 	if app.db_version == 0 {
 		app.db_version = data_version
 	}
-	if data_version == app.db_version do return false
+	if data_version == app.db_version do return open_asked()
 
+	open_take()
 	if user_busy() do return false
 
 	app.db_version = data_version
@@ -1459,6 +1521,8 @@ outside_changes :: proc() -> bool {
 		reload_page()
 	case .Welcome:
 	}
+
+	_ = open_asked()
 
 	render.scene_changed()
 	return true

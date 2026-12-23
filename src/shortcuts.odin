@@ -27,6 +27,7 @@ Command :: enum {
 	Shortcuts,
 	Move_Tool,
 	Hand_Tool,
+	Note_Tool,
 	Focus,
 	Sidebar,
 	Zoom_In,
@@ -57,7 +58,7 @@ Command_Info :: struct {
 @(rodata)
 COMMANDS := [Command]Command_Info {
 	.None           = {},
-	.Search         = {.General, "Search projects and pages", {{{.Cmd}, .K}, {}}, false},
+	.Search         = {.General, "Search projects, pages and notes", {{{.Cmd}, .K}, {}}, false},
 	.Search_Frames  = {.General, "Search frames", {{{.Cmd}, .F}, {}}, false},
 	.All_Projects   = {.General, "All projects", {{{.Cmd}, .Escape}, {}}, false},
 	.Back           = {.General, "Back", {{{.Cmd}, .Left_Bracket}, {}}, false},
@@ -66,6 +67,7 @@ COMMANDS := [Command]Command_Info {
 	.Shortcuts      = {.General, "Keyboard shortcuts", {{{.Cmd}, .Slash}, {}}, false},
 	.Move_Tool      = {.View, "Move tool", {{{}, .V}, {}}, true},
 	.Hand_Tool      = {.View, "Hand tool", {{{}, .H}, {}}, true},
+	.Note_Tool      = {.View, "Note tool", {{{}, .T}, {}}, true},
 	.Focus          = {.View, "Focus: hide the panels", {{{}, .F}, {}}, true},
 	.Sidebar        = {.View, "Show or hide the sidebar", {{{.Cmd}, .B}, {}}, true},
 	.Zoom_In        = {.View, "Zoom in", {{{.Cmd}, .Equals}, {}}, true},

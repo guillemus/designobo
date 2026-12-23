@@ -29,6 +29,7 @@ const places = [
     [fonts 0 1050 ASSETS "Font files, keyed by source, family, weight and italic. Picked by name in CSS (not drawn)."]
     [starred_fonts 0 1350 ASSETS "Starred in the font picker. A family need not be in fonts."]
     [frame_images 2750 1220 ASSETS "Which frame uses which image. An image is deleted with its last row here."]
+    [frame_links 2750 1560 FRAMES "Which frames a frame's html links to. The target may be deleted: the link is then broken."]
     [images 3450 1220 ASSETS "html points here as image:<sha>."]
 
     [counters 3450 480 STANDALONE "One row, 'rev': the next number for frames.rev and themes.rev."]
@@ -46,6 +47,7 @@ const links = [
     [frames html "frames, images" ""]
     [frames rev "from counters" ""]
     [frames parent frames.id ""]
+    [frame_links target frames.id frames]
     [arrows from_frame frames.id frames]
     [arrows to_frame frames.id frames]
     [arrows to_node "layer in html" ""]

@@ -60,7 +60,7 @@ test_deleting_everything_leaves_nothing :: proc(t: ^testing.T) {
 	defer close()
 
 	a := add_frame(t, page, img("a"))
-	b := add_frame(t, page, img("b"))
+	b := add_frame(t, page, fmt.tprintf(`%s<a href="designobo:::%d">a</a>`, img("b"), a.id))
 	arrow_insert({page = page, from_frame = a.id, to_frame = b.id, color = "ink", heads = "end"})
 	theme, _ := theme_create("t", {{"c", "#fff", "#000"}})
 	project_set_theme(project, theme)

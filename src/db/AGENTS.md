@@ -44,6 +44,12 @@ table, until a frame names them; in the app it also keeps what undo and paste ma
 `images_test.odin` fills every table and deletes everything: a new table fails it until its
 deletes are covered.
 
+## Links
+
+A frame links to another as `href="designobo:PROJECT:PAGE:FRAME"` in its HTML; `frame_links` lists
+those links, and only `frame_write` adds them. Deleting a frame deletes the links it has, not the
+ones to it, which are then broken.
+
 ## Migrations
 
 To change the schema, edit `schema.sql` and append a step to `migrations` in `migrate.odin`.
