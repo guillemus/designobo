@@ -1236,11 +1236,16 @@ clear_history :: proc() {
 
 	// Nothing can be undone now, so only a paste may still need a picture no frame uses.
 	kept := make([dynamic]string, tick_alloc())
+	kept_videos := make([dynamic]string, tick_alloc())
 	for clip_frame in clipboard.frames {
 		append(&kept, ..db.image_names(clip_frame.stored.html))
+		append(&kept_videos, ..db.video_paths(clip_frame.stored.html))
 	}
 	if err := db.images_loose_clear(kept[:]); err != nil {
 		log.warn("old images not let go:", err)
+	}
+	if err := db.videos_loose_clear(kept_videos[:]); err != nil {
+		log.warn("old videos not let go:", err)
 	}
 }
 
@@ -1511,6 +1516,7 @@ outside_changes :: proc() -> bool {
 	if user_busy() do return false
 
 	app.db_version = data_version
+	video_files_forget()
 	defer outside_clear()
 
 	license_reload()

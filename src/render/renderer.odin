@@ -391,7 +391,7 @@ draw_mark :: proc() -> (mark: u64, settled: bool) {
 	}
 	mark = hash.fnv64a(mem.ptr_to_bytes(&words), mark)
 
-	return mark, settled
+	return playback_mark(mark), settled
 }
 
 scene_margin :: proc() -> f32 {

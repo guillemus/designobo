@@ -133,7 +133,7 @@ base_of :: proc(node: Node) -> ^Base {
 }
 
 type_of :: proc(node: Node) -> string {
-	switch _ in node {
+	switch variant in node {
 	case ^Box:
 		return "box"
 	case ^Rect:
@@ -141,6 +141,8 @@ type_of :: proc(node: Node) -> string {
 	case ^Text:
 		return "text"
 	case ^Image:
+		if variant.video != "" do return "video"
+
 		return "image"
 	case ^SVG:
 		return "svg"

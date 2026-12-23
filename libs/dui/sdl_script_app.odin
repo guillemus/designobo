@@ -189,10 +189,8 @@ app_window :: proc(host: ^Sdl_Host, arg: string) {
 		x, y, parsed := pair(value, ",")
 		ok = parsed && sdl.SetWindowPosition(window, i32(x), i32(y))
 	case "close":
-		event: sdl.Event
-		event.type = .WINDOW_CLOSE_REQUESTED
-		event.window.windowID = sdl.GetWindowID(window)
-		push_at(host, event, STEP_GAP)
+		if value == "first" do target = host
+		os_window_close(target)
 		return
 	case "new":
 		script_new_window(host, step)

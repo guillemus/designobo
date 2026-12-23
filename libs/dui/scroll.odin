@@ -186,8 +186,10 @@ scroll_begin :: proc(
 		scroll_state.pending.x = 0
 	}
 
-	node_extra_mut(ui, &ui.nodes[new_node_idx]).scroll = scroll_state.offset
-	ui.cull_stack[len(ui.cull_stack) - 1].scroll_offset = scroll_state.offset
+	// At a fraction of a pixel each part of the content would round on its own, and shake against the
+	// others as they scroll.
+	node_extra_mut(ui, &ui.nodes[new_node_idx]).scroll = snap_point(ui, scroll_state.offset)
+	ui.cull_stack[len(ui.cull_stack) - 1].scroll_offset = snap_point(ui, scroll_state.offset)
 	if max_y := max_offset(scroll_state).y; max_y > 0 {
 		node_a11y_mut(ui, &ui.nodes[new_node_idx]).num = f64(
 			clamp(scroll_state.offset.y / max_y, 0, 1) * 100,
@@ -631,7 +633,8 @@ scroll_finish :: proc(ui: ^UI) {
 		for axis in first_axis ..= 1 {
 			view := previous.rect.h
 			if axis == 0 do view = previous.rect.w
-			if scroll_state.content[axis] <= view + 1 {
+			// By the size bars_stale goes by, which isn't snapped to pixels.
+			if scroll_state.content[axis] <= scroll_state.view[axis] + 1 {
 				// No bar is a hidden one: one that comes back is new, and takes no press at once.
 				if scroll_state.bar_hidden[axis] == 0 do scroll_state.bar_hidden[axis] = ui.time
 				continue
@@ -1275,6 +1278,18 @@ wheel_target_under :: proc(ui: ^UI, wheel: Vec2, outside: Id = 0) -> Id {
 		}
 		previous := prev_get(ui, id)
 		if .Region in previous.flags do return id
+		if .Text_Input in previous.flags {
+			// A text area with more text than it shows scrolls as an area does.
+			edit_state := peek_state(ui, sub_id(id, EDIT_STATE_TAG), Edit_State)
+			if edit_state == nil || edit_state.scroll_max <= 0.5 do continue
+
+			if first == 0 do first = id
+
+			can_scroll_up := wheel.y > 0 && edit_state.scroll.y > 0
+			can_scroll_down := wheel.y < 0 && edit_state.scroll.y < edit_state.scroll_max
+			if can_scroll_up || can_scroll_down do return id
+			continue
+		}
 		if .Scroll_Y not_in previous.flags do continue
 
 		scroll_state := scroll_state(ui, id)
@@ -1432,12 +1447,9 @@ bars_stale :: proc(ui: ^UI, node: ^Node, old, new: ^Scroll_State) -> bool {
 		if had != has do return true
 		if !has do continue
 
-		view_moved := old.view - new.view
-		if abs(view_moved.x) > 0.5 || abs(view_moved.y) > 0.5 do return true
-
-		// The bars were built where the area was laid out last, as when one around it scrolls.
-		area_moved := old.laid_at - new.laid_at
-		if abs(area_moved.x) > 0.5 || abs(area_moved.y) > 0.5 do return true
+		// The bars were built along the pixel edges the area had last, as when one around it scrolls.
+		if snap_point(ui, old.laid_at) != snap_point(ui, new.laid_at) do return true
+		if snap_point(ui, old.laid_at + old.view) != snap_point(ui, new.laid_at + new.view) do return true
 
 		// By the pixels it covers.
 		origin := ([2]f32{node.x, node.y})[axis]
@@ -1514,6 +1526,8 @@ after_layout :: proc(ui: ^UI) {
 		} else {
 			scroll_state.content = {}
 		}
+		resized := old.content - scroll_state.content
+		if abs(resized.x) > 0.5 || abs(resized.y) > 0.5 do ui.remeasure.changed = true
 		scroll_state.view = {node.w, node.h}
 		scroll_state.laid_at = {node.x, node.y}
 		scroll_anchor(ui, node, scroll_state)
@@ -1611,9 +1625,14 @@ after_layout :: proc(ui: ^UI) {
 		}
 	}
 
+	from_layer := .Layer in node.flags
 	parent_idx := node.parent
 	for parent_idx >= 0 {
+		// A layer goes where its anchor is: scrolling what it was declared in only moves it along.
+		if from_layer do break
+
 		parent := &ui.nodes[parent_idx]
+		from_layer = .Layer in parent.flags
 		if .Scroll_X in parent.flags {
 			scroll_state := scroll_state(ui, parent.id)
 			if scroll_state != nil {

@@ -189,6 +189,14 @@ clamp_content :: proc(nswindow: ^NS.Object, size: NS.Size) -> NS.Size {
 	}
 }
 
+// What a click on the red button runs. SDL can add a quit of its own to it, which a pushed event
+// would miss.
+os_window_close :: proc(host: ^Sdl_Host) {
+	window := ns_window(host)
+	delegate := send(^NS.Object, window, "delegate")
+	_ = send(bool, delegate, "windowShouldClose:", window)
+}
+
 os_window_increments :: proc(host: ^Sdl_Host, w, h: f64) -> bool {
 	send(nil, ns_window(host), "setContentResizeIncrements:", NS.Size{NS.Float(w), NS.Float(h)})
 	return true

@@ -59,8 +59,18 @@ test_deleting_everything_leaves_nothing :: proc(t: ^testing.T) {
 	project, page := open_with_images(t)
 	defer close()
 
+	video_hold("/v.mp4", {bookmark = {1}}, {1, 2, 3})
+
 	a := add_frame(t, page, img("a"))
-	b := add_frame(t, page, fmt.tprintf(`%s<a href="designobo:::%d">a</a>`, img("b"), a.id))
+	b := add_frame(
+		t,
+		page,
+		fmt.tprintf(
+			`%s<a href="designobo:::%d">a</a><video src="/v.mp4"></video>`,
+			img("b"),
+			a.id,
+		),
+	)
 	arrow_insert({page = page, from_frame = a.id, to_frame = b.id, color = "ink", heads = "end"})
 	theme, _ := theme_create("t", {{"c", "#fff", "#000"}})
 	project_set_theme(project, theme)

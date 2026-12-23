@@ -333,6 +333,8 @@ Remembered_Item :: struct {
 	group:     i32,
 	// Whether anything in it took focus when it was last built.
 	focusable: b32,
+	// What the app said of its size when it was culled, by cull_version.
+	version:   u64,
 }
 
 Cull_Ctx :: struct {
@@ -378,8 +380,14 @@ Cull_Item :: struct {
 	rem_idx: i32,
 }
 
+// The widths a cell's own content asks for, before its column stretches or squeezes it.
+@(private)
+Cell_Width :: struct {
+	pref, min: f32,
+}
+
 Grid_Run :: struct {
-	columns:        []f32,
+	columns:        []Cell_Width,
 	rows_height:    f32,
 	pending_height: f32,
 	pending:        i32,
@@ -637,11 +645,15 @@ UI :: struct {
 	box_motion_count:       i32,
 	shapes:                 map[u64]^Shape_Entry,
 	shape_free:             [dynamic]^Shape_Entry,
+	// Goes up when shapes are dropped, as what was measured with them may no longer hold.
+	shape_epoch:            u64,
 	shape_fast:             []Shape_Fast_Slot,
 	layout_memos:           Layout_Memos,
 	rich_memos:             Rich_Memos,
 	memos:                  map[Id]^Memo_Cache,
 	memo_stack:             [dynamic]Memo_Frame,
+	// The memoized parts recorded or replayed in this build; in the frame's temp memory.
+	memo_nodes:             [dynamic]i32,
 	pointer:                Pointer,
 	pending:                [dynamic]Event,
 	events:                 [dynamic]Event,
@@ -708,6 +720,8 @@ UI :: struct {
 	width_reads:            [dynamic]Width_Read,
 	// Rects placed by, as for width_reads.
 	rect_reads:             [dynamic]Rect_Read,
+	// Widths of what is in the toolbars that decided which items fit.
+	toolbar_reads:          [dynamic]Width_Read,
 	// Text that was cut off in the last frame or is in this one, and so has a tip or needs one.
 	cut_texts:              [dynamic]Id,
 	widths_stale:           bool,
@@ -733,6 +747,8 @@ UI :: struct {
 	selection_note:         Selection_Note,
 	title:                  string,
 	wake_at:                f64,
+	// How often a frame was asked for, also when one was already due sooner.
+	wakes:                  int,
 	next_frame:             bool,
 	dirty:                  bool,
 	cursor:                 Cursor,
@@ -816,8 +832,16 @@ UI :: struct {
 	uncull:                 map[Id]bool,
 	// By parent, the last time leaving its children out gave it another width (cull_flip).
 	cull_flips:             map[Id]Cull_Flip,
+	// The columns each grid was last built with, hashed.
+	grid_shapes:            map[Id]u64,
+	grid_shapes_max:        int,
+	// Of the cells of grids with columns, as last built.
+	cell_widths:            map[Id]Cell_Width,
+	cell_widths_max:        int,
 	recull:                 bool,
 	cull_items:             [dynamic]Cull_Item,
+	// The build before's.
+	prev_cull_items:        [dynamic]Cull_Item,
 	grid_runs:              [dynamic]Grid_Run,
 	rem_items:              [dynamic]Remembered_Item,
 	rem_groups:             [dynamic]Remembered_Group,
@@ -837,6 +861,7 @@ UI :: struct {
 	no_cull:                bool,
 	cull_disabled:          bool,
 	full_next:              bool,
+	remeasure:              Remeasure,
 	sel_regions:            [dynamic]Sel_Frame,
 	sel_items:              [dynamic]i32,
 	sel_pins:               [dynamic]Id,
@@ -862,6 +887,10 @@ UI :: struct {
 	tab_start:              Id,
 	roving_every:           Id,
 	focus_neighbors:        [8]Id,
+	// The tab stops just before and after the focused one, which stay built as it does, so that
+	// the nearest is known when it goes away.
+	focus_sides:            [2]Id,
+	focus_search:           Focus_Search,
 	focus_orphan:           u8,
 	orphan_visible:         bool,
 	system:                 System_Settings,
@@ -960,11 +989,20 @@ ui_init :: proc(ui: ^UI, host: Host, allocator := context.allocator) {
 	ui.memo_states = make([dynamic]Id, 0, 0, allocator)
 	ui.width_reads = make([dynamic]Width_Read, 0, 0, allocator)
 	ui.rect_reads = make([dynamic]Rect_Read, 0, 0, allocator)
+	ui.toolbar_reads = make([dynamic]Width_Read, 0, 0, allocator)
 	ui.cut_texts = make([dynamic]Id, 0, 0, allocator)
 	ui.cull_stack = make([dynamic]Cull_Ctx, 0, 64, allocator)
 	ui.uncull = make(map[Id]bool, 64, allocator)
 	ui.cull_flips = make(map[Id]Cull_Flip, 0, allocator)
+	ui.grid_shapes = make(map[Id]u64, 0, allocator)
+	ui.cell_widths = make(map[Id]Cell_Width, 0, allocator)
 	ui.cull_items = make([dynamic]Cull_Item, 0, 1024, allocator)
+	ui.prev_cull_items = make([dynamic]Cull_Item, 0, 0, allocator)
+	ui.focus_search.before = make([dynamic]Id, 0, 0, allocator)
+	ui.focus_search.ancestors = make([dynamic]Id, 0, 0, allocator)
+	ui.focus_search.rows = make([dynamic]Id, 0, 0, allocator)
+	ui.focus_search.stops = make([dynamic]Id, 0, 0, allocator)
+	ui.focus_search.unbuilt = make([dynamic]Id, 0, 0, allocator)
 	ui.grid_runs = make([dynamic]Grid_Run, 0, 16, allocator)
 	ui.rem_items = make([dynamic]Remembered_Item, 0, 256, allocator)
 	ui.rem_groups = make([dynamic]Remembered_Group, 0, 16, allocator)
@@ -1046,11 +1084,20 @@ ui_destroy :: proc(ui: ^UI) {
 	delete(ui.memo_states)
 	delete(ui.width_reads)
 	delete(ui.rect_reads)
+	delete(ui.toolbar_reads)
 	delete(ui.cut_texts)
 	delete(ui.cull_stack)
 	delete(ui.uncull)
 	delete(ui.cull_flips)
+	delete(ui.grid_shapes)
+	delete(ui.cell_widths)
 	delete(ui.cull_items)
+	delete(ui.prev_cull_items)
+	delete(ui.focus_search.before)
+	delete(ui.focus_search.ancestors)
+	delete(ui.focus_search.rows)
+	delete(ui.focus_search.stops)
+	delete(ui.focus_search.unbuilt)
 	delete(ui.grid_runs)
 	delete(ui.rem_items)
 	delete(ui.rem_groups)
@@ -1117,6 +1164,7 @@ tclone_slow :: proc(ui: ^UI, text: string) -> string {
 
 // Asks for another frame as soon as the window can show one, as for an animation of the app's.
 next_frame :: proc(ui: ^UI) {
+	ui.wakes += 1
 	ui.next_frame = true
 }
 
@@ -1130,6 +1178,7 @@ wake :: proc(ui: ^UI, at: f64) {
 	wake_at := at + WAKE_LATE
 	if wake_at <= ui.time do return
 
+	ui.wakes += 1
 	invariant(ui.wake_at == 0 || ui.wake_at > ui.time, "dui: pending wake is already due")
 	if ui.wake_at == 0 || wake_at < ui.wake_at {
 		ui.wake_at = wake_at

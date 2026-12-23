@@ -125,7 +125,8 @@ draw_scene_frame :: proc(frame: ^Frame, frame_idx: int, view: Rect) {
 	}
 
 	live := !preview_draw(frame, root_bounds)
-	if live && len(frame.nodes) > 1 && !state.preview.off {
+	recorded := len(frame.nodes) > 1 || playback_in(frame)
+	if live && recorded && !state.preview.off {
 		batch_close(&state.batch)
 		probe.kind = .Live
 		fallback := preview_fallback(frame, root_bounds)
@@ -1318,7 +1319,19 @@ push_box :: proc(
 	} else if node.kind == .Image || node.fill_kind == .Image {
 		ready := false
 		missing := false
-		if node.image >= 0 {
+		if playback_draws(frame, node) {
+			instance.meta[2] = batch_slot(&state.batch, playback.texture)
+			instance.meta[1] = u8(Instance_Fill.Image)
+			instance.uv = fit_uv(
+				node.fit,
+				fit_position(node, playback.w, playback.h),
+				node.box.w,
+				node.box.h,
+				playback.w,
+				playback.h,
+			)
+			ready = true
+		} else if node.image >= 0 {
 			request_w := box.w
 			request_h := box.h
 			request_fit := node.fit
@@ -1354,6 +1367,9 @@ push_box :: proc(
 				ready = true
 			}
 			missing = state.image_missing[node.image]
+		} else {
+			// An image without a src.
+			missing = true
 		}
 
 		if !ready {

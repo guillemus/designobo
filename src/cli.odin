@@ -2,6 +2,7 @@ package designobo
 
 import "app:db"
 import "app:design"
+import "app:movie"
 import "core:fmt"
 import "core:math"
 import "core:os"
@@ -977,12 +978,23 @@ cli_add_image :: proc(args: Cli_Args) -> string {
 	if err != "" do return err
 
 	path := cli_join(args.positional[1:])
-	image_bytes, read_err := os.read_entire_file(path, context.allocator)
-	if read_err != nil {
-		return fmt.aprintf("can't read %s: %v", path, read_err)
+	item: Image_In
+	if movie.path_is_video(path) {
+		full_path, path_err := os.get_absolute_path(path, context.allocator)
+		if path_err != nil do return fmt.aprintf("can't read %s: %v", path, path_err)
+
+		video_err: movie.Error
+		item, video_err = video_in(full_path)
+		if video_err != nil do return video_problem_cli(full_path, video_err)
+	} else {
+		read_err: os.Error
+		item.bytes, read_err = os.read_entire_file(path, context.allocator)
+		if read_err != nil {
+			return fmt.aprintf("can't read %s: %v", path, read_err)
+		}
 	}
 
-	url, image_w, image_h, store_err := store_image(image_bytes)
+	url, image_w, image_h, store_err := store_item(item)
 	if store_err != "" do return fmt.aprintf("%s %s", path, store_err)
 
 	url = strings.clone(url)
@@ -1001,14 +1013,18 @@ cli_add_image :: proc(args: Cli_Args) -> string {
 	name := args.flags["name"]
 	if name == "" do name = image_name(path)
 
-	frame, new_err := cli_create_frame(
-		page,
-		name,
-		image_frame_styles(url, image_w, image_h),
-		args,
-		reject_warnings = false,
-	)
+	styles := image_frame_styles(url, image_w, image_h)
+	if item.video != "" do styles = video_frame_styles(image_w, image_h)
+	frame, new_err := cli_create_frame(page, name, styles, args, reject_warnings = false)
 	if new_err != "" do return new_err
+
+	if item.video != "" {
+		stored := Stored_Image {
+			name  = name,
+			video = item.video,
+		}
+		if err = cli_fill_with_video(frame.id, stored); err != "" do return err
+	}
 
 	fmt.printf(
 		"frame %d %q %sx%s at %s,%s\n",
@@ -1020,6 +1036,18 @@ cli_add_image :: proc(args: Cli_Args) -> string {
 		design.css_format_float(frame.y),
 	)
 	return ""
+}
+
+cli_fill_with_video :: proc(frame_id: i64, video: Stored_Image) -> string {
+	designs, frame, err := designs_of_frame(frame_id)
+	if err != "" do return err
+	if !read_design(designs, frame) do return frame.err
+
+	frame.doc, err = video_fill_frame(frame.doc, &designs.library, video)
+	if err != "" do return err
+
+	frame.edited = true
+	return save_designs(designs, {frame})
 }
 
 // parse_styles reads CSS declarations, as a style attribute has them.

@@ -161,6 +161,7 @@ range_slider :: proc(
 			ui.pointer.down[.Left] &&
 			(ui.active == id || ui.active == thumb_ids[0] || ui.active == thumb_ids[1])
 		if dragging && result.rect.w > 0 {
+			append(&ui.rect_reads, Rect_Read{id, result.rect})
 			dragged_idx := state.thumb
 			fraction := clamp((pointer_x - state.grab) / track_width, 0, 1)
 			dragged_value := range_min + fraction * (range_max - range_min)

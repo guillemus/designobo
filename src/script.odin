@@ -1,5 +1,6 @@
 package designobo
 
+import "app:movie"
 import "app:platform"
 import "app:render"
 import "core:c/libc"
@@ -94,6 +95,8 @@ script_init :: proc() {
 		{"coast", step_coast},
 		{"record-real", step_record_real},
 		{"record-real-stop", step_record_real_stop},
+		{"video", step_video},
+		{"video-say", step_video_say},
 		{"quit", step_quit},
 	}
 	hooks := dui.Script_Hooks {
@@ -1050,4 +1053,41 @@ find_named :: proc(items: []$T, wanted: string) -> int {
 		}
 	}
 	return -1
+}
+
+// Plays or pauses the video of a layer.
+@(private = "file")
+step_video :: proc(_: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
+	video_frame_index(arg)
+	video, found := render.video_of(arg)
+	if !found {
+		say("no video in %s", arg)
+		return .Next
+	}
+
+	player_toggle(arg, strings.clone(video.path, tick_alloc()))
+	return .Next
+}
+
+@(private = "file")
+step_video_say :: proc(_: ^dui.UI, _: string, _: rawptr) -> dui.Script_Result {
+	if player.node == "" {
+		say("no video")
+		return .Next
+	}
+
+	state := "paused"
+	if player.playing do state = "playing"
+	sound := "sound on"
+	if player.muted do sound = "muted"
+	say(
+		"%s %s at %.2f of %.2f, %s, %d frames shown",
+		player.node,
+		state,
+		movie.movie_time(&player.movie),
+		player.movie.seconds,
+		sound,
+		render.playback.shown,
+	)
+	return .Next
 }

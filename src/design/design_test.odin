@@ -795,6 +795,7 @@ test_warnings :: proc(t: ^testing.T) {
 			{"placed on their own line", "sits beside elements"},
 		},
 		{`<img alt="x"><div>x</div>`, {"<img> needs a src"}},
+		{`<video src="demo.mp4"></video><div>x</div>`, {"<video> needs the path of a video file"}},
 		{`<i data-lucide="no-such-icon"></i><div>x</div>`, {"no lucide icon has that name"}},
 		{`<div style="filter: blur(4px) glow(2)">x</div>`, {"use up to 8 of blur()"}},
 		{`<div style="clip-path: path('M0 0')">x</div>`, {"use inset(), circle()"}},
@@ -1982,6 +1983,50 @@ test_malformed_html_is_rejected :: proc(t: ^testing.T) {
 		_, err := parse_fragment(html)
 		testing.expectf(t, err == "", "%q: %s", html, err)
 	}
+}
+
+// A <video> is an image of its poster that keeps the path of its file.
+@(test)
+test_video :: proc(t: ^testing.T) {
+	doc, result := write_into(
+		t,
+		new_doc(t),
+		"5-0",
+		`<div data-name="F" style="display: flex">
+		<video data-name="V" src="/a &amp; b.mp4" poster="/p.png" controls style="width: 320px; aspect-ratio: 16 / 9; border-radius: 8px"></video>
+		<video data-name="S" style="aspect-ratio: 640 / 360; width: 320px"><source src="/s.mov"></video>
+	</div>`,
+	)
+	testing.expectf(t, len(result.warnings) == 0, "warned:\n%s", warning_lines(result.warnings[:]))
+
+	video := node_named(t, doc, "V").(^Image)
+	testing.expect_value(t, video.video, "/a & b.mp4")
+	testing.expect_value(t, video.src, "/p.png")
+	testing.expect_value(t, video.fit, Fit.Contain)
+	testing.expect_value(t, video.h, fixed(180))
+	testing.expect_value(t, type_of(video), "video")
+	testing.expect_value(t, node_named(t, doc, "S").(^Image).video, "/s.mov")
+	testing.expect_value(t, node_named(t, doc, "S").(^Image).src, STILL_PREFIX + "/s.mov")
+	testing.expect_value(t, node_named(t, doc, "S").(^Image).h, fixed(180))
+
+	unsourced := doc
+	unsourced.source = ""
+	html := must_html(t, unsourced, base_of(node_named(t, doc, "F")).id)
+	again, _ := write_into(t, new_doc(t), "5-0", html)
+	copied := node_named(t, again, "V").(^Image)
+	testing.expectf(
+		t,
+		copied.video == video.video && copied.src == video.src && copied.h == video.h,
+		"round trip: %s",
+		html,
+	)
+	testing.expectf(t, strings.count(html, "poster") == 1, "a still is in the html: %s", html)
+	testing.expectf(
+		t,
+		node_named(t, again, "S").(^Image).video == "/s.mov",
+		"round trip: %s",
+		html,
+	)
 }
 
 // Inline-blocks, images and svgs in a block sit on its text's lines as its children, and survive

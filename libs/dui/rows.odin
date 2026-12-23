@@ -1,6 +1,7 @@
 package dui
 
 import "base:runtime"
+import "core:math"
 
 // A scroll area of count rows that builds only those in and near its view. Rows take the height
 // of what the app builds in them: the list measures rows as they show and estimates the others,
@@ -20,6 +21,9 @@ Rows :: struct {
 	// AT reads each row as this, with its place in the count. .Group by default.
 	row_role: Role,
 	key:      u64,
+	// A key for each row, its own among them, so that focus and other state stay with a row as
+	// others come and go above it. Without them a row is known by its index.
+	row_keys: []u64,
 	keys:     Scroll_Keys,
 	bars:     Scroll_Bars,
 	gutter:   Maybe(Scrollbar_Gutter),
@@ -59,7 +63,10 @@ ROWS_MAX_BUILT :: 4096
 @(private)
 ROWS_ESTIMATE :: 32
 @(private)
-ROWS_MAX_PINS :: 8
+ROWS_MAX_PINS :: 16
+// How many rows on each side of the focused one it knows the keys of.
+@(private)
+ROWS_FOCUS_REACH :: 64
 // Rows that build nothing a pass plans at most, so a list of them doesn't build ROWS_MAX_BUILT a frame.
 @(private)
 ROWS_MAX_EMPTY :: 64
@@ -74,6 +81,8 @@ Rows_Mode :: enum u8 {
 @(private)
 Row_Built :: struct {
 	index: int,
+	key:   u64,
+	id:    Id,
 	node:  i32,
 }
 
@@ -84,10 +93,20 @@ Rows_State :: struct {
 	id:          Id,
 	heights:     Row_Heights,
 	count:       int,
+	// The app's, for this build only.
+	keys:        []u64,
+	// The keys of the rows around the focused one in the last build, itself at focus_at, to know
+	// what it was between when it goes away.
+	focus_keys:  [dynamic]u64,
+	focus_at:    int,
+	// The row before the focused one that went away, while a search for the next focus waits.
+	gone_before: int,
 	anchor:      int,
 	inset:       f64,
 	pos:         f64,
 	content:     f64,
+	// The height of the rows not built that the last layout went by.
+	unbuilt:     f64,
 	at_end:      bool,
 	view:        f32,
 	wrote:       f32,
@@ -132,6 +151,7 @@ rows_state_destroy :: proc(ui: ^UI, data: rawptr) {
 	delete(state.heights.blocks)
 	delete(state.heights.prefix)
 	delete(state.built)
+	delete(state.focus_keys)
 }
 
 @(private)
@@ -203,11 +223,17 @@ heights_top :: proc(heights: ^Row_Heights, row_at: int, gap: f64) -> f64 {
 	invariant(!heights.stale, "dui: row height index is stale where row tops are measured")
 	block := row / ROWS_BLOCK
 	before := heights.prefix[block]
-	top := before.sum + f64(block * ROWS_BLOCK - before.known) * estimate
+	top := before.sum
+	guessed := block * ROWS_BLOCK - before.known
 	for height in heights.of[block * ROWS_BLOCK:row] {
-		top += f64(height) if height >= 0 else estimate
+		if height < 0 {
+			guessed += 1
+		} else {
+			top += f64(height)
+		}
 	}
-	return top + f64(row) * gap
+	// A guess in whole pixels, so that one getting better doesn't move rows by a part of one.
+	return top + math.round(f64(guessed) * estimate) + f64(row) * gap
 }
 
 // The row at y below row 0's top.
@@ -238,8 +264,8 @@ heights_row_at :: proc(heights: ^Row_Heights, y: f64, gap: f64) -> int {
 }
 
 @(private)
-rows_row_id :: proc(list_id: Id, row: int) -> Id {
-	return Id(mix(u64(sub_id(list_id, ROWS_ROW_TAG)), u64(row)))
+rows_row_id :: proc(list_id: Id, key: u64) -> Id {
+	return Id(mix(u64(sub_id(list_id, ROWS_ROW_TAG)), key))
 }
 
 // The row of list_id that held id last pass, or 0.
@@ -333,34 +359,128 @@ rows_follow_scroll :: proc(
 }
 
 // The rows that hold the focus, a press, a drag or a text selection's ends stay built, as culling
-// keeps them.
+// keeps them, and so do the rows beside the focus, which it goes to when its own goes away.
 @(private)
 rows_find_pins :: proc(ui: ^UI, state: ^Rows_State, list_id: Id) {
 	state.pin_count = 0
 	if len(state.built) == 0 do return
 
-	pin :: proc(ui: ^UI, state: ^Rows_State, list_id: Id, id: Id) {
-		if id == 0 || state.pin_count == ROWS_MAX_PINS do return
+	pin_row :: proc(state: ^Rows_State, row: int) {
+		if row < 0 || row >= state.count || state.pin_count == ROWS_MAX_PINS do return
 
-		row_id := rows_row_of(ui, list_id, id)
-		if row_id == 0 do return
-
-		for built in state.built {
-			if built.index >= state.count || rows_row_id(list_id, built.index) != row_id do continue
-
-			for pinned in state.pins[:state.pin_count] {
-				if pinned == built.index do return
-			}
-			state.pins[state.pin_count] = built.index
-			state.pin_count += 1
-			return
+		for pinned in state.pins[:state.pin_count] {
+			if pinned == row do return
 		}
+		state.pins[state.pin_count] = row
+		state.pin_count += 1
 	}
 
-	pin(ui, state, list_id, ui.focus)
+	pin :: proc(ui: ^UI, state: ^Rows_State, list_id: Id, id: Id) {
+		built, ok := rows_built_with(ui, state, list_id, id)
+		if ok do pin_row(state, rows_find_key(state, built.key, built.index))
+	}
+
+	if built, ok := rows_built_with(ui, state, list_id, ui.focus); ok {
+		focus_row := rows_find_key(state, built.key, built.index)
+		if focus_row >= 0 {
+			for row in focus_row - 1 ..= focus_row + 1 do pin_row(state, row)
+			rows_note_focus(state, focus_row)
+		} else {
+			state.gone_before = rows_focus_gone(ui, state, built)
+			ui.focus_search.list = list_id
+		}
+	}
+	for id in ui.focus_sides do pin(ui, state, list_id, id)
+	if ui.focus_search.list == list_id {
+		pin_row(state, state.gone_before)
+		pin_row(state, state.gone_before + 1)
+	}
 	pin(ui, state, list_id, ui.active)
 	if ui.drag.active do pin(ui, state, list_id, ui.drag.source)
 	for id in ui.sel_pins do pin(ui, state, list_id, id)
+}
+
+// The row that held id in the last build.
+@(private)
+rows_built_with :: proc(ui: ^UI, state: ^Rows_State, list_id: Id, id: Id) -> (Row_Built, bool) {
+	row_id := rows_row_of(ui, list_id, id)
+	if row_id == 0 do return {}, false
+
+	for built in state.built {
+		if built.id == row_id do return built, true
+	}
+	return {}, false
+}
+
+@(private)
+rows_note_focus :: proc(state: ^Rows_State, focus_row: int) {
+	clear(&state.focus_keys)
+	if len(state.keys) == 0 do return
+
+	first := max(focus_row - ROWS_FOCUS_REACH, 0)
+	last := min(focus_row + ROWS_FOCUS_REACH + 1, state.count)
+	append(&state.focus_keys, ..state.keys[first:last])
+	state.focus_at = focus_row - first
+}
+
+// The focused row is gone: tells the search for the next focus what was before it, and gives the
+// row that now is, or -1 when it was the first.
+@(private)
+rows_focus_gone :: proc(ui: ^UI, state: ^Rows_State, gone: Row_Built) -> int {
+	search := &ui.focus_search
+	search.row = gone.id
+	clear(&search.rows)
+
+	// Without keys a row is its index, and only the last ones go away.
+	before := min(gone.index, state.count) - 1
+	noted := state.focus_keys[:]
+	if len(state.keys) > 0 && state.focus_at < len(noted) && noted[state.focus_at] == gone.key {
+		row_of := make(map[u64]int, len(noted), ui.temp)
+		for key in noted do row_of[key] = -1
+		for key, row in state.keys {
+			if key in row_of do row_of[key] = row
+		}
+
+		found := false
+		#reverse for key in noted[:state.focus_at] {
+			row := row_of[key]
+			if row < 0 do continue
+
+			before = row
+			found = true
+			break
+		}
+		if !found {
+			for key in noted[state.focus_at + 1:] {
+				row := row_of[key]
+				if row < 0 do continue
+
+				before = row - 1
+				break
+			}
+		}
+	}
+	if before >= 0 {
+		append(&search.rows, rows_row_id(state.id, rows_key(state, before)))
+	}
+	return before
+}
+
+@(private)
+rows_key :: proc(state: ^Rows_State, row: int) -> u64 {
+	if len(state.keys) == 0 do return u64(row)
+	return state.keys[row]
+}
+
+// The row with key, which was at row in the last build, or -1.
+@(private)
+rows_find_key :: proc(state: ^Rows_State, key: u64, row: int) -> int {
+	if row < state.count && rows_key(state, row) == key do return row
+
+	for row_key, row_idx in state.keys {
+		if row_key == key do return row_idx
+	}
+	return -1
 }
 
 @(private)
@@ -455,6 +575,7 @@ rows_end :: proc(
 
 	state := list.state
 	rows_close_row(ui, state)
+	state.keys = nil
 	scroll_finish(ui)
 }
 
@@ -488,6 +609,7 @@ rows :: proc(
 		state.heights.blocks = make([dynamic]Row_Block, ui.allocator)
 		state.heights.prefix = make([dynamic]Row_Block, ui.allocator)
 		state.built = make([dynamic]Row_Built, 0, 64, ui.allocator)
+		state.focus_keys = make([dynamic]u64, 0, 0, ui.allocator)
 	}
 
 	box := Box {
@@ -520,6 +642,12 @@ rows :: proc(
 	state.id = id
 
 	row_count := max(count, 0)
+	assert(
+		len(options.row_keys) == 0 || len(options.row_keys) == row_count,
+		"dui: rows needs a key for each row, or none",
+		loc,
+	)
+	state.keys = options.row_keys
 	state.heights.fallback = f64(options.estimate if options.estimate > 0 else ROWS_ESTIMATE)
 	if row_count != state.count {
 		heights_resize(&state.heights, row_count)
@@ -606,11 +734,13 @@ rows_next :: proc(ui: ^UI, list: ^Rows_List) -> (row: int, ok: bool) {
 		len(state.built) == 0 || state.built[len(state.built) - 1].index < row,
 		"dui: rows_next built rows out of order",
 	)
-	row_idx := enter_node(ui, rows_row_id(list.id, row), {width = grow(), role = state.row_role})
+	row_key := rows_key(state, row)
+	row_id := rows_row_id(list.id, row_key)
+	row_idx := enter_node(ui, row_id, {width = grow(), role = state.row_role})
 	a11y_place := &node_a11y_mut(ui, &ui.nodes[row_idx]).place
 	a11y_place.pos = i32(row + 1)
 	a11y_place.set_size = i32(list.count)
-	append(&state.built, Row_Built{row, row_idx})
+	append(&state.built, Row_Built{row, row_key, row_id, row_idx})
 	state.open = row_idx
 	return row, true
 }
@@ -630,6 +760,28 @@ rows_reveal :: proc(ui: ^UI, id: Id, row: int, align := Rows_Align.Nearest) {
 		scroll_state.vel = {}
 	}
 	ui.dirty = true
+}
+
+// The height of the rows a list didn't build, so that one as tall as its content asks for all of it.
+// By only those built it would grow by the few past its view in each build.
+@(private)
+rows_unbuilt_height :: proc(ui: ^UI, node: ^Node) -> f32 {
+	state := peek_state(ui, sub_id(node.id, ROWS_TAG), Rows_State)
+	if state == nil do return 0
+
+	state.unbuilt = rows_unbuilt(state, f64(node.gap))
+	return f32(state.unbuilt)
+}
+
+@(private)
+rows_unbuilt :: proc(state: ^Rows_State, gap: f64) -> f64 {
+	if len(state.built) == 0 || len(state.built) >= state.count do return 0
+
+	height := heights_top(&state.heights, state.count, gap)
+	for built in state.built {
+		height -= heights_of(&state.heights, built.index) + gap
+	}
+	return max(0, height)
 }
 
 // Lays out a rows list: measures the rows built, places them from the list's place, keeps the
@@ -659,6 +811,10 @@ rows_place :: proc(ui: ^UI, node_idx: i32) -> bool {
 		heights.of[row] = height
 	}
 	if block >= 0 do heights_sum_block(heights, block)
+
+	// As tall as its content, it is laid out again once that is known better.
+	fits := node.height_kind != .Fixed && node.h == node.pref_s
+	if fits && abs(rows_unbuilt(state, gap) - state.unbuilt) > 0.5 do ui.dirty = true
 
 	count := state.count
 	content := f64(pad.top + pad.bottom)
@@ -754,6 +910,11 @@ rows_place :: proc(ui: ^UI, node_idx: i32) -> bool {
 		state.at_end = true
 	}
 
+	// Drawn at a whole pixel, as other scroll areas are.
+	density := f64(ui.density) if ui.density > 0 else 1
+	drawn_pos := math.floor(state.pos * density + 0.5) / density
+	to_pixel := state.pos - drawn_pos
+
 	extra_y := node.y + pad.top
 	built_at := 0
 	for child_idx := node.first; child_idx >= 0; child_idx = ui.nodes[child_idx].next {
@@ -762,7 +923,7 @@ rows_place :: proc(ui: ^UI, node_idx: i32) -> bool {
 
 		if built_at < len(state.built) && state.built[built_at].node == child_idx {
 			child.x = content_x
-			child.y = node.y + f32(ys[built_at])
+			child.y = node.y + f32(ys[built_at] + to_pixel)
 			built_at += 1
 		} else if child.position == .Absolute {
 			cex := node_extra(ui, child)
@@ -795,6 +956,7 @@ rows_place :: proc(ui: ^UI, node_idx: i32) -> bool {
 		old := scroll_state^
 		scroll_state.content = {node.w, f32(content)}
 		scroll_state.view = {node.w, node.h}
+		scroll_state.laid_at = {node.x, node.y}
 		// Rounded down, and short of the end unless there: a step toward the end then still moves.
 		offset := f32(state.pos)
 		if f64(offset) > state.pos && offset > 0 do offset = f32_below(offset)
@@ -810,7 +972,7 @@ rows_place :: proc(ui: ^UI, node_idx: i32) -> bool {
 		state.wrote = scroll_state.offset.y
 		if bars_stale(ui, node, &old, scroll_state) do ui.dirty = true
 	}
-	nex.scroll = {0, f32(state.pos)}
+	nex.scroll = {0, f32(drawn_pos)}
 	node.bits += {.Has_Scroll}
 	return true
 }

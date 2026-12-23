@@ -20,6 +20,7 @@ Live_Entry :: struct {
 	version:       u64,
 	gen:           u32,
 	edits:         u32,
+	playback:      u32, // playback_id
 	x, y:          f64,
 	camera:        Camera,
 	pixel_ratio:   f32,
@@ -171,7 +172,7 @@ live_state :: proc(frame: ^Frame, frame_rect: Rect) -> (Live_State, [4]f32) {
 
 	edited :=
 		entry.version != frame.version || entry.gen != frame.gen || entry.edits != frame.edits
-	if edited {
+	if edited || entry.playback != playback_id(frame) {
 		return .Edited, {}
 	}
 
@@ -410,6 +411,7 @@ live_emit :: proc(frame: ^Frame, keep: bool) -> i32 {
 	entry.version = frame.version
 	entry.gen = frame.gen
 	entry.edits = frame.edits
+	entry.playback = playback_id(frame)
 	entry.x = frame.x
 	entry.y = frame.y
 	entry.camera = live_camera

@@ -677,7 +677,7 @@ box_is_hot_only_ptr :: #force_inline proc(#by_ptr box: Box) -> bool {
 box :: #force_inline proc(ui: ^UI, box: Box, loc := #caller_location) -> bool {
 	hot_only := box_is_hot_only_ptr(box)
 	id := make_id(ui, loc, box.key)
-	if try_cull_fast(ui, id, box.position, box.width, box.span) do return false
+	if try_cull(ui, id, box) do return false
 
 	if hot_only do return enter_box_hot(ui, id, box_hot_of(box, nil))
 	return enter_box_ptr(ui, id, box, nil, false)
@@ -687,7 +687,7 @@ box :: #force_inline proc(ui: ^UI, box: Box, loc := #caller_location) -> bool {
 row :: #force_inline proc(ui: ^UI, box: Box, loc := #caller_location) -> bool {
 	hot_only := box_is_hot_only_ptr(box)
 	id := make_id(ui, loc, box.key)
-	if try_cull_fast(ui, id, box.position, box.width, box.span) do return false
+	if try_cull(ui, id, box) do return false
 
 	if hot_only do return enter_box_hot(ui, id, box_hot_of(box, Dir.Row))
 	return enter_box_ptr(ui, id, box, Dir.Row, false)
@@ -697,7 +697,7 @@ row :: #force_inline proc(ui: ^UI, box: Box, loc := #caller_location) -> bool {
 column :: #force_inline proc(ui: ^UI, box: Box, loc := #caller_location) -> bool {
 	hot_only := box_is_hot_only_ptr(box)
 	id := make_id(ui, loc, box.key)
-	if try_cull_fast(ui, id, box.position, box.width, box.span) do return false
+	if try_cull(ui, id, box) do return false
 
 	if hot_only do return enter_box_hot(ui, id, box_hot_of(box, Dir.Column))
 	return enter_box_ptr(ui, id, box, Dir.Column, false)
@@ -706,7 +706,7 @@ column :: #force_inline proc(ui: ^UI, box: Box, loc := #caller_location) -> bool
 @(require_results, deferred_in_out = box_end)
 grid :: #force_inline proc(ui: ^UI, box: Box, loc := #caller_location) -> bool {
 	id := make_id(ui, loc, box.key)
-	if try_cull_fast(ui, id, box.position, box.width, box.span) do return false
+	if try_cull(ui, id, box) do return false
 
 	return enter_box_ptr(ui, id, box, nil, true)
 }

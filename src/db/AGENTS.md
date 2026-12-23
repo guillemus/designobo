@@ -50,6 +50,14 @@ A frame links to another as `href="designobo:PROJECT:PAGE:FRAME"` in its HTML; `
 those links, and only `frame_write` adds them. Deleting a frame deletes the links it has, not the
 ones to it, which are then broken.
 
+## Videos
+
+A frame names a video by its file's path; the file is never stored. `videos` has a row per file: a
+bookmark, the first frame as a still, and the size and date of the file it was taken from.
+The still is a cache: the app takes it again when the file changes, without touching any frame's
+HTML. It's drawn as the image `video:<path>`. `frame_videos` and `loose_videos` work as their image
+twins do.
+
 ## Migrations
 
 To change the schema, edit `schema.sql` and append a step to `migrations` in `migrate.odin`.

@@ -1213,12 +1213,19 @@ apply_image :: proc(
 	apply_base(style, &image.base, parent, scope)
 	leaf_percent(style, &image.base, scope)
 
-	image.fit = style.fit.? or_else Fit.Fill
+	image.fit = style.fit.? or_else image_default_fit(image)
 	image.position = style.object_pos.? or_else POSITION_CENTER
 
 	parent_width := known_width(image.base, parent)
 	fix_leaf_size(&image.base, intrinsic, style.aspect, parent_width, scope, IMAGE_FALLBACK_SIZE)
 	apply_paint(style, &image.paint, fixed_size(image.base), scope)
+}
+
+// image_default_fit is the object-fit CSS gives an image, and a video, which it doesn't stretch.
+image_default_fit :: proc(image: ^Image) -> Fit {
+	if image.video != "" do return .Contain
+
+	return .Fill
 }
 
 // leaf_percent turns the percentages of an image or svg into px, which they need as

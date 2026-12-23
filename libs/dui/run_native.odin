@@ -21,7 +21,7 @@ Config :: struct {
 	styles:           Maybe(Styles),
 	image_source:     proc(src: string, allocator: mem.Allocator) -> ([]u8, bool),
 	draw_host:        Draw_Host,
-	// Quit when the window closes, as single-window utilities do; macOS apps otherwise keep
+	// Quit when the last window closes, as single-window utilities do; macOS apps otherwise keep
 	// running and the Dock icon reopens the window.
 	quit_on_close:    bool,
 	// Remember the window frame, full screen, scroll positions and keep_text text across

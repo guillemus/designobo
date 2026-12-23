@@ -1,5 +1,6 @@
 package dui
 
+import "core:slice"
 import "core:strings"
 import "core:unicode/utf8"
 
@@ -218,6 +219,213 @@ nearest_stop :: proc(ui: ^UI, gone: Id) -> Id {
 		if .Layer in previous.flags do break
 
 		ancestor = previous.parent
+	}
+	return 0
+}
+
+// Looks for where focus goes when the control that had it is gone and some of what was around it is
+// not built. What was before it is noted, then the next build builds everything, and the tab stop
+// nearest to where it was takes the focus.
+@(private)
+Focus_Search :: struct {
+	// Until the next build is done, with nothing focused.
+	waits:     bool,
+	gone:      Id,
+	frame:     u64,
+	keyboard:  bool,
+	// What came before it in the last build, built or not, the nearest first; what holds it too.
+	before:    [dynamic]Id,
+	// What it was inside of, from the inside out, up to a layer.
+	ancestors: [dynamic]Id,
+	// What was there to take focus: the stops in the last build, and what was not built in it.
+	stops:     [dynamic]Id,
+	unbuilt:   [dynamic]Id,
+	// A row of a rows list that is gone with the focus in it, and the rows that were before it.
+	row:       Id,
+	rows:      [dynamic]Id,
+	// That list, until the search is over.
+	list:      Id,
+}
+
+@(private)
+focus_search_start :: proc(ui: ^UI, gone: Id, keyboard: bool) {
+	search := &ui.focus_search
+	search.gone = gone
+	search.frame = ui.frame
+	search.keyboard = keyboard
+
+	// Focus was sent to one that never took it, as a disabled row.
+	if !slice.contains(ui.prev_order[:], gone) {
+		focus_search_take(ui, 0)
+		return
+	}
+
+	all_built := len(ui.cull_items) == 0 && search.row == 0
+	if all_built && len(ui.prev_cull_items) == 0 {
+		focus_search_take(ui, nearest_stop(ui, gone))
+		return
+	}
+
+	focus_search_note(ui, gone)
+	search.waits = true
+	ui.dirty = true
+	ui.full_next = true
+}
+
+@(private)
+focus_search_end :: proc(ui: ^UI) {
+	search := &ui.focus_search
+	if !search.waits do return
+
+	search.waits = false
+	if ui.focus != 0 || ui.focus_restore != 0 do return
+
+	if in_focus_order(ui, search.gone) {
+		set_focus(ui, search.gone, search.keyboard)
+		return
+	}
+	focus_search_take(ui, focus_search_find(ui))
+}
+
+@(private = "file")
+focus_search_take :: proc(ui: ^UI, near: Id) {
+	if near == 0 {
+		ui.focus_orphan = 3
+		return
+	}
+
+	set_focus(ui, near, ui.focus_search.keyboard)
+	ui.focus_dropped = ui.focus_search.gone
+	ui.focus_dropped_frame = ui.focus_search.frame
+	ui.focus_fallback = near
+	// What is beside it now may be out of view, and is to stay built from here on.
+	ui.full_next = !ui.no_cull
+}
+
+@(private = "file")
+focus_search_note :: proc(ui: ^UI, gone: Id) {
+	search := &ui.focus_search
+	clear(&search.before)
+	clear(&search.ancestors)
+	gone_at := prev_find(ui, gone)
+	if gone_at < 0 do return
+
+	ancestor := ui.previous[gone_at].parent
+	for depth := 0; ancestor != 0 && depth < MAX_CHAIN_DEPTH; depth += 1 {
+		append(&search.ancestors, ancestor)
+		previous := prev_get(ui, ancestor) or_break
+		if .Layer in previous.flags do break
+
+		ancestor = previous.parent
+	}
+
+	clear(&search.stops)
+	clear(&search.unbuilt)
+	append(&search.stops, ..ui.prev_order[:])
+	for item in ui.prev_cull_items do append(&search.unbuilt, item.id)
+
+	// A run of what was not built has one record, with the id of its first.
+	culled := ui.prev_cull_items[:]
+	run_starts := make([dynamic]int, 0, 16, ui.temp)
+	item_idx := 0
+	for entry in ui.previous[:gone_at] {
+		if entry.id == 0 || .Culled not_in entry.flags do continue
+
+		for item_idx < len(culled) && culled[item_idx].id != entry.id do item_idx += 1
+		append(&run_starts, item_idx)
+	}
+	run_end := len(culled)
+	for entry in ui.previous[gone_at:] {
+		if entry.id == 0 || .Culled not_in entry.flags do continue
+
+		for item, idx in culled[item_idx:] {
+			if item.id != entry.id do continue
+
+			run_end = item_idx + idx
+			break
+		}
+		break
+	}
+
+	#reverse for entry in ui.previous[:gone_at] {
+		if entry.id == 0 do continue
+
+		if .Culled in entry.flags {
+			run_start := pop(&run_starts)
+			#reverse for item in culled[run_start:run_end] do append(&search.before, item.id)
+			run_end = run_start
+			continue
+		}
+		append(&search.before, entry.id)
+		if entry.id == search.row do append(&search.before, ..search.rows[:])
+	}
+}
+
+// was_there has the stops there were, and as false what was not built, which may have held any.
+@(private = "file")
+focus_search_knows :: proc(ui: ^UI, was_there: map[Id]bool, entry: Focus_Entry) -> bool {
+	if entry.id in was_there do return true
+
+	node_idx := entry.node
+	for depth := 0; node_idx >= 0 && depth < MAX_CHAIN_DEPTH; depth += 1 {
+		node := &ui.nodes[node_idx]
+		built, known := was_there[node.id]
+		if known && !built do return true
+		// A list doesn't say which of its rows were there.
+		if node.parent >= 0 && ui.focus_search.list != 0 && ui.nodes[node.parent].id == ui.focus_search.list {
+			return true
+		}
+		node_idx = node.parent
+	}
+	return false
+}
+
+// As nearest_stop, but by the nearest thing before the one that is gone that is still there,
+// which may not have been built when it went.
+@(private = "file")
+focus_search_find :: proc(ui: ^UI) -> Id {
+	search := &ui.focus_search
+	node_of := make(map[Id]i32, len(ui.nodes), ui.temp)
+	for &node, node_idx in ui.nodes {
+		if node.id != 0 && .Culled not_in node.flags do node_of[node.id] = i32(node_idx)
+	}
+
+	// Where the one that is gone would be: after all that came before it.
+	place := i32(-1)
+	for id in search.before {
+		node_idx := node_of[id] or_continue
+		place = ui.nodes[node_idx].end + 1
+		for ancestor in search.ancestors {
+			if ancestor == id do place = node_idx + 1
+		}
+		break
+	}
+	if place < 0 do return 0
+
+	// One that is new is not taken, as it isn't by nearest_stop.
+	was_there := make(map[Id]bool, len(search.stops) + len(search.unbuilt), ui.temp)
+	for id in search.stops do was_there[id] = true
+	for id in search.unbuilt do was_there[id] = false
+	candidates := make([dynamic]Focus_Entry, 0, len(ui.focus_order), ui.temp)
+	for entry in tab_candidates(ui) {
+		if focus_search_knows(ui, was_there, entry) do append(&candidates, entry)
+	}
+
+	for ancestor in search.ancestors {
+		ancestor_idx := node_of[ancestor] or_continue
+		ancestor_end := ui.nodes[ancestor_idx].end
+		before, after: Id
+		for entry in candidates {
+			if entry.node < ancestor_idx || entry.node > ancestor_end do continue
+
+			if entry.node < place {
+				before = entry.id
+			} else if after == 0 {
+				after = entry.id
+			}
+		}
+		if before != 0 do return before
+		if after != 0 do return after
 	}
 	return 0
 }

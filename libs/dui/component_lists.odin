@@ -245,8 +245,10 @@ list_close :: proc(ui: ^UI) {
 		}
 	}
 
-	if state.rename && list_index_of(list, state.rename_key) < 0 {
-		state.rename = false
+	if state.rename {
+		// A disabled one shows no field, which would be waited for forever.
+		renamed_idx := list_index_of(list, state.rename_key)
+		if renamed_idx < 0 || list.disabled[renamed_idx] do state.rename = false
 	}
 
 	focus_now := list_cursor(ui, list)

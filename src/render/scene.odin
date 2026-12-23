@@ -241,6 +241,8 @@ Node :: struct {
 	id:                   Str,
 	// Not drawn: the inspector shows them as the document has them (selection_info).
 	name:                 Str,
+	// The path of the video an image node is the still of, empty for the others.
+	video:                Str,
 	end:                  u32, // index one past the last descendant (nodes are stored in pre-order)
 	parent:               u32, // index of the parent node (the root's is 0), set by layout
 	paint_span:           u32,
@@ -617,6 +619,7 @@ Frame :: struct {
 	lazy:         bool,
 	strip:        bool,
 	heap:         bool,
+	has_video:    bool, // a node of it has a video
 }
 
 raise_frames :: proc(ids: []string, on: bool) {
@@ -996,6 +999,7 @@ compact_frame :: proc(frame: ^Frame) {
 	for &node in frame.nodes {
 		node.id = move_str(&pooled_strings, frame, node.id)
 		node.name = move_str(&pooled_strings, frame, node.name)
+		node.video = move_str(&pooled_strings, frame, node.video)
 
 		if node.shadow_count > 0 {
 			first := len(shadows)

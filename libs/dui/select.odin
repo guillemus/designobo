@@ -383,8 +383,8 @@ region_end :: proc(ui: ^UI) {
 	if !ui.pointer.down[.Left] do region.mode = 0
 
 	region_node_ptr := &ui.nodes[region_node]
-	if region_node_ptr.cursor == .Default {
-		selecting := ui.active == id && region.mode != 0
+	selecting := ui.active == id && region.mode != 0
+	if region_node_ptr.cursor == .Default || selecting {
 		// Whether the pointer is over text waits for where this build puts it.
 		if (selecting || result.hovered) && ui.cursor_region == 0 {
 			ui.cursor_region = id

@@ -27,6 +27,7 @@ migrations := [?]string {
 	IMAGES_OWNED,
 	PAGES_OPENED,
 	FRAME_LINKS,
+	VIDEOS,
 }
 
 @(private)
@@ -406,6 +407,26 @@ FRAME_LINKS :: `
 	SELECT frame, target
 	FROM pages_cut
 	WHERE target > 0 AND project NOT GLOB '*[^0-9]*' AND page NOT GLOB '*[^0-9]*';
+`
+
+@(private)
+VIDEOS :: `
+	CREATE TABLE videos (
+		path TEXT PRIMARY KEY,
+		bookmark BLOB NOT NULL,
+		size INTEGER NOT NULL,
+		modified INTEGER NOT NULL,
+		still BLOB NOT NULL
+	);
+
+	CREATE TABLE frame_videos (
+		frame INTEGER NOT NULL REFERENCES frames(id),
+		path TEXT NOT NULL REFERENCES videos(path),
+		PRIMARY KEY (frame, path)
+	) WITHOUT ROWID;
+
+	CREATE INDEX frame_videos_path
+		ON frame_videos (path);
 `
 
 @(private)

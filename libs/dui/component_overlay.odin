@@ -292,23 +292,32 @@ light_dismiss :: proc(ui: ^UI) {
 		}
 	}
 
-	newest: Layer_Prev
+	newest := newest_layer(ui)
 	for layer in ui.open_layers {
-		if (layer.modal || layer.dismissable) && layer.opened > newest.opened {
-			newest = layer
-		}
-	}
-	if newest.id == 0 do return
-
-	for layer in ui.open_layers {
-		if !layer.dismissable || layer.modal || layer.id == newest.id do continue
-		if is_inside(ui, newest.id, layer.id) do continue
-		// A popover may hold the state of the dialog it opened, so it stays.
-		if newest.modal && !layer.menu do continue
+		if !layer_yields(ui, layer, newest) do continue
 
 		append(&ui.dismissed, layer.id)
 		ui.dirty = true
 	}
+}
+
+@(private)
+newest_layer :: proc(ui: ^UI) -> Layer_Prev {
+	newest: Layer_Prev
+	for layer in ui.open_layers {
+		if (layer.modal || layer.dismissable) && layer.opened > newest.opened do newest = layer
+	}
+	return newest
+}
+
+// Whether the layer closes because the newest one opened.
+@(private)
+layer_yields :: proc(ui: ^UI, layer, newest: Layer_Prev) -> bool {
+	if newest.id == 0 || layer.id == newest.id do return false
+	if !layer.dismissable || layer.modal do return false
+	// A popover may hold the state of the dialog it opened, so it stays.
+	if newest.modal && !layer.menu do return false
+	return !is_inside(ui, newest.id, layer.id)
 }
 
 Popover :: struct {

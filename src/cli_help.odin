@@ -159,6 +159,9 @@ take anything on a page, and what's attached to it comes along.
 ` +
 		FLOWS_HELP +
 		`
+Recordings: add-image PAGE demo.mp4 puts one on the board, and it plays there from its file. In a
+report, write a <video> (help write).
+
 Reviews: new-findings PAGE - marks each problem with a numbered disc and lists them, worst first:
 lines of VIEW[-N] | what breaks | detail | fix, with -answer and -fix-first. For numbers:
 note PAGE '$ 5/8 | pasted the code\n$ 3/8 | came back to an expired code'.`,
@@ -405,7 +408,15 @@ what to fix, and nothing is written until it is.
 
 Icons: <i data-lucide="search"></i> draws a Lucide icon in the text colour (size and
 stroke-width attributes, or a width and height). Images take a file path or https URL, copied in
-as image:<sha>; the copy goes with the last frame that uses it. Also drawn:
+as image:<sha>; the copy goes with the last frame that uses it.
+
+Videos: <video src="demo.mp4" style="width: 640px"></video> plays on the canvas, so a report can
+show a recording. The file must be an mp4 or mov on this Mac and stay there: only its path is
+stored. Its first frame is the still shown until it plays, and in exports and screenshots, and
+follows the file when it changes; give poster= another image if that one says little. It keeps its
+own shape when you set one side.
+
+Also drawn:
 gradients (linear, radial, conic, layered), color-mix() and oklch(), filter, backdrop-filter,
 mix-blend-mode, clip-path, mask-image with a gradient, background-clip: text, text-shadow,
 text-wrap: balance, word-break, font-size and vertical-align on spans (sup, sub), and <text>
@@ -468,8 +479,9 @@ example:
 	{
 		"add-image",
 		"PAGE FILE [-x X] [-y Y] [-right-of ID ...] [-w W] [-name NAME]",
-		"put a reference image on a page",
-		`The image becomes its own frame beside the designs. Prints its id.
+		"put a reference image or a video on a page",
+		`The image becomes its own frame beside the designs. Prints its id. A video (mp4 or mov) plays
+from its file, which must stay on this Mac.
 
   -w W          width in px; the height keeps the image's ratio
   -name NAME    the frame's name, the file name by default` +

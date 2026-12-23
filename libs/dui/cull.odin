@@ -1,5 +1,7 @@
 package dui
 
+import "core:slice"
+
 // What a control is inside of, as last built, kept for a frame: every box out of view asks.
 @(private)
 Ancestors :: struct {
@@ -28,6 +30,32 @@ holds :: proc(ui: ^UI, id: Id, target: Id, ancestors: ^Ancestors) -> bool {
 		if ancestor_id == id do return true
 	}
 	return false
+}
+
+// Whether id holds the focused control or a tab stop beside it.
+@(private)
+holds_focus :: proc(ui: ^UI, id: Id) -> bool {
+	if ui.focus == 0 || id == 0 do return false
+
+	ancestors := &ui.focus_ancestors
+	if ancestors.of != ui.focus {
+		clear(&ancestors.ids)
+		ancestors.of = ui.focus
+		targets := [3]Id{ui.focus, ui.focus_sides[0], ui.focus_sides[1]}
+		for target in targets {
+			ancestor_id := target
+			for _ in 0 ..< MAX_CHAIN_DEPTH {
+				if ancestor_id == 0 || slice.contains(ancestors.ids[:], ancestor_id) do break
+
+				append(&ancestors.ids, ancestor_id)
+				at := prev_find(ui, ancestor_id)
+				if at < 0 do break
+
+				ancestor_id = ui.previous[at].parent
+			}
+		}
+	}
+	return slice.contains(ancestors.ids[:], id)
 }
 
 @(private)
@@ -66,12 +94,135 @@ cull_push :: #force_inline proc(ui: ^UI, node_idx: i32) {
 		ctx.scroll_offset = ui.node_extras[node.extra_idx].scroll if node.extra_idx >= 0 else {}
 		ctx.in_rows = .Rows in node.flags
 	}
+	if ctx.is_grid && grid_reshaped(ui, node) {
+		ctx.parent_checked = true
+		ctx.parent_ok = false
+	}
 	append(&ui.cull_stack, ctx)
 }
 
 @(private)
+GRID_SHAPES_MIN :: 256
+
+// Whether a grid has other columns than when last built. The cells it left out have a size from
+// those, which would go into the new ones, so all are built once.
+@(private)
+grid_reshaped :: proc(ui: ^UI, node: ^Node) -> bool {
+	if node.extra_idx < 0 do return false
+	columns := ui.node_extras[node.extra_idx].columns
+	if len(columns) == 0 do return false
+
+	cell_widths_trim(ui)
+	shape := hash_string(string(slice.to_bytes(columns)))
+	old, seen := ui.grid_shapes[node.id]
+	if seen && old == shape do return false
+
+	if !seen && len(ui.grid_shapes) >= max(ui.grid_shapes_max, GRID_SHAPES_MIN) {
+		for id in ui.grid_shapes {
+			if _, known := remembered_get(ui, id, prev_find(ui, id)); !known {
+				delete_key(&ui.grid_shapes, id)
+			}
+		}
+		ui.grid_shapes_max = len(ui.grid_shapes) * 2
+	}
+	ui.grid_shapes[node.id] = shape
+	// The next build leaves the far ones out again.
+	if seen do ui.recull = true
+	return true
+}
+
+@(private)
+CELL_WIDTHS_MIN :: 4096
+
+// Forgets the cells that are gone, once they may be half of all.
+@(private)
+cell_widths_trim :: proc(ui: ^UI) {
+	if len(ui.cell_widths) <= max(ui.cell_widths_max, CELL_WIDTHS_MIN) do return
+
+	for id in ui.cell_widths {
+		if _, known := remembered_get(ui, id, prev_find(ui, id)); !known {
+			delete_key(&ui.cell_widths, id)
+		}
+	}
+	ui.cell_widths_max = len(ui.cell_widths) * 2
+}
+
+// What the app says of a box's size without building it. A culled one is built again when that
+// changes, as the size it had is no longer right.
+@(private)
+cull_version :: #force_inline proc(height: Size) -> u64 {
+	if height.kind != .Fixed do return 0
+	return u64(transmute(u32)height.value) | 1 << 32
+}
+
+@(private)
 try_cull :: #force_inline proc(ui: ^UI, id: Id, box: Box) -> bool {
-	return try_cull_fast(ui, id, box.position, box.width, box.span)
+	// Shown elsewhere than where its parent lays it out, which is all a skipped one leaves.
+	if box.translate != {} do return false
+	return try_cull_fast(ui, id, box.position, box.width, box.span, cull_version(box.height))
+}
+
+// What is out of view and not built may have changed size, which only building it tells. So once
+// the UI is at rest, and now and then while it goes on by itself, everything is built once.
+@(private)
+Remeasure :: struct {
+	// When it is due; 0 is never.
+	at:      f64,
+	wait:    f64,
+	// In this build, which came out with a scroll area's content at another size.
+	running: bool,
+	changed: bool,
+}
+
+@(private)
+REMEASURE_WAIT :: 0.25
+// How much longer it waits for each node it takes, as when text keeps coming out of view.
+@(private)
+REMEASURE_NODE_WAIT :: 0.00002
+// A caret that blinks makes it due over and over, so it waits longer each time nothing changed.
+@(private)
+REMEASURE_WAIT_MAX :: 30
+// The time without a frame after which a frame is news again.
+@(private)
+REMEASURE_NEWS :: 1
+
+@(private)
+remeasure_begin :: proc(ui: ^UI, acted: bool) {
+	remeasure := &ui.remeasure
+	busy := acted || ui.time < ui.scroll_busy_until || ui.pointer.down != {} || ui.drag.active
+	if busy || ui.time - ui.previous_time > REMEASURE_NEWS || remeasure.wait == 0 {
+		remeasure.wait = REMEASURE_WAIT
+	}
+
+	switch {
+	case busy || remeasure.at == 0:
+		remeasure.at = ui.time + remeasure.wait
+	case ui.time >= remeasure.at:
+		remeasure.at = 0
+		remeasure.running = len(ui.prev_cull_items) > 0
+		remeasure.changed = false
+	}
+}
+
+// Whether the frame asked for next is only to build what is out of view, which any frame may ask.
+wakes_to_remeasure :: proc(ui: ^UI) -> bool {
+	return ui.remeasure.at > 0 && ui.wake_at == ui.remeasure.at + WAKE_LATE
+}
+
+@(private)
+remeasure_end :: proc(ui: ^UI) {
+	remeasure := &ui.remeasure
+	if remeasure.running {
+		remeasure.running = false
+		// The next build leaves them out again.
+		ui.recull = true
+		if remeasure.changed {
+			remeasure.wait = REMEASURE_WAIT + f64(len(ui.nodes)) * REMEASURE_NODE_WAIT
+		} else {
+			remeasure.wait = min(remeasure.wait * 2, REMEASURE_WAIT_MAX)
+		}
+	}
+	if remeasure.at > 0 && len(ui.cull_items) > 0 do wake(ui, remeasure.at)
 }
 
 // Inlined, as most boxes are turned away by its first check.
@@ -82,19 +233,19 @@ try_cull_fast :: #force_inline proc(
 	position: Position,
 	box_width: Size,
 	span: int,
+	version: u64 = 0,
 ) -> bool {
-	if ui.cull_disabled || ui.no_cull || position == .Absolute || position == .Sticky {
-		return false
-	}
-	if try_cull_streak(ui, id, box_width) do return true
+	if ui.cull_disabled || ui.no_cull || ui.remeasure.running do return false
+	if position == .Absolute || position == .Sticky do return false
+	if try_cull_streak(ui, id, box_width, version) do return true
 
-	return try_cull_slow(ui, id, box_width, span)
+	return try_cull_slow(ui, id, box_width, span, version)
 }
 
 // try_cull_slow's answer for the item after the one it last put in a column's spacer, when
 // nothing came between: the same parent, group and width, so only what is the item's own is checked.
 @(private)
-try_cull_streak :: #force_inline proc(ui: ^UI, id: Id, box_width: Size) -> bool #no_bounds_check {
+try_cull_streak :: #force_inline proc(ui: ^UI, id: Id, box_width: Size, version: u64) -> bool #no_bounds_check {
 	streak := &ui.cull_streak
 	if streak.build != ui.seen_frame || streak.spacer != ui.last_node do return false
 	if int(streak.spacer) != len(ui.nodes) - 1 || int(streak.depth) != len(ui.cull_stack) {
@@ -104,7 +255,7 @@ try_cull_streak :: #force_inline proc(ui: ^UI, id: Id, box_width: Size) -> bool 
 	cursor := ui.rem_cursor
 	if int(cursor) >= len(ui.rem_items) do return false
 	item := ui.rem_items[cursor]
-	if item.id != id || item.group != streak.group do return false
+	if item.id != id || item.group != streak.group || item.version != version do return false
 
 	same_width :=
 		box_width.kind == streak.width.kind &&
@@ -145,7 +296,7 @@ try_cull_streak :: #force_inline proc(ui: ^UI, id: Id, box_width: Size) -> bool 
 // Out of line, so that try_cull_streak saves no registers when nothing is focused, held or gliding.
 @(private)
 cull_kept :: #force_no_inline proc(ui: ^UI, id: Id) -> bool {
-	if holds(ui, id, ui.focus, &ui.focus_ancestors) do return true
+	if holds_focus(ui, id) do return true
 	if holds(ui, id, ui.active, &ui.active_ancestors) do return true
 	return box_gliding(ui, id)
 }
@@ -179,7 +330,7 @@ cull_streak_start :: proc(ui: ^UI, ctx: ^Cull_Ctx, spacer_idx: i32, rem_idx: i32
 }
 
 @(private)
-try_cull_slow :: proc(ui: ^UI, id: Id, box_width: Size, span: int) -> bool {
+try_cull_slow :: proc(ui: ^UI, id: Id, box_width: Size, span: int, version: u64) -> bool {
 	invariant(len(ui.cull_stack) > 0, "dui: culling ran outside a container")
 	ctx := &ui.cull_stack[len(ui.cull_stack) - 1]
 	// Pulled over one another, what they take together says nothing of where each one is.
@@ -239,6 +390,8 @@ try_cull_slow :: proc(ui: ^UI, id: Id, box_width: Size, span: int) -> bool {
 		}
 	}
 
+	if rem_idx >= 0 && ui.rem_items[rem_idx].version != version do return false
+
 	if !ctx.parent_checked {
 		ctx.parent_checked = true
 		parent_id := ui.nodes[ctx.parent_idx].id
@@ -261,12 +414,14 @@ try_cull_slow :: proc(ui: ^UI, id: Id, box_width: Size, span: int) -> bool {
 
 	clip := grp.clip
 	margin := max(clip.h, 200)
-	near_y := rect.y + rect.h >= clip.y - margin && rect.y <= clip.y + clip.h + margin
-	near_x := rect.x + rect.w >= clip.x - margin && rect.x <= clip.x + clip.w + margin
-	if near_y && near_x do return false
+	near := Rect{clip.x - margin, clip.y - margin, clip.w + margin * 2, clip.h + margin * 2}
+	if rects_touch(rect, near) do return false
+	// What sticks out of it may show where it doesn't.
+	moved := Vec2{rect.x - orig_rect.x, rect.y - orig_rect.y}
+	if from_painted && painted_near(ui, painted, near, moved) do return false
 
-	// The control with focus and the one held down stay built, as in rows.
-	if holds(ui, id, ui.focus, &ui.focus_ancestors) do return false
+	// The control with focus, the stops beside it and the one held down stay built, as in rows.
+	if holds_focus(ui, id) do return false
 	if holds(ui, id, ui.active, &ui.active_ancestors) do return false
 	// One gliding to a new look goes on to it, as it would where it could be seen.
 	if box_gliding(ui, id) do return false
@@ -278,13 +433,28 @@ try_cull_slow :: proc(ui: ^UI, id: Id, box_width: Size, span: int) -> bool {
 
 	width := box_width
 	width.value = size_value(width.value)
-	if width.kind == .Fit do width = fixed(rect.w)
+	cell: Cell_Width
+	is_cell := false
+	if ctx.is_grid && (width.kind == .Fit || width.kind == .Grow) {
+		cell, is_cell = ui.cell_widths[id]
+	}
+	if is_cell {
+		// Its column's width was not its own.
+		width = Size {
+			kind  = .Grow,
+			value = 1,
+			min   = cell.min,
+		}
+	} else if width.kind == .Fit {
+		width = fixed(rect.w)
+	}
 	// Beside others in a row, it would be squeezed to nothing without what is in it.
-	if width.kind == .Grow && !ctx.is_plain_column && !ctx.is_grid do width.min = max(width.min, rect.w)
+	in_row := !ctx.is_grid && ui.nodes[ctx.parent_idx].dir == .Row
+	if width.kind == .Grow && in_row do width.min = max(width.min, rect.w)
 
 	// Painted last frame, so only the frame's record had it: culled, it must outlive that.
 	if from_painted {
-		rem_idx = rem_put(ui, id, orig_rect, grp, painted_focusable(ui, painted))
+		rem_idx = rem_put(ui, id, orig_rect, grp, painted_focusable(ui, painted), version)
 	}
 	ui.last_id = id
 
@@ -373,6 +543,36 @@ painted_focusable :: proc(ui: ^UI, painted: i32) -> b32 {
 		append(&path, entry.id)
 	}
 	return false
+}
+
+// Whether anything in what was painted at painted is near the view, now that it moved.
+@(private)
+painted_near :: proc(ui: ^UI, painted: i32, near: Rect, moved: Vec2) -> bool {
+	entries := ui.previous[:]
+	path := make([dynamic]Id, 0, 16, context.temp_allocator)
+	append(&path, entries[painted].id)
+	for entry in entries[painted + 1:] {
+		if entry.id == 0 do continue
+
+		for len(path) > 0 && path[len(path) - 1] != entry.parent do pop(&path)
+		if len(path) == 0 do break
+
+		append(&path, entry.id)
+		// Cut off by a scroll area in it, it shows no further than that.
+		if entry.clip != entries[painted].clip do continue
+		if entry.rect.w <= 0 || entry.rect.h <= 0 do continue
+
+		rect := entry.rect
+		rect.x += moved.x
+		rect.y += moved.y
+		if rects_touch(rect, near) do return true
+	}
+	return false
+}
+
+@(private)
+rects_touch :: #force_inline proc(a, b: Rect) -> bool {
+	return a.x + a.w >= b.x && a.x <= b.x + b.w && a.y + a.h >= b.y && a.y <= b.y + b.h
 }
 
 // As finish_linked_child puts a node in the focus order; what was culled in it may hold one.
@@ -482,7 +682,7 @@ merge_grid_cell :: proc(
 			i32(len(ui.cull_items)),
 			0,
 		)
-		append(&ui.grid_runs, Grid_Run{columns = make([]f32, column_count, ui.temp)})
+		append(&ui.grid_runs, Grid_Run{columns = make([]Cell_Width, column_count, ui.temp)})
 		node_extra(ui, &ui.nodes[spacer_idx]).grid_run = i32(len(ui.grid_runs))
 	}
 
@@ -497,13 +697,15 @@ merge_grid_cell :: proc(
 	run := &ui.grid_runs[spacer_ex.grid_run - 1]
 	invariant(len(run.columns) == int(column_count), "dui: grid run column count differs from the grid's")
 
-	item_width, _ := apply_size(width, 0, 0)
+	item_width := culled_cell_width(ui, id, width)
 	column := parent_ex.grid_column
 	invariant(
 		column >= 0 && column < column_count,
 		"dui: grid column is past the last column",
 	)
-	run.columns[column] = max(run.columns[column], item_width)
+	run_column := &run.columns[column]
+	run_column.pref = max(run_column.pref, item_width.pref)
+	run_column.min = max(run_column.min, item_width.min)
 	run.pending += 1
 	run.pending_height = max(run.pending_height, rect.h)
 	spacer_ex.cull_count += 1
@@ -527,6 +729,15 @@ merge_grid_cell :: proc(
 	spacer.height_kind = .Fixed
 	spacer.height_val = grid_run_height(run, row_gap)
 	return spacer_idx, true
+}
+
+@(private)
+culled_cell_width :: proc(ui: ^UI, id: Id, width: Size) -> Cell_Width {
+	if width.kind == .Grow {
+		if cell, ok := ui.cell_widths[id]; ok do return cell
+	}
+	pref, smallest := apply_size(width, 0, 0)
+	return {pref, smallest}
 }
 
 @(private)
@@ -759,8 +970,10 @@ check_culled :: proc(ui: ^UI) {
 				align,
 				ui.rtl,
 			)
-			item_visible := rect_intersect(item_rect, clip)
-			if item_visible.w > 0 && item_visible.h > 0 {
+			// One that was empty as last seen counts too: it may hold something by now.
+			in_view_x := item_rect.x + item_rect.w > clip.x && item_rect.x < clip.x + clip.w
+			in_view_y := item_rect.y + item_rect.h > clip.y && item_rect.y < clip.y + clip.h
+			if in_view_x && in_view_y {
 				ui.uncull[item.id] = true
 				ui.dirty = true
 			}

@@ -65,6 +65,19 @@ Frame_Link_Row :: struct {
 	target: i64,
 }
 
+Video_Row :: struct {
+	path:     string,
+	bookmark: []u8,
+	size:     i64,
+	modified: i64,
+	still:    []u8,
+}
+
+Frame_Video_Row :: struct {
+	frame: i64,
+	path:  string,
+}
+
 Font_Row :: struct {
 	key:   string,
 	bytes: []u8,
@@ -132,6 +145,8 @@ schema_rows := [?]struct {
 	{"images", Image_Row},
 	{"frame_images", Frame_Image_Row},
 	{"frame_links", Frame_Link_Row},
+	{"videos", Video_Row},
+	{"frame_videos", Frame_Video_Row},
 	{"fonts", Font_Row},
 	{"prefs", Pref_Row},
 	{"arrows", Arrow_Row},

@@ -1424,6 +1424,34 @@ gpu_offscreen_open :: proc(renderer: ^Renderer, density: f32) -> bool {
 	return false
 }
 
+gpu_offscreen_restart :: proc(renderer: ^Renderer, density: f32) -> bool {
+	device := renderer.device
+	pipeline := renderer.pipeline
+	pipeline_replace := renderer.pipeline_replace
+	if device == nil || pipeline == nil || pipeline_replace == nil {
+		offscreen_destroy(renderer)
+		return offscreen_init(renderer, density)
+	}
+
+	renderer.pipeline = nil
+	renderer.pipeline_replace = nil
+	renderer_destroy(renderer)
+	renderer^ = {}
+	if !renderer_init(renderer, device, nil, .R8G8B8A8_UNORM, density) {
+		sdl.ReleaseGPUGraphicsPipeline(device, pipeline)
+		sdl.ReleaseGPUGraphicsPipeline(device, pipeline_replace)
+		offscreen_destroy(renderer)
+		return false
+	}
+
+	// The kept ones have what the driver compiled as they drew.
+	sdl.ReleaseGPUGraphicsPipeline(device, renderer.pipeline)
+	sdl.ReleaseGPUGraphicsPipeline(device, renderer.pipeline_replace)
+	renderer.pipeline = pipeline
+	renderer.pipeline_replace = pipeline_replace
+	return true
+}
+
 gpu_offscreen_close :: proc(renderer: ^Renderer) {
 	device := renderer.device
 	renderer_destroy(renderer)

@@ -171,6 +171,7 @@ evict_shapes :: proc(ui: ^UI) {
 
 @(private)
 shapes_clear :: proc(ui: ^UI) {
+	ui.shape_epoch += 1
 	layout_memos_clear(ui)
 	rich_memos_clear(ui)
 	for _, entry in ui.shapes {
@@ -218,6 +219,20 @@ Text_Layout :: struct {
 	height:   f32,
 	max_word: f32,
 	single:   [1]Line,
+	// Set for a text area, whose lines are here instead of in lines: read them with line_at.
+	kept:     ^Field_Layout,
+}
+
+line_count :: #force_inline proc(text_layout: ^Text_Layout) -> int {
+	if text_layout.kept != nil do return field_layout_count(text_layout.kept)
+
+	return len(text_layout.lines)
+}
+
+line_at :: #force_inline proc(text_layout: ^Text_Layout, line_idx: int) -> Line {
+	if text_layout.kept != nil do return field_layout_full_line(text_layout.kept, line_idx)
+
+	return text_layout.lines[line_idx]
 }
 
 @(private)
@@ -529,17 +544,27 @@ align_text :: #force_inline proc(text_layout: ^Text_Layout, w: f32, align: Align
 		text_layout.lines[0].x = 0
 		return
 	}
+	if text_layout.kept != nil {
+		text_layout.kept.align = align
+		text_layout.kept.align_w = w
+		return
+	}
 	for &line in text_layout.lines {
-		switch align {
-		case .Start, .Stretch:
-			line.x = 0
-			if line.rtl do line.x = max(0, w - line.width)
-		case .Center:
-			line.x = (w - line.width) / 2
-		case .End:
-			line.x = w - line.width
-			if line.rtl do line.x = 0
-		}
+		align_line(&line, w, align)
+	}
+}
+
+@(private)
+align_line :: #force_inline proc(line: ^Line, w: f32, align: Align) {
+	switch align {
+	case .Start, .Stretch:
+		line.x = 0
+		if line.rtl do line.x = max(0, w - line.width)
+	case .Center:
+		line.x = (w - line.width) / 2
+	case .End:
+		line.x = w - line.width
+		if line.rtl do line.x = 0
 	}
 }
 
@@ -938,7 +963,7 @@ range_spans :: proc(
 	lo, hi: int,
 	allocator := context.temp_allocator,
 ) -> [][2]f32 {
-	line := text_layout.lines[line_idx]
+	line := line_at(text_layout, line_idx)
 	start := max(lo, line.start)
 	end := min(hi, line.end)
 	if start >= end do return nil
@@ -969,23 +994,28 @@ range_spans :: proc(
 	return spans[:]
 }
 
+// The last line that starts at or before offset.
 line_of :: proc(text_layout: ^Text_Layout, offset: int) -> int {
-	line_count := len(text_layout.lines)
-	for line_idx in 0 ..< line_count {
-		has_next := line_idx + 1 < line_count
-		if has_next && offset >= text_layout.lines[line_idx + 1].start do continue
+	if text_layout.kept != nil do return field_layout_row(text_layout.kept, offset)
 
-		return line_idx
+	lo := 0
+	hi := len(text_layout.lines)
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if text_layout.lines[mid].start <= offset {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
 	}
-
-	return max(0, line_count - 1)
+	return max(0, lo - 1)
 }
 
 @(private)
 line_of_affine :: proc(text_layout: ^Text_Layout, offset: int, upstream: bool) -> int {
 	line_idx := line_of(text_layout, offset)
-	if upstream && line_idx > 0 && text_layout.lines[line_idx].start == offset {
-		previous := text_layout.lines[line_idx - 1]
+	if upstream && line_idx > 0 && line_at(text_layout, line_idx).start == offset {
+		previous := line_at(text_layout, line_idx - 1)
 		if previous.soft && previous.end == offset {
 			return line_idx - 1
 		}
@@ -1000,15 +1030,15 @@ caret_pos :: proc(
 	upstream := false,
 	after := false,
 ) -> Vec2 {
-	if len(text_layout.lines) == 0 do return {}
+	if line_count(text_layout) == 0 do return {}
 
 	line_idx := line_of_affine(text_layout, offset, upstream)
-	line := text_layout.lines[line_idx]
+	line := line_at(text_layout, line_idx)
 	return {offset_x(line, offset, after), line.y}
 }
 
 line_x :: proc(text_layout: ^Text_Layout, line_idx: int, offset: int) -> f32 {
-	return offset_x(text_layout.lines[line_idx], offset)
+	return offset_x(line_at(text_layout, line_idx), offset)
 }
 
 offset_at :: proc(text_layout: ^Text_Layout, pos: Vec2) -> int {
@@ -1018,9 +1048,9 @@ offset_at :: proc(text_layout: ^Text_Layout, pos: Vec2) -> int {
 
 @(private)
 offset_at_affine :: proc(text_layout: ^Text_Layout, pos: Vec2) -> (int, bool) {
-	if len(text_layout.lines) == 0 do return 0, false
+	if line_count(text_layout) == 0 do return 0, false
 
-	line_idx := clamp(int(pos.y / text_layout.line_h), 0, len(text_layout.lines) - 1)
+	line_idx := clamp(int(pos.y / text_layout.line_h), 0, line_count(text_layout) - 1)
 	if pos.y < 0 do line_idx = 0
 
 	return offset_in_line_affine(text_layout, line_idx, pos.x)
@@ -1033,7 +1063,7 @@ offset_in_line :: proc(text_layout: ^Text_Layout, line_idx: int, x: f32) -> int 
 
 @(private)
 offset_in_line_affine :: proc(text_layout: ^Text_Layout, line_idx: int, x: f32) -> (int, bool) {
-	line := text_layout.lines[line_idx]
+	line := line_at(text_layout, line_idx)
 	if is_bidi(line) do return bidi_offset_in_line(text_layout, line, x)
 
 	clusters := line.shape.clusters[:]
@@ -1099,10 +1129,10 @@ visual_step :: proc(
 	bool,
 	bool,
 ) {
-	if len(text_layout.lines) == 0 do return offset, false, false
+	if line_count(text_layout) == 0 do return offset, false, false
 
 	line_idx := line_of_affine(text_layout, offset, upstream)
-	line := text_layout.lines[line_idx]
+	line := line_at(text_layout, line_idx)
 	if !is_bidi(line) do return offset, false, false
 
 	text := text_layout.text
@@ -1158,10 +1188,10 @@ visual_step :: proc(
 }
 
 line_is_rtl :: proc(text_layout: ^Text_Layout, offset: int, upstream := false) -> bool {
-	if len(text_layout.lines) == 0 do return false
+	if line_count(text_layout) == 0 do return false
 
 	line_idx := line_of_affine(text_layout, offset, upstream)
-	return text_layout.lines[line_idx].rtl
+	return line_at(text_layout, line_idx).rtl
 }
 
 @(private)

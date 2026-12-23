@@ -190,6 +190,7 @@ move :: proc(harness: ^Harness, pos: dui.Vec2) {
 
 	out = harness.out
 	wakes_sooner := out.wake_at != 0 && (wake_at == 0 || out.wake_at < wake_at - 1e-6)
+	if dui.wakes_to_remeasure(&harness.ui) do wakes_sooner = false
 	what: string
 	switch {
 	case harness.runs - runs > 1:

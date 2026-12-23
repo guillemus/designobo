@@ -51,6 +51,13 @@ os_resize_live :: proc(host: ^Sdl_Host, want_w, want_h: f64) -> (i32, i32) {
 	return w, h
 }
 
+os_window_close :: proc(host: ^Sdl_Host) {
+	event: sdl.Event
+	event.type = .WINDOW_CLOSE_REQUESTED
+	event.window.windowID = sdl.GetWindowID(host.window)
+	_ = sdl.PushEvent(&event)
+}
+
 os_window_increments :: proc(host: ^Sdl_Host, w, h: f64) -> bool {
 	return false
 }

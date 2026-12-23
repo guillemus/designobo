@@ -37,7 +37,11 @@ Window :: struct {
 	// A window opened after the first (open_window): app-wide menus, Dock, hot keys and
 	// listeners stay with the first one.
 	extra:            bool,
+	// The first window only hides when closed, until it is shown again.
 	closed:           bool,
+	// How many of the app's windows are open, this one included. dui.run keeps it; at 0, in an app
+	// with its own loop, the first window quits when closed and an extra one never does.
+	open_windows:     int,
 	// Set before window_attach. custom_titlebar: the content runs up under a transparent title
 	// bar, which the app draws itself (see titlebar_inset and window_drag_area). maximize: the
 	// window fills the screen's usable area, without the menu bar and the Dock.
@@ -87,7 +91,7 @@ window_attach :: proc(win: ^Window, window: ^sdl.Window, ui: ^UI) {
 	_ = sdl.SetHint(sdl.HINT_MAC_SCROLL_MOMENTUM, "1")
 	_ = sdl.SetHint(sdl.HINT_MOUSE_FOCUS_CLICKTHROUGH, "1")
 	// SDL's own quit after the last window's close would skip an edited document's Save prompt.
-	when ODIN_OS != .Darwin do _ = sdl.SetHint(sdl.HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0")
+	_ = sdl.SetHint(sdl.HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0")
 	for cursor in Cursor {
 		win.cursors[cursor] = sdl.CreateSystemCursor(sdl_cursor(cursor))
 	}
@@ -369,7 +373,10 @@ window_input :: proc(win: ^Window, event: ^sdl.Event) -> Window_Changes {
 
 	// Windows doesn't always expose a restored window.
 	case .WINDOW_SHOWN, .WINDOW_MAXIMIZED, .WINDOW_EXPOSED, .WINDOW_RESTORED:
-		if event.type == .WINDOW_SHOWN do win.offscreen = false
+		if event.type == .WINDOW_SHOWN {
+			win.offscreen = false
+			win.closed = false
+		}
 		window_sync_visible(win)
 		return {.Repaint}
 
@@ -503,15 +510,17 @@ window_quit :: proc(win: ^Window) -> Window_Changes {
 @(private)
 QUIT_CODE :: 2
 
+// Closing the last window quits, except on macOS without quit_on_close. The first window holds the
+// app's shared state, so it hides instead of going away.
 @(private)
 window_close :: proc(win: ^Window) -> Window_Changes {
-	if win.extra {
-		win.closed = true
-		return {}
+	last := win.open_windows == 1 || (win.open_windows == 0 && !win.extra)
+	if last && (win.ui.host.platform != .Mac || win.quit_on_close) {
+		return window_quit(win)
 	}
 
-	if win.ui.host.platform != .Mac do return window_quit(win)
-	if win.quit_on_close do return {.Quit}
+	win.closed = true
+	if win.extra do return {}
 
 	_ = sdl.HideWindow(win.window)
 	window_sync_visible(win)

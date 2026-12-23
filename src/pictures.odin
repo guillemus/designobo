@@ -66,7 +66,9 @@ Picture :: struct {
 
 // Starts a picture of frame, which read_design read.
 picture_open :: proc(designs: ^Designs, frame: ^Design, picture: ^Picture) {
-	render.picture_start(design.expand_frame(frame.doc, &designs.library))
+	expanded := design.expand_frame(frame.doc, &designs.library)
+	videos_check(expanded)
+	render.picture_start(expanded)
 	picture.late = render.real_ms() + PICTURE_WAIT_S * 1000
 }
 
@@ -161,6 +163,7 @@ scene_put :: proc(designs: ^Designs, frame: ^Design) -> bool {
 	if !read_design(designs, frame) do return false
 
 	expanded := design.expand_frame(frame.doc, &designs.library)
+	videos_check(expanded)
 	render.put_frame(expanded, frame_root(frame, frame_key(frame.id)))
 	return true
 }

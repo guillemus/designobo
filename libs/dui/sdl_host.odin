@@ -570,6 +570,19 @@ extra_open :: proc(host: ^Sdl_Host) -> ^Sdl_Host {
 	return extra
 }
 
+@(private)
+open_window_count :: proc(host: ^Sdl_Host) -> int {
+	first := host
+	if host.main != nil do first = host.main
+
+	open := 0
+	if !first.win.closed do open += 1
+	for extra in first.windows {
+		if !extra.win.closed do open += 1
+	}
+	return open
+}
+
 // The window that has focus, else the newest one.
 @(private)
 key_host :: proc(host: ^Sdl_Host) -> ^Sdl_Host {
@@ -770,6 +783,7 @@ extra_all_quiet :: proc(host: ^Sdl_Host) -> bool {
 
 handle :: proc(host: ^Sdl_Host, event: ^sdl.Event) {
 	if host.config.on_event != nil do host.config.on_event(&host.ui, event, host.data)
+	host.win.open_windows = open_window_count(host)
 	changes := window_event(&host.win, event)
 	if .Quit in changes {
 		host.quit = true
@@ -799,6 +813,7 @@ host_rendered :: proc(win: ^Window) {
 skip_check :: proc(host: ^Sdl_Host, hash: u64, cursor: Cursor, wake_at: f64, passes: int) {
 	out := host.out
 	wakes_sooner := out.wake_at != 0 && (wake_at == 0 || out.wake_at < wake_at - 1e-6)
+	if wakes_to_remeasure(&host.ui) do wakes_sooner = false
 	what: string
 	switch {
 	case passes > 1:
@@ -883,6 +898,7 @@ frame :: proc(host: ^Sdl_Host) {
 
 		host.frames += 1
 		host.stats.builds += 1
+		host.win.open_windows = open_window_count(host)
 		window_collect(&host.win, host.out)
 		when DUI_TEST do script_access_frame(host)
 

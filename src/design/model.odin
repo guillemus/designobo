@@ -370,6 +370,9 @@ Image :: struct {
 	using base:  Base,
 	using paint: Paint,
 	src:         string,
+	// video is the absolute path of a video file: a <video>. src is then its poster, or without one
+	// STILL_PREFIX and the path.
+	video:       string,
 	fit:         Fit,
 	position:    Position,
 }

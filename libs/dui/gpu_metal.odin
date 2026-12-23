@@ -2517,6 +2517,12 @@ gpu_offscreen_open :: proc(renderer: ^Renderer, density: f32) -> bool {
 	return false
 }
 
+// Metal compiles fast enough to start over.
+gpu_offscreen_restart :: proc(renderer: ^Renderer, density: f32) -> bool {
+	offscreen_destroy(renderer)
+	return offscreen_init(renderer, density)
+}
+
 gpu_offscreen_close :: proc(renderer: ^Renderer) {
 	device := renderer.device
 	renderer_destroy(renderer)

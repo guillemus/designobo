@@ -875,6 +875,38 @@ rename :: proc(doc: Document, node_id, name: string) -> (Document, string) {
 	return renamed, ""
 }
 
+// video_relink points the document's videos of the file at old to the one at path. changed says
+// whether it has any.
+video_relink :: proc(
+	doc: Document,
+	old, path: string,
+) -> (
+	relinked: Document,
+	changed: bool,
+	err: string,
+) {
+	spans := make([dynamic]Source_Span, context.temp_allocator)
+	for visited in all_nodes(doc.root) {
+		image, is_image := visited.node.(^Image)
+		if is_image && image.video == old && image.at != {} do append(&spans, image.at)
+	}
+	if len(spans) == 0 do return doc, false, ""
+
+	slice.sort_by(spans[:], proc(a, b: Source_Span) -> bool {
+		return a.start > b.start
+	})
+
+	source := doc.source
+	for span in spans {
+		tag := source[span.start:span.open_end]
+		tag = tag_set(tag, "src", escape_attr(path))
+		source = splice(source, span.start, span.open_end, tag)
+	}
+
+	relinked, err = reloaded(doc, source, doc.next_id)
+	return relinked, true, err
+}
+
 // cut_ranges are the source ranges deleting nodes removes, each with the white space before it.
 cut_ranges :: proc(
 	doc: ^Document,

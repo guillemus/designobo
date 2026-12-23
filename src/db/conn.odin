@@ -95,6 +95,7 @@ connection_setup :: proc(file_path: string, busy_ms: int) -> Open_Error {
 	dsql.exec(conn, `PRAGMA foreign_keys = ON`) or_return
 
 	migrate(file_path, busy_ms) or_return
+	videos_track() or_return
 	return images_track()
 }
 

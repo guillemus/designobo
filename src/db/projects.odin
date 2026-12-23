@@ -140,6 +140,7 @@ project_delete :: proc(id: i64) -> (err: Error) {
 	for page in pages {
 		page_drop_images(page.id) or_return
 		page_drop_links(page.id) or_return
+		page_drop_videos(page.id) or_return
 	}
 
 	dsql.exec(conn, delete_frames, id) or_return

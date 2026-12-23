@@ -153,6 +153,7 @@ canvas_rect :: proc() -> Rect {
 
 editor_chrome :: proc() {
 	empty_canvas()
+	video_controls()
 
 	top_bar()
 	view_toggle()
@@ -1350,6 +1351,8 @@ layer_icon :: proc(row: Layer_Row) -> (look.Icon, Color) {
 		return .Text, theme.MUTED
 	case "image":
 		return .Image, theme.MUTED
+	case "video":
+		return .Video, theme.MUTED
 	case "svg":
 		return .Shapes, theme.MUTED
 	case "row":

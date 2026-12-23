@@ -114,6 +114,8 @@ Edit_State :: struct {
 	goal_x:      f32,
 	has_goal:    bool,
 	scroll:      Vec2,
+	// How far down a text area's text can go, as last built; 0 when it all shows.
+	scroll_max:  f32,
 	compose:     [dynamic]u8,
 	compose_at:  int,
 	undo:        [dynamic]Undo_Step,
@@ -121,6 +123,9 @@ Edit_State :: struct {
 	undo_bytes:  int,
 	// Of the text the history leads to: the app may change the text between frames.
 	undo_hash:   u64,
+	// The history leads to layout.text instead, so there is no need to hash a huge text each key.
+	undo_kept:   bool,
+	layout:      Field_Layout,
 	last_kind:   Edit_Kind,
 	last_time:   f64,
 	last_head:   int,
@@ -167,6 +172,7 @@ edit_destroy :: proc(ui: ^UI, data: rawptr) {
 	delete(edit_state.compose)
 	delete(edit_state.original)
 	delete(edit_state.committed)
+	field_layout_destroy(&edit_state.layout)
 }
 
 @(private)
@@ -188,6 +194,10 @@ Edit_Ctx :: struct {
 	paste_hook: proc(data: rawptr, text: string) -> (string, bool),
 	hook_data:  rawptr,
 	smart:      bool,
+	// Whether the field keeps its layout between builds, and may still change it in this one.
+	keeps:      bool,
+	// Whether the kept layout is known to be of what the buffer holds.
+	synced:     bool,
 }
 
 // Smart quotes and dashes for typed text at lo; returns the text to insert and where it starts.
@@ -242,11 +252,76 @@ ec_unmask :: proc(edit: ^Edit_Ctx, masked_offset: int) -> int {
 ec_layout :: proc(edit: ^Edit_Ctx) -> ^Text_Layout {
 	max_w: f32 = 0
 	if edit.multiline do max_w = edit.wrap_w
+	if ec_keeps(edit) {
+		ec_sync_buffer(edit)
+		text_layout := field_layout_view(&edit.state.layout)
+		field_align(text_layout, edit.wrap_w, edit.align, edit.multiline)
+		return text_layout
+	}
 
 	display := ec_display(edit, ec_text(edit))
 	text_layout := layout_text(edit.ui, display, edit.style, max_w, edit.ui.temp)
 	field_align(text_layout, edit.wrap_w, edit.align, edit.multiline)
 	return text_layout
+}
+
+@(private)
+ec_keeps :: proc(edit: ^Edit_Ctx) -> bool {
+	return edit.keeps && len(edit.buffer) <= FIELD_LAYOUT_TEXT_MAX
+}
+
+@(private)
+ec_sync_buffer :: proc(edit: ^Edit_Ctx) {
+	if edit.synced do return
+
+	ec_sync(edit, ec_text(edit))
+	edit.synced = true
+}
+
+// Brings the kept layout to text: the buffer, or the buffer with marked text in it.
+@(private)
+ec_sync :: proc(edit: ^Edit_Ctx, text: string) {
+	edit_state := edit.state
+	kept := &edit_state.layout
+	change := text_difference(string(kept.text[:]), text)
+	if edit_state.undo_kept && text_changed(change) {
+		edit_state.undo_hash = hash_string(string(kept.text[:]))
+		edit_state.undo_kept = false
+	}
+
+	field_layout_sync(edit.ui, kept, text, change, edit.style, edit.wrap_w)
+	when DUI_ASSERTS do field_layout_check(kept, edit.style)
+}
+
+// Changes the buffer, and the kept layout with it.
+@(private)
+ec_buf_replace :: proc(edit: ^Edit_Ctx, lo, hi: int, insert: string) {
+	if !ec_keeps(edit) {
+		buf_replace(edit.buffer, lo, hi, insert)
+		edit.synced = false
+		return
+	}
+
+	ec_sync_buffer(edit)
+	buf_replace(edit.buffer, lo, hi, insert)
+	edit.synced = ec_keeps(edit)
+	if edit.synced do field_layout_replace(&edit.state.layout, lo, hi, insert)
+}
+
+// The history now leads to what the buffer holds.
+@(private)
+undo_mark :: proc(edit: ^Edit_Ctx) {
+	edit.state.undo_kept = edit.synced
+	if !edit.synced do edit.state.undo_hash = hash_string(ec_text(edit))
+}
+
+@(private)
+undo_fits :: proc(edit: ^Edit_Ctx) -> bool {
+	edit_state := edit.state
+	if ec_keeps(edit) do ec_sync_buffer(edit)
+	if !edit_state.undo_kept do return hash_string(ec_text(edit)) == edit_state.undo_hash
+
+	return edit.synced || string(edit_state.layout.text[:]) == ec_text(edit)
 }
 
 @(private)
@@ -265,8 +340,15 @@ ec_line_bounds :: proc(edit: ^Edit_Ctx, head: int) -> (int, int) {
 }
 
 @(private)
+ec_has_rtl :: proc(edit: ^Edit_Ctx) -> bool {
+	if ec_keeps(edit) && edit.synced do return edit.state.layout.bidi_lines > 0
+
+	return has_rtl(ec_text(edit))
+}
+
+@(private)
 ec_bidi :: proc(edit: ^Edit_Ctx) -> bool {
-	return !edit.password && (edit.style.dir == .RTL || has_rtl(ec_text(edit)))
+	return !edit.password && (edit.style.dir == .RTL || ec_has_rtl(edit))
 }
 
 @(private)
@@ -375,8 +457,8 @@ ec_splice :: proc(edit: ^Edit_Ctx, lo, hi: int, insert: string) {
 	}
 
 	edit_state.undo_bytes += undo_edit_bytes(last)
-	buf_replace(edit.buffer, lo, hi, insert)
-	edit_state.undo_hash = hash_string(ec_text(edit))
+	ec_buf_replace(edit, lo, hi, insert)
+	undo_mark(edit)
 	undo_trim(edit_state)
 }
 
@@ -385,7 +467,7 @@ ec_splice :: proc(edit: ^Edit_Ctx, lo, hi: int, insert: string) {
 undo_check :: proc(edit: ^Edit_Ctx) {
 	edit_state := edit.state
 	if len(edit_state.undo) == 0 && len(edit_state.redo) == 0 do return
-	if hash_string(ec_text(edit)) == edit_state.undo_hash do return
+	if undo_fits(edit) do return
 
 	for &step in edit_state.undo {
 		undo_step_free(&step)
@@ -545,7 +627,7 @@ ec_ranges :: proc(edit: ^Edit_Ctx) -> [][2]int {
 	}
 
 	text_layout := ec_layout(edit)
-	if len(text_layout.lines) == 0 do return single
+	if line_count(text_layout) == 0 do return single
 
 	anchor := edit.state.anchor
 	head := edit.state.head
@@ -554,7 +636,7 @@ ec_ranges :: proc(edit: ^Edit_Ctx) -> [][2]int {
 		return single
 	}
 
-	line := text_layout.lines[line_idx]
+	line := line_at(text_layout, line_idx)
 	if !is_bidi(line) do return single
 	// All of it, whatever is drawn between the places its two ends are at.
 	if lo <= line.start && hi >= line.end do return single
@@ -635,7 +717,7 @@ ec_vertical :: proc(edit: ^Edit_Ctx, dir: int, extend: bool) {
 	goal := edit_state.goal_x
 	if next_line < 0 {
 		ec_move(edit, 0, extend)
-	} else if next_line >= len(text_layout.lines) {
+	} else if next_line >= line_count(text_layout) {
 		ec_move(edit, len(edit.buffer), extend)
 	} else {
 		offset, upstream := offset_in_line_affine(text_layout, next_line, goal)
@@ -683,6 +765,8 @@ ec_paste :: proc(edit: ^Edit_Ctx) {
 	clipboard := host.clipboard_get(host.user, edit.ui.temp)
 	if edit.paste_hook != nil {
 		replacement, handled := edit.paste_hook(edit.hook_data, clipboard)
+		// The hook may have changed the app's text.
+		edit.synced = false
 		if handled do clipboard = replacement
 	}
 	if len(clipboard) > 0 {
@@ -791,7 +875,7 @@ ec_page :: proc(edit: ^Edit_Ctx, dir: int, extend: bool) {
 	switch {
 	case next_line < 0:
 		ec_move(edit, 0, extend)
-	case next_line >= len(text_layout.lines):
+	case next_line >= line_count(text_layout):
 		ec_move(edit, len(edit.buffer), extend)
 	case:
 		offset, upstream := offset_in_line_affine(text_layout, next_line, goal)
@@ -1019,7 +1103,7 @@ ec_key :: proc(edit: ^Edit_Ctx, event: ^Event) -> bool {
 				if left do target = lo
 				// A visual selection collapses to its visual edge.
 				if len(ec_ranges(edit)) > 1 {
-					line := ec_layout(edit).lines[line_of(ec_layout(edit), edit_state.anchor)]
+					line := line_at(ec_layout(edit), line_of(ec_layout(edit), edit_state.anchor))
 					anchor_x := offset_x(line, edit_state.anchor)
 					head_x := offset_x(line, head, edit_state.after)
 					target = head
@@ -1275,8 +1359,8 @@ ec_undo :: proc(edit: ^Edit_Ctx) {
 	step := pop(&edit_state.undo)
 	step.after = ec_caret(edit)
 	#reverse for undo_edit in step.edits {
-		buf_replace(
-			edit.buffer,
+		ec_buf_replace(
+			edit,
 			undo_edit.at,
 			undo_edit.at + len(undo_edit.inserted),
 			string(undo_edit.removed[:]),
@@ -1287,7 +1371,7 @@ ec_undo :: proc(edit: ^Edit_Ctx) {
 	ec_set_caret(edit, step.before)
 	invariant(edit_state.anchor >= 0 && edit_state.anchor <= len(ec_text(edit)), "dui: undone caret anchor is outside the text")
 	invariant(edit_state.head >= 0 && edit_state.head <= len(ec_text(edit)), "dui: undone caret head is outside the text")
-	edit_state.undo_hash = hash_string(ec_text(edit))
+	undo_mark(edit)
 	edit_state.last_kind = .None
 	edit.changed = true
 }
@@ -1302,8 +1386,8 @@ ec_redo :: proc(edit: ^Edit_Ctx) {
 	step := pop(&edit_state.redo)
 	step.before = ec_caret(edit)
 	for undo_edit in step.edits {
-		buf_replace(
-			edit.buffer,
+		ec_buf_replace(
+			edit,
 			undo_edit.at,
 			undo_edit.at + len(undo_edit.removed),
 			string(undo_edit.inserted[:]),
@@ -1314,7 +1398,7 @@ ec_redo :: proc(edit: ^Edit_Ctx) {
 	ec_set_caret(edit, step.after)
 	invariant(edit_state.anchor >= 0 && edit_state.anchor <= len(ec_text(edit)), "dui: redone caret anchor is outside the text")
 	invariant(edit_state.head >= 0 && edit_state.head <= len(ec_text(edit)), "dui: redone caret head is outside the text")
-	edit_state.undo_hash = hash_string(ec_text(edit))
+	undo_mark(edit)
 	edit_state.last_kind = .None
 	edit.changed = true
 }
@@ -1627,11 +1711,14 @@ ec_on_selection :: proc(edit: ^Edit_Ctx, local: Vec2) -> bool {
 	if lo == hi do return false
 
 	text_layout := ec_layout(edit)
-	for line, line_idx in text_layout.lines {
-		if edit.multiline && (local.y < line.y || local.y >= line.y + text_layout.line_h) {
-			continue
-		}
+	rows := [2]int{0, line_count(text_layout)}
+	if edit.multiline {
+		if local.y < 0 || local.y >= text_layout.height do return false
 
+		row := min(int(local.y / text_layout.line_h), rows[1] - 1)
+		rows = {row, row + 1}
+	}
+	for line_idx in rows[0] ..< rows[1] {
 		for span in range_spans(text_layout, line_idx, ec_mask(edit, lo), ec_mask(edit, hi), edit.ui.temp) {
 			if local.x >= span[0] && local.x < span[1] {
 				return true
@@ -1796,24 +1883,24 @@ field_a11y_lines :: proc(ui: ^UI, node: ^Node, value: string) -> []A11y_Line {
 
 	field_draw := (^Field_Draw)(ex.draw_data)
 	text_layout := field_draw.text_layout
-	if text_layout == nil || text_layout.text != value || len(text_layout.lines) == 0 {
+	if text_layout == nil || text_layout.text != value || line_count(text_layout) == 0 {
 		return nil
 	}
 
 	origin_x, origin_y, _ := field_origin(node, field_draw)
-	lines := make([]A11y_Line, len(text_layout.lines), ui.temp)
+	lines := make([]A11y_Line, line_count(text_layout), ui.temp)
 	// Lines of one paragraph share its shape, whose clusters the walk passes in order.
 	walked_para := -1
 	cluster_idx := 0
-	for line, line_idx in text_layout.lines {
+	for line_idx in 0 ..< len(lines) {
+		line := line_at(text_layout, line_idx)
 		if line.para_start != walked_para {
 			walked_para = line.para_start
 			cluster_idx = 0
 		}
-		end := len(value)
-		if line_idx + 1 < len(text_layout.lines) {
-			end = text_layout.lines[line_idx + 1].start
-		}
+		// A line that isn't wrapped ends before its newline, which goes with it.
+		end := line.end
+		if !line.soft && end < len(value) do end += 1
 
 		left := origin_x + line.x
 		chars := make([dynamic]A11y_Char, 0, end - line.start, ui.temp)
@@ -1904,6 +1991,11 @@ field_draw :: proc(ui: ^UI, node: ^Node) {
 	set_clip(ui, clip, true, clip_radii_inside(saved_clip, ui.paint_clip_radii, clip))
 
 	origin_x, origin_y, align_w := field_origin(node, field_draw)
+	// By the field's own box rather than the clip, as a memo may paint this again somewhere else.
+	rows := ALL_ROWS
+	if field_draw.multiline {
+		rows = rows_between(text_layout, origin_y, bounds.y, bounds.y + bounds.h)
+	}
 
 	if field_draw.focused || field_draw.anchor != field_draw.head {
 		selection_color := style.selection_unfocused
@@ -1920,6 +2012,7 @@ field_draw :: proc(ui: ^UI, node: ^Node) {
 					selection_color,
 					style.selection_radius,
 					style.selection_pad,
+					rows,
 				)
 			}
 		} else {
@@ -1933,6 +2026,7 @@ field_draw :: proc(ui: ^UI, node: ^Node) {
 				selection_color,
 				style.selection_radius,
 				style.selection_pad,
+				rows,
 			)
 		}
 	}
@@ -1967,11 +2061,15 @@ field_draw :: proc(ui: ^UI, node: ^Node) {
 			align_w,
 			field_draw.align,
 			node_text_style.color,
+			rows,
 		)
 	}
 
 	if field_draw.compose_hi > field_draw.compose_lo {
-		for line, line_idx in text_layout.lines {
+		first := max(rows[0], line_of(text_layout, field_draw.compose_lo))
+		last := min(rows[1], line_of(text_layout, field_draw.compose_hi) + 1)
+		for line_idx in first ..< last {
+			line := line_at(text_layout, line_idx)
 			underline_y := origin_y + line.y + text_layout.line_h - 3
 			for span in range_spans(text_layout, line_idx, field_draw.compose_lo, field_draw.compose_hi, ui.temp) {
 				draw_rect(
@@ -2294,6 +2392,10 @@ field_can :: proc(edit: ^Edit_Ctx) -> Text_Menu {
 field_menu :: proc(ui: ^UI, open: ^Field_Open) -> bool {
 	edit := &open.edit
 	edit_state := edit.state
+	// The field's ring, drawn before this, goes by it.
+	was_open := edit_state.menu_open
+	defer if edit_state.menu_open != was_open do ui.dirty = true
+
 	edit_state.menu_open = false
 	if open.options.no_context_menu || open.options.disabled {
 		return false
@@ -2434,7 +2536,9 @@ field_core :: proc(
 		paste_hook = options.paste_hook,
 		hook_data  = options.hook_data,
 		smart      = smart,
+		keeps      = multiline && edit_state.layout.taken != ui.frame,
 	}
+	if multiline do edit_state.layout.taken = ui.frame
 
 	submitted := false
 	committed := false
@@ -2919,10 +3023,13 @@ field_core :: proc(
 					}
 				}
 
-				if options.key_hook != nil &&
-				   options.key_hook(options.hook_data, event.key, event.mods) {
-					event.handled = true
-					continue
+				if options.key_hook != nil {
+					hooked := options.key_hook(options.hook_data, event.key, event.mods)
+					edit.synced = false
+					if hooked {
+						event.handled = true
+						continue
+					}
 				}
 
 				if composing_at_start {
@@ -3009,7 +3116,8 @@ field_core :: proc(
 	caret := ec_mask(&edit, edit_state.head)
 	anchor := ec_mask(&edit, edit_state.anchor)
 
-	if len(edit_state.compose) > 0 && focused {
+	composing := len(edit_state.compose) > 0 && focused
+	if composing {
 		compose := string(edit_state.compose[:])
 		before := ec_display(&edit, text[:lo])
 		middle := ec_display(&edit, compose)
@@ -3032,7 +3140,20 @@ field_core :: proc(
 
 	layout_w: f32 = 0
 	if multiline do layout_w = max(1, inner_w)
-	text_layout := layout_text(ui, display, style, layout_w, ui.temp)
+	text_layout: ^Text_Layout
+	if composing {
+		edit.synced = false
+		if ec_keeps(&edit) && len(display) <= FIELD_LAYOUT_TEXT_MAX {
+			ec_sync(&edit, display)
+			text_layout = field_layout_view(&edit_state.layout)
+		} else {
+			text_layout = layout_text(ui, display, style, layout_w, ui.temp)
+		}
+	} else if ec_keeps(&edit) {
+		text_layout = ec_layout(&edit)
+	} else {
+		text_layout = layout_text(ui, display, style, layout_w, ui.temp)
+	}
 	field_align(text_layout, max(1, inner_w), align, multiline)
 	line_h = text_layout.line_h
 
@@ -3040,7 +3161,7 @@ field_core :: proc(
 	if options.rows > 0 do rows = options.rows
 	visible_rows := f32(rows)
 	if options.max_rows > rows {
-		visible_rows = clamp(f32(len(text_layout.lines)), f32(rows), f32(options.max_rows))
+		visible_rows = clamp(f32(line_count(text_layout)), f32(rows), f32(options.max_rows))
 	}
 
 	inner_h := visible_rows * line_h
@@ -3109,14 +3230,10 @@ field_core :: proc(
 		}
 	}
 
-	wheel_here :=
-		ui.wheel_target == 0 && multiline && pointer_over(ui, id) && ui.pointer.wheel.y != 0
-	if wheel_here && has_previous {
-		new_scroll := clamp(
-			edit_state.scroll.y - ui.pointer.wheel.y,
-			0,
-			max(0, text_layout.height - inner_h),
-		)
+	edit_state.scroll_max = 0
+	if multiline do edit_state.scroll_max = max(0, text_layout.height - inner_h)
+	if ui.wheel_target == id && ui.pointer.wheel.y != 0 && has_previous {
+		new_scroll := clamp(edit_state.scroll.y - ui.pointer.wheel.y, 0, edit_state.scroll_max)
 		if new_scroll != edit_state.scroll.y {
 			edit_state.scroll.y = new_scroll
 			edit_state.view_at_end = new_scroll >= text_layout.height - inner_h - 1
@@ -3179,7 +3296,12 @@ field_core :: proc(
 	open.lo = lo
 	open.hi = hi
 	if !password {
-		open.value = tclone(ui, text)
+		// The kept text stays as it is until the field's next build.
+		if edit.synced {
+			open.value = text_layout.text
+		} else {
+			open.value = tclone(ui, text)
+		}
 		if len(edit_state.compose) > 0 && focused {
 			open.marked = tclone(ui, string(edit_state.compose[:]))
 		}
@@ -3229,7 +3351,6 @@ field_core :: proc(
 
 	caret_on := false
 	caret_wake: f64
-	composing := focused && len(edit_state.compose) > 0
 	caret_visible := focused && ui.window_focused && lo == hi && !composing
 	if caret_visible {
 		blink := ui.system.caret_blink
@@ -3330,6 +3451,8 @@ field_core :: proc(
 	result.committed = committed
 	result.cancelled = cancelled
 
+	// What is drawn reads the kept layout, so an edit from the menu leaves it to the next build.
+	edit.keeps = false
 	open.edit = edit
 	return result, open
 }

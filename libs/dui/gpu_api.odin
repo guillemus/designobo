@@ -754,6 +754,12 @@ renderer_trim :: proc(renderer: ^Renderer) {
 	gpu_trim(renderer)
 }
 
+// Empties an offscreen renderer as if it was opened again, fonts included, but keeps its device and
+// compiled shaders: with software Vulkan those take seconds to make.
+offscreen_restart :: proc(renderer: ^Renderer, density: f32 = 1) -> (gpu: bool) {
+	return gpu_offscreen_restart(renderer, density)
+}
+
 offscreen_destroy :: proc(renderer: ^Renderer) {
 	gpu_offscreen_close(renderer)
 	renderer^ = {}

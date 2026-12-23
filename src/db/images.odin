@@ -294,7 +294,7 @@ images_collect :: proc() -> Error {
 	return nil
 }
 
-@(private = "file")
+@(private)
 json_list :: proc(names: []string) -> string {
 	if len(names) == 0 do return "[]"
 

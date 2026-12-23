@@ -1056,6 +1056,7 @@ slider :: proc(
 				drag.dragging = false
 				ui.active = 0
 			} else if ui.pointer.down[.Left] {
+				append(&ui.rect_reads, Rect_Read{id, rect})
 				grabbed_at := Rect{pointer.x, pointer.y, 0, 0}
 				if vertical {
 					grabbed_at.y -= drag.grab

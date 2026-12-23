@@ -394,7 +394,30 @@ visible_span :: proc(
 	return line.para_start + lo, line.para_start + hi, start_x
 }
 
-draw_layout :: proc(ui: ^UI, text_layout: ^Text_Layout, x, y, w: f32, align: Align, color: Color) {
+// Every line, for draw_layout and draw_selection.
+@(private)
+ALL_ROWS :: [2]int{0, max(int)}
+
+// The rows of text_layout, drawn at y, that show between top and bottom, and a few more, as glyphs
+// reach past their line.
+@(private)
+rows_between :: proc(text_layout: ^Text_Layout, y, top, bottom: f32) -> [2]int {
+	EXTRA :: 3
+	line_h := max(1, text_layout.line_h)
+	count := line_count(text_layout)
+	first := clamp((top - y) / line_h - EXTRA, 0, f32(count))
+	last := clamp((bottom - y) / line_h + EXTRA, 0, f32(count))
+	return {int(first), max(int(first), int(last))}
+}
+
+draw_layout :: proc(
+	ui: ^UI,
+	text_layout: ^Text_Layout,
+	x, y, w: f32,
+	align: Align,
+	color: Color,
+	rows := ALL_ROWS,
+) {
 	lines := text_layout.lines
 	if len(lines) == 1 {
 		line := &lines[0]
@@ -427,7 +450,8 @@ draw_layout :: proc(ui: ^UI, text_layout: ^Text_Layout, x, y, w: f32, align: Ali
 	}
 
 	align_text(text_layout, w, align)
-	for line in lines {
+	for line_idx in rows[0] ..< min(rows[1], line_count(text_layout)) {
+		line := line_at(text_layout, line_idx)
 		if line.end <= line.start do continue
 
 		origin := text_origin(text_layout, line, x + line.x, y)
@@ -470,6 +494,7 @@ draw_selection :: proc(
 	color: Color,
 	radius: f32 = 0,
 	pad: f32 = 0,
+	rows := ALL_ROWS,
 ) {
 	low := min(a, b)
 	high := max(a, b)
@@ -479,11 +504,14 @@ draw_selection :: proc(
 	color := color
 	if ui.system.forced_colors do color = FORCED_HIGHLIGHT
 
-	for line, line_idx in text_layout.lines {
+	first := max(rows[0], line_of(text_layout, low) - 1)
+	last := min(rows[1], line_of(text_layout, high) + 1)
+	for line_idx in first ..< last {
+		line := line_at(text_layout, line_idx)
 		start := max(low, line.start)
 		end := min(high, line.end)
 
-		continues_below := high > line.end && line_idx + 1 < len(text_layout.lines)
+		continues_below := high > line.end && line_idx + 1 < line_count(text_layout)
 		if start > end || (start == end && !continues_below) {
 			continue
 		}

@@ -4,6 +4,7 @@ import "app:arena"
 import "app:db"
 import "app:design"
 import "app:look"
+import "app:movie"
 import "app:platform"
 import "app:render"
 import "app:theme"
@@ -37,21 +38,26 @@ store_image :: proc(bytes: []u8) -> (url: string, w, h: f64, err: string) {
 	}
 
 	url = strings.concatenate({"image:", sha}, context.temp_allocator)
-	w = f64(pixel_width) / f64(density)
-	h = f64(pixel_height) / f64(density)
+	w, h = image_placed_size(f64(pixel_width) / f64(density), f64(pixel_height) / f64(density))
+	return url, w, h, ""
+}
+
+// image_placed_size is the size a new image is given on the canvas, IMAGE_MAX_SIDE at most.
+image_placed_size :: proc(w, h: f64) -> (placed_w, placed_h: f64) {
 	longest_side := max(w, h)
-	if longest_side <= IMAGE_MAX_SIDE do return url, w, h, ""
+	if longest_side <= IMAGE_MAX_SIDE do return w, h
 
 	scale := IMAGE_MAX_SIDE / longest_side
-	scaled_w := max(1, math.round(w * scale))
-	scaled_h := max(1, math.round(h * scale))
-	return url, scaled_w, scaled_h, ""
+	return max(1, math.round(w * scale)), max(1, math.round(h * scale))
 }
 
 // import_images copies each image that HTML or CSS points at by a file path, file:// URL or http(s)
 // URL into the database and points it at the copy, so the design depends on neither the file nor
 // the network. An image:<sha> must name an image still there.
 import_images :: proc(source: string) -> (string, string) {
+	source, video_err := import_videos(source)
+	if video_err != "" do return "", video_err
+
 	spans := image_ref_spans(source)
 	if len(spans) == 0 do return source, ""
 
@@ -185,6 +191,14 @@ image_ref_spans :: proc(source: string) -> [dynamic][2]int {
 		at = end
 	}
 
+	// A video's file stays where it is; its poster is an image.
+	for video in db.video_tags(source) {
+		#reverse for span, i in spans {
+			if span[0] == video.src[0] do ordered_remove(&spans, i)
+		}
+		if video.poster != {} do append(&spans, video.poster)
+	}
+
 	slice.sort_by(spans[:], proc(a, b: [2]int) -> bool {
 		return a[0] < b[0]
 	})
@@ -255,30 +269,46 @@ is_image_frame :: proc(frame: ^Design) -> bool {
 }
 
 
+// Image_In is a picture to add, or a video, whose bytes are its still.
 Image_In :: struct {
 	name:  string,
 	bytes: []u8,
+	video: string, // the video file's path
+	file:  db.Video_File,
+	size:  [2]int, // of the video, in px
 }
 
 Stored_Image :: struct {
 	name, url: string,
 	w, h:      f64,
+	video:     string,
+}
+
+// store_item takes in a picture or a video. A video has no url: its path names it.
+store_item :: proc(item: Image_In) -> (url: string, w, h: f64, err: string) {
+	if item.video == "" do return store_image(item.bytes)
+
+	if err = video_store(item); err != "" do return "", 0, 0, err
+
+	w, h = image_placed_size(f64(item.size.x), f64(item.size.y))
+	return "", w, h, ""
 }
 
 store_images :: proc(items: []Image_In) -> [dynamic]Stored_Image {
 	stored := make([dynamic]Stored_Image, tick_alloc())
 	for item in items {
-		url, w, h, store_err := store_image(item.bytes)
+		url, w, h, store_err := store_item(item)
 		if store_err != "" {
 			toast(tprintf("%s %s", item.name, store_err))
 			continue
 		}
 
 		stored_image := Stored_Image {
-			name = strings.clone(item.name, design_alloc()),
-			url  = strings.clone(url, design_alloc()),
-			w    = w,
-			h    = h,
+			name  = strings.clone(item.name, design_alloc()),
+			url   = strings.clone(url, design_alloc()),
+			w     = w,
+			h     = h,
+			video = strings.clone(item.video, design_alloc()),
 		}
 		append(&stored, stored_image)
 	}
@@ -317,6 +347,7 @@ place_images :: proc(items: []Image_In, at: [2]f64, at_pointer := true) {
 		}
 
 		styles := image_frame_styles(image.url, image.w, image.h)
+		if image.video != "" do styles = video_frame_styles(image.w, image.h)
 		frame_x := math.round(x)
 		frame_y := math.round(y)
 		frame, err := new_design(app.designs, app.page, image.name, frame_x, frame_y, styles)
@@ -325,6 +356,11 @@ place_images :: proc(items: []Image_In, at: [2]f64, at_pointer := true) {
 		if err != "" {
 			toast(err)
 			continue
+		}
+
+		if image.video != "" {
+			doc, insert_err := video_fill_frame(frame.doc, &app.designs.library, image)
+			_ = edited(frame, doc, insert_err)
 		}
 
 		tx_made(frame.id)
@@ -358,15 +394,20 @@ place_images_in_frame :: proc(frame: ^Design, items: []Image_In) {
 			top_px := math.round((frame_h - image_h) / 2)
 			left := design.css_px(left_px)
 			top := design.css_px(top_px)
-			img_tag := tprintf(
-				`<img data-name="%s" src="%s" style="position: absolute; left: %s; top: %s; width: %s; height: %s; object-fit: cover">`,
-				design.escape_attr(image.name),
-				image.url,
+			style := tprintf(
+				"position: absolute; left: %s; top: %s; width: %s; height: %s",
 				left,
 				top,
 				design.css_px(image_w),
 				design.css_px(image_h),
 			)
+			img_tag := tprintf(
+				`<img data-name="%s" src="%s" style="%s; object-fit: cover">`,
+				design.escape_attr(image.name),
+				image.url,
+				style,
+			)
+			if image.video != "" do img_tag = video_tag(image, style)
 			html := strings.clone(img_tag)
 
 			into := design.Into {
@@ -389,6 +430,16 @@ read_image_files :: proc(paths: []string) -> [dynamic]Image_In {
 	images := make([dynamic]Image_In, tick_alloc())
 
 	for path in paths {
+		if movie.path_is_video(path) {
+			video, video_err := video_in(path)
+			if video_err != nil {
+				toast(video_problem(path, video_err))
+				continue
+			}
+			append(&images, video)
+			continue
+		}
+
 		bytes, err := os.read_entire_file(path, tick_alloc())
 		if err != nil {
 			toast(tprintf("Can't read %s", filepath.base(path)))
@@ -605,6 +656,9 @@ clip_fill :: proc(project: i64, frames: []^Design, reference: string) {
 		// An agent may delete the frame, and its images with it, before the paste.
 		if err := db.images_hold(stored.html); err != nil {
 			log.warn("copied images not kept:", err)
+		}
+		if err := db.videos_hold(stored.html); err != nil {
+			log.warn("copied videos not kept:", err)
 		}
 	}
 

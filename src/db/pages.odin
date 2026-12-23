@@ -78,6 +78,7 @@ page_delete :: proc(page: i64) -> (err: Error) {
 	dsql.exec(conn, delete_arrows, page) or_return
 	page_drop_images(page) or_return
 	page_drop_links(page) or_return
+	page_drop_videos(page) or_return
 	dsql.exec(conn, delete_frames, page) or_return
 	dsql.exec(conn, page_delete, page) or_return
 

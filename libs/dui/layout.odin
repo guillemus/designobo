@@ -212,10 +212,10 @@ measure_w_fresh :: #force_no_inline proc(ui: ^UI, node_idx: i32) {
 				if column + span > column_count {
 					column = 0
 				}
-				add_culled_columns(ui, child, column_prefs, column_mins)
-				if span == 1 {
-					column_prefs[column] = max(column_prefs[column], child.pref_s)
-					column_mins[column] = max(column_mins[column], child.min_s)
+				add_cell_widths(ui, child, span, column_prefs[column:], column_mins[column:])
+				own_width := child.width_kind == .Fit || child.width_kind == .Grow
+				if own_width && child.kind != .Text && .Culled not_in child.flags && !ui.no_cull {
+					cell_width_note(ui, child)
 				}
 				column += span
 				invariant(column <= column_count, "dui: grid column cursor passed the last column")
@@ -309,7 +309,7 @@ measure_w_fresh :: #force_no_inline proc(ui: ^UI, node_idx: i32) {
 	min_size = clamp(min_size + padding, 0, pref)
 	// A scroller clips what it holds, as CSS's overflow does: squeezed, it stays inside its
 	// parent with its bar in view rather than pushing both past the window's edge.
-	if .Scroll_X in node.flags || .Scroll_Y in node.flags do min_size = padding
+	if .Scroll_X in node.flags || .Scroll_Y in node.flags do min_size = clamp(padding, 0, pref)
 
 	if .Has_Bounds not_in node.bits {
 		switch node.width_kind {
@@ -427,22 +427,50 @@ flex_distribute_tracks :: proc(sizes: []f32, kinds: []Size, mins: []f32, inner: 
 }
 
 @(private)
-add_culled_columns :: proc(ui: ^UI, child: ^Node, column_prefs: []f32, column_mins: []f32) {
-	if child.extra_idx < 0 do return
-	grid_run := ui.node_extras[child.extra_idx].grid_run
-	if grid_run == 0 do return
+holds_culled :: proc(ui: ^UI, node: ^Node) -> bool {
+	if len(ui.cull_items) == 0 || node.first < 0 do return false
 
-	invariant(
-		grid_run > 0 && int(grid_run) <= len(ui.grid_runs),
-		"dui: grid run index is out of range",
-	)
-	run_columns := ui.grid_runs[grid_run - 1].columns
-	invariant(len(run_columns) <= len(column_prefs), "dui: grid run has more columns than the grid")
-	invariant(len(column_prefs) == len(column_mins), "dui: grid column prefs and mins differ in length")
-	for run_width, run_column in run_columns {
-		column_prefs[run_column] = max(column_prefs[run_column], run_width)
-		column_mins[run_column] = max(column_mins[run_column], run_width)
+	for &inner in ui.nodes[node.first:node.end + 1] {
+		if .Culled in inner.flags do return true
 	}
+	return false
+}
+
+@(private)
+cell_width_note :: proc(ui: ^UI, cell: ^Node) {
+	if cell.id in ui.cell_widths && holds_culled(ui, cell) do return
+
+	ui.cell_widths[cell.id] = {cell.pref_s, cell.min_s}
+}
+
+// The widths a child asks of the columns of its grid, the first of them the one it is in.
+@(private)
+add_cell_widths :: proc(ui: ^UI, child: ^Node, span: int, column_prefs, column_mins: []f32) {
+	invariant(len(column_prefs) == len(column_mins), "dui: grid column prefs and mins differ in length")
+	if .Culled in child.flags {
+		grid_run := ui.node_extras[child.extra_idx].grid_run
+		if grid_run > 0 {
+			invariant(int(grid_run) <= len(ui.grid_runs), "dui: grid run index is out of range")
+			run_columns := ui.grid_runs[grid_run - 1].columns
+			invariant(len(run_columns) <= len(column_prefs), "dui: grid run has more columns than the grid")
+			for run_width, run_column in run_columns {
+				column_prefs[run_column] = max(column_prefs[run_column], run_width.pref)
+				column_mins[run_column] = max(column_mins[run_column], run_width.min)
+			}
+			return
+		}
+	}
+	if span != 1 do return
+
+	width := Cell_Width{child.pref_s, child.min_s}
+	if .Culled in child.flags {
+		width = culled_cell_width(ui, child.id, node_width(ui, child))
+	} else if holds_culled(ui, child) {
+		// What is left out of it takes the width it was given, not the least it can do with.
+		width = ui.cell_widths[child.id] or_else width
+	}
+	column_prefs[0] = max(column_prefs[0], width.pref)
+	column_mins[0] = max(column_mins[0], width.min)
 }
 
 @(private)
@@ -473,11 +501,7 @@ grid_tracks :: proc(ui: ^UI, node: ^Node, inner: f32) -> []f32 {
 		if column + span > column_count {
 			column = 0
 		}
-		add_culled_columns(ui, child, column_prefs, column_mins)
-		if span == 1 {
-			column_prefs[column] = max(column_prefs[column], child.pref_s)
-			column_mins[column] = max(column_mins[column], child.min_s)
-		}
+		add_cell_widths(ui, child, span, column_prefs[column:], column_mins[column:])
 		column += span
 		invariant(column <= column_count, "dui: grid column cursor passed the last column")
 	}
@@ -1047,6 +1071,7 @@ measure_h_fresh :: #force_no_inline proc(ui: ^UI, node_idx: i32) {
 			pref += g
 			min_size += g
 		}
+		if .Rows in node.flags do pref += rows_unbuilt_height(ui, node)
 	}
 
 	if .Intrinsic in node.flags {
@@ -1544,9 +1569,17 @@ place_fresh :: #force_no_inline proc(ui: ^UI, node_idx: i32) {
 	padding_top := node.pad.top
 	inner_w := max(0, node.w - padding_left - node.pad.right)
 	inner_h := max(0, node.h - padding_top - node.pad.bottom)
+	scrolls := .Scroll_X in node.flags || .Scroll_Y in node.flags
+	// A scroll area's content is laid out from 0 and moved after, so that its size doesn't round
+	// otherwise with where the area is.
+	origin: Vec2
+	if scrolls {
+		origin = {node.x, node.y}
+		node.x = 0
+		node.y = 0
+	}
 	content_x := node.x + padding_left
 	content_y := node.y + padding_top
-	scrolls := .Scroll_X in node.flags || .Scroll_Y in node.flags
 
 	if .Grid in node.flags {
 		ex := node_extra(ui, node)
@@ -1747,7 +1780,11 @@ place_fresh :: #force_no_inline proc(ui: ^UI, node_idx: i32) {
 
 			right = max(right, child.x + child.w - content_x)
 			bottom = max(bottom, child.y + child.h - content_y)
+			child.x += origin.x
+			child.y += origin.y
 		}
+		node.x = origin.x
+		node.y = origin.y
 		ex := node_extra_mut(ui, node)
 		ex.content_w = max(right + padding_left + node.pad.right, 0)
 		ex.content_h = max(bottom + padding_top + node.pad.bottom, 0)
@@ -1936,11 +1973,24 @@ snap_leftover :: #force_inline proc(leftover: f32) -> i16 {
 	return i16(clamp(leftover * SNAP_UNIT, -32767, 32767))
 }
 
-// Rounds half away from zero, as math.round does, in one instruction where the CPU has one.
 @(private, default_calling_convention = "none")
 foreign _ {
-	@(link_name = "llvm.round.f32")
-	round_f32 :: proc(x: f32) -> f32 ---
+	@(link_name = "llvm.floor.f32")
+	floor_f32 :: proc(x: f32) -> f32 ---
+}
+
+// Rounds half up on both sides of 0, so that what moves by whole pixels rounds the same anywhere.
+@(private)
+round_f32 :: #force_inline proc(x: f32) -> f32 {
+	return floor_f32(x + 0.5)
+}
+
+// The device pixel a point is drawn at.
+@(private)
+snap_point :: proc(ui: ^UI, point: Vec2) -> Vec2 {
+	density: f32 = 1
+	if ui.density > 0 do density = ui.density
+	return {round_f32(point.x * density) / density, round_f32(point.y * density) / density}
 }
 
 // Moves every edge onto a device pixel, so 1 px borders and lines stay crisp and text starts on
@@ -1949,6 +1999,7 @@ foreign _ {
 snap_to_pixels :: proc(ui: ^UI) {
 	density: f32 = 1
 	if ui.density > 0 do density = ui.density
+	for node_idx in ui.memo_nodes do memo_check_place(ui, node_idx, density)
 	if density == 1 {
 		for &node in ui.nodes {
 			left := round_f32(node.x)
@@ -2020,6 +2071,7 @@ layout_layer :: proc(ui: ^UI, layer: Layer) {
 			anchor_rect = node_rect(&ui.nodes[anchor_idx])
 		} else if previous, ok := prev_get(ui, anchor.to); ok {
 			anchor_rect = previous.rect
+			append(&ui.rect_reads, Rect_Read{anchor.to, previous.rect})
 		}
 	}
 

@@ -356,6 +356,8 @@ tick :: proc() {
 
 	render.state.camera_target = {}
 	render.state.page_screens = len(app.frames)
+	video_files_tick()
+	player_tick()
 	switch app.screen {
 	case .Dashboard:
 		render.frame_begin()
@@ -394,6 +396,7 @@ tick :: proc() {
 	}
 
 	take_drops()
+	video_locate_take()
 	dialog()
 	rules_editor()
 	settings()

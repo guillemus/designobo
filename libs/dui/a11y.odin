@@ -383,7 +383,7 @@ set_places :: proc(ui: ^UI) {
 
 	counts := make(map[u64]i32, 64, ui.temp)
 	for &node in ui.a11y {
-		if node.role not_in SET_ROLES do continue
+		if node.place.pos > 0 || node.role not_in SET_ROLES do continue
 
 		set_key := u64(u32(node.parent)) | u64(node.role) << 32
 		counts[set_key] += 1
@@ -403,7 +403,8 @@ set_places :: proc(ui: ^UI) {
 	when DUI_ASSERTS {
 		taken := make(map[[3]u64]bool, 64, ui.temp)
 		for node in ui.a11y {
-			if node.pos <= 0 || node.role not_in SET_ROLES do continue
+			// Places the app gives may repeat, as with two lists in one parent.
+			if node.place.pos > 0 || node.pos <= 0 || node.role not_in SET_ROLES do continue
 
 			place_key := [3]u64{u64(u32(node.parent)), u64(node.role), u64(node.pos)}
 			invariant(place_key not_in taken, "dui: two set members share a position")
@@ -812,6 +813,10 @@ a11y_layers_find :: proc(ui: ^UI) {
 			if !layer.menu || layer.anchor.to == 0 || i32(layer.node) == ui.a11y_modal do continue
 
 			for &node, anchor_idx in ui.nodes {
+				// Hung off something inside itself, it would go round forever.
+				in_layer := i32(anchor_idx) >= layer.node && i32(anchor_idx) <= ui.nodes[layer.node].end
+				if in_layer do continue
+
 				if node.id == layer.anchor.to && .Hidden_A11y not_in node.flags {
 					if ui.a11y_menus == nil do ui.a11y_menus = make(map[i32]i32, 4, ui.temp)
 					ui.a11y_menus[layer.node] = i32(anchor_idx)

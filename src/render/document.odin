@@ -668,6 +668,10 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 		if variant.src != "" {
 			node.image = image_ref(variant.src)
 		}
+		if variant.video != "" {
+			node.video = str_put(frame, variant.video)
+			frame.has_video = true
+		}
 
 		node.fit = Image_Fit(variant.fit)
 		node.image_pos = {f32(variant.position[0]), f32(variant.position[1])}

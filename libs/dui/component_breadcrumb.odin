@@ -32,7 +32,13 @@ breadcrumb :: proc(
 	if ok && len(items) > 2 {
 		rect := previous.rect
 		visible := min(rect.x + rect.w, previous.clip.x + previous.clip.w) - rect.x
-		collapse = needed > visible
+		// Its box is snapped to whole pixels, so up to one may be missing.
+		collapse = needed > visible + 1
+
+		// The button that hides short levels can take more room than they do.
+		collapsed := measure_text(ui, items[0], ui.styles.text) + small_button_width(ui, "…")
+		collapsed += measure_text(ui, items[len(items) - 1], ui.styles.text) + (slash_width + gap * 2) * 2
+		collapse &&= collapsed < needed
 	}
 
 	label := "Breadcrumb"

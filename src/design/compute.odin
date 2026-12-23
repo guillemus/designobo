@@ -1594,7 +1594,7 @@ default_display :: proc(tag: string) -> string {
 	     "bdo",
 	     "picture":
 		return "inline"
-	case "img", "svg", "button", "input", "textarea", "select":
+	case "img", "video", "svg", "button", "input", "textarea", "select":
 		return "inline-block"
 	case "li":
 		return "list-item"

@@ -169,6 +169,7 @@ canvas_region :: proc() {
 	dui.gpu_box(ui, drawn, canvas_prepare, &canvas_paint)
 	canvas = dui.region(ui, box)
 	canvas_node_idx = ui.last_node
+	canvas_wheel_through_controls()
 
 	// Keys go to the canvas whenever no dui control has them.
 	if ui.focus == 0 && !dui_layer_open() {

@@ -229,6 +229,7 @@ frame_write :: proc(frame: Frame, html: string) -> (rev: i64, err: Error) {
 	) or_return
 	frame_set_images(frame.id, html) or_return
 	frame_set_links(frame.id, html) or_return
+	frame_set_videos(frame.id, html) or_return
 
 	if opened do commit() or_return
 	return rev, nil
@@ -255,6 +256,7 @@ frame_delete :: proc(id: i64) -> (err: Error) {
 
 	frame_drop_images(id) or_return
 	frame_drop_links(id) or_return
+	frame_drop_videos(id) or_return
 	dsql.exec(conn, query, id) or_return
 
 	if opened do commit() or_return

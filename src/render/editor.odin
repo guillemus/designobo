@@ -835,6 +835,8 @@ layer_icon :: proc(frame: ^Frame, node_idx: int) -> string {
 	switch {
 	case node_idx == 0:
 		return "frame"
+	case node.video.len > 0:
+		return "video"
 	case node.kind != .Box:
 		return NODE_KIND_NAMES[node.kind]
 	case is_instance(frame, node_idx):

@@ -260,7 +260,7 @@ check_field :: proc(host: ^Sdl_Host, command, spec, want: string, step: string) 
 
 	case "expect-caret-row":
 		row := 0
-		if len(text_layout.lines) > 0 {
+		if line_count(text_layout) > 0 {
 			row = line_of_affine(text_layout, field_draw.head, field_draw.upstream)
 		}
 		want_row, _ := strconv.parse_int(want)

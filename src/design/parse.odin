@@ -385,7 +385,6 @@ SKIPPED_TAGS := map[string][2]string {
 	"script" = {"scripts do not run in a design", ""},
 	"link"   = {"stylesheets are not supported", "write every style inline in style=\"…\""},
 	"iframe" = {"iframes are not supported", "use an img"},
-	"video"  = {"video is not supported", "use an img of a still of it"},
 	"audio"  = {"audio is not supported", ""},
 	"canvas" = {"canvas is not supported", "use an img or an svg"},
 	"object" = {"embedded objects are not supported", "use an img or an svg"},
@@ -460,7 +459,7 @@ is_atomic_inline :: proc(
 	case "inline-block", "inline-flex", "inline-grid":
 		return true
 	case "inline":
-		return el.data == "img" || el.data == "svg"
+		return el.data == "img" || el.data == "svg" || el.data == "video"
 	}
 
 	return false
@@ -738,6 +737,7 @@ parse_element :: proc(
 		!style_is_table(&style) &&
 		!is_slot &&
 		tag != "img" &&
+		tag != "video" &&
 		tag != "svg" &&
 		tag != "hr" &&
 		!is_control &&
@@ -749,6 +749,9 @@ parse_element :: proc(
 	switch {
 	case tag == "img":
 		node = parse_image(parser, el, &style, parent, scope)
+
+	case tag == "video":
+		node = parse_video(parser, el, &style, parent, scope)
 
 	case tag == "svg":
 		node = parse_svg(parser, el, &style, parent, scope)
@@ -1892,10 +1895,65 @@ parse_image :: proc(
 	image := new(Image)
 	image.base = parser_base(parser, el, "Image")
 	image.src = src
+	check_image_url(src, "src", scope)
+	image_box(el, style, image, parent, scope)
+	return image
+}
 
+// STILL_PREFIX starts the src of a <video> without a poster: the still of its file, which the app
+// keeps and the html never names.
+STILL_PREFIX :: "video:"
+
+// parse_video reads a <video> as an image, of its poster or its still, that knows the file it plays.
+// Its src may be on a <source> inside, as in HTML.
+parse_video :: proc(
+	parser: ^Document_Parser,
+	el: ^Html_Node,
+	style: ^Style,
+	parent: Parent_Context,
+	scope: Scope,
+) -> Node {
+	video := strings.trim_space(html_attr(el, "src") or_else "")
+	for child := el.first_child; child != nil && video == ""; child = child.next_sibling {
+		if child.type == .Element && child.data == "source" {
+			video = strings.trim_space(html_attr(child, "src") or_else "")
+		}
+	}
+
+	if !strings.has_prefix(video, "/") || strings.has_prefix(video, "//") {
+		warn(
+			scope,
+			"src",
+			video,
+			"<video> needs the path of a video file on this Mac, so it was skipped",
+			"use an absolute file path to an mp4 or mov",
+		)
+		return nil
+	}
+
+	image := new(Image)
+	image.base = parser_base(parser, el, "Video")
+	image.video = video
+	image.src = strings.trim_space(html_attr(el, "poster") or_else "")
+	if image.src == "" {
+		image.src = strings.concatenate({STILL_PREFIX, video})
+	} else {
+		check_image_url(image.src, "poster", scope)
+	}
+
+	image_box(el, style, image, parent, scope)
+	return image
+}
+
+image_box :: proc(
+	el: ^Html_Node,
+	style: ^Style,
+	image: ^Image,
+	parent: Parent_Context,
+	scope: Scope,
+) {
 	intrinsic := [2]Maybe(f64){attr_length(el, "width"), attr_length(el, "height")}
 	apply_image(style, image, parent, intrinsic, scope)
-	check_image_url(src, "src", scope)
 
 	if image.fill != nil {
 		warn(
@@ -1907,8 +1965,6 @@ parse_image :: proc(
 		)
 		image.fill = nil
 	}
-
-	return image
 }
 
 // attr_length reads a width or height attribute in px.

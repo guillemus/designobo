@@ -236,7 +236,7 @@ para_end :: proc(text: string, offset: int) -> int {
 
 visual_line_bounds :: proc(text_layout: ^Text_Layout, head: int, upstream := false) -> (int, int) {
 	line_idx := line_of_affine(text_layout, head, upstream)
-	line := text_layout.lines[line_idx]
+	line := line_at(text_layout, line_idx)
 	invariant(line.start <= head && head <= line.end, "dui: the caret is outside its visual line")
 
 	end := line.end

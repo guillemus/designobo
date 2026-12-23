@@ -522,7 +522,7 @@ preview_draw :: proc(frame: ^Frame, rect: Rect) -> bool {
 		return false
 	}
 
-	if previews.off || !pictures_on() {
+	if previews.off || !pictures_on() || playback_in(frame) {
 		screen.shown = true
 		return false
 	}
@@ -868,7 +868,8 @@ previews_strip :: proc() {
 		}
 
 		frame.strip = false
-		if !frame.lazy || frame.stub || frame.dirty {
+		// One with a video is kept whole, for its controls and as its still may change.
+		if !frame.lazy || frame.stub || frame.dirty || frame.has_video {
 			continue
 		}
 

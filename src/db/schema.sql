@@ -84,6 +84,27 @@ CREATE TABLE frame_links (
 CREATE INDEX frame_links_target
     ON frame_links (target);
 
+-- The video files frames play, which stay where they are: a macOS bookmark that finds the file once
+-- it's moved or renamed, and its first frame as a JPEG. size and modified (unix nanoseconds) are
+-- those of the file when the still was taken: when they differ, it's taken again.
+CREATE TABLE videos (
+    path TEXT PRIMARY KEY,
+    bookmark BLOB NOT NULL,
+    size INTEGER NOT NULL,
+    modified INTEGER NOT NULL,
+    still BLOB NOT NULL
+);
+
+-- Which frame uses which video, by the path in its html. frame_write keeps it.
+CREATE TABLE frame_videos (
+    frame INTEGER NOT NULL REFERENCES frames(id),
+    path TEXT NOT NULL REFERENCES videos(path),
+    PRIMARY KEY (frame, path)
+) WITHOUT ROWID;
+
+CREATE INDEX frame_videos_path
+    ON frame_videos (path);
+
 CREATE TABLE fonts (
     key TEXT PRIMARY KEY,
     bytes BLOB NOT NULL

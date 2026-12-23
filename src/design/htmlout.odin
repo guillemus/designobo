@@ -241,6 +241,15 @@ writer_node :: proc(
 
 	case ^Image:
 		image_tag := strings.concatenate({`<img src="`, escape_attr(layer.src), `"`, attrs, ">\n"})
+		if layer.video != "" {
+			poster := ""
+			if !strings.has_prefix(layer.src, STILL_PREFIX) {
+				poster = strings.concatenate({` poster="`, escape_attr(layer.src), `"`})
+			}
+			image_tag = strings.concatenate(
+				{`<video src="`, escape_attr(layer.video), `"`, poster, attrs, "></video>\n"},
+			)
+		}
 		strings.write_string(builder, image_tag)
 
 	case ^SVG:
@@ -717,7 +726,7 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 		}
 
 	case ^Image:
-		if layer.fit != .Fill {
+		if layer.fit != image_default_fit(layer) {
 			add_decl(&decls, "object-fit", FIT_NAMES[layer.fit])
 		}
 		if layer.position != POSITION_CENTER {

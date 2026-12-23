@@ -31,6 +31,8 @@ const places = [
     [frame_images 2750 1220 ASSETS "Which frame uses which image. An image is deleted with its last row here."]
     [frame_links 2750 1560 FRAMES "Which frames a frame's html links to. The target may be deleted: the link is then broken."]
     [images 3450 1220 ASSETS "html points here as image:<sha>."]
+    [frame_videos 2750 1900 ASSETS "Which frame plays which video, by the path in its html."]
+    [videos 3450 1900 ASSETS "A video's file stays where it is. still is its first frame, taken again when size or modified differ. Deleted with its last row in frame_videos."]
 
     [counters 3450 480 STANDALONE "One row, 'rev': the next number for frames.rev and themes.rev."]
     [prefs 3450 820 STANDALONE "Settings by key. The 'project' key holds the last open project's id (link not drawn)."]
@@ -44,7 +46,7 @@ const links = [
     [themes rev "from counters" ""]
     [projects page pages.id pages]
     [projects cover_frame frames.id frames]
-    [frames html "frames, images" ""]
+    [frames html "frames, images, videos" ""]
     [frames rev "from counters" ""]
     [frames parent frames.id ""]
     [frame_links target frames.id frames]
@@ -60,6 +62,7 @@ const sides = [
     [projects themes top/bottom]
     [frames pages top/bottom]
     [frame_images images right/left]
+    [frame_videos videos right/left]
 ]
 
 const columns_query = "

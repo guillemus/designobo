@@ -477,9 +477,7 @@ table :: proc(
 
 	table_ctx.view_h = ui.size.y
 	// Rows are as wide as the view and built for its height, as last laid out.
-	if body, body_ok := prev_get(ui, body_id); body_ok {
-		append(&ui.rect_reads, Rect_Read{body_id, body.rect})
-	}
+	append(&ui.rect_reads, Rect_Read{body_id, prev_get(ui, body_id).rect})
 	if scroll := scroll_state(ui, body_id); scroll != nil {
 		if scroll.view.x > 0 do table_ctx.view_w = scroll.view.x
 		if scroll.view.y > 0 do table_ctx.view_h = scroll.view.y
@@ -517,7 +515,7 @@ table :: proc(
 
 	scroll_x: f32
 	if scroll := scroll_state(ui, body_id); scroll != nil {
-		scroll_x = scroll.offset.x
+		scroll_x = snap_point(ui, scroll.offset).x
 	}
 	table_ctx.scroll_x = scroll_x
 	table_pick_columns(&table_ctx)

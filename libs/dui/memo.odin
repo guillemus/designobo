@@ -11,8 +11,7 @@ Memo_Frame :: struct {
 	cache:             ^Memo_Cache,
 	node_idx:          i32,
 	layers_before:     int,
-	next_frame_before: bool,
-	wake_at_before:    f64,
+	wakes_before:      int,
 	has_gpu_before:    bool,
 	box_motion_before: i32,
 	stops_before:      int,
@@ -42,6 +41,7 @@ Memo_Cache :: struct {
 	pref_w, min_w: f32,
 	pref_h, min_h: f32,
 	x, y, w, h:    f32,
+	place:         Memo_Place,
 	clip:          Rect,
 	clip_radii:    [4]f32,
 	// None of it was outside the clip when recorded, so it can show again anywhere.
@@ -71,6 +71,15 @@ Memo_Cache :: struct {
 	hidden_states: [dynamic]Id,
 	focus_ids:     [dynamic]Id,
 	focus_stops:   [dynamic]Focus_Entry,
+}
+
+// Where a memoized part was before rounding to device pixels: its size, how far past a pixel it was,
+// and how much further it can be, from room[0] to room[1], with all in it rounding along with it.
+@(private)
+Memo_Place :: struct {
+	size: Vec2,
+	past: Vec2,
+	room: [2]Vec2,
 }
 
 @(private)
@@ -245,6 +254,16 @@ memo_can_hit :: proc(ui: ^UI, cache: ^Memo_Cache, hash, box_hash: u64) -> bool {
 	return true
 }
 
+// Out of view a changed hash still says that the size may have changed.
+@(private)
+memo_try_cull :: proc(ui: ^UI, id: Id, hash: u64, box: Box) -> bool {
+	if box.translate != {} do return false
+	if cache, ok := ui.memos[id]; ok && cache.hash != hash do return false
+
+	version := mix(hash, cull_version(box.height))
+	return try_cull_fast(ui, id, box.position, box.width, box.span, version)
+}
+
 @(private)
 memo_end :: #force_inline proc(
 	ui: ^UI,
@@ -263,7 +282,7 @@ memo_end :: #force_inline proc(
 memo :: proc(ui: ^UI, hash: u64, box: Box = {}, loc := #caller_location) -> bool {
 	b := box
 	id := make_id(ui, loc, b.key)
-	if try_cull_fast(ui, id, b.position, b.width, b.span) do return false
+	if memo_try_cull(ui, id, hash, b) do return false
 
 	// Nested memo inside a recording outer memo acts as a plain box so the outer memo captures it.
 	if len(ui.memo_stack) > 0 {
@@ -293,6 +312,7 @@ memo :: proc(ui: ^UI, hash: u64, box: Box = {}, loc := #caller_location) -> bool
 		node_idx, _ := add_node_ptr(ui, id, .Box, b)
 		node := &ui.nodes[node_idx]
 		node.bits += {.Memo_Hit}
+		append(&ui.memo_nodes, node_idx)
 		// The controls inside, whose hover the body would have asked for.
 		for hit_id in cache.focus_ids do watch_hover(ui, hit_id)
 		// And where focus can go: the nearest one takes it when the focused control goes away.
@@ -355,8 +375,7 @@ memo :: proc(ui: ^UI, hash: u64, box: Box = {}, loc := #caller_location) -> bool
 			cache = cache,
 			node_idx = node_idx,
 			layers_before = len(ui.layers),
-			next_frame_before = ui.next_frame,
-			wake_at_before = ui.wake_at,
+			wakes_before = ui.wakes,
 			has_gpu_before = ui.has_gpu_region,
 			box_motion_before = ui.box_motion_count,
 			stops_before = len(ui.focus_order),
@@ -389,8 +408,7 @@ memo_leave :: proc(ui: ^UI) {
 		cache.has_live ||
 		lit ||
 		len(ui.layers) != mf.layers_before ||
-		(ui.next_frame && !mf.next_frame_before) ||
-		ui.wake_at != mf.wake_at_before ||
+		ui.wakes != mf.wakes_before ||
 		(ui.has_gpu_region && !mf.has_gpu_before) ||
 		ui.box_motion_count != mf.box_motion_before
 
@@ -467,7 +485,50 @@ memo_leave :: proc(ui: ^UI) {
 	if live {
 		invariant(.Memo_Record in node.bits, "dui: live memo lost its record flag")
 		node.bits -= {.Memo_Record}
+		return
 	}
+	append(&ui.memo_nodes, mf.node_idx)
+}
+
+// Before rounding to pixels: notes where a part is recorded, and builds one again when what is in
+// it would round otherwise than its box from where it is now.
+@(private)
+memo_check_place :: proc(ui: ^UI, node_idx: i32, density: f32) {
+	node := &ui.nodes[node_idx]
+	cache := ui.memos[node.id]
+	past := memo_past_pixel({node.x, node.y}, density)
+	if .Memo_Hit in node.bits {
+		place := &cache.place
+		moved := past - place.past
+		resized := Vec2{node.w, node.h} - place.size
+		same_size := abs(resized.x) < 1e-3 && abs(resized.y) < 1e-3
+		fits_x := moved.x == 0 || (moved.x >= place.room[0].x && moved.x < place.room[1].x)
+		fits_y := moved.y == 0 || (moved.y >= place.room[0].y && moved.y < place.room[1].y)
+		if !same_size || !fits_x || !fits_y do cache.valid = false
+		return
+	}
+
+	room := [2]Vec2{{-1, -1}, {1, 1}}
+	for &inner in ui.nodes[node_idx:node.end + 1] {
+		corners := [2]Vec2{{inner.x, inner.y}, {inner.x + inner.w, inner.y + inner.h}}
+		// Text keeps its size, so only where it starts is rounded.
+		count := 1 if inner.kind == .Text else 2
+		for corner in corners[:count] {
+			corner_past := memo_past_pixel(corner, density)
+			room[0].x = max(room[0].x, -0.5 - corner_past.x)
+			room[0].y = max(room[0].y, -0.5 - corner_past.y)
+			room[1].x = min(room[1].x, 0.5 - corner_past.x)
+			room[1].y = min(room[1].y, 0.5 - corner_past.y)
+		}
+	}
+	cache.place = {{node.w, node.h}, past, room}
+}
+
+// How far past the device pixel it rounds to a point is, from -0.5 up to 0.5.
+@(private = "file")
+memo_past_pixel :: #force_inline proc(point: Vec2, density: f32) -> Vec2 {
+	scaled := point * density
+	return {scaled.x - round_f32(scaled.x), scaled.y - round_f32(scaled.y)}
 }
 
 @(private)

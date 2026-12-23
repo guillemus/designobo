@@ -401,6 +401,7 @@ frame_arrays_clear :: proc(frame: ^Frame) {
 	clear(&frame.tracks)
 	frame_layout_clear(frame)
 	frame.garbage = 0
+	frame.has_video = false
 }
 
 @(private = "file")
@@ -415,6 +416,7 @@ frame_arrays_append :: proc(to, from: ^Frame) {
 	append(&to.grids, ..from.grids[:])
 	append(&to.effects, ..from.effects[:])
 	append(&to.tracks, ..from.tracks[:])
+	to.has_video = from.has_video
 }
 
 @(private = "file")
@@ -475,6 +477,7 @@ frame_pack :: proc(from: ^Frame) -> Frame {
 		paint_pos = array_pack(from.paint_pos[:], allocator),
 		grid = array_pack(from.grid[:], allocator),
 		text_pending = from.text_pending,
+		has_video = from.has_video,
 		garbage = from.garbage,
 		dirty = true,
 	}

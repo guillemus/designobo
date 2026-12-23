@@ -23,10 +23,17 @@ Toolbar_Item :: struct {
 @(private)
 Toolbar_State :: struct {
 	last:   Id,
-	widths: [dynamic]f32,
+	widths: [dynamic]Toolbar_Width,
 	count:  int,
 	fixed:  f32,
 	picked: int,
+}
+
+// An item's width as last built, and the hash of the label it had.
+@(private)
+Toolbar_Width :: struct {
+	width: f32,
+	label: u64,
 }
 
 @(private)
@@ -66,6 +73,7 @@ toolbar_end :: proc(ui: ^UI, options: Toolbar, loc: runtime.Source_Code_Location
 	open := ui.toolbar
 	state := open.state
 
+	more_id: Id
 	native := open.parent == nil && toolbar_native(ui, options)
 	if native {
 		for item in open.overflow {
@@ -80,6 +88,7 @@ toolbar_end :: proc(ui: ^UI, options: Toolbar, loc: runtime.Source_Code_Location
 		}
 	} else if open.parent == nil && len(open.overflow) > 0 {
 		more := button(ui, "»", {variant = .Ghost, size = .Small, label = "»"}, loc)
+		more_id = more.id
 		if menu(ui, more, {key = u64(open.id)}) {
 			for item in open.overflow {
 				if item.value != nil {
@@ -136,19 +145,27 @@ toolbar_end :: proc(ui: ^UI, options: Toolbar, loc: runtime.Source_Code_Location
 	    child_idx >= 0;
 	    child_idx = ui.nodes[child_idx].next {
 		child_id := ui.nodes[child_idx].id
+		if child_id == more_id || !in_flow(&ui.nodes[child_idx]) do continue
+
 		is_item := false
 		for item in open.items {
 			is_item ||= item == child_id
 		}
 
-		if !is_item && len(open.overflow) == 0 {
-			fixed += prev_get(ui, child_id).rect.w + open.gap
+		if !is_item {
+			child_width := prev_get(ui, child_id).rect.w
+			append(&ui.toolbar_reads, Width_Read{child_id, child_width})
+			fixed += child_width + open.gap
 		}
 	}
 
 	// A nested toolbar's items are measured into its root's state.
 	if open.parent == nil {
-		if len(open.overflow) == 0 do state.fixed = fixed
+		// What fits was worked out from these as they were.
+		_, built := prev_get(ui, open.id)
+		changed := state.count != open.index || abs(state.fixed - fixed) > 0.01
+		if built && changed do ui.dirty = true
+		state.fixed = fixed
 		state.count = open.index
 		invariant(state.count <= len(state.widths), "dui: toolbar has items it never measured")
 	}
@@ -161,7 +178,7 @@ toolbar_end :: proc(ui: ^UI, options: Toolbar, loc: runtime.Source_Code_Location
 toolbar :: proc(ui: ^UI, options: Toolbar = {}, loc := #caller_location) -> bool {
 	id := make_id(ui, loc, options.key)
 	state, fresh := get_state(ui, sub_id(id, TOOLBAR_TAG), Toolbar_State, toolbar_destroy)
-	if fresh do state.widths = make([dynamic]f32, ui.allocator)
+	if fresh do state.widths = make([dynamic]Toolbar_Width, ui.allocator)
 	style := &ui.styles.button
 
 	open := new(Toolbar_Open, ui.temp)
@@ -219,13 +236,12 @@ toolbar :: proc(ui: ^UI, options: Toolbar = {}, loc := #caller_location) -> bool
 
 		total: f32
 		for item_idx in 0 ..< state.count {
-			total += state.widths[item_idx] + open.gap
+			total += state.widths[item_idx].width + open.gap
 		}
 
 		if total - open.gap > available {
 			// The last item's gap is in total already.
-			more_width := measure_text(ui, "»", style.text) + style.sizes[.Small].padding * 2
-			open.limit = available - more_width
+			open.limit = available - small_button_width(ui, "»")
 		}
 	}
 
@@ -270,20 +286,21 @@ toolbar_fits :: proc(ui: ^UI, id: Id, label: string) -> (int, bool) {
 		state = toolbar_root(open).state
 	}
 
-	width: f32
-	if index < len(state.widths) do width = state.widths[index]
+	if index >= len(state.widths) do resize(&state.widths, index + 1)
+	known := state.widths[index]
+	label_hash := hash_string(label)
+	width := known.width
 	previous, ok := prev_get(ui, id)
 	if ok && previous.rect.w > 0 {
 		width = previous.rect.w
-	} else if width == 0 {
-		metrics := ui.styles.button.sizes[.Small]
-		width = measure_text(ui, label, ui.styles.button.text) + metrics.padding * 2
+	} else if width == 0 || known.label != label_hash {
+		width = small_button_width(ui, label)
 	}
 
-	if index >= len(state.widths) do resize(&state.widths, index + 1)
 	// What fits was worked out from the width it had.
-	if abs(state.widths[index] - width) > 0.01 do ui.dirty = true
-	state.widths[index] = width
+	if abs(known.width - width) > 0.01 do ui.dirty = true
+	state.widths[index] = {width, label_hash}
+	append(&ui.toolbar_reads, Width_Read{id, width})
 
 	open.running += width + open.gap
 	if open.running > open.limit {
@@ -294,6 +311,12 @@ toolbar_fits :: proc(ui: ^UI, id: Id, label: string) -> (int, bool) {
 	append(&open.items, id)
 
 	return index, !open.spilled
+}
+
+@(private)
+small_button_width :: proc(ui: ^UI, label: string) -> f32 {
+	style := &ui.styles.button
+	return measure_text(ui, label, style.text) + style.sizes[.Small].padding * 2
 }
 
 @(private)

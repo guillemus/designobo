@@ -131,6 +131,26 @@ image_recovered :: proc(missing: bool, loads: u64) -> bool {
 	return missing && loads < state.recovered_at
 }
 
+// image_changed loads the image at url again, whose bytes changed, and draws again what shows it.
+image_changed :: proc(url: string) {
+	main_only()
+
+	id := state.images.ids[url] or_else -1
+	if id < 0 do return
+
+	dui.image_cache_unload(&state.images, id)
+	state.image_missing[id] = false
+	for &frame in state.frames {
+		for &node in frame.nodes {
+			if int(node.image) != id do continue
+
+			frame.dirty = true
+			break
+		}
+	}
+	scene_changed()
+}
+
 image_release :: proc(id: int) {
 	main_only()
 
