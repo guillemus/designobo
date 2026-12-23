@@ -29,6 +29,7 @@ import "libs:dui"
 //   cam:u,v,zoom             centre the canvas on a point of the page's bounds (0..1), at a zoom
 //   camfit:u,v,k             the same at k times the zoom that fits the page
 //   camon:n,zoom             centre the canvas on the page's nth screen, at a zoom
+//   pick-file:path           choose this file whenever the app asks for one, without opening a panel
 //   focus-mode:on|off  status  layers  memory  quit
 //
 // T is a target from the snapshot: @e12 (its ref), @Focus (a label, exact, then its start, then
@@ -50,6 +51,8 @@ Script :: struct {
 	record_path:       string,
 	record_mem:        Swap,
 	record_log:        ^libc.FILE,
+	picked_file:       string,
+	picked_file_mem:   Swap,
 }
 
 script: Script
@@ -97,6 +100,7 @@ script_init :: proc() {
 		{"record-real-stop", step_record_real_stop},
 		{"video", step_video},
 		{"video-say", step_video_say},
+		{"pick-file", step_pick_file},
 		{"quit", step_quit},
 	}
 	hooks := dui.Script_Hooks {
@@ -1089,5 +1093,15 @@ step_video_say :: proc(_: ^dui.UI, _: string, _: rawptr) -> dui.Script_Result {
 		sound,
 		render.playback.shown,
 	)
+	return .Next
+}
+
+// A real panel, once closed, has SDL activate the Dock, which shows a hidden one.
+@(private = "file")
+step_pick_file :: proc(ui: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
+	script.picked_file = swap_clone(&script.picked_file_mem, arg)
+	ui.host.file_panel = proc(_: rawptr, _: dui.File_Panel) {
+		dui.input_file_panel(dui_host.ui, {script.picked_file})
+	}
 	return .Next
 }

@@ -45,7 +45,7 @@ rm $"(out)/moved.mp4"
 steps window:blur wait:100 window:focus wait:200 idle:5 $"shot:(out)/lost.png" | ignore
 if (count-px $"(out)/lost.png" $red.0 $red.1) < 5000 { fail "a lost video lost its still" }
 cp $clip $"(out)/found.mp4"
-steps "click:@Locate…" wait:500 $"panel-pick:(out)/found.mp4" wait:1000 idle:5 | ignore
+steps $"pick-file:(out)/found.mp4" "click:@Locate…" idle:5 | ignore
 let now = paths
 if $now != [$"(out)/found.mp4"] { fail $"locating it left ($now)" }
 steps $"video:($last)-1" wait:300 | ignore

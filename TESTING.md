@@ -31,8 +31,6 @@ For speed there are `mise run bench` and `mise run bench:canvas`, see [tests/ben
 Ask before running these while someone is using it:
 
 - `test:cursor` shows the app's window and moves the real pointer for a few seconds.
-- `test:headless` makes a hidden Dock pop up, because of `video-files`: it closes a real file dialog, and SDL then
-  activates the Dock. Any run that includes `video-files` does it, so `test:tsan` does too.
 - `test:tsan` is heavy on the machine.
 
 ## Headless tests
@@ -49,7 +47,8 @@ Each test gets its own app and database, so they run in parallel. What one did i
 `failures`, `steps.log` with every step and its answer, `app.log`, and its screenshots.
 
 To add one, put a `.nu` file in `cases`, named after the area it covers. Its helpers are in `tests/headless/lib.nu`, and
-the steps it can send to the app are in `src/script.odin`.
+the steps it can send to the app are in `src/script.odin`. Use `pick-file` where the app asks for a file: closing a real
+file dialog makes a hidden Dock pop up.
 
 ## CSS tests
 
