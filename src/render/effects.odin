@@ -1055,56 +1055,42 @@ draw_text_shadows :: proc(
 
 	scale := transform.scale
 	shadows := frame.shadows[text_info.shadow_first:][:text_info.shadow_count]
-	#reverse for shadow in shadows {
-		offset := [2]f32{shadow.x, shadow.y} * scale
-		shifted := Rect{box.x + offset.x, box.y + offset.y, box.w, box.h}
+	#reverse for shadow, i in shadows {
 		sigma := shadow.blur * 0.5 * scale
-		if sigma < 0.05 {
+		if sigma < SHADOW_SHARP_SIGMA {
+			shifted := Rect{box.x + shadow.x * scale, box.y + shadow.y * scale, box.w, box.h}
 			state.ink = shadow.color
 			draw_text(frame, node, transform, shifted, clip_frame, opacity, cull)
 			state.ink = nil
 			continue
 		}
 
-		// The shadow's glyphs go into a device-aligned layer, blurred on the way back.
+		shadow_idx := int(text_info.shadow_first) + i
+		if shadow_cell_push(shadow_idx, transform, clip_frame, opacity, cull) do continue
+
 		space := state.batch.space
-		lines := Rect{}
-		for line, i in frame.lines[text_info.line_first:][:text_info.line_count] {
-			line_rect := Rect {
-				shifted.x + line.x * scale,
-				shifted.y + line.y * scale,
-				line.w * scale,
-				line.h * scale,
-			}
-			lines = line_rect if i == 0 else rect_union(lines, line_rect)
-		}
 		reach := 3 * sigma
-		state.batch.reach = reach
-		defer state.batch.reach = 0
+		lines := shadow_lines(frame, text_info, box, shadow, scale)
 		area := rect_intersect(
 			rect_expand(xform_rect(mat2_xform(space.xform), lines), reach),
 			cull,
 		)
-		x0 := math.floor(area.x)
-		y0 := math.floor(area.y)
-		rect := [4]f32{x0, y0, math.ceil(area.x + area.w) - x0, math.ceil(area.y + area.h) - y0}
+		rect := rect_whole_px(area)
 		if rect[2] <= 0 || rect[3] <= 0 do continue
 
-		depth := int(state.free_depth)
-		glyphs := pass_open(depth, rect)
-		if glyphs == 0 do continue
+		glyph_cull := rect_expand(cull, reach)
+		blurred, blurred_scale := shadow_passes(
+			frame,
+			node,
+			transform,
+			box,
+			shadow,
+			clip_frame^,
+			rect,
+			glyph_cull,
+		)
+		if blurred == 0 do continue
 
-		plain := clip_frame^
-		plain.clip = NO_CLIP
-		plain.outer = NO_CLIP
-		state.batch.space.outer = NO_CLIP
-		state.ink = shadow.color
-		draw_text(frame, node, transform, shifted, &plain, 1, rect_expand(cull, reach))
-		state.ink = nil
-		pass_close()
-
-		state.batch.space = DEVICE_SPACE
-		blurred, blurred_scale := blur_passes(glyphs, depth + 1, depth + 2, rect, sigma, false)
 		state.batch.space = {MAT2_IDENTITY, space.clip_xform, space.outer, {}}
 		instance := layer_instance(blurred, rect, {}, 0, 0, blurred_scale)
 		instance.params.w = opacity
@@ -1114,4 +1100,76 @@ draw_text_shadows :: proc(
 		batch_push(&state.batch, instance)
 		state.batch.space = space
 	}
+}
+
+// The box of a text's lines in the draw space, moved by the shadow's offset.
+shadow_lines :: proc(
+	frame: ^Frame,
+	text_info: ^Text_Info,
+	box: Rect,
+	shadow: Shadow,
+	scale: f32,
+) -> Rect {
+	lines := Rect{}
+	for line, i in frame.lines[text_info.line_first:][:text_info.line_count] {
+		line_rect := Rect {
+			box.x + (shadow.x + line.x) * scale,
+			box.y + (shadow.y + line.y) * scale,
+			line.w * scale,
+			line.h * scale,
+		}
+		if i == 0 {
+			lines = line_rect
+		} else {
+			lines = rect_union(lines, line_rect)
+		}
+	}
+	return lines
+}
+
+rect_whole_px :: proc(area: Rect) -> [4]f32 {
+	x := math.floor(area.x)
+	y := math.floor(area.y)
+	return {x, y, math.ceil(area.x + area.w) - x, math.ceil(area.y + area.h) - y}
+}
+
+// Draws a text's glyphs in the shadow's color into a device-aligned layer over rect and blurs it:
+// returns the texture and the scale it holds rect at, 0 without a layer.
+shadow_passes :: proc(
+	frame: ^Frame,
+	node: ^Node,
+	transform: Xform,
+	box: Rect,
+	shadow: Shadow,
+	clip_frame: Clip_Frame,
+	rect: [4]f32,
+	cull: Rect,
+) -> (
+	u32,
+	f32,
+) {
+	space := state.batch.space
+	defer state.batch.space = space
+
+	scale := transform.scale
+	sigma := shadow.blur * 0.5 * scale
+	state.batch.reach = 3 * sigma
+	defer state.batch.reach = 0
+
+	depth := int(state.free_depth)
+	glyphs := pass_open(depth, rect)
+	if glyphs == 0 do return 0, 1
+
+	plain := clip_frame
+	plain.clip = NO_CLIP
+	plain.outer = NO_CLIP
+	state.batch.space.outer = NO_CLIP
+	shifted := Rect{box.x + shadow.x * scale, box.y + shadow.y * scale, box.w, box.h}
+	state.ink = shadow.color
+	draw_text(frame, node, transform, shifted, &plain, 1, cull)
+	state.ink = nil
+	pass_close()
+
+	state.batch.space = DEVICE_SPACE
+	return blur_passes(glyphs, depth + 1, depth + 2, rect, sigma, false)
 }

@@ -352,6 +352,9 @@ live_emit :: proc(frame: ^Frame, keep: bool) -> i32 {
 	bake := &previous.bake
 	lives.bytes -= bake.bytes
 	bake_update(frame, bake)
+	bake.bytes -= shadow_bake_bytes(&bake.shadows)
+	shadow_bake_update(frame, &bake.shadows, frame_transform, cover)
+	bake.bytes += shadow_bake_bytes(&bake.shadows)
 	lives.bytes += bake.bytes
 
 	saved_batch := state.batch
@@ -375,8 +378,10 @@ live_emit :: proc(frame: ^Frame, keep: bool) -> i32 {
 	state.recording = false
 	batch_close(&state.batch)
 
-	retry := state.more_frames || state.partial || bake.retry
-	waits := state.unready != unready || frame.text_pending || bake.incomplete
+	shadows := &bake.shadows
+	retry := state.more_frames || state.partial || bake.retry || shadows.retry
+	waits := state.unready != unready || frame.text_pending
+	waits ||= bake.incomplete || shadows.incomplete
 	incomplete := retry || waits
 	state.more_frames = more_frames || state.more_frames
 	state.partial = partial

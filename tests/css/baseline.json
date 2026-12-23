@@ -26,6 +26,12 @@
 	"effects/text-effects": {
 		"pixels": 29344
 	},
+	"effects/text-shadow": {
+		"pixels": 28847,
+		"boxes": {
+			"emoji text": 3
+		}
+	},
 	"elements/form-like": {
 		"pixels": 2232
 	},

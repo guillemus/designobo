@@ -72,6 +72,10 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 			bake_count += 1
 			seen[entry.bake.base.texture] = true
 		}
+		if entry.bake.shadows.texture != 0 {
+			bake_count += 1
+			seen[entry.bake.shadows.texture] = true
+		}
 	}
 	append(out, Mem_Line{"gpu", "live screen instances", live_bytes - bake_bytes, live_entries})
 	append(out, Mem_Line{"gpu", "baked blurs", bake_bytes, bake_count})

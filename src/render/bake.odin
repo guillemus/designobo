@@ -71,11 +71,13 @@ Bake :: struct {
 	base_end:     int,
 	// While recording the base: draw_frame stops at base_end.
 	base_only:    bool,
+	shadows:      Shadow_Bake,
 }
 
 Bake_Draw :: struct {
 	first, count: int,
 	target:       dui.Texture, // 0 for the shared one
+	keep:         bool, // draws over what target holds
 }
 
 Bakes :: struct {
@@ -101,6 +103,7 @@ bake_free :: proc(bake: ^Bake) {
 		dui.texture_destroy(host.gpu, blur.texture)
 	}
 	dui.texture_destroy(host.gpu, bake.base.texture)
+	shadow_bake_free(&bake.shadows)
 	delete(bake.blurs)
 	delete(bake.images)
 	bake^ = {}
@@ -170,7 +173,7 @@ bake_update :: proc(frame: ^Frame, bake: ^Bake) {
 		blur := pop(&bake.blurs)
 		dui.texture_destroy(host.gpu, blur.texture)
 	}
-	bake.bytes = int(bake.base.w) * int(bake.base.h) * 4
+	bake.bytes = int(bake.base.w) * int(bake.base.h) * 4 + shadow_bake_bytes(&bake.shadows)
 	for blur in bake.blurs {
 		bake.bytes += int(blur.w) * int(blur.h) * 4
 	}
@@ -276,19 +279,8 @@ bake_record :: proc(frame: ^Frame, bake: ^Bake, area: Rect, scale: f32) {
 // Records the frame into the scratch batch.
 @(private = "file")
 bake_draw :: proc(frame: ^Frame, bake: ^Bake, transform: Xform, view: Rect) {
-	bakes := &state.bakes
-	bakes.area += view.w * view.h
-	saved_batch := state.batch
-	state.batch = bakes.scratch
-	batch_begin(&state.batch)
-
-	more_frames := state.more_frames
-	partial := state.partial
-	unready := state.unready
-	missing_drawn := state.missing_drawn
-	flushes := state.flushes
-	state.more_frames = false
-	state.partial = false
+	state.bakes.area += view.w * view.h
+	recording := bake_recording_begin()
 
 	// The canvas shows through the screen, but nothing around it gets into its blurs: those fade
 	// out at its edge over what is there, as CSS ends a backdrop at it.
@@ -303,31 +295,68 @@ bake_draw :: proc(frame: ^Frame, bake: ^Bake, transform: Xform, view: Rect) {
 		batch_push(&state.batch, under)
 	}
 
-	state.picturing = true
 	state.baking = bake
 	draw_frame(frame, transform, view)
 	state.baking = nil
+
+	retry, waits, missing := bake_recording_end(recording)
+	bake.retry ||= retry
+	bake.incomplete ||= bake.retry || waits || frame.text_pending
+	bake.missing ||= missing
+}
+
+// What recording into the scratch batch puts aside.
+Bake_Recording :: struct {
+	batch:         Batch,
+	more_frames:   bool,
+	partial:       bool,
+	unready:       type_of(state.unready),
+	missing_drawn: type_of(state.missing_drawn),
+	flushes:       type_of(state.flushes),
+}
+
+bake_recording_begin :: proc() -> Bake_Recording {
+	recording := Bake_Recording {
+		batch         = state.batch,
+		more_frames   = state.more_frames,
+		partial       = state.partial,
+		unready       = state.unready,
+		missing_drawn = state.missing_drawn,
+		flushes       = state.flushes,
+	}
+
+	state.batch = state.bakes.scratch
+	batch_begin(&state.batch)
+	state.more_frames = false
+	state.partial = false
+	state.picturing = true
+	return recording
+}
+
+// Whether something was drawn below final quality, waits for a font or an image, or is an image
+// that failed to load.
+bake_recording_end :: proc(recording: Bake_Recording) -> (retry, waits, missing: bool) {
 	state.picturing = false
-
 	batch_close(&state.batch)
-	bakes.scratch = state.batch
-	state.batch = saved_batch
+	state.bakes.scratch = state.batch
+	state.batch = recording.batch
 
-	bake.retry ||= state.more_frames || state.partial || state.flushes != flushes
-	bake.incomplete ||= bake.retry || state.unready != unready || frame.text_pending
-	bake.missing ||= state.missing_drawn != missing_drawn
-	state.more_frames = more_frames || bake.retry
-	state.partial = partial
+	retry = state.more_frames || state.partial || state.flushes != recording.flushes
+	waits = state.unready != recording.unready
+	missing = state.missing_drawn != recording.missing_drawn
+	state.more_frames = recording.more_frames || retry
+	state.partial = recording.partial
+	return retry, waits, missing
 }
 
 // Has the scratch batch's commands drawn into target at the next flush.
-@(private = "file")
-bake_queue :: proc(commands: []Draw_Command, target: dui.Texture) {
+bake_queue :: proc(commands: []Draw_Command, target: dui.Texture, keep := false) {
 	bakes := &state.bakes
 	draw := Bake_Draw {
 		first  = len(bakes.batch.commands),
 		count  = len(commands),
 		target = target,
+		keep   = keep,
 	}
 	append(&bakes.draws, draw)
 
@@ -425,10 +454,12 @@ bakes_flush :: proc() {
 		// 0 is the window's own.
 		if target == 0 do continue
 
+		background: Maybe(Color) = Color{}
+		if draw.keep do background = nil
 		if !dui.pass_begin(
 			host.gpu,
 			target,
-			clear = Color{},
+			clear = background,
 			own = host_own(),
 			buffer = &host.bakes,
 		) {

@@ -1593,7 +1593,8 @@ draw_text :: proc(
 
 		exact_h := text_info.font_size * 0.55 * scale
 		bar_h := max(exact_h, 0.5)
-		bar_color := with_alpha(node.fill, 0.45 * exact_h / bar_h)
+		bar_ink := state.ink.? or_else node.fill
+		bar_color := with_alpha(bar_ink, 0.45 * exact_h / bar_h)
 		for line in lines {
 			if line.w <= 0 do continue
 
