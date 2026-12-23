@@ -5,3 +5,4 @@ tmp/
 libs/dui/*.a
 libs/dui/*.spv
 libs/dui/*.dxil
+.claude/
