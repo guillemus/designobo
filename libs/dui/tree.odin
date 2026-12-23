@@ -526,6 +526,12 @@ add_node_ptr :: proc(
 		nt.style = style
 	}
 
+	if .Has_Transform in node.bits && turned_away(ui.node_extras[node.extra_idx].transform) {
+		node.bits += {.Turned_Away}
+		node.flags -= {.Hit, .Clickable, .Focusable}
+		node.flags += {.Hidden_A11y}
+	}
+
 	finish_linked_child(ui, parent, node_idx)
 	return node_idx, style
 }
@@ -548,6 +554,7 @@ enter_node_ptr :: proc(
 	array_push(&ui.style_stack, style)
 	array_push(&ui.scopes, id)
 	cull_push(ui, new_node_idx)
+	if .Turned_Away in ui.nodes[new_node_idx].bits do ui.inert += 1
 
 	return new_node_idx
 }
@@ -570,6 +577,7 @@ leave :: proc(ui: ^UI) {
 	invariant(len(ui.cull_stack) == len(ui.stack), "dui: cull stack out of step with nodes")
 	node := &ui.nodes[node_idx]
 	invariant(node.parent == ui.stack[len(ui.stack) - 1], "dui: leave pops the wrong node")
+	if .Turned_Away in node.bits do ui.inert -= 1
 	node.end = i32(len(ui.nodes) - 1)
 	ui.last_id = node.id
 	ui.last_node = node_idx
@@ -591,6 +599,7 @@ leave_box :: proc(ui: ^UI) #no_bounds_check {
 	invariant(len(ui.cull_stack) == len(ui.stack), "dui: cull stack out of step with nodes")
 	node := &ui.nodes[node_idx]
 	invariant(node.parent == ui.stack[len(ui.stack) - 1], "dui: leave pops the wrong node")
+	if .Turned_Away in node.bits do ui.inert -= 1
 	node.end = i32(len(ui.nodes) - 1)
 	ui.last_id = node.id
 	ui.last_node = node_idx

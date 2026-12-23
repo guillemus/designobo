@@ -1278,8 +1278,14 @@ menu :: proc(ui: ^UI, trigger: Result, options: Menu = {}, loc := #caller_locati
 		anchor.rect = menu_state.rect
 	}
 
-	if anchor.to != 0 {
-		trigger_idx := find_node_back(ui, anchor.to)
+	// Placed by another box, the menu is still its trigger's.
+	opener := anchor.to
+	if opener != 0 && opener == options.anchor && trigger.id != 0 {
+		opener = trigger.id
+	}
+
+	if opener != 0 {
+		trigger_idx := find_node_back(ui, opener)
 		if trigger_idx >= 0 {
 			a11y := node_a11y_mut(ui, &ui.nodes[trigger_idx])
 			a11y.states += {.Has_Popup}

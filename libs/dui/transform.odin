@@ -22,7 +22,8 @@ Transform :: struct {
 	perspective:     f32,
 	// From the box's centre as a fraction of its size: {-0.5, -0.5} is the top-left corner.
 	origin:          Vec2,
-	// Hides the box and what is inside it while its back faces the viewer, as for a card's sides.
+	// Hides the box and what is inside it while its back faces the viewer, as for a card's sides:
+	// it isn't drawn, takes no input or focus, and screen readers skip it.
 	backface_hidden: bool,
 	// A matrix of your own about origin, in px; when set it replaces scale through perspective.
 	mat:             Mat3,
@@ -126,6 +127,16 @@ transform_matrix :: proc(t: Transform, rect: Rect) -> (m: Mat3, back: bool) {
 	// The inverse's z scale is det(m) / det(full).
 	back = t.backface_hidden && mat3_det(m) * mat4_det(full) < 0
 	return m, back
+}
+
+// Whether t hides its box by turning its back to the viewer, which no rect changes.
+@(private)
+turned_away :: proc(t: Transform) -> bool {
+	// The web host draws no transforms yet, so there the box shows.
+	if ODIN_OS == .JS || !t.backface_hidden do return false
+
+	_, back := transform_matrix(t, {})
+	return back
 }
 
 mat3_mul :: proc(a, b: Mat3) -> Mat3 {

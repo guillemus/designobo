@@ -185,6 +185,7 @@ interact_keys :: proc(ui: ^UI, id: Id, keys: Press_Keys) -> Result {
 		result.double_clicked = false
 		result.pressed = false
 	}
+	if result.clicked do ui.click_told = id
 
 	return result
 }
