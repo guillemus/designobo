@@ -613,8 +613,8 @@ layout_para :: proc(
 	indent: f32
 	if len(frame.lines) == int(text_info.line_first) do indent = first_line_indent(text_info, box_w)
 	scratch.hang = 0
-	if text_info.lists && wrap do scratch.hang = para_hang(glyphs, para, box_w)
-	if wrap do wrap_lines(glyphs, para, box_w, indent, text_info.wrap, &breaks)
+	if text_info.lists && wrap do scratch.hang = para_hang(glyphs, scratch.glyph_x[:], para, box_w)
+	if wrap do wrap_lines(glyphs, para, box_w, indent, scratch.hang, text_info.wrap, &breaks)
 
 	line_start := 0
 	for break_at in breaks {
@@ -687,20 +687,21 @@ layout_para :: proc(
 	return false
 }
 
-// wrap_lines puts in breaks where each line after the first starts, for lines box_w wide.
+// wrap_lines puts in breaks where each line after the first starts, for lines box_w wide: the first
+// one indented by indent and the others by hang.
 // text-wrap: balance narrows the lines as far as it can without adding one, as Chrome does for
 // up to 6 lines; pretty keeps a lone word off the last line.
 wrap_lines :: proc(
 	glyphs: []Shaped_Glyph,
 	para: string,
-	box_w, indent: f32,
+	box_w, indent, hang: f32,
 	wrap: design.Text_Wrap,
 	breaks: ^[dynamic]int,
 ) {
 	greedy_breaks(
 		glyphs,
 		para,
-		box_w - state.text.hang + WIDTH_TOLERANCE,
+		box_w - hang + WIDTH_TOLERANCE,
 		box_w - indent + WIDTH_TOLERANCE,
 		wrap,
 		breaks,
@@ -871,10 +872,10 @@ first_line_indent :: proc(text_info: ^Text_Info, box_w: f32) -> f32 {
 	return text_info.indent_px + text_info.indent_pct * box_w
 }
 
-// para_hang is how far the lines a list item wraps to are indented: the width of its marker. It
-// needs state.text.glyph_x.
+// para_hang is how far the lines a list item wraps to are indented: the width of its marker.
+// glyph_x is where each glyph starts.
 @(private = "file")
-para_hang :: proc(glyphs: []Shaped_Glyph, para: string, box_w: f32) -> f32 {
+para_hang :: proc(glyphs: []Shaped_Glyph, glyph_x: []f32, para: string, box_w: f32) -> f32 {
 	marker := design.line_marker(para)
 	if marker.length == 0 do return 0
 
@@ -882,7 +883,7 @@ para_hang :: proc(glyphs: []Shaped_Glyph, para: string, box_w: f32) -> f32 {
 		if glyph.level & 1 == 1 do return 0
 		if int(glyph.cluster) < marker.length do continue
 
-		hang := state.text.glyph_x[i]
+		hang := glyph_x[i]
 		if hang > box_w * MAX_HANG do return 0
 		return hang
 	}

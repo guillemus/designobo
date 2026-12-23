@@ -33,6 +33,16 @@ STRESS_FONTS := [4][]u8 {
 @(private = "file")
 STRESS_DESIGNS := #load_directory("../../tests/bench/designs")
 
+// Lists wrap by the width of their markers, which each thread measures for itself.
+@(private = "file")
+STRESS_LIST ::
+	`<div style="width: 420px">
+	<p data-lists style="font: 400 28px/1.5 Inter; white-space: pre-wrap">Shopping<br>` +
+	`•  Milk from the corner shop, the small bottle with the blue lid<br>` +
+	`10. Batteries for the remote control, the thin ones and not the thick ones<br>` +
+	`1000. Two lemons and a bunch of parsley for the fish on Friday night</p>
+</div>`
+
 @(private = "file")
 Stress_Job :: struct {
 	stored: design.Stored_Frame,
@@ -214,6 +224,7 @@ makers_lay_out_like_the_main_thread :: proc(t: ^testing.T) {
 	for file in STRESS_DESIGNS {
 		append(&designs, stress_stored(string(file.data)))
 	}
+	append(&designs, stress_stored(STRESS_LIST))
 
 	makers: [STRESS_MAKERS]^thread.Thread
 	for &maker in makers {
