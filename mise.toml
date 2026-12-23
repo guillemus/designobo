@@ -101,12 +101,13 @@ odin build src $COLLECTIONS -out:build/designobo-fast \
   "$LINK"
 '''
 
+# A single module, as in build, where a foreign variable declared twice doesn't link.
 [tasks."build:unoptimized"]
 description = "Build what ships, but unoptimized, into build/designobo-unoptimized"
 depends = ["build:sqlite", "libs:dui"]
 run = '''
 odin build src $COLLECTIONS -out:build/designobo-unoptimized \
-  -o:none \
+  -o:none -use-single-module \
   -minimum-os-version:15.0 \
   $(tools/stamp.nu) \
   "$LINK"
@@ -343,8 +344,8 @@ env = { DESIGNOBO_BIN = "{{ vars.test_bin }}" }
 run = "tests/cursor.nu"
 
 [tasks."test:headless"]
-description = "Run the headless tests in parallel"
-depends = ["build:fast"]
+description = "Run the headless tests in parallel, once what ships links too"
+depends = ["build:fast", "build:unoptimized"]
 env = { DESIGNOBO_BIN = "{{ vars.test_bin }}" }
 run = "tests/headless/run.nu {{arg(name='cases', var=true, default='')}}"
 
@@ -356,13 +357,13 @@ env = { DESIGNOBO_BIN = "{{ vars.test_bin }}" }
 run = "tests/board.nu"
 
 # The end-to-end session on a debug build with AddressSanitizer, which also makes reset arenas
-# unreadable. Apple's clang has an older sanitizer runtime than Odin's LLVM emits for, so
-# Homebrew's llvm@21 links it. Reports land in build/asan, one file per process.
+# unreadable. Homebrew's llvm@22 links it: the runtime of llvm@21 hangs as it starts on macOS 27.
+# Reports land in build/asan, one file per process.
 [tasks."build:asan"]
 description = "Build debug with AddressSanitizer into build/designobo-asan"
 depends = ["build:sqlite", "libs:dui"]
 run = '''
-PATH=/opt/homebrew/opt/llvm@21/bin:$PATH \
+PATH=/opt/homebrew/opt/llvm@22/bin:$PATH \
   odin build src $COLLECTIONS -out:build/designobo-asan \
   -o:none -debug -sanitize:address \
   -minimum-os-version:15.0 \
@@ -374,10 +375,10 @@ PATH=/opt/homebrew/opt/llvm@21/bin:$PATH \
 [tasks."test:e2e-asan"]
 description = "Run the end-to-end session on the sanitizer build; fails on any report"
 depends = ["build:asan"]
-env = { DESIGNOBO_BIN = "./build/designobo-asan", ASAN_OPTIONS = "log_path=build/asan/report", ASAN_SYMBOLIZER_PATH = "/opt/homebrew/opt/llvm@21/bin/llvm-symbolizer" }
+env = { DESIGNOBO_BIN = "./build/designobo-asan", ASAN_OPTIONS = "log_path=build/asan/report", ASAN_SYMBOLIZER_PATH = "/opt/homebrew/opt/llvm@22/bin/llvm-symbolizer" }
 run = [
   "rm -rf build/asan && mkdir -p build/asan",
-  "tests/e2e.nu",
+  "timeout 600 tests/e2e.nu",
   "if ls build/asan/report* >/dev/null 2>&1; then cat build/asan/report*; exit 1; fi",
 ]
 
