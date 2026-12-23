@@ -1,6 +1,7 @@
 # designobo
 
 - Run `mise run format` to format code.
+- Read [TESTING.md](TESTING.md) before running or adding tests: it says which to run while working, before merging and before a release.
 
 There are two designobos:
 
