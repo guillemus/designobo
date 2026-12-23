@@ -559,40 +559,42 @@ resolve_vars :: proc(out: ^[dynamic]Decl, decls: []Decl, parent: Parent_Context,
 			continue
 		}
 
-		value, missing, ok := substitute_vars(decl.value, inherit.theme, inherit.dark)
+		value, ok := resolve_decl_vars(decl, inherit, scope)
 		if ok {
 			resolved := Decl{decl.prop, value}
 			append_math(out, &limits, resolved, viewport, percent_base(decl.prop, parent))
-			continue
-		}
-
-		switch {
-		case missing == "":
-			warn(
-				scope,
-				decl.prop,
-				decl.value,
-				"var() needs a variable, such as var(--primary)",
-				"",
-			)
-		case inherit.theme == nil:
-			warn(
-				scope,
-				decl.prop,
-				decl.value,
-				"this project has no theme",
-				"pick one with designobo theme use, or write the value itself, such as #111111",
-			)
-		case:
-			warn(
-				scope,
-				decl.prop,
-				decl.value,
-				fmt.tprintf("%s is not in the theme %s", missing, inherit.theme.name),
-				"designobo theme show lists its variables",
-			)
 		}
 	}
+}
+
+// resolve_decl_vars is the declaration's value with its var() worked out from the theme. It warns
+// when one has no value.
+resolve_decl_vars :: proc(decl: Decl, inherit: Inherited, scope: Scope) -> (string, bool) {
+	value, missing, ok := substitute_vars(decl.value, inherit.theme, inherit.dark)
+	if ok do return value, true
+
+	switch {
+	case missing == "":
+		warn(scope, decl.prop, decl.value, "var() needs a variable, such as var(--primary)", "")
+	case inherit.theme == nil:
+		warn(
+			scope,
+			decl.prop,
+			decl.value,
+			"this project has no theme",
+			"pick one with designobo theme use, or write the value itself, such as #111111",
+		)
+	case:
+		warn(
+			scope,
+			decl.prop,
+			decl.value,
+			fmt.tprintf("%s is not in the theme %s", missing, inherit.theme.name),
+			"designobo theme show lists its variables",
+		)
+	}
+
+	return "", false
 }
 
 // percent_base is the known parent length a percentage in prop is of. Grid items are left out:

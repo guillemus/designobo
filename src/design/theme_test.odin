@@ -2,6 +2,7 @@
 #+feature dynamic-literals
 package design
 
+import "core:strings"
 import "core:testing"
 
 VIOLET :: Color{0x7c, 0x3a, 0xed, 255}
@@ -64,6 +65,47 @@ test_theme_vars :: proc(t: ^testing.T) {
 	testing.expectf(t, must_store(t, doc) != "", "stored")
 	again := stored_again(t, doc, &test_lib.lib)
 	testing.expectf(t, fill_of(t, again, "A") == VIOLET, "reloaded fill")
+}
+
+@(test)
+test_theme_svg :: proc(t: ^testing.T) {
+	test_lib := acme_lib()
+	doc, result := write_into(
+		t,
+		new_doc(t),
+		"5-0",
+		`<svg width="24" height="24" viewBox="0 0 24 24" color="var(--primary)" fill="var(--ring)" style="stroke: var(--primary)">
+		<path d="M0 0h24" fill="var(--nope, #00ff00)"/>
+		<path d="M0 0h24" style="stroke: var(--primary)"/>
+	</svg>`,
+		&test_lib.lib,
+	)
+	expect_warnings(t, result.warnings[:], {})
+
+	svg := node_named(t, doc, "svg").(^SVG)
+	want := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#7c3aed" stroke="#7c3aed" width="24" height="24"><path d="M0 0h24" fill="#00ff00"></path><path d="M0 0h24" stroke="#7c3aed"></path></svg>`
+	testing.expectf(t, svg.markup == want, "markup\n got %s\nwant %s", svg.markup, want)
+	testing.expectf(t, svg.color == VIOLET, "color %v", svg.color)
+
+	_, unknown := write_into(
+		t,
+		new_doc(t),
+		"5-0",
+		`<svg width="24" height="24"><path d="M0 0h24" stroke="var(--nope)"/></svg>`,
+		&test_lib.lib,
+	)
+	expect_warnings(t, unknown.warnings[:], {"--nope is not in the theme Acme"})
+
+	source := `<div id="5-0" data-name="Night" data-mode="dark" style="width: 400px; height: 300px"><svg id="5-1" width="24" height="24"><path d="M0 0h24" stroke="var(--primary)"/></svg></div>`
+	night, _, err := load_source(source, 2, &test_lib.lib)
+	ok_or_fail(t, err)
+	dark_markup := node_named(t, night, "svg").(^SVG).markup
+	testing.expectf(
+		t,
+		strings.contains(dark_markup, `stroke="#a78bfa"`),
+		"dark stroke: %s",
+		dark_markup,
+	)
 }
 
 @(test)

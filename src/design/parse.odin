@@ -1925,6 +1925,9 @@ parse_svg :: proc(
 	svg_node.own_color = style.text.color != nil
 
 	if color_attr, ok := html_attr(el, "color"); ok {
+		if strings.contains(color_attr, "var(") {
+			color_attr, _ = resolve_decl_vars({"color", color_attr}, style.inherit, scope)
+		}
 		if parsed, parsed_ok := parse_color(color_attr); parsed_ok {
 			svg_node.color = parsed
 			svg_node.own_color = true
@@ -1973,7 +1976,7 @@ parse_svg :: proc(
 		decls_of(parser, el),
 		svg_node.w.px,
 		svg_node.h.px,
-		style.inherit.typo,
+		style.inherit,
 		scope,
 	)
 	if err != "" {

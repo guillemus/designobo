@@ -148,8 +148,9 @@ SVG_PAINT_PROPS := map[string]bool {
 
 @(private = "file")
 Svg_Copy :: struct {
-	scope:  Scope,
-	warned: map[string]bool,
+	scope:   Scope,
+	inherit: Inherited,
+	warned:  map[string]bool,
 }
 
 @(private = "file")
@@ -161,17 +162,23 @@ svg_warn :: proc(svg_copy: ^Svg_Copy, tag, problem, suggestion: string) {
 }
 
 // svg_markup renders the svg standalone at its node size: only the allowed elements and
-// attributes, styles as attributes, colours as hex, and the svg's own paint properties on the root.
+// attributes, styles as attributes, var() from the theme, colours as hex, and the svg's own paint
+// properties on the root.
 svg_markup :: proc(
 	svg_element: ^Html_Node,
 	decls: []Decl,
 	width, height: f64,
-	typo: Typography,
+	inherit: Inherited,
 	scope: Scope,
 ) -> (
 	string,
 	string,
 ) {
+	svg_copy := Svg_Copy {
+		scope   = scope,
+		inherit = inherit,
+	}
+
 	root := new(Html_Node)
 	root.type = .Element
 	root.data = "svg"
@@ -188,26 +195,24 @@ svg_markup :: proc(
 			attr.key == "preserveAspectRatio" ||
 			SVG_PRESENTATION[attr.key]
 		if attr.namespace == "" && is_root_attr && attr.key != "color" {
-			set_svg_attr(&root.attrs, attr.key, attr.value)
+			set_svg_attr(&svg_copy, &root.attrs, attr.key, attr.value)
 		}
 	}
 
 	for decl in decls {
 		if SVG_PAINT_PROPS[decl.prop] {
-			set_svg_attr(&root.attrs, decl.prop, decl.value)
+			set_svg_attr(&svg_copy, &root.attrs, decl.prop, decl.value)
 		}
 	}
 
 	set_attr(&root.attrs, "width", css_format_number(width))
 	set_attr(&root.attrs, "height", css_format_number(height))
 
-	svg_copy := Svg_Copy {
-		scope = scope,
-	}
 	copy_children(&svg_copy, svg_element, root)
 
 	if labels := svg_labels(root); len(labels) > 0 {
 		// Text inherits the page's font like in a browser, as the standalone markup has no page.
+		typo := inherit.typo
 		inherited := [?][2]string {
 			{"font-family", typo.font_family},
 			{"font-size", css_format_number(typo.font_size)},
@@ -294,14 +299,14 @@ copy_children :: proc(svg_copy: ^Svg_Copy, src, dst: ^Html_Node) {
 				if !strings.has_prefix(href, "#") do continue
 			}
 
-			set_svg_attr(&clone.attrs, key, attr.value)
+			set_svg_attr(svg_copy, &clone.attrs, key, attr.value)
 		}
 
 		// Like CSS, style="" wins over the presentation attributes.
 		if style, ok := html_attr(child, "style"); ok {
 			for decl in parse_style_attr(style) {
 				if SVG_PRESENTATION[decl.prop] {
-					set_svg_attr(&clone.attrs, decl.prop, decl.value)
+					set_svg_attr(svg_copy, &clone.attrs, decl.prop, decl.value)
 				}
 			}
 		}
@@ -380,10 +385,15 @@ set_attr :: proc(attrs: ^[dynamic]Html_Attr, key, value: string) {
 
 // set_svg_attr sets a normalised attribute, or leaves it out when its value is not one the
 // renderer reads the way a browser does.
-set_svg_attr :: proc(attrs: ^[dynamic]Html_Attr, key, value: string) {
+@(private = "file")
+set_svg_attr :: proc(svg_copy: ^Svg_Copy, attrs: ^[dynamic]Html_Attr, key, value: string) {
 	value := strings.trim_space(value)
-	lower_value := lower(value)
-	if strings.contains(lower_value, "var(") do return
+	if strings.contains(value, "var(") {
+		resolved, ok := resolve_decl_vars({key, value}, svg_copy.inherit, svg_copy.scope)
+		if !ok do return
+
+		value = strings.trim_space(resolved)
+	}
 
 	if SVG_COLOR_PROPS[key] {
 		allows_url := key == "fill" || key == "stroke"
