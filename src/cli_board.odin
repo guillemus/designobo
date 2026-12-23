@@ -2533,8 +2533,8 @@ cli_board :: proc(args: Cli_Args) -> string {
 		}
 	}
 
-	project := project_of_page(page)
-	if err = page_open(load_designs(project), page, only, width, height); err != "" {
+	designs := load_designs(project_of_page(page))
+	if err = page_open(designs, page, only, width, height); err != "" {
 		return err
 	}
 
@@ -2546,14 +2546,18 @@ cli_board :: proc(args: Cli_Args) -> string {
 
 	fmt.println(out_path)
 	picture := picture_image(pixels, pixels_w, pixels_h)
-	look_alikes := look_alike_issues(&picture, board_rects(only))
-	report := board_issues(only)
-	if len(look_alikes) > 0 {
+	rects := board_rects(only)
+	alike := look_alikes(&picture, rects)
+	report := strings.clone(board_issues(only))
+	duplicates, duplicates_err := duplicate_issues(designs, rects, alike)
+	if duplicates_err != "" do return duplicates_err
+
+	if len(duplicates) > 0 {
 		report, _ = strings.replace_all(report, "no issues\n", "")
 	}
 	fmt.print(report)
-	for look_alike in look_alikes {
-		fmt.printf("issue: %s\n", look_alike)
+	for duplicate in duplicates {
+		fmt.printf("issue: %s\n", duplicate)
 	}
 	fmt.println(board_link(page))
 

@@ -25,12 +25,27 @@ CLI_OUTRO :: `
 Read the one topic your task needs. help COMMAND shows a command's options.
 `
 
+// In both the design and present topics, as an agent reads only one of them.
+FLOWS_HELP :: `Flows: one frame per step, named "1 · Sign in", and "2a · Wrong code" for what branches off
+it. Each step shows the whole screen, all at one size, with the change in its place, even when
+it's small: the name and the arrow say what changed. Join them with arrow, frame to frame,
+labelled in a word with what the user does: draw every way from one screen to another, as an
+arrow says more than a caption. Arrows are ink; red for a failure, yellow for waiting, -dashed
+when the system moves on by itself. Then arrange PAGE flow -root FIRST, or flow ID,ID... when the
+page holds more: the path runs left to right, and each step's branches stack in a column under it
+(-above IDS puts some over it). That's a starting point: on a big flow, move screens by hand and
+give arrows sides (edit-arrow) where they cross.
+`
+
 @(rodata)
 CLI_TOPICS := [?]Cli_Topic {
 	{
 		"design",
 		"make or change screens",
 		`Make or change screens
+
+Design new screens as a screen flow: every screen and state, finished, joined by what the user
+does to get from one to the next. It shows how the app works, not only how it looks.
 
 Build screens from components. Every frame is one: another frame places it by name, as in
 <NavRow label="Billing" active/>, and changing the component changes every screen using it.
@@ -39,22 +54,30 @@ Build screens from components. Every frame is one: another frame places it by na
    designobo PROJECT lists its pages and rules, and ls -page PAGE a page's frames with their
    tags. The rules say where things go and how they're done: follow them. html FRAME shows
    what a component takes (its data-prop layers).
-2. List the pieces the screen needs. Use the project's components for what they cover. Make
+2. Work out the flow before you draw: each screen, each state of it that looks different (empty,
+   loading, wrong input, done), and what leads from one to another, with the ways back.
+3. List the pieces the screens need. Use the project's components for what they cover. Make
    anything that shows up more than once (rows, list items, cards, buttons, tabs) a
-   component first, before the screen.
-3. Make the screen with new-frame and write it from tags, adding plain HTML only for what
-   appears once. Never write the same HTML twice: make it a component instead.
+   component first, before the screens.
+4. Make each screen and state with new-frame and write it from tags, adding plain HTML only for
+   what appears once. Never write the same HTML twice: make it a component instead.
    Give a screen only the words its user needs. A title is usually enough: no subtitles, helper
    text or thank-yous that repeat what the screen already shows.
-4. Check it: screenshot FRAME -o FILE.png, look at the PNG and fix what's wrong.
-5. Keep the rules and descriptions true. When the user says where something goes or how it's
+5. Check each one: screenshot FRAME -o FILE.png, look at the PNG and fix what's wrong.
+6. Join them with arrows and arrange them, as Flows says below, then new-section PAGE NAME IDS
+   to group them. board PAGE -only SECTION -o FILE.png pictures the flow: look at the PNG and fix
+   every issue until it says no issues.
+7. Keep the rules and descriptions true. When the user says where something goes or how it's
    always done, add a rule (rules add). When what's on a page changes, update its description
    (describe) and any rule that no longer holds (rules set).
-6. Close your reply with a Markdown link to the frames you changed, which opens them in the
+8. Close your reply with a Markdown link to the frames you changed, which opens them in the
    app. It goes last, after any summary or next steps:
    [Open in Designobo](https://designobo.com/open/projects/PROJECT_ID?frames=ID,ID)
    Use numeric ids (e.g. https://designobo.com/open/projects/7?frames=12,13).
 
+` +
+		FLOWS_HELP +
+		`
 Make a component as a frame of its own, sized to one copy, and mark what changes between
 copies with data-prop. On a text it's text (label="Pay rent"); on any other layer it's a
 switch: the layer is hidden until a copy turns it on (<TaskRow done/>). A variant is a switch, or its
@@ -87,10 +110,18 @@ radius. write and styles warn about fixed colours. mode FRAME dark draws a frame
 			"rename",
 			"add-image",
 			"fit",
+			"arrow",
+			"arrows",
+			"edit-arrow",
+			"delete-arrow",
+			"arrange",
+			"new-section",
+			"section",
 			"move",
 			"delete",
 			"detach",
 			"screenshot",
+			"board",
 			"theme",
 			"mode",
 		},
@@ -112,7 +143,8 @@ ls -page PAGE; look at one with screenshot FRAME -o FILE.png.
    asked a question, add the answer: title PAGE 'Sign-in\n= Use the second one.' On the user's
    page, keep their title and put the answer in a note.
 3. new-view PAGE FRAME,... shows screens from any page and follows them as they change:
-   14,12 -crop X,Y,W,H -name "Before|After" for a before and after.
+   14,12 -name "Before|After" for a before and after. Show whole screens, so the reader sees
+   where in the app they are; -crop is for a close-up, next to the whole screen it's from.
    Show every screen on a board at one -scale, so their text reads the same size.
 4. Don't caption screens. caption VIEW, or point VIEW-N for one layer, only for what a reader
    can't see, such as an open question: never to restate the screen, its name or an arrow. N is
@@ -124,13 +156,9 @@ ls -page PAGE; look at one with screenshot FRAME -o FILE.png.
 The commands space things for you: place with -right-of and -below, not x and y. move and delete
 take anything on a page, and what's attached to it comes along.
 
-Flows: one frame per step, named "1 · Sign in", and "2a · Wrong code" for what branches off
-it. Crop each to what changes (new-view -crop), so steps tell apart zoomed out. Join them with
-arrow, frame to frame, labelled in a word with what the user does: draw every way from one
-screen to another, as an arrow says more than a caption. Arrows are ink; red for a failure, yellow for waiting, -dashed when
-the system moves on by itself. Then arrange PAGE flow -root FIRST: the path runs left to right,
-and each step's branches stack in a column under it (-above IDS puts some over it).
-
+` +
+		FLOWS_HELP +
+		`
 Reviews: new-findings PAGE - marks each problem with a numbered disc and lists them, worst first:
 lines of VIEW[-N] | what breaks | detail | fix, with -answer and -fix-first. For numbers:
 note PAGE '$ 5/8 | pasted the code\n$ 3/8 | came back to an expired code'.`,
@@ -574,7 +602,7 @@ example:
 go in a row with the same crop. Prints each view's id. Views go right of what's on PAGE unless
 placed.
 
-  -crop X,Y,W,H the part to show, in FRAME's px; all of it by default
+  -crop X,Y,W,H a close-up of one part, in FRAME's px; the whole screen by default
   -scale N      enlarge it, so a small part reads on the board
   -name N       its name, FRAME's name by default; with several, "A|B"
   -caption T    a caption under the whole row` +
@@ -583,7 +611,8 @@ placed.
 
 examples:
   designobo new-view 30 12@wrong,12@expired -below 31
-  designobo new-view 30 14,12 -crop 0,600,800,300 -name "Before|After"`,
+  designobo new-view 30 14,12 -name "Before|After"
+  designobo new-view 30 14 -crop 0,600,800,300 -name "Total, close up" -right-of 31`,
 	},
 	{
 		"point",

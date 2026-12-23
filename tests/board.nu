@@ -268,7 +268,14 @@ has (cli board $r4 -o $"($out)/r4-own.png") "runs over its own frame" "board fla
 
 let r6 = cli pages new $project "Look alike" -describe "Look alike." | field
 cli new-view $r6 $"($check_email),($check_email)" -name "Same A|Same B"
-has (cli board $r6 -o $"($out)/r6.png") "look the same with the whole page on screen" "board flags frames that look the same"
+has (cli board $r6 -o $"($out)/r6.png") "show exactly the same thing" "board flags frames that show the same thing"
+
+let r7 = cli pages new $project "Small change" -describe "Small change." | field
+let unticked = screen $page "Unticked" '<div style="padding: 40px"><p>Remember me</p><div style="width: 6px; height: 6px; background: #ffffff"></div></div>'
+let ticked = screen $page "Ticked" '<div style="padding: 40px"><p>Remember me</p><div style="width: 6px; height: 6px; background: #111111"></div></div>'
+let steps = cli new-view $r7 $"($unticked),($ticked)" -name "1 · Unticked|2 · Ticked"
+cli arrow ($steps | field 2 1) ($steps | field 2 2) -label Tick
+has (cli board $r7 -o $"($out)/r7.png") "no issues" "whole screens with a small change between them are fine"
 
 let r5 = cli pages new $project Scales -describe "Scales." | field
 cli new-view $r5 $sign_in

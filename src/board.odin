@@ -1377,14 +1377,12 @@ board_rects :: proc(only: string) -> []Pictured {
 		w := math.round(render.device_x(box[0] + box[2]) - render.device_x(box[0]))
 		h := math.round(render.device_y(box[1] + box[3]) - render.device_y(box[1]))
 		rect := Pictured {
-			id      = frame.id,
-			x       = int(x0),
-			y       = int(y0),
-			w       = int(w),
-			h       = int(h),
-			world_w = box[2],
-			world_h = box[3],
-			name    = frame.name,
+			id   = frame.id,
+			x    = int(x0),
+			y    = int(y0),
+			w    = int(w),
+			h    = int(h),
+			name = frame.name,
 		}
 		append(&rects, rect)
 	}

@@ -2,6 +2,7 @@ package designobo
 
 import "core:fmt"
 import "core:image"
+import "core:slice"
 
 LOOK_MIN_W :: 40
 LOOK_MIN_H :: 24
@@ -13,8 +14,6 @@ LOOK_SAME_SHARE :: 0.05
 Pictured :: struct {
 	id:         i64,
 	x, y, w, h: int,
-	world_w:    f64,
-	world_h:    f64,
 	name:       string,
 }
 
@@ -64,8 +63,9 @@ far :: proc(a, b: [3]i32, limit: i32) -> bool {
 	return abs(a[0] - b[0]) > limit || abs(a[1] - b[1]) > limit || abs(a[2] - b[2]) > limit
 }
 
-look_alike_issues :: proc(picture: ^image.Image, frames: []Pictured) -> []string {
-	issues := make([dynamic]string)
+// Pairs of frames too alike to tell apart in the board's picture, as indexes into frames.
+look_alikes :: proc(picture: ^image.Image, frames: []Pictured) -> [][2]int {
+	pairs := make([dynamic][2]int)
 	looks := make([]Look, len(frames))
 	for frame, i in frames {
 		on_screen :=
@@ -96,10 +96,6 @@ look_alike_issues :: proc(picture: ^image.Image, frames: []Pictured) -> []string
 			h := min(first_look.h, second_look.h)
 			differing := 0
 			detail := 0
-			min_x := w
-			min_y := h
-			max_x := -1
-			max_y := -1
 			for y in 2 ..< h - 2 {
 				for x in 2 ..< w - 2 {
 					first_idx := y * first_look.w + x
@@ -120,49 +116,62 @@ look_alike_issues :: proc(picture: ^image.Image, frames: []Pictured) -> []string
 						}
 					}
 
-					if !close {
-						differing += 1
-						min_x = min(min_x, x)
-						min_y = min(min_y, y)
-						max_x = max(max_x, x)
-						max_y = max(max_y, y)
-					}
+					if !close do differing += 1
 				}
 			}
 
 			share := f64(differing) / f64(max(detail, 1))
-			if share >= LOOK_SAME_SHARE do continue
-
-			what := "nothing differs"
-			if max_x >= 0 {
-				scale_x := first.world_w / f64(w)
-				scale_y := first.world_h / f64(h)
-				crop_x := int(f64(min_x) * scale_x)
-				crop_y := int(f64(min_y) * scale_y)
-				crop_w := int(f64(max_x - min_x + 1) * scale_x)
-				crop_h := int(f64(max_y - min_y + 1) * scale_y)
-				what = fmt.aprintf(
-					"only %d,%d,%d,%d of them differs",
-					crop_x,
-					crop_y,
-					crop_w,
-					crop_h,
-				)
+			if share < LOOK_SAME_SHARE {
+				append(&pairs, [2]int{i, j})
 			}
-
-			append(
-				&issues,
-				fmt.aprintf(
-					"frame %d %q and frame %d %q look the same with the whole page on screen (%s): show only the part that changes, with new-view -crop, so the step reads at a glance",
-					first.id,
-					first.name,
-					second.id,
-					second.name,
-					what,
-				),
-			)
 		}
 	}
 
-	return issues[:]
+	return pairs[:]
+}
+
+// Frames that draw the same at full size. Whole screens in a flow often differ only in a detail
+// that is lost zoomed out, which is fine: the picture of the board only says which to compare.
+duplicate_issues :: proc(
+	designs: ^Designs,
+	frames: []Pictured,
+	pairs: [][2]int,
+) -> (
+	[]string,
+	string,
+) {
+	found := make([dynamic]string)
+	drawn := make(map[i64]Picture)
+	for pair in pairs {
+		for frame_idx in pair {
+			id := frames[frame_idx].id
+			if id in drawn do continue
+
+			picture, picture_err := frame_picture(designs, find_design(designs, id), nil, 1, {})
+			if picture_err != "" {
+				return nil, fmt.aprintf("can't draw frame %d: %s", id, picture_err)
+			}
+			drawn[id] = picture
+		}
+
+		first := frames[pair[0]]
+		second := frames[pair[1]]
+		first_picture := drawn[first.id]
+		second_picture := drawn[second.id]
+		if first_picture.w != second_picture.w || first_picture.h != second_picture.h {
+			continue
+		}
+		if !slice.equal(first_picture.pixels, second_picture.pixels) do continue
+
+		issue := fmt.aprintf(
+			"frame %d %q and frame %d %q show exactly the same thing: delete one, or show in it what it's there for",
+			first.id,
+			first.name,
+			second.id,
+			second.name,
+		)
+		append(&found, issue)
+	}
+
+	return found[:], ""
 }
