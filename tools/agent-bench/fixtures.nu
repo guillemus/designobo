@@ -98,6 +98,5 @@ export def --env main [bin: string, out: string] {
 
     for db in [empty acme notify messy] {
         ^sqlite3 $"($out)/($db).db" 'PRAGMA wal_checkpoint(TRUNCATE);' | ignore
-        glob $"($out)/($db).db.views*" | each {|view| rm -rf $view } | ignore
     }
 }

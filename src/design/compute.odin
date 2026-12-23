@@ -688,7 +688,7 @@ substitute_vars :: proc(
 }
 
 // compute_style resolves an element's declarations, after the user agent defaults of its tag.
-compute_style :: proc(
+work_out_style :: proc(
 	tag: string,
 	decls: []Decl,
 	parent: Parent_Context,

@@ -8,7 +8,6 @@ sched: ^dui.Scheduler = &own_sched
 own_sched: dui.Scheduler
 
 unit_install: dui.Unit_Kind
-unit_view: dui.Unit_Kind
 unit_full: dui.Unit_Kind
 unit_picture: dui.Unit_Kind
 unit_strip: dui.Unit_Kind
@@ -19,7 +18,6 @@ unit_pics: dui.Unit_Kind
 
 units_init :: proc() {
 	unit_install = dui.sched_kind("install")
-	unit_view = dui.sched_kind("view")
 	unit_full = dui.sched_kind("full")
 	unit_picture = dui.sched_kind("picture")
 	unit_strip = dui.sched_kind("strip")

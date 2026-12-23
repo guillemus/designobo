@@ -109,9 +109,6 @@ memory_lines :: proc(lines: ^[dynamic]render.Mem_Line, allocator: runtime.Alloca
 	}
 
 	add_arena_line(lines, "designs arena", &app.designs_arena)
-	if app.views_arena != nil {
-		add_arena_line(lines, "views arena", app.views_arena)
-	}
 
 	append(lines, render.Mem_Line{"process", "footprint", int(prof.footprint()), 0})
 

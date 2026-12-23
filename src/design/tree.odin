@@ -2,7 +2,6 @@ package design
 
 import "core:fmt"
 import "core:slice"
-import "core:strconv"
 import "core:strings"
 
 // Node ids are "<frame file id>-<n>", so an id alone locates its frame.
@@ -39,21 +38,30 @@ parse_node_id :: proc(id: string) -> (file_id: i64, node_number: int, err: strin
 	file_text, number_text, ok := cut(head, "-")
 	if !ok do return invalid_id(id)
 
-	parsed_file_id, file_ok := strconv.parse_i64_of_base(file_text, 10)
-	if !file_ok || parsed_file_id <= 0 do return invalid_id(id)
+	parsed_file_id, file_ok := id_number(file_text)
+	if !file_ok || parsed_file_id == 0 do return invalid_id(id)
 
-	if fmt.aprintf("%d", parsed_file_id) != file_text {
-		return invalid_id(id)
+	parsed_number, number_ok := id_number(number_text)
+	if !number_ok do return invalid_id(id)
+
+	return parsed_file_id, int(parsed_number), ""
+}
+
+// id_number reads a number written the one way ids are: digits, with no zeros in front.
+@(private = "file")
+id_number :: proc(text: string) -> (i64, bool) {
+	MAX_DIGITS :: 19
+
+	if text == "" || len(text) > MAX_DIGITS || (text[0] == '0' && len(text) > 1) do return 0, false
+
+	number: u64
+	for i in 0 ..< len(text) {
+		if text[i] < '0' || text[i] > '9' do return 0, false
+
+		number = number * 10 + u64(text[i] - '0')
 	}
 
-	parsed_number, number_ok := strconv.parse_int(number_text, 10)
-	if !number_ok || parsed_number < 0 do return invalid_id(id)
-
-	if fmt.aprintf("%d", parsed_number) != number_text {
-		return invalid_id(id)
-	}
-
-	return parsed_file_id, parsed_number, ""
+	return i64(number), number <= u64(max(i64))
 }
 
 // id_in_file is a node id with another frame file's id, its number and inner part kept.
@@ -537,6 +545,13 @@ Warnings :: struct {
 	list:    [dynamic]Warning,
 	index:   map[string]int,
 	dropped: int,
+}
+
+// new_warnings collects warnings, or nothing on a thread that only draws.
+new_warnings :: proc() -> ^Warnings {
+	if drawing_only() do return &DISCARD_WARNINGS
+
+	return new(Warnings)
 }
 
 warnings_add :: proc(warnings: ^Warnings, warning: Warning) {

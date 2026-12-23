@@ -649,7 +649,7 @@ names_hash :: proc(designs: ^Designs) -> i64 {
 	return hash_value
 }
 
-view_deps :: proc(
+drawn_deps :: proc(
 	designs: ^Designs,
 	frame: ^Design,
 	recorder: ^Deps,

@@ -5,7 +5,6 @@ import "app:design"
 import "app:render"
 import "base:runtime"
 import "core:math"
-import "core:mem/virtual"
 import "core:slice"
 import "core:sync"
 import "core:time"
@@ -13,7 +12,7 @@ import "libs:dui"
 
 Card :: struct {
 	geometry: render.Card_Geometry,
-	has_view: bool,
+	drawn:    bool, // of the frame as drawn, not of its HTML's first tag
 	fonts:    i64,
 	names:    i64,
 	rev:      i64,
@@ -32,32 +31,17 @@ Card_Job :: struct {
 	generation: u64,
 	id:         i64,
 	rev:        i64,
-	fonts:      i64,
-	html:       bool,
 }
 
 Card_Got :: struct {
 	generation: u64,
-	row:        db.Card_Row,
+	id:         i64,
+	rev:        i64,
+	geometry:   render.Card_Geometry,
 	ok:         bool,
 }
 
 FRAME_HEAD :: 4096
-
-views_mem :: proc() -> runtime.Allocator {
-	if app.views_arena == nil {
-		app.views_arena = new(virtual.Arena, runtime.heap_allocator())
-	}
-
-	views_alloc := virtual.arena_allocator(app.views_arena)
-	if app.pending_views == nil {
-		app.pending_views = make([dynamic]db.View, views_alloc)
-		app.pending_view_frames = make([dynamic]View_Of, views_alloc)
-		app.pending_cards = make([dynamic]db.Card_Row, views_alloc)
-	}
-
-	return views_alloc
-}
 
 card_drawn :: proc(frame: ^Design, deps: [][2]i64, drawn_fonts, drawn_names: i64) {
 	frame.card_src = Card_Src {
@@ -78,7 +62,7 @@ card_version :: proc(designs: ^Designs, frame: ^Design) -> (u64, bool) {
 		return 0, false
 	}
 
-	if !card.has_view {
+	if !card.drawn {
 		return 0, card.rev == frame.rev
 	}
 
@@ -94,28 +78,7 @@ card_version :: proc(designs: ^Designs, frame: ^Design) -> (u64, bool) {
 		return 0, false
 	}
 
-	return view_version(card.deps, card.fonts, card.names), true
-}
-
-card_set :: proc(frame: ^Design, row: db.Card_Row) -> bool {
-	geometry := render.card_read(row.card) or_return
-
-	has_view := row.version != 0
-	if has_view && row.version != render.VIEW_VERSION {
-		return false
-	}
-
-	frame.card = Card {
-		geometry = geometry,
-		has_view = has_view,
-		fonts    = row.fonts,
-		names    = row.names,
-		rev      = row.rev,
-		deps     = slice.clone(row.deps, design_alloc()),
-		ok       = true,
-	}
-
-	return true
+	return drawn_version(card.deps, card.fonts, card.names), true
 }
 
 card_place :: proc(designs: ^Designs, frame: ^Design, root: render.Frame_Root) -> bool {
@@ -127,29 +90,11 @@ card_place :: proc(designs: ^Designs, frame: ^Design, root: render.Frame_Root) -
 		return false
 	}
 
-	if frame.card.has_view {
+	if frame.card.drawn {
 		drawn_from(frame, frame.card.deps, frame.card.names)
 	}
 
 	return true
-}
-
-cards_load :: proc(designs: ^Designs) {
-	if designs == nil || !loader_ready() {
-		return
-	}
-
-	frame_ids := make([]i64, len(designs.frames), tick_alloc())
-	for frame, i in designs.frames {
-		frame_ids[i] = frame.id
-	}
-
-	rows := db.card_list(frame_ids, tick_alloc()) or_else nil
-	for row in rows {
-		if frame := find_design(designs, row.frame); frame != nil {
-			card_set(frame, row)
-		}
-	}
 }
 
 cards_snapshot :: proc() {
@@ -165,18 +110,18 @@ cards_snapshot :: proc() {
 		same_deps :=
 			raw_data(card.deps) == raw_data(card_src.deps) && len(card.deps) == len(card_src.deps)
 		same_source := card.fonts == card_src.fonts && card.names == card_src.names && same_deps
-		card_is_current := card.ok && card.has_view && same_source
+		card_is_current := card.ok && card.drawn && same_source
 		if card_is_current do continue
 
 		slot := render.frame_slot(frame_key(frame.id))
 		geometry, version, ok := render.card_of_frame(slot)
-		if !ok || version != view_version(card_src.deps, card_src.fonts, card_src.names) {
+		if !ok || version != drawn_version(card_src.deps, card_src.fonts, card_src.names) {
 			continue
 		}
 
 		frame.card = Card {
 			geometry = geometry,
-			has_view = true,
+			drawn    = true,
 			fonts    = card_src.fonts,
 			names    = card_src.names,
 			deps     = card_src.deps,
@@ -254,13 +199,10 @@ cards_request :: proc(designs: ^Designs, near_only := false) {
 
 @(private = "file")
 card_push :: proc(frame: ^Design) {
-	with_html := frame.card.ok && frame.card.has_view
 	job := Card_Job {
 		generation = loader.generation,
 		id         = frame.id,
 		rev        = frame.rev,
-		fonts      = fonts.hash,
-		html       = with_html,
 	}
 	append(&loader.cards, job)
 
@@ -309,8 +251,6 @@ cards_wait :: proc(designs: ^Designs, timeout_ms: f64) -> bool {
 
 		for got in arrived {
 			card_arrived(designs, got, false)
-			delete(got.row.deps, runtime.heap_allocator())
-			delete(got.row.card, runtime.heap_allocator())
 		}
 		delete(arrived)
 
@@ -358,8 +298,6 @@ cards_install :: proc(designs: ^Designs) {
 		dui.sched_unit_begin(render.sched, render.unit_card)
 		card_arrived(designs, got, true)
 		dui.sched_unit_end(render.sched)
-		delete(got.row.deps, runtime.heap_allocator())
-		delete(got.row.card, runtime.heap_allocator())
 	}
 
 	if installed == len(arrived) do return
@@ -376,7 +314,7 @@ cards_install :: proc(designs: ^Designs) {
 
 @(private = "file")
 card_arrived :: proc(designs: ^Designs, got: Card_Got, should_place: bool) {
-	frame := find_design(designs, got.row.frame)
+	frame := find_design(designs, got.id)
 	if frame == nil || got.generation != loader.generation {
 		return
 	}
@@ -391,58 +329,32 @@ card_arrived :: proc(designs: ^Designs, got: Card_Got, should_place: bool) {
 		return
 	}
 
-	if !card_set(frame, got.row) do return
+	frame.card = Card {
+		geometry = got.geometry,
+		rev      = got.rev,
+		ok       = true,
+	}
+	if placed do return
 
 	if _, ok := card_version(designs, frame); !ok {
-		if frame.card.has_view {
-			sync.lock(&loader.mutex)
-			card_push(frame)
-			sync.cond_broadcast(&loader.work)
-			sync.unlock(&loader.mutex)
-		} else if frame.page == app.page && !placed {
-			draw_frame(frame)
-		}
+		if frame.page == app.page do draw_frame(frame)
 		return
 	}
 
-	views_alloc := views_mem()
-	row := got.row
-	row.deps = slice.clone(row.deps, views_alloc)
-	row.card = slice.clone(row.card, views_alloc)
-	append(&app.pending_cards, row)
-
-	if frame.page == app.page && !placed {
+	if frame.page == app.page {
 		root := frame_root(frame, frame_key(frame.id))
 		card_place(designs, frame, root)
 	}
 }
 
 card_work :: proc(job: Card_Job) -> Card_Got {
-	heap := runtime.heap_allocator()
-	context.allocator = context.temp_allocator
-
 	result := Card_Got {
 		generation = job.generation,
-		row = {frame = job.id},
+		id         = job.id,
+		rev        = job.rev,
 	}
 
-	if !job.html {
-		view, view_err := db.view_get_head(job.id, render.VIEW_CARD, context.temp_allocator)
-		view_matches :=
-			view_err == nil && view.version == render.VIEW_VERSION && view.fonts == job.fonts
-		if view_matches {
-			if geometry, ok := render.card_from_view(view.bytes); ok {
-				result.row.version = render.VIEW_VERSION
-				result.row.fonts = view.fonts
-				result.row.names = view.names
-				result.row.deps = slice.clone(view.deps, heap)
-				result.row.card = render.card_bytes(geometry, heap)
-				result.ok = true
-				return result
-			}
-		}
-	}
-
+	context.allocator = context.temp_allocator
 	head, head_err := db.frame_head(job.id, FRAME_HEAD, context.temp_allocator)
 	if head_err != nil || head == "" do return result
 
@@ -451,11 +363,8 @@ card_work :: proc(job: Card_Job) -> Card_Got {
 	background_color, color_ok := render.parse_color(background)
 	if color_ok && background != "" do fill = background_color
 
-	card_geometry := render.card_from_html(f32(width), f32(height), fill)
-	result.row.rev = job.rev
-	result.row.card = render.card_bytes(card_geometry, heap)
-	result.ok = true
-
+	result.geometry = render.card_from_html(f32(width), f32(height), fill)
+	result.ok = render.card_geometry_ok(result.geometry)
 	return result
 }
 
@@ -469,7 +378,7 @@ tints_apply :: proc() {
 
 	for tint in tints {
 		frame := find_design(designs, key_frame(tint.key))
-		if frame == nil || !frame.card.ok || !frame.card.has_view {
+		if frame == nil || !frame.card.ok || !frame.card.drawn {
 			continue
 		}
 
@@ -479,17 +388,5 @@ tints_apply :: proc() {
 		}
 
 		frame.card.geometry.tint = tint.color
-
-		views_alloc := views_mem()
-		row := db.Card_Row {
-			frame   = frame.id,
-			version = render.VIEW_VERSION,
-			fonts   = frame.card.fonts,
-			names   = frame.card.names,
-			deps    = slice.clone(frame.card.deps, views_alloc),
-			rev     = frame.card.rev,
-			card    = render.card_bytes(frame.card.geometry, views_alloc),
-		}
-		append(&app.pending_cards, row)
 	}
 }

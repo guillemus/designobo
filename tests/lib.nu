@@ -18,7 +18,6 @@ export def field [n: int = 2, line: int = 1]: string -> string {
 
 export def rm-db [file: string] {
     rm -f $file $"($file)-wal" $"($file)-shm"
-    glob $"($file).views*" | each {|view| rm -rf $view } | ignore
 }
 
 def --env failed [text: string] {

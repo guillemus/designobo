@@ -118,13 +118,18 @@ text_edit_node :: proc() -> (^Frame, ^Node, bool) {
 }
 
 // Whether layout_text is laying out the edited node, whose caret geometry it then records.
-text_edit_capture_begin :: proc(frame: ^Frame, node: ^Node) {
+text_edit_capture_begin :: proc() {
 	edit := &state.text_edit
-	edit.capturing = edit.active && str_get(frame, node.id) == string(edit.id[:])
-	if edit.capturing {
-		clear(&edit.stops)
-		clear(&edit.lines)
-	}
+	edit.capturing = true
+	clear(&edit.stops)
+	clear(&edit.lines)
+}
+
+// text_edit_has reports the node being typed in. A frame maker lays out none (put_made).
+text_edit_has :: proc(frame: ^Frame, node: ^Node) -> bool {
+	if frame_maker != nil || !state.text_edit.active do return false
+
+	return str_get(frame, node.id) == string(state.text_edit.id[:])
 }
 
 // One laid out line of the edited node: its items in visual order with their logical offsets,

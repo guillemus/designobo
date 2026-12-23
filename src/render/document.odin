@@ -157,7 +157,7 @@ fill_layer :: proc(fill: design.Fill) -> (layer: Fill_Layer) {
 		if fill.src == "" do break
 
 		layer.kind = .Image
-		layer.image = i32(image_intern(fill.src))
+		layer.image = image_ref(fill.src)
 		layer.fit = Image_Fit(fill.fit)
 		layer.image_pos = {f32(fill.position[0]), f32(fill.position[1])}
 		layer.image_px = {f32(fill.offset[0]), f32(fill.offset[1])}
@@ -666,7 +666,7 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 		node.kind = .Image
 		paint(frame, node, variant.paint)
 		if variant.src != "" {
-			node.image = i32(image_intern(variant.src))
+			node.image = image_ref(variant.src)
 		}
 
 		node.fit = Image_Fit(variant.fit)
@@ -675,7 +675,7 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 	case ^design.SVG:
 		node.kind = .Svg
 		if variant.markup != "" {
-			node.svg = i32(svg_intern(variant.markup, rgba(variant.color)))
+			node.svg = svg_ref(variant.markup, rgba(variant.color))
 		}
 
 	case ^design.Text:
@@ -735,7 +735,7 @@ text_from_design :: proc(frame: ^Frame, node: ^Node, text: ^design.Text) {
 	if typography.font_weight != 0 do weight = i32(typography.font_weight)
 
 	text_info := text_add(frame, node)
-	text_info.font = u16(font_intern(family, weight, typography.italic))
+	text_info.font = font_ref(family, weight, typography.italic)
 	text_info.family = str_put(frame, family)
 	node.fill = rgba(typography.color)
 	node.fill_kind = .Solid
@@ -753,7 +753,7 @@ text_from_design :: proc(frame: ^Frame, node: ^Node, text: ^design.Text) {
 	text_info.indent_pct = f32(typography.text_indent.pct)
 	node.text_align = Text_Align(typography.text_align)
 	text_info.decoration = text_decoration_of(typography.decoration)
-	text_info.features = feature_intern(string(typography.font_features))
+	text_info.features = feature_ref(string(typography.font_features))
 	text_info.wrap = typography.wrap
 	text_info.shadow_first = u32(len(frame.shadows))
 	for shadow in typography.shadows.shadows[:typography.shadows.count] {
@@ -802,7 +802,7 @@ text_from_design :: proc(frame: ^Frame, node: ^Node, text: ^design.Text) {
 		own_weight := design_span.font_weight.? or_else int(weight)
 		span_weight := i32(own_weight)
 		span_italic := design_span.italic.? or_else typography.italic
-		span_font := u16(font_intern(span_family, span_weight, span_italic))
+		span_font := font_ref(span_family, span_weight, span_italic)
 
 		span := Span {
 			start    = span_start,
@@ -833,7 +833,7 @@ text_from_design :: proc(frame: ^Frame, node: ^Node, text: ^design.Text) {
 		span.decoration.lines += text_info.decoration.lines
 
 		if features, ok := design_span.font_features.?; ok {
-			span.features = feature_intern(string(features))
+			span.features = feature_ref(string(features))
 		}
 
 		append(&frame.spans, span)

@@ -64,20 +64,20 @@ Text_Scratch :: struct {
 	atoms:    [dynamic]Atom,
 }
 
-text_scratch_init :: proc(scratch: ^Text_Scratch) {
-	scratch.runs = make([dynamic]Shape_Run, 0, 8, state.allocator)
-	scratch.advances = make([dynamic]f32, 0, 256, state.allocator)
-	scratch.glyph_x = make([dynamic]f32, 0, 256, state.allocator)
-	scratch.sizes = make([dynamic]f32, 0, 256, state.allocator)
-	scratch.items = make([dynamic]Line_Item, 0, 256, state.allocator)
-	scratch.order = make([dynamic]int, 0, 256, state.allocator)
-	scratch.levels = make([dynamic]u8, 0, 256, state.allocator)
-	scratch.atoms = make([dynamic]Atom, 0, 16, state.allocator)
+text_scratch_init :: proc(scratch: ^Text_Scratch, allocator: runtime.Allocator) {
+	scratch.runs = make([dynamic]Shape_Run, 0, 8, allocator)
+	scratch.advances = make([dynamic]f32, 0, 256, allocator)
+	scratch.glyph_x = make([dynamic]f32, 0, 256, allocator)
+	scratch.sizes = make([dynamic]f32, 0, 256, allocator)
+	scratch.items = make([dynamic]Line_Item, 0, 256, allocator)
+	scratch.order = make([dynamic]int, 0, 256, allocator)
+	scratch.levels = make([dynamic]u8, 0, 256, allocator)
+	scratch.atoms = make([dynamic]Atom, 0, 16, allocator)
 }
 
 // atom_at is the atom whose U+FFFC is at offset of the node's text, -1 for none.
 atom_at :: proc(offset: int) -> int {
-	atoms := state.text.atoms[:]
+	atoms := text_scratch_here().atoms[:]
 	low, high := 0, len(atoms)
 	for low < high {
 		mid := (low + high) / 2
@@ -98,7 +98,7 @@ object_adv :: #force_inline proc(glyph: Shaped_Glyph, para_from: int, advance: f
 
 	atom := atom_at(para_from + int(glyph.cluster))
 	if atom < 0 do return 0
-	return state.text.atoms[atom].w
+	return text_scratch_here().atoms[atom].w
 }
 
 // Paragraphs are separated by '\n'; the text after a final '\n' is an empty paragraph.
@@ -119,9 +119,11 @@ shape_node_para :: proc(frame: ^Frame, node: ^Node, from, to: int) -> Shaped {
 	text_info := text_of(frame, node)
 	if from == to do return {}
 
+	fonts_yield()
+
 	node_text := str_get(frame, text_info.text)
 	text := node_text[from:to]
-	runs := &state.text.runs
+	runs := &text_scratch_here().runs
 	clear(runs)
 
 	if text_info.span_count == 0 {
@@ -186,7 +188,7 @@ glyph_sizes :: proc(frame: ^Frame, node: ^Node, glyphs: []Shaped_Glyph, para_fro
 	}
 	if !varied do return nil
 
-	sizes := &state.text.sizes
+	sizes := &text_scratch_here().sizes
 	resize(sizes, len(glyphs))
 	cursor := 0
 	for glyph, i in glyphs {
@@ -372,7 +374,7 @@ atom_extent :: proc(
 	above, below: f32,
 	on_line: bool,
 ) {
-	atom := state.text.atoms[item.atom - 1]
+	atom := text_scratch_here().atoms[item.atom - 1]
 	font, size := int(text_info.font), text_info.font_size
 	if len(spans) > 0 {
 		font, size = int(spans[item.span].font), spans[item.span].size
@@ -486,7 +488,7 @@ layout_text :: proc(frame: ^Frame, node: ^Node, box_w: f32, wrap: bool) -> f32 {
 
 	wrap := wrap && node.max_lines != 1 && !node.nowrap
 
-	for atom in state.text.atoms {
+	for atom in text_scratch_here().atoms {
 		frame.nodes[atom.node].cut = true
 	}
 
@@ -495,7 +497,7 @@ layout_text :: proc(frame: ^Frame, node: ^Node, box_w: f32, wrap: bool) -> f32 {
 	text_info.decoration_first = u32(len(frame.decorations))
 
 	// Like an empty element in CSS, an empty text has no line box, unless it is being typed in.
-	typed_in := state.text_edit.active && str_get(frame, node.id) == string(state.text_edit.id[:])
+	typed_in := text_edit_has(frame, node)
 	if len(text) == 0 {
 		if !typed_in {
 			text_info.glyph_count = 0
@@ -511,8 +513,8 @@ layout_text :: proc(frame: ^Frame, node: ^Node, box_w: f32, wrap: bool) -> f32 {
 
 	if node.max_lines > 0 do ellipsis_shape(frame, node, &ellipses)
 
-	text_edit_capture_begin(frame, node)
-	defer state.text_edit.capturing = false
+	if typed_in do text_edit_capture_begin()
+	defer if typed_in do state.text_edit.capturing = false
 
 	// As in CSS, a final line break ends its line without starting another; while typing, the
 	// caret needs that line.
@@ -593,7 +595,7 @@ layout_para :: proc(
 	size := text_info.font_size
 	letter_spacing := text_info.letter_spacing
 	word_spacing := text_info.word_spacing
-	scratch := &state.text
+	scratch := text_scratch_here()
 	base_level := shaped.base_level
 
 	sizes := glyph_sizes(frame, node, glyphs, para_from)
@@ -767,7 +769,7 @@ greedy_breaks :: proc(
 	wrap: design.Text_Wrap,
 	breaks: ^[dynamic]int,
 ) {
-	glyph_x := state.text.glyph_x[:]
+	glyph_x := text_scratch_here().glyph_x[:]
 	line_start := 0
 	break_at := -1
 	line_max := first_max_w
@@ -849,7 +851,7 @@ rune_at :: proc(para: string, cluster: u32) -> rune {
 
 // Width of glyphs[from:to] up to its last non-space glyph, letter spacing included.
 line_ink :: proc(glyphs: []Shaped_Glyph, from, to: int) -> f32 {
-	glyph_x := state.text.glyph_x[:]
+	glyph_x := text_scratch_here().glyph_x[:]
 	end := to
 
 	for end > from && (.Space in glyphs[end - 1].flags) {
@@ -882,7 +884,7 @@ emit_line :: proc(
 	size := text_info.font_size
 	letter_spacing := text_info.letter_spacing
 	word_spacing := text_info.word_spacing
-	scratch := &state.text
+	scratch := text_scratch_here()
 	glyph_x := scratch.glyph_x[:]
 	spans := frame.spans[text_info.span_first:][:text_info.span_count]
 	width := line_ink(glyphs, line_from, line_to)
@@ -1157,7 +1159,7 @@ emit_line :: proc(
 
 	is_rtl := base_level & 1 == 1
 
-	if state.text_edit.capturing {
+	if frame_maker == nil && state.text_edit.capturing {
 		capture_to := line_to
 		if ellipsis do capture_to = end
 

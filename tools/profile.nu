@@ -289,7 +289,6 @@ def --env prepare [kind: string, steps: list<string>] {
 
     let db = $env.PROFILE_DB? | default tmp/dev.db
     clone-db $db $"($dir)/profile.db"
-    clone-db $"($db).views" $"($dir)/profile.db.views"
     ^sqlite3 $"($dir)/profile.db" "DELETE FROM prefs WHERE key = 'project'"
     $"($planned)\n" | save --force $"($dir)/steps"
 

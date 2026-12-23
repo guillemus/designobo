@@ -1,5 +1,5 @@
 # Jumping to a frame of another project shows it, even when the project opens before its frames
-# have loaded. The page's first frame loads last, and without the kept cards they all load late.
+# have loaded. The page's first frame loads last.
 use ../lib.nu *
 
 def expect-shown [what: string, target: string] {
@@ -20,8 +20,6 @@ def expect-shown [what: string, target: string] {
     }
 }
 
-def forget-cards [] { ^sqlite3 -cmd ".timeout 5000" $"(db).views" "DELETE FROM frame_cards" | ignore }
-
 start
 let page = project Library
 let project_id = sql "SELECT id FROM projects WHERE name = ?" Library
@@ -32,20 +30,17 @@ for i in 1..200 {
 project Elsewhere | ignore
 
 open-project Elsewhere
-forget-cards
 steps key:cmd+k type:Zebra key:enter
 expect-shown "a first visit" $target
 
 for round in 1..3 {
     steps cam:0.9,0,1 wait:1500 idle
     open-project Elsewhere
-    forget-cards
     steps key:cmd+k type:Zebra key:enter
     expect-shown $"search, round ($round)," $target
 }
 
 steps cam:0.9,0,1 wait:1500 idle
 open-project Elsewhere
-forget-cards
 steps $"link:designobo:($project_id):($page):($target)"
 expect-shown "a link" $target

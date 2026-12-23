@@ -1,6 +1,7 @@
 package renderer
 
 import "base:intrinsics"
+import "base:runtime"
 import "core:c"
 import "core:strconv"
 import "core:strings"
@@ -83,26 +84,26 @@ BF_HIDDEN :: 4 // no loaded font covers the character yet
 
 SHAPE_POOL_MAX :: 600_000 // glyphs; the cache restarts empty past this at the next frame
 
-shaper_init :: proc(shaper: ^Shaper) {
+shaper_init :: proc(shaper: ^Shaper, allocator: runtime.Allocator) {
 	shaper.buffer = hb.hb_buffer_create()
 	shaper.scripts = sb.SBScriptLocatorCreate()
 
-	shaper.cache = make(map[u64]Shaped, 1024, state.allocator)
-	shaper.pool = make([dynamic]Shaped_Glyph, 0, 1 << 14, state.allocator)
+	shaper.cache = make(map[u64]Shaped, 1024, allocator)
+	shaper.pool = make([dynamic]Shaped_Glyph, 0, 1 << 14, allocator)
 
 	byte_arrays := []^[dynamic]u8{&shaper.char_flags, &shaper.levels, &shaper.breaks}
 	for byte_array in byte_arrays {
-		byte_array^ = make([dynamic]u8, 0, 256, state.allocator)
+		byte_array^ = make([dynamic]u8, 0, 256, allocator)
 	}
 
-	shaper.script = make([dynamic]u32, 0, 256, state.allocator)
-	shaper.font = make([dynamic]i32, 0, 256, state.allocator)
-	shaper.run = make([dynamic]Shaped_Glyph, 0, 256, state.allocator)
-	shaper.families = make([dynamic]int, 0, 16, state.allocator)
-	shaper.features = make([dynamic]hb.Hb_Feature, 0, 16, state.allocator)
-	shaper.feature_sets = make([dynamic][]hb.Hb_Feature, 0, 16, state.allocator)
+	shaper.script = make([dynamic]u32, 0, 256, allocator)
+	shaper.font = make([dynamic]i32, 0, 256, allocator)
+	shaper.run = make([dynamic]Shaped_Glyph, 0, 256, allocator)
+	shaper.families = make([dynamic]int, 0, 16, allocator)
+	shaper.features = make([dynamic]hb.Hb_Feature, 0, 16, allocator)
+	shaper.feature_sets = make([dynamic][]hb.Hb_Feature, 0, 16, allocator)
 	append(&shaper.feature_sets, nil)
-	shaper.feature_ids = make(map[string]u16, 16, state.allocator)
+	shaper.feature_ids = make(map[string]u16, 16, allocator)
 }
 
 // Interns features as the document writes them, "tnum cv11=2 liga=0", for Node.features and
@@ -114,6 +115,9 @@ feature_intern :: proc(text: string) -> u16 {
 	if id, ok := shaper.feature_ids[text]; ok {
 		return id
 	}
+
+	fonts_learn_begin()
+	defer fonts_write_end()
 
 	if len(shaper.feature_sets) > int(max(u16)) {
 		return 0
@@ -155,7 +159,7 @@ shape_cache_trim :: proc() {
 }
 
 shaped_glyphs :: #force_inline proc(shaped: Shaped) -> []Shaped_Glyph {
-	return state.shaper.pool[shaped.first:][:shaped.count]
+	return shaper_here().pool[shaped.first:][:shaped.count]
 }
 
 // XXH64 constants and round; the final avalanche makes the key's distribution as strong as any
@@ -223,6 +227,20 @@ shape_key :: proc(
 	return hash
 }
 
+// shaper_forget_pending drops the paragraphs that were waiting for a font.
+shaper_forget_pending :: proc(shaper: ^Shaper) {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	stale := make([dynamic]u64, 0, 16, context.temp_allocator)
+
+	for key, shaped in shaper.cache {
+		if shaped.pending do append(&stale, key)
+	}
+
+	for key in stale {
+		delete_key(&shaper.cache, key)
+	}
+}
+
 // Shapes one paragraph. `runs` cover `text` from byte 0 to its end without gaps.
 shape_paragraph :: proc(
 	text: string,
@@ -230,11 +248,14 @@ shape_paragraph :: proc(
 	no_ligatures: bool,
 	direction: Text_Dir,
 ) -> Shaped {
-	shaper := &state.shaper
+	shaper := shaper_here()
 	key := shape_key(text, runs, no_ligatures, direction)
 	if cached, ok := shaper.cache[key]; ok {
 		return cached
 	}
+
+	shaping_begin()
+	defer shaping_end()
 
 	result := Shaped {
 		first = u32(len(shaper.pool)),
@@ -353,7 +374,7 @@ shape_paragraph :: proc(
 
 	// HarfBuzz matches the ranges against clusters, which are byte offsets of the paragraph.
 	for run in runs {
-		for feature in shaper.feature_sets[run.features] {
+		for feature in state.shaper.feature_sets[run.features] {
 			ranged_feature := hb.Hb_Feature{feature.tag, feature.value, u32(run.from), u32(run.to)}
 			append(&shaper.features, ranged_feature)
 		}
@@ -388,7 +409,7 @@ shape_paragraph :: proc(
 // else the span's metrics face (.notdef). Faces are asked for as the text needs them.
 @(private = "file")
 assign_fonts :: proc(text: string, run: Shape_Run, han: Han_Pref, pending: ^bool) {
-	shaper := &state.shaper
+	shaper := shaper_here()
 	primary := font_primary(run.font)
 	drawable := font_drawable(primary)
 	if !drawable || state.styles[primary].state != .Ready {
@@ -517,7 +538,7 @@ pick_face :: proc(
 	font: int,
 	hidden: bool,
 ) {
-	shaper := &state.shaper
+	shaper := shaper_here()
 	weight := state.styles[primary].weight
 	italic := state.styles[primary].italic
 
@@ -682,7 +703,7 @@ han_preference :: proc(text: string) -> Han_Pref {
 // appends the glyphs to the pool in logical order.
 @(private = "file")
 shape_run :: proc(text: string, from, to: int, features: []hb.Hb_Feature, result: ^Shaped) {
-	shaper := &state.shaper
+	shaper := shaper_here()
 	font_idx := int(shaper.font[from])
 
 	font: ^Font = nil

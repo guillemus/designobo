@@ -28,6 +28,9 @@ Html_Node :: struct {
 	attrs:                                                       [dynamic]Html_Attr,
 	parent, first_child, last_child, prev_sibling, next_sibling: ^Html_Node,
 	at:                                                          Source_Span,
+	// svg_inner is what an <svg> holds, on a thread with a memo. When the memo already knows how
+	// it draws, the element has no children.
+	svg_inner:                                                   string,
 }
 
 html_append_child :: proc(parent, child: ^Html_Node) {
@@ -115,7 +118,7 @@ Tokenizer :: struct {
 	token_type:                            Token_Type,
 	pending:                               [2]Span,
 	attr:                                  [dynamic][2]Span,
-	attr_names:                            map[string]bool,
+	attr_names:                            [dynamic]string,
 	duplicate_attr:                        string,
 	raw_tag:                               string,
 	text_is_raw, convert_nul, allow_cdata: bool,
@@ -462,13 +465,13 @@ read_tag :: proc(tokenizer: ^Tokenizer, save_attr: bool) {
 		key_span := tokenizer.pending[0]
 		key := lower(tokenizer.input[key_span.start:key_span.end])
 		if save_attr && key_span.start != key_span.end {
-			if tokenizer.attr_names[key] {
+			if slice.contains(tokenizer.attr_names[:], key) {
 				if tokenizer.duplicate_attr == "" {
 					tokenizer.duplicate_attr = key
 				}
 			} else {
 				append(&tokenizer.attr, tokenizer.pending)
-				tokenizer.attr_names[key] = true
+				append(&tokenizer.attr_names, key)
 			}
 		}
 
@@ -551,17 +554,16 @@ read_tag_attr_val :: proc(tokenizer: ^Tokenizer) {
 
 	case '\'', '"':
 		tokenizer.pending[1].start = tokenizer.raw.end
-		for {
-			char = read_byte(tokenizer)
-			if tokenizer.err {
-				tokenizer.pending[1].end = tokenizer.raw.end
-				return
-			}
-			if char == quote {
-				tokenizer.pending[1].end = tokenizer.raw.end - 1
-				return
-			}
+		length := strings.index_byte(tokenizer.input[tokenizer.raw.end:], quote)
+		if length < 0 {
+			tokenizer.raw.end = len(tokenizer.input)
+			tokenizer.pending[1].end = tokenizer.raw.end
+			tokenizer.err = true
+			return
 		}
+
+		tokenizer.pending[1].end = tokenizer.raw.end + length
+		tokenizer.raw.end += length + 1
 
 	case:
 		tokenizer.pending[1].start = tokenizer.raw.end - 1
@@ -956,6 +958,8 @@ stack_remove :: proc(stack: ^[dynamic]^Html_Node, node: ^Html_Node) {
 
 @(private = "file")
 replace_nul :: proc(text: string) -> string {
+	if strings.index_byte(text, 0) < 0 do return text
+
 	replaced, _ := strings.replace_all(text, "\x00", "\uFFFD")
 	return replaced
 }
@@ -1698,7 +1702,9 @@ in_body :: proc(parser: ^Parser) -> bool {
 			text = strings.trim_prefix(text, "\n")
 		}
 
-		text, _ = strings.remove_all(text, "\x00")
+		if strings.index_byte(text, 0) >= 0 {
+			text, _ = strings.remove_all(text, "\x00")
+		}
 		if text == "" do return true
 
 		reconstruct_active_formatting(parser)
@@ -2244,6 +2250,7 @@ html_parse_fragment :: proc(src: string) -> ([dynamic]^Html_Node, string) {
 
 	check: Html_Check
 	check.source = src
+	svgs: [dynamic]Written_Svg
 	for {
 		top_node := top(&parser)
 		parser.tokenizer.allow_cdata = top_node != nil && top_node.namespace != ""
@@ -2262,6 +2269,14 @@ html_parse_fragment :: proc(src: string) -> ([dynamic]^Html_Node, string) {
 				MAX_DEPTH,
 			)
 		}
+
+		opens_svg := parser.token.type == .Start_Tag && parser.token.data == "svg"
+		if opens_svg && drawing_only() && check.problem == "" {
+			if svg, ok := written_svg(top(&parser), src, raw.end); ok {
+				append(&svgs, svg)
+				if svg_drawn_known(svg.node.svg_inner) do parser.tokenizer.raw.end = svg.inner_end
+			}
+		}
 	}
 
 	nodes: [dynamic]^Html_Node
@@ -2273,8 +2288,46 @@ html_parse_fragment :: proc(src: string) -> ([dynamic]^Html_Node, string) {
 	}
 
 	problem := check_end(&check, nodes[:])
+	for svg in svgs {
+		if svg.node.at.close_start != svg.inner_end do svg.node.svg_inner = ""
+	}
 
 	return nodes, problem
+}
+
+@(private = "file")
+Written_Svg :: struct {
+	node:      ^Html_Node,
+	inner_end: int,
+}
+
+// written_svg finds what the svg just opened holds, up to inner_end. It leaves out those with an
+// svg or an id inside, which count for more than how it draws, and those with a var(), which draw
+// differently in light and dark.
+@(private = "file")
+written_svg :: proc(node: ^Html_Node, src: string, start: int) -> (Written_Svg, bool) {
+	if node.data != "svg" || node.first_child != nil do return {}, false
+
+	end := start
+	for {
+		next_tag := strings.index_byte(src[end:], '<')
+		if next_tag < 0 do return {}, false
+
+		end += next_tag
+		if strings.has_prefix(src[end:], "</svg>") do break
+		if strings.has_prefix(src[end:], "<svg") do return {}, false
+
+		end += 1
+	}
+
+	inner := src[start:end]
+	if inner == "" do return {}, false
+	if !svg_drawn_known(inner) {
+		if strings.contains(inner, "id=") || strings.contains(inner, "var(") do return {}, false
+	}
+
+	node.svg_inner = inner
+	return Written_Svg{node, end}, true
 }
 
 @(private = "file")
@@ -2352,7 +2405,8 @@ check_token :: proc(
 		parent := "the frame"
 		depth := len(check.open)
 		if len(check.open) > 0 {
-			parent = fmt.aprintf("<%s>", check.written[check.open[len(check.open) - 1]].tag)
+			parent_tag := check.written[check.open[len(check.open) - 1]].tag
+			parent = strings.concatenate({"<", parent_tag, ">"})
 		}
 
 		written := Written_Element {
@@ -2559,6 +2613,8 @@ HTML_VOID := [?]string {
 }
 
 html_is_void :: proc(tag: string) -> bool {
+	if len(tag) < 2 || len(tag) > 6 do return false
+
 	for void_tag in HTML_VOID {
 		if void_tag == tag do return true
 	}

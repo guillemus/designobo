@@ -19,13 +19,13 @@ Sizing :: struct {
 	frozen:      bool,
 }
 
-@(private = "file")
+@(private = "file", thread_local)
 sizing: [dynamic]Sizing
 
-@(private = "file")
+@(private = "file", thread_local)
 occupied: [dynamic]bool
 
-@(private = "file")
+@(private = "file", thread_local)
 widths: [dynamic]f32
 
 @(private = "file")

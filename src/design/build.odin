@@ -65,6 +65,8 @@ group_of :: proc(prop, value: string) -> Prop_Group {
 // warn_inert reports properties that a node of this kind cannot show. Text properties on leaves
 // that are not text are only reported when an agent targets the node directly.
 warn_inert :: proc(node: Node, decls: []Decl, scope: Scope, direct: bool) {
+	if is_discard(scope) do return
+
 	for decl in decls {
 		value := trim_lower(decl.value)
 		is_empty_value :=

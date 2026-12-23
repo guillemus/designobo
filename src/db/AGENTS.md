@@ -50,14 +50,8 @@ that `testdata/schema_v0.sql` plus all steps equals `schema.sql`. A new `NOT NUL
 `DEFAULT` (in the step and in `schema.sql`); other changes SQLite can't `ALTER` rebuild the table
 like step 1.
 
-## Revisions and views
+## Revisions
 
 `frames.rev` comes from the database-wide `counters` row `rev`, so a reused frame id never gets an
-old rev. `frame_write` bumps it when HTML, name, next id, kind or parent change.
-
-`frame_views` caches each frame's drawn scene with the revs it was drawn from; it's used only
-while they all match, else redrawn. Its root node holds the frame's box, so `view_get_head`
-places a frame without loading the rest. It lives in its own file, `<database>.views`, so a
-background thread can write it without taking the database's write lock or changing its
-`data_version`, which is how the app notices writes from the CLI. Rows of deleted frames go the
-first time a thread writes views.
+old rev. `frame_write` bumps it when HTML, name, next id, kind or parent change. The app keeps
+drawings and parsed frames by it, only in memory: opening a page parses its frames again.

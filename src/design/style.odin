@@ -842,7 +842,7 @@ pick_family :: proc(value: string, scope: Scope) -> (string, bool) {
 		if len(missing) == 0 do return "", false
 	}
 
-	if len(missing) > 0 {
+	if len(missing) > 0 && !is_discard(scope) {
 		suggestion := strings.concatenate(
 			{"using ", fallback, "; pick a family from Google Fonts"},
 		)

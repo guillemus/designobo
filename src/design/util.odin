@@ -81,12 +81,34 @@ trim_lower :: proc(s: string) -> string {
 lower :: proc(s: string) -> string {
 	for i in 0 ..< len(s) {
 		c := s[i]
-		if c >= 0x80 || (c >= 'A' && c <= 'Z') {
-			return strings.to_lower(s)
-		}
+		if c >= 0x80 || (c >= 'A' && c <= 'Z') do return lowered(s)
 	}
 
 	return s
+}
+
+is_ascii :: proc(s: string) -> bool {
+	seen: u8
+	for i in 0 ..< len(s) {
+		seen |= s[i]
+	}
+
+	return seen < 0x80
+}
+
+@(private = "file")
+lowered :: proc(s: string) -> string {
+	for i in 0 ..< len(s) {
+		if s[i] >= 0x80 do return strings.to_lower(s)
+	}
+
+	bytes := make([]u8, len(s))
+	for i in 0 ..< len(s) {
+		c := s[i]
+		bytes[i] = c + ('a' - 'A') if c >= 'A' && c <= 'Z' else c
+	}
+
+	return string(bytes)
 }
 
 // cut splits s around the first sep.

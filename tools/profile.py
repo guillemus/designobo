@@ -417,7 +417,6 @@ def smooth_use(cfg, name):
     cfg.fixture = name
     cfg.db = f"{cfg.state}/{fx['dir']}"
     cfg.source = f"{cfg.db}/{fx['source']}"
-    cfg.warm = f'{cfg.db}/warm.views'
     cfg.default_reference = f"{cfg.state}/{fx['reference']}"
 
 
@@ -535,14 +534,12 @@ def smooth_disk(path):
         sys.exit(f'stopping: only {free / (1 << 30):.1f} GB free on disk')
 
 
-def smooth_app(cfg, d, steps, views, timeout):
+def smooth_app(cfg, d, steps, timeout):
     hz = getattr(cfg, 'hz', None)
     os.makedirs(d, exist_ok=True)
     smooth_disk(d)
     db = f'{d}/profile.db'
     smooth_clone(cfg.source, db)
-    if views:
-        smooth_clone(views, f'{db}.views')
     with open(f'{d}/steps', 'w') as f:
         f.write(';'.join(steps))
     env = dict(os.environ, DESIGNOBO_SHOW='1', DESIGNOBO_DB=db, DESIGNOBO_SIZE=SMOOTH_SIZE, DESIGNOBO_FONTS='offline',
@@ -854,9 +851,9 @@ def smooth_fmt(v, nd=1):
 def smooth_markdown(summary):
     o = [f"# Smoothness gate {summary['name']}\n",
          f"Build: `{summary['bin']}`. Display {summary['hz']:.0f} Hz, repeats {summary['repeat']}, "
-         f"pages {', '.join(summary['pages'])}, cache {', '.join(summary['cache'])}.\n",
+         f"pages {', '.join(summary['pages'])}.\n",
          '## Work per frame (ms, main thread without vsync and fence wait)\n',
-         '| page/cache | scenario | frames | p50 | p95 | p99 | max | >8 ms | >refresh | longest gap | regressed '
+         '| page | scenario | frames | p50 | p95 | p99 | max | >8 ms | >refresh | longest gap | regressed '
          '| lost | never s | peak MB |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|']
     for where, g in summary['groups'].items():
         for scn, m in g.items():
@@ -866,7 +863,7 @@ def smooth_markdown(summary):
                      f"{m['flat_regressed']} | {m['screens_lost']} | {smooth_fmt(m['never_seconds'])} | "
                      f"{m['peak_mb']:.0f} |")
     o += ['', '## Frames over 8 ms by cause (all repeats)\n',
-          '| page/cache | scenario | over 8 ms | deferred work pushed it over | non-deferrable alone over | worst non-deferrable |',
+          '| page | scenario | over 8 ms | deferred work pushed it over | non-deferrable alone over | worst non-deferrable |',
           '|---|---|---|---|---|---|']
     for where, g in summary['groups'].items():
         for scn, m in g.items():
@@ -876,21 +873,21 @@ def smooth_markdown(summary):
     o += ['', '## Idle check (all repeats)\n',
           'A tick is idle when the app would sleep after the frame before it; that frame must show every visible '
           'screen sharp or live.\n',
-          '| page/cache | scenario | idle steps never settled | idle ticks | idle ticks with unfinished screens '
+          '| page | scenario | idle steps never settled | idle ticks | idle ticks with unfinished screens '
           '| most unfinished | select all max ms |', '|---|---|---|---|---|---|---|']
     for where, g in summary['groups'].items():
         for scn, m in g.items():
             o.append(f"| {where} | {scn} | {m['unsettled']} | {m['idle_ticks']} | {m['idle_unfinished_ticks']} | "
                      f"{m['idle_unfinished']} | {smooth_fmt(m.get('selall_max'))} |")
     o += ['', '## Deferrable units (ms per unit, all repeats; total is ms per run)\n',
-          '| page/cache | scenario | unit | n | p50 | p95 | p99 | max | total |', '|---|---|---|---|---|---|---|---|---|']
+          '| page | scenario | unit | n | p50 | p95 | p99 | max | total |', '|---|---|---|---|---|---|---|---|---|']
     for where, g in summary['groups'].items():
         for scn, m in g.items():
             for kind, u in m.get('units', {}).items():
                 o.append(f"| {where} | {scn} | {kind} | {u['n']} | {smooth_fmt(u['p50'], 3)} | {smooth_fmt(u['p95'], 3)} | "
                          f"{smooth_fmt(u['p99'], 3)} | {smooth_fmt(u['max'], 2)} | {smooth_fmt(u['total'], 0)} |")
     o += ['', '## Opening (worst of the repeats, ms; - means not reached before the step gave up)\n',
-          '| page/cache | step | first frame | frames to canvas | all pictured | all sharp | idle | spearman '
+          '| page | step | first frame | frames to canvas | all pictured | all sharp | idle | spearman '
           '| inversions | first events |', '|---|---|---|---|---|---|---|---|---|---|']
     for where, g in summary['groups'].items():
         for scn, part in (('open', 'visit'), ('open', 'fit'), ('revisit', 'back'), ('first', 'visit')):
@@ -1033,7 +1030,7 @@ def smooth_compare(job):
             'diff': out if total else None}
 
 
-def smooth_shots(cfg, d, pages, views):
+def smooth_shots(cfg, d, pages):
     os.makedirs(f'{d}/shots', exist_ok=True)
     geo = smooth_geometry(cfg.source)
     steps = [f'open:{SMOOTH_PROJECT}', 'idle:20']
@@ -1046,7 +1043,7 @@ def smooth_shots(cfg, d, pages, views):
             steps += [cam.format(mid=mid), 'idle:15', 'wait-real:300', f'shot:{path}', 'wait-real:60']
             names.append(f'{key}-{name}')
     steps.append('quit')
-    code = smooth_app(cfg, d, steps, views, 900)
+    code = smooth_app(cfg, d, steps, 900)
     smooth_clean(d)
     if code != 0:
         print(f'quality run exited with {code}, see {d}/app.log')
@@ -1054,8 +1051,7 @@ def smooth_shots(cfg, d, pages, views):
 
 
 def smooth_quality(cfg, d, pages, reference):
-    views = cfg.warm
-    names = smooth_shots(cfg, d, pages, views)
+    names = smooth_shots(cfg, d, pages)
     rects = smooth_read(f'{d}/trace.tsv')[4]
     if cfg.write_reference:
         os.makedirs(cfg.write_reference, exist_ok=True)
@@ -1086,9 +1082,8 @@ def smooth_lock(root):
 
 def smooth_args(root, binary, argv):
     ap = argparse.ArgumentParser(prog='tools/profile smooth')
-    ap.add_argument('--full', action='store_true', help='every page, cache and scenario, 3 repeats, quality check')
+    ap.add_argument('--full', action='store_true', help='every page and scenario, 3 repeats, quality check')
     ap.add_argument('--pages', help='small,medium,big')
-    ap.add_argument('--cache', help='warm,cold')
     ap.add_argument('--scenarios', help='open,idle,pan,zoom,revisit,session,first (open always runs; first opens each page cold right after the project; session replays a user session across pages, projects, zooms and select all)')
     ap.add_argument('--repeat', type=int)
     ap.add_argument('--hz', type=float, help='schedule frames for this refresh rate instead of the display one')
@@ -1106,14 +1101,14 @@ def smooth_args(root, binary, argv):
     smooth_use(a, a.fixture)
     pick = lambda v, dflt: v.split(',') if v else list(dflt)
     if a.full:
-        a.pages, a.cache = pick(a.pages, SMOOTH_PAGES), pick(a.cache, ('warm', 'cold'))
+        a.pages = pick(a.pages, SMOOTH_PAGES)
         a.scenarios, a.repeat = pick(a.scenarios, SMOOTH_SCENARIOS), a.repeat or 3
         if not a.reference and not a.no_quality and os.path.isdir(a.default_reference):
             a.reference = a.default_reference
     else:
-        a.pages, a.cache = pick(a.pages, ('medium',)), pick(a.cache, ('warm',))
+        a.pages = pick(a.pages, ('medium',))
         a.scenarios, a.repeat = pick(a.scenarios, SMOOTH_SCENARIOS), a.repeat or 1
-    for v, known in ((a.pages, SMOOTH_PAGES), (a.cache, ('warm', 'cold')), (a.scenarios, SMOOTH_SCENARIOS)):
+    for v, known in ((a.pages, SMOOTH_PAGES), (a.scenarios, SMOOTH_SCENARIOS)):
         for x in v:
             if x not in known:
                 ap.error(f'unknown value {x}')
@@ -1122,9 +1117,8 @@ def smooth_args(root, binary, argv):
 
 def smooth(root, binary, argv):
     cfg = smooth_args(root, binary, argv)
-    for f in (cfg.source, cfg.warm):
-        if not os.path.exists(f):
-            sys.exit(f'{f} is missing, run tools/profile smooth-fixture --fixture {cfg.fixture}')
+    if not os.path.exists(cfg.source):
+        sys.exit(f'{cfg.source} is missing, run tools/profile smooth-fixture --fixture {cfg.fixture}')
     lock = smooth_lock(root)
     stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
     d = f'{root}/smooth-{"" if cfg.fixture == "stress" else cfg.fixture + "-"}{cfg.name + "-" if cfg.name else ""}{stamp}'
@@ -1144,7 +1138,7 @@ def smooth(root, binary, argv):
                 for n in range(cfg.repeat):
                     rd = f'{d}/{key}-first-{n}'
                     t0 = time.time()
-                    code = smooth_app(cfg, rd, smooth_first_steps(key), None, 600)
+                    code = smooth_app(cfg, rd, smooth_first_steps(key), 600)
                     smooth_clean(rd)
                     print(f'{key}/first run {n + 1}/{cfg.repeat}: {time.time() - t0:.0f} s, exit {code}', flush=True)
                     if code != 0:
@@ -1156,24 +1150,22 @@ def smooth(root, binary, argv):
             if set(cfg.scenarios) == {'first'}:
                 continue
             steps = smooth_steps(key, geo[SMOOTH_PAGES[key]], cfg.scenarios)
-            for cache in cfg.cache:
-                runs = []
-                for n in range(cfg.repeat):
-                    rd = f'{d}/{key}-{cache}-{n}'
-                    views = cfg.warm if cache == 'warm' else None
-                    t0 = time.time()
-                    code = smooth_app(cfg, rd, steps, views, 600)
-                    smooth_clean(rd)
-                    print(f'{key}/{cache} run {n + 1}/{cfg.repeat}: {time.time() - t0:.0f} s, exit {code}', flush=True)
-                    if code != 0:
-                        failed.append(f'{key}/{cache}/{n}: exit {code}')
-                    run = smooth_run_metrics(f'{rd}/trace.tsv')
-                    hz = hz or run['hz']
-                    runs.append(run)
-                groups[f'{key}/{cache}'] = smooth_group(runs, hz)
+            runs = []
+            for n in range(cfg.repeat):
+                rd = f'{d}/{key}-{n}'
+                t0 = time.time()
+                code = smooth_app(cfg, rd, steps, 600)
+                smooth_clean(rd)
+                print(f'{key} run {n + 1}/{cfg.repeat}: {time.time() - t0:.0f} s, exit {code}', flush=True)
+                if code != 0:
+                    failed.append(f'{key}/{n}: exit {code}')
+                run = smooth_run_metrics(f'{rd}/trace.tsv')
+                hz = hz or run['hz']
+                runs.append(run)
+            groups[key] = smooth_group(runs, hz)
         criteria = smooth_criteria(groups, hz)
         summary = {'name': cfg.name or stamp, 'fixture': cfg.fixture, 'dir': d, 'bin': cfg.bin, 'hz': hz, 'repeat': cfg.repeat,
-                   'pages': cfg.pages, 'cache': cfg.cache, 'scenarios': cfg.scenarios, 'seconds': time.time() - started,
+                   'pages': cfg.pages, 'scenarios': cfg.scenarios, 'seconds': time.time() - started,
                    'failed_runs': failed, 'groups': groups, 'criteria': criteria}
         ok = not failed and all(c['pass'] for c in criteria)
         if cfg.reference and not cfg.no_quality:
@@ -1207,16 +1199,6 @@ def smooth(root, binary, argv):
         os.remove(lock)
 
 
-def smooth_rows(db_views, db, page):
-    ids = subprocess.run(['sqlite3', f'file:{db}?immutable=1',
-                          f"select id from frames where page = (select id from pages where name = '{page}')"],
-                         capture_output=True, text=True, check=True).stdout.split()
-    have = subprocess.run(['sqlite3', f'file:{db_views}?immutable=1', 'select frame from frame_views'],
-                          capture_output=True, text=True, check=True).stdout.split()
-    have = set(have)
-    return sum(1 for i in ids if i in have), len(ids)
-
-
 def smooth_fixture(root, binary, argv):
     ap = argparse.ArgumentParser(prog='tools/profile smooth-fixture')
     ap.add_argument('src', nargs='?', default='tmp/dev.db')
@@ -1231,7 +1213,6 @@ def smooth_fixture(root, binary, argv):
     source = cfg.source
     if not os.path.exists(source) and cfg.fixture != 'stress':
         sys.exit(f'{source} is missing, generate it first')
-    seed = f'{cfg.db}/views.seed'
     if not os.path.exists(source):
         subprocess.run(['sqlite3', '-readonly', src, f'.backup {source}'], check=True)
         subprocess.run(['sqlite3', source, "DELETE FROM prefs WHERE key IN ('perf', 'project');"
@@ -1242,45 +1223,7 @@ def smooth_fixture(root, binary, argv):
         for suffix in ('-wal', '-shm'):
             if os.path.exists(source + suffix):
                 os.remove(source + suffix)
-    if cfg.fixture == 'stress' and not os.path.exists(seed):
-        if os.path.exists(f'{src}.views'):
-            subprocess.run(['sqlite3', '-readonly', f'{src}.views', f'.backup {seed}'], check=True)
-    warm = cfg.warm
-    if os.path.exists(warm):
-        os.chmod(warm, 0o644)
-        current = warm
-    else:
-        current = seed if os.path.exists(seed) else None
-    d = f'{root}/fixture'
-    best = -1
-    for attempt in range(6):
-        shutil.rmtree(d, ignore_errors=True)
-        steps = [f'open:{SMOOTH_PROJECT}', 'idle:20']
-        for key, page in SMOOTH_PAGES.items():
-            steps += [f'visit:{page}', 'camfit:0.5,0.5,1', 'idle:60']
-            if key == 'big':
-                for u in (0.17, 0.5, 0.83):
-                    for v in (0.2, 0.5, 0.8):
-                        steps += [f'camfit:{u},{v},1', 'idle:45']
-        steps.append('quit')
-        code = smooth_app(cfg, d, steps, current, 1800)
-        out = f'{d}/profile.db.views'
-        subprocess.run(['sqlite3', out, 'PRAGMA wal_checkpoint(TRUNCATE);'], check=True, stdout=subprocess.DEVNULL)
-        smooth_clone(out, f'{cfg.db}/warm.next')
-        for suffix in ('-wal', '-shm'):
-            if os.path.exists(out + suffix):
-                os.remove(out + suffix)
-        os.replace(f'{cfg.db}/warm.next', warm)
-        current = warm
-        counts = {k: smooth_rows(warm, source, p) for k, p in SMOOTH_PAGES.items()}
-        total = sum(c[0] for c in counts.values())
-        print(f'pass {attempt + 1}: exit {code}, ' + ', '.join(f'{k} {a}/{b}' for k, (a, b) in counts.items()), flush=True)
-        smooth_clean(d)
-        if all(a == b for a, b in counts.values()) or total <= best:
-            break
-        best = total
     os.chmod(source, 0o444)
-    os.chmod(warm, 0o444)
     print(f'fixtures in {cfg.db}')
 
 

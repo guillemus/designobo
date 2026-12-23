@@ -1,6 +1,5 @@
 package renderer
 
-import "base:runtime"
 import "core:c"
 import "core:slice"
 import "core:strings"
@@ -49,6 +48,7 @@ Font :: struct {
 	descent:       f32,
 	line_gap:      f32,
 	space_advance: f32, // em; tabs and blanks without a glyph use it
+	x_height:      f32, // em, the top of the 'x' glyph
 	colr:          bool, // has COLR v1 color glyphs (colr.odin)
 }
 
@@ -106,6 +106,11 @@ font_intern :: proc(family: string, weight: i32, italic: bool) -> int {
 	style := &state.styles[id]
 
 	if !style.primary {
+		if maker_stops() do return id
+
+		fonts_learn_begin()
+		defer fonts_write_end()
+
 		style.primary = true
 		if style.state == .Ready && style.metrics >= 0 {
 			face_request(style.metrics)
@@ -121,19 +126,16 @@ font_intern :: proc(family: string, weight: i32, italic: bool) -> int {
 font_intern_lazy :: proc(family: string, weight: i32, italic := false) -> int {
 	family := generic_family(family)
 
-	slant: u8 = 'n'
-	if italic do slant = 'i'
-
 	buf: [256]u8
-	key_builder := strings.builder_from_bytes(buf[:])
-	strings.write_string(&key_builder, family)
-	strings.write_byte(&key_builder, '|')
-	strings.write_int(&key_builder, int(weight))
-	strings.write_byte(&key_builder, slant)
-	key := strings.to_string(key_builder)
+	key := font_key(buf[:], family, weight, italic)
 	if id, ok := state.style_ids[key]; ok {
 		return id
 	}
+
+	if maker_stops() do return 0
+
+	fonts_learn_begin()
+	defer fonts_write_end()
 
 	id := len(state.styles)
 	new_style := Font_Style {
@@ -148,7 +150,25 @@ font_intern_lazy :: proc(family: string, weight: i32, italic := false) -> int {
 	return id
 }
 
+// font_key is what style_ids knows a style by, written in buf.
+font_key :: proc(buf: []u8, family: string, weight: i32, italic: bool) -> string {
+	slant: u8 = 'n'
+	if italic do slant = 'i'
+
+	key_builder := strings.builder_from_bytes(buf)
+	strings.write_string(&key_builder, family)
+	strings.write_byte(&key_builder, '|')
+	strings.write_int(&key_builder, int(weight))
+	strings.write_byte(&key_builder, slant)
+	return strings.to_string(key_builder)
+}
+
 style_request :: proc(id: int) {
+	if maker_stops() do return
+
+	fonts_learn_begin()
+	defer fonts_write_end()
+
 	style := &state.styles[id]
 	style.state = .Loading
 	host_font_load(i32(id), style.family, style.weight, b32(style.italic))
@@ -156,7 +176,10 @@ style_request :: proc(id: int) {
 
 face_request :: proc(id: int) {
 	font := &state.fonts[id]
-	if font.state != .Idle do return
+	if font.state != .Idle || maker_stops() do return
+
+	fonts_learn_begin()
+	defer fonts_write_end()
 
 	font.state = .Loading
 	file := &state.files[font.file]
@@ -179,6 +202,9 @@ face_request :: proc(id: int) {
 // range count and that many [lo, hi] pairs, in the order CSS checks them. nil: no such family,
 // or the manifest could not be fetched.
 on_font_style :: proc(id: int, words: []u32) {
+	fonts_learn_begin()
+	defer fonts_write_end()
+
 	if id < 0 || id >= len(state.styles) {
 		return
 	}
@@ -221,10 +247,16 @@ on_font_style :: proc(id: int, words: []u32) {
 
 // The host is fetching the style's family: text waits for it, as for a face still loading.
 font_loading :: proc(id: int) {
+	fonts_learn_begin()
+	defer fonts_write_end()
+
 	state.styles[id].state = .Loading
 }
 
 font_family_arrived :: proc(family: string) {
+	fonts_learn_begin()
+	defer fonts_write_end()
+
 	for &style, style_idx in state.styles {
 		waiting := style.state == .Loading || (style.state == .Failed && !style.retrying)
 		if waiting && strings.equal_fold(style.family, family) {
@@ -239,6 +271,9 @@ font_family_arrived :: proc(family: string) {
 // A fetch of the family failed: its waiting styles fail, and text draws without them until
 // fonts_retry_failed asks again.
 font_family_failed :: proc(family: string) {
+	fonts_learn_begin()
+	defer fonts_write_end()
+
 	for &style in state.styles {
 		if style.state == .Loading && strings.equal_fold(style.family, family) {
 			style.state = .Failed
@@ -251,6 +286,9 @@ font_family_failed :: proc(family: string) {
 }
 
 font_family_gone :: proc(family: string) {
+	fonts_learn_begin()
+	defer fonts_write_end()
+
 	for &style, style_idx in state.styles {
 		if strings.equal_fold(style.family, family) {
 			style.state = .Failed
@@ -332,6 +370,7 @@ face_intern :: proc(file: int, wght: f32, synth_italic: bool) -> int {
 		synth_italic = synth_italic,
 		ascent       = DEFAULT_ASCENT,
 		descent      = DEFAULT_DESCENT,
+		x_height     = DEFAULT_X_HEIGHT,
 	}
 	append(&state.fonts, new_font)
 	id := len(state.fonts) - 1
@@ -346,6 +385,9 @@ face_intern :: proc(file: int, wght: f32, synth_italic: bool) -> int {
 // The host has a file: `data` is sfnt bytes that stay valid while the renderer runs (embedded
 // fonts), nil when it failed. Returns whether it opened.
 on_font_file :: proc(id: int, data: [^]byte, size: int) -> bool {
+	fonts_learn_begin()
+	defer fonts_write_end()
+
 	if id < 0 || id >= len(state.files) {
 		return false
 	}
@@ -435,6 +477,17 @@ face_open :: proc(id: int) -> bool {
 	_ = hb.hb_font_get_nominal_glyph(harfbuzz_font, ' ', &space_glyph)
 	font.space_advance =
 		f32(hb.hb_font_get_glyph_h_advance(harfbuzz_font, space_glyph)) * font.em_per_unit
+
+	x_glyph: u32
+	_ = hb.hb_font_get_nominal_glyph(harfbuzz_font, 'x', &x_glyph)
+	if outline, ok := glyph_outline(font, x_glyph); ok {
+		top: f32
+		for point in outline.outline.points[:outline.outline.n_points] {
+			top = max(top, f32(point.y))
+		}
+		font.x_height = top * font.em_per_unit
+	}
+
 	font.colr = font_has_colr(font)
 	font.state = .Ready
 
@@ -507,19 +560,12 @@ file_has :: proc(file: ^Font_File, codepoint: rune) -> bool {
 // that settled do not change, since a grapheme only settles once every face before its choice
 // is known.
 fonts_changed :: proc() {
-	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fonts_learn_begin()
+	defer fonts_write_end()
+
+	fonts_arrived += 1
 	state.loads += 1
-
-	shaper := &state.shaper
-	stale := make([dynamic]u64, 0, 16, context.temp_allocator)
-
-	for key, shaped in shaper.cache {
-		if shaped.pending do append(&stale, key)
-	}
-
-	for key in stale {
-		delete_key(&shaper.cache, key)
-	}
+	shaper_forget_pending(&state.shaper)
 
 	for &frame in state.frames {
 		if frame.text_pending do frame.dirty = true
@@ -530,6 +576,10 @@ fonts_changed :: proc() {
 
 // Everything shaped, measured or rasterised is stale.
 font_invalidate :: proc() {
+	fonts_learn_begin()
+	defer fonts_write_end()
+
+	fonts_gen += 1
 	shape_cache_clear()
 	mark_all_dirty()
 }
@@ -540,6 +590,9 @@ FONT_RETRY_MS :: 3000
 // few seconds, so a family that does not exist is not requested on every edit). Text keeps using
 // the default font meanwhile.
 fonts_retry_failed :: proc() {
+	fonts_learn_begin()
+	defer fonts_write_end()
+
 	now := host_now()
 
 	for &style, style_idx in state.styles {
@@ -610,21 +663,12 @@ font_drawable :: proc(id: int) -> bool {
 	return style.metrics < 0 || state.fonts[style.metrics].state != .Loading
 }
 
-// The x-height in em, the top of the 'x' glyph, from the style's metrics face.
+// The x-height in em of the style's metrics face.
 x_height :: proc(id: int) -> f32 {
 	primary := font_primary(id)
 	style := &state.styles[primary]
 	if style.state == .Ready && style.metrics >= 0 && state.fonts[style.metrics].state == .Ready {
-		font := &state.fonts[style.metrics]
-		glyph: u32
-		_ = hb.hb_font_get_nominal_glyph(font.harfbuzz_font, 'x', &glyph)
-		if outline, ok := glyph_outline(font, glyph); ok {
-			top: f32
-			for point in outline.outline.points[:outline.outline.n_points] {
-				top = max(top, f32(point.y))
-			}
-			return top * font.em_per_unit
-		}
+		return state.fonts[style.metrics].x_height
 	}
 
 	return DEFAULT_X_HEIGHT

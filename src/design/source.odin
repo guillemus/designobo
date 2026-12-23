@@ -10,6 +10,10 @@ import "core:strings"
 // Edits change the source only where they apply and read the frame again from it, so the
 // document is always what its source says.
 
+// Roughly, to size a frame's lookups before it's read.
+@(private = "file")
+BYTES_PER_ELEMENT :: 200
+
 // load_source reads a frame's source, with the warnings reading it gave.
 load_source :: proc(
 	source: string,
@@ -86,12 +90,14 @@ load_source :: proc(
 
 	tree := index_tree(&doc)
 	root_located, _ := tree_find(tree, doc.root.id)
-	parse_warnings := new(Warnings)
+	parse_warnings := new_warnings()
 	parser := new_parser(&doc, tree, parse_warnings, 0, 0)
 	defer parser_free(parser)
 	parser.lib = lib
 	parser.stored = true
 	parser.holder = root.id
+	reserve(&parser.reusable, len(source) / BYTES_PER_ELEMENT)
+	reserve(&parser.used, len(source) / BYTES_PER_ELEMENT)
 	keep_ids(parser, root_el)
 
 	child_context := tree_child_context(tree, doc.root, root_located)
@@ -124,7 +130,7 @@ style_root :: proc(doc: ^Document, styles: Styles) -> ([dynamic]Warning, string)
 	if err != "" do return nil, err
 
 	old_root := doc.root
-	warnings := new(Warnings)
+	warnings := new_warnings()
 	scope := node_scope(warnings, old_root)
 	parent_context := root_parent_context(doc)
 

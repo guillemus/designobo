@@ -79,6 +79,7 @@ expand_icon :: proc(el: ^Html_Node) {
 
 	el.data = "svg"
 	el.namespace = svg.namespace
+	el.svg_inner = svg.svg_inner
 	el.first_child = nil
 	el.last_child = nil
 	for child := svg.first_child; child != nil; {

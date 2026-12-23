@@ -52,16 +52,27 @@ Svg_Raster :: struct {
 	band_ms:    f32,
 }
 
+// A raster for an atlas page, waiting in Svg_Cache.upload_pixels for the frame's flush.
+Svg_Upload :: struct {
+	texture:      u32,
+	x, y, w, h:   i32,
+	pixels_start: int,
+}
+
 Svg_Cache :: struct {
-	using shelf: Shelf_Pages,
-	entries:     map[u64]Svg_Raster,
-	big_bytes:   int,
+	using shelf:   Shelf_Pages,
+	entries:       map[u64]Svg_Raster,
+	big_bytes:     int,
+	uploads:       [dynamic]Svg_Upload,
+	upload_pixels: [dynamic]u8,
 }
 
 svg_cache_init :: proc(cache: ^Svg_Cache) {
 	allocator := context.allocator
 	shelf_pages_init(&cache.shelf, SVG_MAX_PAGES, SVG_PAGE_SIZE, TEX_RGBA8, false, allocator)
 	cache.entries = make(map[u64]Svg_Raster, 256, allocator)
+	cache.uploads = make([dynamic]Svg_Upload, 0, 64, allocator)
+	cache.upload_pixels = make([dynamic]u8, 0, 1 << 20, allocator)
 }
 
 svg_intern :: proc(markup: string, color: Color) -> int {
@@ -306,7 +317,30 @@ svg_draw_bands :: proc(svg: ^Svg, key: u64, raster, latest: ^Svg_Raster) -> (Svg
 	return latest^, true
 }
 
-// Rasterises and uploads the next `rows` rows of raster.
+// Uploads the atlas rasters of the frame together. An upload to a page waits for the GPU to finish
+// the last frame that reads it, a wait the scheduler would otherwise take for the cost of a raster.
+svg_uploads_flush :: proc() {
+	cache := &state.svg_cache
+	for upload in cache.uploads {
+		size := int(upload.w * upload.h * 4)
+		pixels := cache.upload_pixels[upload.pixels_start:][:size]
+		gpu_texture_upload(
+			upload.texture,
+			upload.x,
+			upload.y,
+			upload.w,
+			upload.h,
+			TEX_RGBA8,
+			raw_data(pixels),
+			size,
+		)
+	}
+
+	clear(&cache.uploads)
+	clear(&cache.upload_pixels)
+}
+
+// Rasterises the next `rows` rows of raster and uploads them, atlas ones with the frame's flush.
 @(private = "file")
 svg_draw_rows :: proc(svg: ^Svg, raster: ^Svg_Raster, rows: i32) {
 	BAND_MS_DECAY :: 0.8
@@ -332,16 +366,30 @@ svg_draw_rows :: proc(svg: ^Svg, raster: ^Svg_Raster, rows: i32) {
 	}
 
 	upload_y := raster.y + raster.rows
-	gpu_texture_upload(
-		raster.texture,
-		raster.x,
-		upload_y,
-		raster.w,
-		row_count,
-		TEX_RGBA8,
-		raw_data(pixels),
-		len(pixels),
-	)
+	if raster.page >= 0 {
+		cache := &state.svg_cache
+		upload := Svg_Upload {
+			texture      = raster.texture,
+			x            = raster.x,
+			y            = upload_y,
+			w            = raster.w,
+			h            = row_count,
+			pixels_start = len(cache.upload_pixels),
+		}
+		append(&cache.uploads, upload)
+		append(&cache.upload_pixels, ..pixels)
+	} else {
+		gpu_texture_upload(
+			raster.texture,
+			raster.x,
+			upload_y,
+			raster.w,
+			row_count,
+			TEX_RGBA8,
+			raw_data(pixels),
+			len(pixels),
+		)
+	}
 
 	raster.rows += row_count
 	raster.band_ms = f32(real_ms() - start_time)

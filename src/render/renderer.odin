@@ -196,8 +196,8 @@ renderer_init :: proc(css_w, css_h, pixel_ratio: f32) -> bool {
 	state.sweep_index = -1
 	ramps_init(&state.ramps, ramps_full, allocator)
 	units_init()
-	shaper_init(&state.shaper)
-	text_scratch_init(&state.text)
+	shaper_init(&state.shaper, state.allocator)
+	text_scratch_init(&state.text, state.allocator)
 
 	state.ui_font = font_intern("Funnel Display", 500, false)
 	scene_changed()
@@ -690,6 +690,7 @@ frame_flush :: proc() {
 	flush_start := host_now()
 	dui.sched_unit_begin(sched, dui.UNIT_UPLOAD)
 	atlas_upload(&state.atlas)
+	svg_uploads_flush()
 	glyph_store_upload(&state.glyph_store)
 	color_atlas_render(&state.color_atlas)
 	dui.sched_unit_end(sched)

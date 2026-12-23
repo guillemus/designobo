@@ -15,7 +15,6 @@ export def alive [pid: int] {
 
 export def rm-db [file: string] {
     rm -f $file $"($file)-wal" $"($file)-shm"
-    glob $"($file).views*" | each {|view| rm -rf $view } | ignore
 }
 
 def is-fresh [app: string] {

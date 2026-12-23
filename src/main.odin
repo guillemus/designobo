@@ -82,6 +82,7 @@ main :: proc() {
 
 	if db.open(busy_ms = 2000) != nil do os.exit(1)
 	log.info("started, pid", os.get_pid(), "on", db.path())
+	db.old_views_remove()
 	load_custom_fonts()
 	installed_load()
 	installed_scan_start()
@@ -118,7 +119,6 @@ main :: proc() {
 
 	save_camera_now()
 	end_text_edit()
-	views_flush(final = true)
 	loader_stop()
 	db.close()
 
@@ -287,9 +287,8 @@ after_frame :: proc(ui: ^dui.UI, _: rawptr) {
 		render.sched_close()
 	}
 	{
-		prof.zone("views flush")
+		prof.zone("tints")
 		tints_apply()
-		views_flush()
 	}
 	if !frame_timing.active && !frame_busy(ui, nil) do reclaim_space()
 	load_end := render.real_ms()

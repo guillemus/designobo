@@ -291,9 +291,6 @@ def main [
     let copy = $"($out)/zoom.db"
     let failure = try {
         ^cp -c $src $copy
-        if ($"($src).views" | path exists) {
-            ^cp -c $"($src).views" $"($copy).views"
-        }
         ^sqlite3 $copy "DELETE FROM prefs WHERE key = 'project'"
         steps $out $names $video | save $"($out)/steps"
 
@@ -312,7 +309,7 @@ def main [
     } catch {|err|
         $err
     }
-    rm -f $copy $"($copy).views" $"($copy)-wal" $"($copy)-shm"
+    rm -f $copy $"($copy)-wal" $"($copy)-shm"
 
     if $failure != null {
         print -e $failure.rendered

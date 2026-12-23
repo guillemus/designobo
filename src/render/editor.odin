@@ -1,5 +1,6 @@
 package renderer
 
+import "base:runtime"
 import "core:math"
 import "core:slice"
 import "core:strings"
@@ -20,7 +21,6 @@ Editor :: struct {
 	measure: bool, // Alt held: distances from the selection
 	guides:  [dynamic][4]f64, // snap guides as world segments x0, y0, x1, y1
 	out:     [dynamic]u8, // '\n' separated ids for the host (marquee results)
-	stack:   [dynamic]u32, // link_parents scratch
 }
 
 Pick_Zone :: enum i32 {
@@ -74,13 +74,12 @@ MIN_MEASURED_GAP :: 0.05
 editor_init :: proc() {
 	state.editor.guides = make([dynamic][4]f64, 0, 16, state.allocator)
 	state.editor.out = make([dynamic]u8, 0, 1024, state.allocator)
-	state.editor.stack = make([dynamic]u32, 0, 64, state.allocator)
 }
 
 // Parent indices follow the pre-order tree; filled with each layout.
 link_parents :: proc(frame: ^Frame) {
-	stack := &state.editor.stack
-	clear(stack)
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	stack := make([dynamic]u32, 0, 32, context.temp_allocator)
 
 	for &node, i in frame.nodes {
 		for len(stack) > 0 {
@@ -89,7 +88,7 @@ link_parents :: proc(frame: ^Frame) {
 				break
 			}
 
-			pop(stack)
+			pop(&stack)
 		}
 
 		parent: u32 = 0
@@ -99,7 +98,7 @@ link_parents :: proc(frame: ^Frame) {
 
 		node.parent = parent
 		if node.end > u32(i) + 1 {
-			append(stack, u32(i))
+			append(&stack, u32(i))
 		}
 	}
 }

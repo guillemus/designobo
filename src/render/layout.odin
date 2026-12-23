@@ -1494,10 +1494,10 @@ Atom_Width :: enum {
 	Laid, // as resolve_atoms sized it
 }
 
-// text_atoms sets state.text.atoms to the atomic inlines of a text, its children, each at the
+// text_atoms sets the text scratch's atoms to the atomic inlines of a text, its children, each at the
 // U+FFFC that stands for it, in order.
 text_atoms :: proc(frame: ^Frame, node_idx: int, width: Atom_Width) {
-	atoms := &state.text.atoms
+	atoms := &text_scratch_here().atoms
 	clear(atoms)
 
 	node := &frame.nodes[node_idx]

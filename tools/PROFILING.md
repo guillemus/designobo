@@ -26,8 +26,8 @@ parallel agents don't skew each other's numbers.
 
 The dev database is about 3 GB, so copies fill the disk fast. When you need one outside
 `tools/profile.nu`, for example in a scratchpad, make it with `cp -c` (an APFS clone that shares
-blocks with the original) and delete it, with its `.views`, `-wal` and `-shm` files, as soon as
-you are done. Point `SMOOTH_STATE` at a shared folder instead of building fixtures per session.
+blocks with the original) and delete it, with its `-wal` and `-shm` files, as soon as you are
+done. Point `SMOOTH_STATE` at a shared folder instead of building fixtures per session.
 
 Start with `run`: it runs the steps once under the Time Profiler and writes `report.md`, the
 source of truth for that run. Repeated steps (60 `wheel:`) are grouped. For each group it gives the
@@ -75,17 +75,16 @@ PASS or FAIL per criterion. Reports land in `$PROFILE_ROOT/smooth-<time>/` (`sum
 (`SMOOTH_STATE` to change it); `tools/profile.nu smooth-fixture path/to/dev.db` creates them.
 
 ```sh
-tools/profile.nu smooth                                    # quick: medium page, warm, one repeat
-tools/profile.nu smooth --pages big --cache cold --scenarios pan,zoom --repeat 2
-tools/profile.nu smooth --full --out DIR                   # every page and cache, 3 repeats, quality
+tools/profile.nu smooth                                    # quick: medium page, one repeat
+tools/profile.nu smooth --pages big --scenarios pan,zoom --repeat 2
+tools/profile.nu smooth --full --out DIR                   # every page, 3 repeats, quality
 tools/profile.nu smooth --write-reference DIR              # settled screenshots to compare against
 tools/profile.nu smooth --pages small --reference DIR      # also compare screenshots with DIR
 tools/profile.nu smooth --hz 60                            # as on a 60 Hz display (DESIGNOBO_HZ)
 ```
 
 - Scenarios: `open` (always runs), `idle`, `pan`, `zoom`, `revisit`, `session`, each on the small,
-  medium and big stress pages with a `warm` or `cold` view cache, and `first`: the project opened
-  cold, with no cards, straight onto the stress page. `session` replays a user's session: every page,
+  medium and big stress pages, and `first`: the project opened straight onto the stress page. `session` replays a user's session: every page,
   then "v2 styles" and "Themes" of the Designobo app at 3%, 18%, 31% and 100%, back to the page at
   the same zooms, select all, then escape.
 - Criteria: `work_ms` p99 under 8 ms, no frame over 8 ms in `pan`, `zoom` and `revisit` (at
@@ -99,8 +98,7 @@ tools/profile.nu smooth --hz 60                            # as on a 60 Hz displ
   select all takes no frame over 50 ms.
 - `--fixture realistic` (on `smooth` and `smooth-fixture`) uses `realistic/real.db` beside `db/`
   instead: the "Realistic bench" project with varied screens, images and fonts on pages of about
-  120, 720 and 5000 screens. Its generator lives in `realistic/`; run `tools/profile.nu smooth-fixture
-  --fixture realistic` once to build its `warm.views`, and keep its references in
+  120, 720 and 5000 screens. Its generator lives in `realistic/`, and its references in
   `realistic/reference`. Reports land in `smooth-realistic-<time>/`.
 - Quality: a pixel differs when it is more than 16 away per channel from the reference and from the
   reference's 4 neighbours. A shot fails over 0.5% differing pixels. Diff images are saved next to

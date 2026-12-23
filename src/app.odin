@@ -29,66 +29,49 @@ Tool :: enum u8 {
 }
 
 App :: struct {
-	screen:              Screen,
-	projects:            [dynamic]db.Project,
-	project:             db.Project,
-	project_name:        Swap,
-	pages:               [dynamic]db.Page,
-	pages_mem:           Swap,
-	page:                i64,
+	screen:             Screen,
+	projects:           [dynamic]db.Project,
+	project:            db.Project,
+	project_name:       Swap,
+	pages:              [dynamic]db.Page,
+	pages_mem:          Swap,
+	page:               i64,
 	// The open project's designs (or the dashboard covers'), in designs_arena, and the page's
 	// frames among them in paint order.
-	designs:             ^Designs,
-	designs_arena:       virtual.Arena,
-	frames:              [dynamic]^Design,
-	page_designs:        int, // how many of frames are designs
-	arrows:              [dynamic]db.Arrow,
-	selection:           [dynamic]string, // renderer node ids
-	selection_mem:       Swap,
-	tool:                Tool,
-	undo:                [dynamic]Change,
-	redo:                [dynamic]Change,
-	open_change:         Change,
-	change_depth:        int,
-	toast:               string,
-	toast_mem:           Swap,
-	toast_shown_at:      f64,
-	saved_camera:        [3]f64,
-	fit_pending:         bool,
-	outside_checked_at:  f64,
-	camera_before_fit:   [3]f64,
-	jump_frames:         [dynamic]i64, // frames to zoom to once they have loaded
-	camera_before_jump:  [3]f64,
-	camera_moved_at:     f64, // when the camera last moved, 0 when saved
-	focus:               bool, // Focus mode: the canvas without the side panels
-	sidebar_hidden:      bool,
-	db_version:          i64,
-	outside:             Outside_Diff,
-	outside_version:     i64,
+	designs:            ^Designs,
+	designs_arena:      virtual.Arena,
+	frames:             [dynamic]^Design,
+	page_designs:       int, // how many of frames are designs
+	arrows:             [dynamic]db.Arrow,
+	selection:          [dynamic]string, // renderer node ids
+	selection_mem:      Swap,
+	tool:               Tool,
+	undo:               [dynamic]Change,
+	redo:               [dynamic]Change,
+	open_change:        Change,
+	change_depth:       int,
+	toast:              string,
+	toast_mem:          Swap,
+	toast_shown_at:     f64,
+	saved_camera:       [3]f64,
+	fit_pending:        bool,
+	outside_checked_at: f64,
+	camera_before_fit:  [3]f64,
+	jump_frames:        [dynamic]i64, // frames to zoom to once they have loaded
+	camera_before_jump: [3]f64,
+	camera_moved_at:    f64, // when the camera last moved, 0 when saved
+	focus:              bool, // Focus mode: the canvas without the side panels
+	sidebar_hidden:     bool,
+	db_version:         i64,
+	outside:            Outside_Diff,
+	outside_version:    i64,
 	// Frames changed from outside that still show their old drawing, and whether to flash the new.
-	redraws:             map[i64]bool,
-	pending_views:       [dynamic]db.View,
-	pending_view_frames: [dynamic]View_Of,
-	views_arena:         ^virtual.Arena,
-	pending_cards:       [dynamic]db.Card_Row,
-	// Views written before their layout settled, saved again with it once it does.
-	unsettled_views:     [dynamic]Unsettled_View,
-	unsettled_loads:     u64,
+	redraws:            map[i64]bool,
 	// dui ran the first frame, which opens the first screen.
-	started:             bool,
+	started:            bool,
 }
 
 app: App
-
-View_Of :: struct {
-	key: string,
-	uid: u64,
-}
-
-Unsettled_View :: struct {
-	view: db.View,
-	of:   View_Of,
-}
 
 // A frame as it was before and after a change, absent when it did not exist: its row and
 // stored design, in its change's arena.
@@ -181,7 +164,6 @@ load_project_designs :: proc(project: i64) {
 	if project != 0 do designs = load_designs(project)
 	app.designs = designs
 
-	cards_load(app.designs)
 	page_frames()
 }
 
@@ -227,7 +209,7 @@ order_scene :: proc() {
 }
 
 // draw_frame draws frame on the canvas, its instances expanded. A frame not
-// drawn yet, unless detail, starts as a stub sized from its view and is drawn when seen.
+// drawn yet, unless detail, starts as a stub of its card and is drawn when seen.
 draw_frame :: proc(frame: ^Design, key := "", detail := false) {
 	own_key := key == ""
 	key := key
@@ -240,7 +222,6 @@ draw_frame :: proc(frame: ^Design, key := "", detail := false) {
 	if may_place_card && !drawn_in_full(key) && card_place(designs, frame, root) {
 		return
 	}
-	if draw_view(designs, frame, root) do return
 
 	recorded_deps := Deps {
 		files = make([dynamic]i64, tick_alloc()),
@@ -261,11 +242,11 @@ draw_frame :: proc(frame: ^Design, key := "", detail := false) {
 	expanded_doc := design.expand_frame(source_doc, &designs.library)
 	designs.deps_recorder = nil
 
-	deps, uses_names := view_deps(designs, frame, &recorded_deps, tick_alloc())
+	deps, uses_names := drawn_deps(designs, frame, &recorded_deps, tick_alloc())
 	if !deps_edited(designs, deps) {
 		names_version: i64 = 0
 		if uses_names do names_version = names_hash(designs)
-		root.version = view_version(deps, fonts.hash, names_version)
+		root.version = drawn_version(deps, fonts.hash, names_version)
 	}
 
 	slot := render.put_frame(expanded_doc, root)
@@ -273,7 +254,7 @@ draw_frame :: proc(frame: ^Design, key := "", detail := false) {
 	if own_key do delete_key(&app.redraws, frame.id)
 }
 
-view_version :: proc(deps: [][2]i64, font_hash, names_version: i64) -> u64 {
+drawn_version :: proc(deps: [][2]i64, font_hash, names_version: i64) -> u64 {
 	FNV_OFFSET_BASIS :: 14695981039346656037
 	FNV_PRIME :: 1099511628211
 
@@ -325,22 +306,6 @@ frame_drawn :: proc(
 	}
 
 	card_drawn(frame, deps, fonts.hash, names_version)
-
-	views_allocator := views_mem()
-	view := db.View {
-		frame   = frame.id,
-		version = render.VIEW_VERSION,
-		fonts   = fonts.hash,
-		names   = names_version,
-		deps    = slice.clone(deps, views_allocator),
-	}
-	append(&app.pending_views, view)
-
-	view_of := View_Of {
-		key = strings.clone(key, views_allocator),
-		uid = render.state.frames[slot].uid,
-	}
-	append(&app.pending_view_frames, view_of)
 }
 
 drawn_from :: proc(frame: ^Design, deps: [][2]i64, names: i64) {
@@ -351,35 +316,6 @@ drawn_from :: proc(frame: ^Design, deps: [][2]i64, names: i64) {
 	for dep, i in deps {
 		frame.drawn.deps[i] = dep[0]
 	}
-}
-
-draw_view :: proc(designs: ^Designs, frame: ^Design, root: render.Frame_Root) -> bool {
-	view, view_err := db.view_get(frame.id, tick_alloc())
-	defer if done_err := db.view_done(); done_err != nil do log.warn("view read:", done_err)
-
-	if view_err != nil || view.version != render.VIEW_VERSION || view.fonts != fonts.hash {
-		return false
-	}
-	if view.names != 0 && view.names != names_hash(designs) {
-		return false
-	}
-	if !render.view_has_root(view.bytes) || !deps_current(designs, view.deps) {
-		return false
-	}
-
-	versioned_root := root
-	versioned_root.version = view_version(view.deps, view.fonts, view.names)
-	if !render.frame_decode(view.bytes, versioned_root) {
-		return false
-	}
-
-	drawn_from(frame, view.deps, view.names)
-
-	if !deps_edited(designs, view.deps) {
-		card_drawn(frame, view.deps, view.fonts, view.names)
-	}
-
-	return true
 }
 
 drawn_in_full :: proc(key: string) -> bool {
@@ -416,9 +352,9 @@ SELECTED_FULL_PX :: 160
 FULL_DRAW_WEIGHT :: 64
 
 // load_frames fills in the stubs the renderer showed and wants, nearest the middle of the screen
-// first: the parse threads read kept views or parse frames, and finished ones are put in while the
-// frame has room. Frames the threads can't read are drawn here. Selected ones in view and big
-// enough to work in load first and stay in full.
+// first: the parse threads parse them, and finished ones are put in while the frame has room.
+// Frames the threads can't read are drawn here. Selected ones in view and big enough to work in
+// load first and stay in full.
 load_frames :: proc() {
 	if app.designs == nil do return
 
@@ -558,138 +494,6 @@ draw_in_full :: proc(key: string, lazy: bool) {
 key_frame :: proc(key: string) -> i64 {
 	id, _ := strconv.parse_i64(strings.truncate_to_byte(key, '-'))
 	return id
-}
-
-// views_flush writes the views drawn since the last flush, laid out. A view whose layout has not
-// settled (a font is still on its way) is written without it, and again with it once it settles.
-views_flush :: proc(final := false) {
-	fonts_moved := app.unsettled_loads != render.state.loads || final
-	revisit := len(app.unsettled_views) > 0 && fonts_moved
-	has_views := len(app.pending_views) > 0 || revisit
-	nothing_pending := !has_views && len(app.pending_cards) == 0
-	if nothing_pending || app.change_depth > 0 {
-		return
-	}
-
-	if has_views do render.layout_dirty_frames()
-
-	views_allocator := views_mem()
-	views := make([dynamic]db.View, 0, len(app.pending_views), views_allocator)
-	views_bytes := 0
-	app.unsettled_loads = render.state.loads
-
-	for i := len(app.unsettled_views) - 1; revisit && i >= 0; i -= 1 {
-		unsettled := &app.unsettled_views[i]
-		slot := view_slot(unsettled.of)
-		layout := render.layout_state(slot)
-		keep := slot >= 0 && layout != .Unsure && !final
-		if keep && layout == .Settled {
-			view := unsettled.view
-			view.deps = slice.clone(view.deps, views_allocator)
-			if laid_out := view_encode(&view, slot, views_allocator); laid_out {
-				append(&views, view)
-				views_bytes += len(view.bytes)
-				keep = false
-			}
-		}
-
-		if !keep {
-			unsettled_free(unsettled^)
-			unordered_remove(&app.unsettled_views, i)
-		}
-	}
-
-	for &view, i in app.pending_views {
-		view_of := app.pending_view_frames[i]
-		slot := view_slot(view_of)
-		if slot < 0 do continue
-
-		laid_out := view_encode(&view, slot, views_allocator)
-		append(&views, view)
-		views_bytes += len(view.bytes)
-
-		if !laid_out && render.layout_state(slot) == .Waiting && !final {
-			heap := runtime.heap_allocator()
-			unsettled := Unsettled_View {
-				view = view,
-				of = {key = strings.clone(view_of.key, heap), uid = view_of.uid},
-			}
-			unsettled.view.deps = slice.clone(view.deps, heap)
-			unsettled.view.bytes = nil
-			unsettled.view.card = nil
-			append(&app.unsettled_views, unsettled)
-		}
-	}
-
-	if len(views) == 0 && len(app.pending_cards) == 0 {
-		clear(&app.pending_views)
-		clear(&app.pending_view_frames)
-		return
-	}
-
-	batch := View_Batch {
-		arena = app.views_arena,
-		views = views[:],
-		cards = app.pending_cards[:],
-		bytes = views_bytes,
-	}
-	app.pending_views = nil
-	app.pending_view_frames = nil
-	app.pending_cards = nil
-	app.views_arena = nil
-
-	if loader_ready() {
-		views_send(batch)
-	} else {
-		if err := db.view_put(batch.views, batch.cards); err != nil do log.warn("view write:", err)
-		batch_free(batch)
-	}
-}
-
-@(private = "file")
-view_slot :: proc(view_of: View_Of) -> int {
-	slot := render.frame_slot(view_of.key)
-	if slot < 0 do return -1
-
-	drawn_frame := &render.state.frames[slot]
-	if drawn_frame.uid != view_of.uid || drawn_frame.dirty || drawn_frame.stub {
-		return -1
-	}
-
-	return slot
-}
-
-// view_encode fills in the view's bytes and card from the frame in slot, laid out.
-@(private = "file")
-view_encode :: proc(view: ^db.View, slot: int, allocator: runtime.Allocator) -> (laid_out: bool) {
-	view.bytes, laid_out = render.frame_encode(slot, allocator)
-
-	geometry, version, ok := render.card_of_frame(slot)
-	if !ok || version != view_version(view.deps, view.fonts, view.names) {
-		return laid_out
-	}
-
-	view.card = render.card_bytes(geometry, allocator)
-	frame := find_design(app.designs, view.frame)
-	if frame != nil && frame.card_src.ok {
-		frame.card = {
-			geometry = geometry,
-			has_view = true,
-			fonts    = view.fonts,
-			names    = view.names,
-			deps     = frame.card_src.deps,
-			ok       = true,
-		}
-	}
-
-	return laid_out
-}
-
-@(private = "file")
-unsettled_free :: proc(unsettled: Unsettled_View) {
-	heap := runtime.heap_allocator()
-	delete(unsettled.view.deps, heap)
-	delete(unsettled.of.key, heap)
 }
 
 // redraw draws again the page's frames of files and those placing them, however deep.
@@ -1679,7 +1483,6 @@ redraw_later :: proc(frame: ^Design, flash: bool) -> bool {
 
 	context.allocator = runtime.default_allocator()
 	app.redraws[frame.id] = flash
-	loader_skip_view(frame.id)
 	return true
 }
 

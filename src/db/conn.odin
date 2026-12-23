@@ -161,16 +161,23 @@ reclaim :: proc() -> Error {
 	return dsql.exec(conn, `PRAGMA incremental_vacuum(64)`)
 }
 
-// Closes this thread's connections, returning the first error.
+// Closes this thread's connection.
 close :: proc() -> Error {
-	views_err := views_close()
 	conn_err := dsql.close(conn)
 	conn = nil
 	images_untrack()
 
-	if views_err != nil do return views_err
-
 	return conn_err
+}
+
+// Builds until December 2026 kept every drawn screen in <database>.views, often hundreds of MB.
+old_views_remove :: proc() {
+	if db_file == "" || db_file == ":memory:" do return
+
+	for suffix in ([?]string{".views", ".views-wal", ".views-shm"}) {
+		file := fmt.tprintf("%s%s", db_file, suffix)
+		if os.exists(file) do os.remove(file)
+	}
 }
 
 // Changes when another connection commits to the database.

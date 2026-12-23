@@ -30,7 +30,7 @@ Document_Parser :: struct {
 	depth:         int,
 	err:           string,
 	// styles caches the declarations of each element's style attribute.
-	styles:        map[^Html_Node][dynamic]Decl,
+	styles:        map[^Html_Node][]Decl,
 	lists:         map[^Html_Node]List_Count,
 	// holder is the id of the node whose content is being read: a text alone in it is its
 	// inner node "text".
@@ -59,10 +59,16 @@ Document_Parser :: struct {
 // decls_of is the parsed style attribute of el; callers must not modify it.
 decls_of :: proc(parser: ^Document_Parser, el: ^Html_Node) -> []Decl {
 	if cached, ok := parser.styles[el]; ok {
-		return cached[:]
+		return cached
 	}
 
 	style, _ := html_attr(el, "style")
+	if el.data != "ol" && el.data != "li" {
+		decls := style_attr_decls(style)
+		parser.styles[el] = decls
+		return decls
+	}
+
 	decls := parse_style_attr(style)
 	// The type attribute of a list is a hint the style attribute overrides.
 	if el.data == "ol" || el.data == "li" {
@@ -72,7 +78,7 @@ decls_of :: proc(parser: ^Document_Parser, el: ^Html_Node) -> []Decl {
 			}
 		}
 	}
-	parser.styles[el] = decls
+	parser.styles[el] = decls[:]
 
 	return decls[:]
 }
@@ -92,7 +98,7 @@ new_parser :: proc(
 	parser.existing = make(map[string]bool, len(tree.nodes), heap)
 	parser.reusable = make(map[string]bool, allocator = heap)
 	parser.used = make(map[string]bool, allocator = heap)
-	parser.styles = make(map[^Html_Node][dynamic]Decl, allocator = heap)
+	parser.styles = make(map[^Html_Node][]Decl, allocator = heap)
 	parser.lists = make(map[^Html_Node]List_Count, allocator = heap)
 	for id in tree.nodes {
 		parser.existing[id] = true
@@ -122,7 +128,7 @@ parse_fragment :: proc(src: string) -> ([dynamic]^Html_Node, string) {
 			MAX_HTML_BYTES >> 10,
 		)
 	}
-	if !utf8.valid_string(src) do return nil, "the HTML is not valid UTF-8"
+	if !is_ascii(src) && !utf8.valid_string(src) do return nil, "the HTML is not valid UTF-8"
 
 	return html_parse_fragment(src)
 }
@@ -648,11 +654,7 @@ parse_element :: proc(
 
 	decls := decls_of(parser, el)
 	if tag == "svg" {
-		kept: [dynamic]Decl
-		for decl in decls {
-			if !SVG_PAINT_PROPS[decl.prop] do append(&kept, decl)
-		}
-		decls = kept[:]
+		decls = svg_box_decls(decls)
 	}
 
 	styled := is_control && styles_frame(decls)
@@ -2198,9 +2200,8 @@ rewrite_component_tags :: proc(
 			name_end += 1
 		}
 		name := src[start:name_end]
-		tag_end := tag_close(src, name_end)
 
-		if strings.equal_fold(name, "svg") {
+		if len(name) == len("svg") && strings.equal_fold(name, "svg") {
 			if closing {
 				svg_depth = max(svg_depth - 1, 0)
 			} else {
@@ -2208,7 +2209,13 @@ rewrite_component_tags :: proc(
 			}
 		}
 
-		if svg_depth > 0 || !is_component_tag(name, lib) || tag_end < 0 {
+		if svg_depth > 0 || !is_component_tag(name, lib) {
+			cursor += 1
+			continue
+		}
+
+		tag_end := tag_close(src, name_end)
+		if tag_end < 0 {
 			cursor += 1
 			continue
 		}

@@ -208,9 +208,20 @@ svg_markup :: proc(
 	set_attr(&root.attrs, "width", css_format_number(width))
 	set_attr(&root.attrs, "height", css_format_number(height))
 
+	if drawn, ok := svg_drawn(svg_element.svg_inner); ok {
+		markup_builder := strings.builder_make()
+		if err := html_render(&markup_builder, root); err != "" {
+			return "", strings.concatenate({"render svg: ", err})
+		}
+
+		opened := strings.trim_suffix(strings.to_string(markup_builder), "</svg>")
+		return svg_checked(strings.concatenate({opened, drawn, "</svg>"}))
+	}
+
 	copy_children(&svg_copy, svg_element, root)
 
-	if labels := svg_labels(root); len(labels) > 0 {
+	labels := svg_labels(root)
+	if len(labels) > 0 {
 		// Text inherits the page's font like in a browser, as the standalone markup has no page.
 		typo := inherit.typo
 		inherited := [?][2]string {
@@ -244,16 +255,29 @@ svg_markup :: proc(
 		return "", strings.concatenate({"render svg: ", err})
 	}
 
-	markup_size := strings.builder_len(markup_builder)
-	if markup_size > MAX_SVG_BYTES {
+	markup := strings.to_string(markup_builder)
+	// The text of labels takes its font from around the svg.
+	if svg_element.svg_inner != "" && len(labels) == 0 {
+		// No attribute holds a bare >, which is written escaped.
+		inner_start := strings.index_byte(markup, '>') + 1
+		drawn := strings.trim_suffix(markup[inner_start:], "</svg>")
+		svg_drawn_keep(svg_element.svg_inner, drawn)
+	}
+
+	return svg_checked(markup)
+}
+
+@(private = "file")
+svg_checked :: proc(markup: string) -> (string, string) {
+	if len(markup) > MAX_SVG_BYTES {
 		return "", limit_error(
 			"an svg is %d KiB, over the limit of %d KiB; simplify its paths or use an img",
-			markup_size >> 10,
+			len(markup) >> 10,
 			MAX_SVG_BYTES >> 10,
 		)
 	}
 
-	return strings.to_string(markup_builder), ""
+	return markup, ""
 }
 
 @(private = "file")

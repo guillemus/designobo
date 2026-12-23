@@ -74,7 +74,6 @@ def launch [fonts: string = "offline"] {
 
 def rm-db [file: string] {
     rm -f $file $"($file)-wal" $"($file)-shm"
-    glob $"($file).views*" | each {|view| rm -rf $view } | ignore
 }
 
 export def start [fixture?: string, --online] {
