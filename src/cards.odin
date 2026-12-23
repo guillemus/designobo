@@ -98,6 +98,8 @@ card_place :: proc(designs: ^Designs, frame: ^Design, root: render.Frame_Root) -
 }
 
 cards_snapshot :: proc() {
+	render.main_only()
+
 	if app.designs == nil do return
 
 	for frame in app.frames {
@@ -133,6 +135,8 @@ cards_snapshot :: proc() {
 // cards_request asks for the cards missing on the open page and, once, on the others too unless
 // near_only.
 cards_request :: proc(designs: ^Designs, near_only := false) {
+	render.main_only()
+
 	if designs == nil || !loader_ready() {
 		return
 	}
@@ -213,6 +217,8 @@ CARDS_WAIT_MS :: 3.0
 CARDS_REVISIT_MS :: 0.5
 
 cards_wait :: proc(designs: ^Designs, timeout_ms: f64) -> bool {
+	render.main_only()
+
 	if designs == nil || !loader_ready() {
 		return true
 	}

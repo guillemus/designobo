@@ -6,8 +6,8 @@ const timed_out = 124
 export def app [] { $env.DESIGNOBO_BIN? | default $"($repo)/build/designobo-fast" }
 export def out [] { $env.HL_OUT }
 export def db [] { $env.HL_DB }
-def step-timeout [] { $env.HEADLESS_STEP_TIMEOUT? | default 20 }
-def cli-timeout [] { $env.HEADLESS_CLI_TIMEOUT? | default 10 }
+def step-timeout [] { $env.HEADLESS_STEP_TIMEOUT? | default 20 | into int }
+def cli-timeout [] { $env.HEADLESS_CLI_TIMEOUT? | default 10 | into int }
 
 def first-match [pattern: string] {
     lines
@@ -102,6 +102,20 @@ export def fixture [name: string, build: closure] {
     mv -f $building $path
     rm-db $building
     $key | save --force $"($path).key"
+}
+
+# The benchmark's project: the same 120 screens on the pages "screens" and "board", 600 on "big", and
+# the empty "start".
+export def bench-board [] {
+    cd $"($repo)/tests/bench/canvas"
+    open --raw board.sql | ^sqlite3 -bail (db)
+    ^sqlite3 (db) "DELETE FROM images WHERE sha NOT IN (SELECT image FROM frame_images)"
+}
+
+# Starts the app again on the database it left.
+export def restart [] {
+    gone
+    launch
 }
 
 def do-steps [args: list<string>] {

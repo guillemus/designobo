@@ -124,6 +124,8 @@ font_intern :: proc(family: string, weight: i32, italic: bool) -> int {
 
 // Interns a style without asking for it (state Idle until style_request): fallback families.
 font_intern_lazy :: proc(family: string, weight: i32, italic := false) -> int {
+	fonts_read()
+
 	family := generic_family(family)
 
 	buf: [256]u8
@@ -432,6 +434,9 @@ on_font_file :: proc(id: int, data: [^]byte, size: int) -> bool {
 
 @(private = "file")
 face_open :: proc(id: int) -> bool {
+	shaping_only()
+	freetype_only()
+
 	font := &state.fonts[id]
 	data := state.files[font.file].data
 	face: ft.FT_Face
@@ -498,6 +503,9 @@ face_open :: proc(id: int) -> bool {
 // the other axes keep their defaults.
 @(private = "file")
 face_set_weight :: proc(face: ft.FT_Face, harfbuzz_font: hb.Hb_Font, wght: f32) {
+	shaping_only()
+	freetype_only()
+
 	if face.face_flags & ft.FT_FACE_FLAG_MULTIPLE_MASTERS == 0 {
 		return
 	}
@@ -531,6 +539,8 @@ face_set_weight :: proc(face: ft.FT_Face, harfbuzz_font: hb.Hb_Font, wght: f32) 
 
 // Whether the face serves `codepoint`: in its slice's ranges (CSS unicode-range) and in its cmap.
 font_has :: proc(font: ^Font, codepoint: rune) -> bool {
+	shaping_only()
+
 	if !file_has(&state.files[font.file], codepoint) {
 		return false
 	}
@@ -620,6 +630,8 @@ fonts_retry_failed :: proc() {
 // The style text is laid out with: itself, or the default family at its weight when it (or its
 // metrics face) failed.
 font_primary :: proc(id: int) -> int {
+	fonts_read()
+
 	style := &state.styles[id]
 	metrics_face_missing := style.metrics < 0 || state.fonts[style.metrics].state == .Failed
 	ready_without_metrics := style.state == .Ready && metrics_face_missing

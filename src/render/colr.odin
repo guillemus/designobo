@@ -142,6 +142,8 @@ put_box :: proc(builder: ^Builder, box: [4]f32) {
 
 // Has the font COLR v1 paints? Version 0 (flat layers) is left monochrome.
 font_has_colr :: proc(font: ^Font) -> bool {
+	freetype_only()
+
 	tag := c.ulong(hb.hb_tag("COLR"))
 	head: [4]byte
 	head_size := c.ulong(4)
@@ -168,6 +170,8 @@ color_glyph :: proc(
 	program: Vector_Glyph,
 	ok, pending: bool,
 ) {
+	freetype_only()
+
 	key := u64(font) << 48 | u64(glyph)
 	if cached, found := store.colors[key]; found {
 		return cached, cached.base != NO_VECTOR, false

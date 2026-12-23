@@ -198,6 +198,7 @@ run = [
   odin build src/render $COLLECTIONS -build-mode:test -out:build/render-test \
     -define:ODIN_TEST_THREADS=1 \
     -define:ODIN_TEST_TRACK_MEMORY=false \
+    -define:THREAD_CHECKS=true \
     "$LINK"
   ''',
   "./build/render-test",
@@ -372,6 +373,14 @@ run = [
   "tests/e2e.nu",
   "if ls build/asan/report* >/dev/null 2>&1; then cat build/asan/report*; exit 1; fi",
 ]
+
+# Slow and heavy: for CI, or once by hand after changing what threads share (src/render/threads.odin).
+# Everyday runs already check the thread rules, in `mise run test` and in every DUI_TEST build.
+[tasks."test:tsan"]
+description = "Look for data races with ThreadSanitizer; takes minutes, so it's for CI or one-off runs"
+depends = ["build:sqlite", "libs:dui"]
+raw_args = true
+run = "nice -n 15 tests/tsan.nu"
 
 [tasks.clean]
 description = "Remove build/"

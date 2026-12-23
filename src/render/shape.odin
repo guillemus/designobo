@@ -85,6 +85,8 @@ BF_HIDDEN :: 4 // no loaded font covers the character yet
 SHAPE_POOL_MAX :: 600_000 // glyphs; the cache restarts empty past this at the next frame
 
 shaper_init :: proc(shaper: ^Shaper, allocator: runtime.Allocator) {
+	shaping_only()
+
 	shaper.buffer = hb.hb_buffer_create()
 	shaper.scripts = sb.SBScriptLocatorCreate()
 
@@ -248,6 +250,8 @@ shape_paragraph :: proc(
 	no_ligatures: bool,
 	direction: Text_Dir,
 ) -> Shaped {
+	fonts_read()
+
 	shaper := shaper_here()
 	key := shape_key(text, runs, no_ligatures, direction)
 	if cached, ok := shaper.cache[key]; ok {
@@ -703,6 +707,8 @@ han_preference :: proc(text: string) -> Han_Pref {
 // appends the glyphs to the pool in logical order.
 @(private = "file")
 shape_run :: proc(text: string, from, to: int, features: []hb.Hb_Feature, result: ^Shaped) {
+	shaping_only()
+
 	shaper := shaper_here()
 	font_idx := int(shaper.font[from])
 

@@ -10,12 +10,13 @@ import "core:thread"
 
 @(private = "file")
 Grave :: struct {
-	mutex:   sync.Mutex,
-	cond:    sync.Cond,
-	list:    [dynamic]^virtual.Arena,
-	ids:     [dynamic]map[string]Node_Ref,
-	calls:   [dynamic]Grave_Call,
-	started: bool,
+	mutex: sync.Mutex,
+	cond:  sync.Cond,
+	list:  [dynamic]^virtual.Arena,
+	ids:   [dynamic]map[string]Node_Ref,
+	calls: [dynamic]Grave_Call,
+	// Any thread may be the first to bury something.
+	start: sync.Once,
 }
 
 Grave_Call :: struct {
@@ -70,9 +71,11 @@ bury_ids :: proc(ids: map[string]Node_Ref) {
 
 @(private = "file")
 grave_start :: proc() {
-	if grave.started do return
+	sync.once_do(&grave.start, grave_open)
+}
 
-	grave.started = true
+@(private = "file")
+grave_open :: proc() {
 	grave.list = make([dynamic]^virtual.Arena, runtime.heap_allocator())
 	grave.ids = make([dynamic]map[string]Node_Ref, runtime.heap_allocator())
 	grave.calls = make([dynamic]Grave_Call, runtime.heap_allocator())

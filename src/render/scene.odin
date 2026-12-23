@@ -742,6 +742,8 @@ Frame_Root :: struct {
 
 // put_frame draws doc, already expanded, as the frame with root's id, replacing the one there.
 put_frame :: proc(doc: design.Document, root: Frame_Root) -> int {
+	main_only()
+
 	started_at := host_now()
 	defer mem.dynamic_arena_reset(&state.parse_arena)
 
@@ -763,6 +765,8 @@ put_frame :: proc(doc: design.Document, root: Frame_Root) -> int {
 }
 
 install_frame :: proc(new_frame: Frame) -> int {
+	main_only()
+
 	frame := new_frame
 	armed := flash_armed
 	flash_armed = false
@@ -811,6 +815,8 @@ install_frame :: proc(new_frame: Frame) -> int {
 }
 
 swap_frame :: proc(slot: int, frame: Frame) {
+	main_only()
+
 	frame := frame
 	tint_carry(&frame, &state.frames[slot])
 	unindex_frame(slot)
@@ -823,6 +829,8 @@ swap_frame :: proc(slot: int, frame: Frame) {
 
 // clear_frames removes every frame, as when leaving a project.
 clear_frames :: proc() {
+	main_only()
+
 	doomed := make([dynamic]^virtual.Arena, 0, len(state.frames), context.temp_allocator)
 	for &frame in state.frames {
 		screen_detach(frame.pic)
@@ -845,6 +853,8 @@ clear_frames :: proc() {
 
 // The canvas closed: what was kept to come back to a page fast goes. After clear_frames.
 canvas_closed :: proc() {
+	main_only()
+
 	previews_forget()
 	lives_clear()
 	slice.fill(state.image_missing[:], false)
@@ -854,6 +864,8 @@ canvas_closed :: proc() {
 
 // Puts the frames with these root ids in this paint order, in the slots they hold; others stay.
 order_frames :: proc(ids: []string) {
+	main_only()
+
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 
 	from_slots := make([dynamic]int, 0, len(ids), context.temp_allocator)
@@ -896,6 +908,8 @@ move_frame :: proc(id: string, x, y: f64) -> bool {
 // Linear in the nodes of the removed frames and of those that slide down: leaving a page drops
 // hundreds at once, and re-indexing every node per frame took about a second.
 remove_frames :: proc(ids: string) -> int {
+	main_only()
+
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 
 	gone := make(map[int]struct{}, 16, context.temp_allocator)
@@ -1139,6 +1153,8 @@ unindex_frame :: proc(slot: int) {
 }
 
 layout_dirty_frames :: proc() {
+	main_only()
+
 	if state.layout_gen == state.scene_gen do return
 	state.layout_gen = state.scene_gen
 
@@ -1171,6 +1187,8 @@ layout_dirty_frames :: proc() {
 }
 
 layout_one :: proc(slot: int) {
+	main_only()
+
 	if slot < 0 || slot >= len(state.frames) {
 		return
 	}
@@ -1190,6 +1208,8 @@ layout_one :: proc(slot: int) {
 }
 
 mark_all_dirty :: proc() {
+	main_only()
+
 	for &frame in state.frames {
 		frame.dirty = true
 	}

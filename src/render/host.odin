@@ -111,6 +111,8 @@ gpu_texture_bump :: proc(texture: u32) {
 
 // A texture of format TEX_R8 or TEX_RGBA8 for uploads, or TEX_TARGET for passes to draw into.
 gpu_create_texture :: proc(w, h: i32, format: i32) -> u32 {
+	main_only()
+
 	switch format {
 	case TEX_TARGET:
 		return dui.target_create(host.gpu, int(w), int(h))
@@ -121,16 +123,22 @@ gpu_create_texture :: proc(w, h: i32, format: i32) -> u32 {
 }
 
 host_image_texture :: proc(decoded: dui.Decoded) -> u32 {
+	main_only()
+
 	decoded := decoded
 	return dui.texture_create_image(host.gpu, &decoded)
 }
 
 gpu_texture_upload :: proc(texture: u32, x, y, w, h: i32, format: i32, data: rawptr, size: int) {
+	main_only()
+
 	bytes := ([^]u8)(data)[:size]
 	dui.texture_upload(host.gpu, texture, int(x), int(y), int(w), int(h), bytes)
 }
 
 gpu_delete_texture :: proc(texture: u32) {
+	main_only()
+
 	if texture == 0 do return
 
 	dui.texture_destroy(host.gpu, texture)
@@ -263,6 +271,8 @@ gpu_trim :: proc() {
 
 // Font requests are answered between frames, as the browser answered them later.
 host_font_load :: proc(style: i32, family: string, weight: i32, italic: b32) {
+	main_only()
+
 	request := Font_Request {
 		style  = style,
 		family = strings.clone(family, requests_alloc()),
@@ -273,10 +283,14 @@ host_font_load :: proc(style: i32, family: string, weight: i32, italic: b32) {
 }
 
 host_font_file :: proc(file: i32) {
+	main_only()
+
 	append(&host.file_requests, file)
 }
 
 host_font_id :: proc(key: string) -> i32 {
+	main_only()
+
 	if known_id, ok := host.file_keys[key]; ok {
 		return known_id
 	}
@@ -309,6 +323,8 @@ host_take_wait :: proc() {
 
 // Answers what the renderer asked for since the last call. Returns whether anything arrived.
 host_poll :: proc() -> bool {
+	main_only()
+
 	// Answering a request can make more, which go to the other arena.
 	host.requests_at = 1 - host.requests_at
 	arena.reset(&host.requests_mem[host.requests_at])

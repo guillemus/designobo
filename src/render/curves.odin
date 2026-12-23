@@ -252,6 +252,8 @@ OUTLINE_FUNCS := ft.FT_Outline_Funcs {
 
 @(private = "file")
 build_vector :: proc(store: ^Glyph_Store, outline: Outline, scale: f32) -> Vector_Glyph {
+	freetype_only()
+
 	curves := &scratch.curves
 	clear(curves)
 	curves_start := len(store.curves)

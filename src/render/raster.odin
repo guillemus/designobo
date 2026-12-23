@@ -29,6 +29,8 @@ scratch: struct {
 }
 
 glyph_outline :: proc(font: ^Font, glyph: u32) -> (Outline, bool) {
+	freetype_only()
+
 	load_flags: i32 =
 		ft.FT_LOAD_NO_SCALE |
 		ft.FT_LOAD_NO_HINTING |
@@ -80,6 +82,8 @@ raster_outline :: proc(
 	scale, shift_x: f32,
 	x0, y0, x, y, w, h: i32,
 ) {
+	freetype_only()
+
 	source := glyph.outline
 	point_count := int(source.n_points)
 	if scratch.points.allocator.procedure == nil {

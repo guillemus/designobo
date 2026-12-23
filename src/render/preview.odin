@@ -162,11 +162,15 @@ previews_init :: proc(previews: ^Previews) {
 }
 
 fresh_version :: proc() -> u64 {
+	main_only()
+
 	state.preview.versions += 1
 	return VERSION_FRESH | state.preview.versions
 }
 
 screen_attach :: proc(key: string) -> i32 {
+	main_only()
+
 	previews := &state.preview
 	if existing_id, ok := previews.screen_ids[key]; ok {
 		screen := &previews.screens[existing_id]
@@ -197,6 +201,8 @@ screen_attach :: proc(key: string) -> i32 {
 }
 
 screen_detach :: proc(id: i32) {
+	main_only()
+
 	previews := &state.preview
 	if id < 0 || int(id) >= len(previews.screens) {
 		return

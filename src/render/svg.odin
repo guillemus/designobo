@@ -76,6 +76,8 @@ svg_cache_init :: proc(cache: ^Svg_Cache) {
 }
 
 svg_intern :: proc(markup: string, color: Color) -> int {
+	main_only()
+
 	buf: [8]u8
 	tail := [SVG_KEY_TAIL]u8{0, color.r, color.g, color.b, color.a}
 	copy(buf[:], tail[:])
@@ -115,6 +117,8 @@ svg_markup :: proc(svg: ^Svg) -> string {
 }
 
 svg_release :: proc(id: int) {
+	main_only()
+
 	svg := &state.svgs[id]
 	svg_forget_rasters(u64(id))
 
@@ -181,6 +185,8 @@ svg_raster_size :: proc(box_w, box_h: f32) -> (raster_w, raster_h: i32, exact: b
 // per-frame raster budget, or while a new big raster is still being drawn, it falls back to the
 // newest complete raster of any size and asks for another frame.
 svg_raster :: proc(id: int, raster_w, raster_h: i32) -> (Svg_Raster, bool) {
+	main_only()
+
 	cache := &state.svg_cache
 	svg := &state.svgs[id]
 	key := u64(id) << 40 | u64(raster_w) << 20 | u64(raster_h)

@@ -5,7 +5,6 @@ import "base:runtime"
 import "core:mem"
 import "core:mem/virtual"
 import "core:strings"
-import "core:sync"
 
 // Frames made off the main thread. A parse thread owns a Frame_Maker: frame_make_from flattens a
 // document and lays it out there, and the main thread only puts the result on the canvas
@@ -14,9 +13,9 @@ import "core:sync"
 // Fonts, images and svgs belong to the main thread. A made frame names the ones it uses in its
 // Frame_Refs and put_made looks them up. Laying out needs the fonts themselves, so the main thread
 // changes them, and calls HarfBuzz, only between fonts_write_begin and fonts_write_end, while
-// makers read them under fonts_lock. A maker never changes them: a frame that needs a font nobody
-// asked for yet comes without its layout, and once the main thread has asked, a maker lays it out
-// again (made_wants_maker, frame_make_again).
+// makers read them between fonts_read_begin and fonts_read_end (threads.odin). A maker never
+// changes them: a frame that needs a font nobody asked for yet comes without its layout, and once
+// the main thread has asked, a maker lays it out again (made_wants_maker, frame_make_again).
 
 Frame_Maker :: struct {
 	// frame's arrays are kept from one document to the next; the made frame is a copy that fits.
@@ -74,12 +73,20 @@ frame_maker_open :: proc() -> ^Frame_Maker {
 	context.allocator = runtime.heap_allocator()
 
 	maker := new(Frame_Maker)
-	shaper_init(&maker.shaper, context.allocator)
+	frame_maker = maker
+	{
+		// Its buffer is HarfBuzz's.
+		fonts_read_begin()
+		defer fonts_read_end()
+		shaping_begin()
+		defer shaping_end()
+
+		shaper_init(&maker.shaper, context.allocator)
+	}
 	text_scratch_init(&maker.text, context.allocator)
 	frame_arrays_init(&maker.frame, context.allocator)
 	refs_init(&maker.refs, context.allocator)
 
-	frame_maker = maker
 	return maker
 }
 
@@ -134,7 +141,9 @@ frame_make_again :: proc(made: ^Made_Frame) {
 
 @(private = "file")
 maker_layout :: proc(maker: ^Frame_Maker, made: ^Made_Frame, fonts_set: bool) -> bool {
-	sync.shared_guard(&fonts_lock)
+	fonts_read_begin()
+	defer fonts_read_end()
+
 	if maker.fonts_gen != fonts_gen || len(maker.shaper.pool) > MAKER_POOL_MAX {
 		clear(&maker.shaper.cache)
 		clear(&maker.shaper.pool)
@@ -209,6 +218,8 @@ made_stands :: proc(made: ^Made_Frame) -> bool {
 // made_wants_maker asks for the fonts a made frame lacks, and reports whether a maker can lay it
 // out again with what the main thread knows now.
 made_wants_maker :: proc(made: ^Made_Frame) -> bool {
+	main_only()
+
 	if made_stands(made) || made.frame.arena == nil || made.tries >= MADE_TRIES_MAX {
 		return false
 	}
@@ -242,6 +253,8 @@ made_fonts_intern :: proc(made: ^Made_Frame, frame: ^Frame) {
 // put_made puts a made frame on the canvas as root, like put_frame. One the maker couldn't lay
 // out, or whose fonts changed since, is left dirty for layout_one.
 put_made :: proc(made: ^Made_Frame, root: Frame_Root) -> int {
+	main_only()
+
 	context.allocator = runtime.default_allocator()
 
 	// The layout of a text being typed in also places its caret, which only the main thread does.
@@ -505,10 +518,7 @@ refs_pack :: proc(
 	return refs
 }
 
-// --- Who may touch the fonts.
-
-@(private)
-fonts_lock: sync.RW_Mutex
+// --- What changed about the fonts. threads.odin says who may touch them.
 
 // Goes up when any text may come out different, as when a font went away.
 @(private)
@@ -522,68 +532,22 @@ fonts_arrived: u64
 @(private)
 fonts_known: u64
 
-@(private = "file")
-fonts_write_depth: int
-
-@(private = "file")
-fonts_wanted: bool
-
-// HarfBuzz is built for one thread, so makers take turns with it.
-@(private = "file")
-makers_shaping: sync.Mutex
-
-// fonts_write_begin keeps the makers out while the main thread changes the fonts. It nests.
 @(private)
-fonts_write_begin :: proc() {
-	if fonts_write_depth == 0 {
-		sync.atomic_store(&fonts_wanted, true)
-		sync.lock(&fonts_lock)
-		sync.atomic_store(&fonts_wanted, false)
-	}
-
-	fonts_write_depth += 1
-}
-
-@(private)
-fonts_learn_begin :: proc() {
-	fonts_write_begin()
+fonts_learn_begin :: proc(loc := #caller_location) {
+	fonts_write_begin(loc)
 	fonts_known += 1
-}
-
-@(private)
-fonts_write_end :: proc() {
-	fonts_write_depth -= 1
-	if fonts_write_depth == 0 do sync.unlock(&fonts_lock)
 }
 
 // fonts_yield lets the main thread in between two paragraphs, so it never waits for a whole
 // frame's layout.
 @(private)
 fonts_yield :: proc() {
-	if frame_maker == nil || !sync.atomic_load(&fonts_wanted) do return
+	if frame_maker == nil || !fonts_are_wanted() do return
 
-	sync.shared_unlock(&fonts_lock)
-	sync.shared_lock(&fonts_lock)
+	fonts_read_end()
+	fonts_read_begin()
 	changed := frame_maker.fonts_gen != fonts_gen || frame_maker.fonts_arrived != fonts_arrived
 	if changed do frame_maker.needs_main = true
-}
-
-@(private)
-shaping_begin :: proc() {
-	if frame_maker != nil {
-		sync.lock(&makers_shaping)
-	} else {
-		fonts_write_begin()
-	}
-}
-
-@(private)
-shaping_end :: proc() {
-	if frame_maker != nil {
-		sync.unlock(&makers_shaping)
-	} else {
-		fonts_write_end()
-	}
 }
 
 // maker_stops reports that this is a maker's thread, which may not do what the caller is about to.

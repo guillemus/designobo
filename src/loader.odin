@@ -15,6 +15,8 @@ import "core:thread"
 import "libs:dui"
 
 LOAD_THREADS_MAX :: 8
+// Set by test:tsan, so a CI machine with few cores also has threads to race.
+LOAD_THREADS :: #config(LOAD_THREADS, 0)
 LOAD_REQUEST_MAX :: 512
 LOAD_DONE_MAX :: 256
 // What placing any screen costs, in nodes laid out. Without it, small screens make big ones look
@@ -101,6 +103,8 @@ Loader :: struct {
 loader: Loader
 
 loader_ready :: proc() -> bool {
+	render.main_only()
+
 	if loader.tried do return loader.running
 
 	loader.tried = true
@@ -117,6 +121,7 @@ loader_ready :: proc() -> bool {
 	loader.generation = 1
 
 	thread_count := clamp(os.get_processor_core_count() - 2, 1, LOAD_THREADS_MAX)
+	when LOAD_THREADS > 0 do thread_count = LOAD_THREADS
 	loader.threads = make([]^thread.Thread, thread_count)
 	for &worker in loader.threads {
 		worker = thread.create_and_start(parse_worker, applog.thread_context())
@@ -127,6 +132,8 @@ loader_ready :: proc() -> bool {
 }
 
 loader_stop :: proc() {
+	render.main_only()
+
 	if !loader.running do return
 
 	sync.lock(&loader.mutex)
@@ -159,6 +166,8 @@ loader_can_parse :: proc(frame: ^Design) -> bool {
 }
 
 loader_reset :: proc() {
+	render.main_only()
+
 	if !loader.running do return
 
 	sync.lock(&loader.mutex)
@@ -198,6 +207,8 @@ loader_pending :: proc() -> bool {
 // loader_request has the threads read these frames, in this order, and no longer the ones asked
 // for before unless more.
 loader_request :: proc(designs: ^Designs, ids: []i64, more := false) {
+	render.main_only()
+
 	if !loader.running do return
 
 	new_index: ^Frame_Index
@@ -264,6 +275,8 @@ parsed_weight :: proc(parsed: ^Parsed) -> int {
 }
 
 loader_install :: proc(designs: ^Designs) {
+	render.main_only()
+
 	if !loader.running do return
 
 	removed := false

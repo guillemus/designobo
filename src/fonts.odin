@@ -84,6 +84,8 @@ font_key :: proc(
 }
 
 load_custom_fonts :: proc() {
+	render.main_only()
+
 	context.allocator = runtime.heap_allocator()
 
 	for _, faces in fonts.custom {
@@ -286,6 +288,8 @@ font_source :: proc(
 	ok: bool,
 	loading: bool,
 ) {
+	render.main_only()
+
 	if strings.has_prefix(family, FONT_PREVIEW) {
 		key, synth, ok = preview_source(family[len(FONT_PREVIEW):])
 		return
@@ -445,6 +449,8 @@ url_escape :: proc(text: string) -> string {
 }
 
 font_cached :: proc(key: string) -> bool {
+	render.main_only()
+
 	if key in fonts.cached do return true
 	exists := db.font_exists(key) or_else false
 	if !exists do return false
@@ -454,6 +460,8 @@ font_cached :: proc(key: string) -> bool {
 }
 
 font_fetch :: proc(key, family, url: string) {
+	render.main_only()
+
 	if fonts.offline || key in fonts.queued {
 		return
 	}
@@ -598,6 +606,8 @@ put_fonts :: proc(done: []Font_Done, transaction: bool) -> (err: db.Error) {
 
 // A CLI command takes them inside its transaction.
 take_fonts :: proc(transaction := true) -> bool {
+	render.main_only()
+
 	if !fonts.started do return false
 
 	done := make([dynamic]Font_Done, context.temp_allocator)

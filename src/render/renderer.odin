@@ -145,6 +145,8 @@ Node_Ref :: struct {
 }
 
 renderer_init :: proc(css_w, css_h, pixel_ratio: f32) -> bool {
+	threads_init()
+
 	state.css_w = css_w
 	state.css_h = css_h
 	state.pixel_ratio = pixel_ratio
@@ -196,7 +198,10 @@ renderer_init :: proc(css_w, css_h, pixel_ratio: f32) -> bool {
 	state.sweep_index = -1
 	ramps_init(&state.ramps, ramps_full, allocator)
 	units_init()
+
+	shaping_begin()
 	shaper_init(&state.shaper, state.allocator)
+	shaping_end()
 	text_scratch_init(&state.text, state.allocator)
 
 	state.ui_font = font_intern("Funnel Display", 500, false)
@@ -206,12 +211,16 @@ renderer_init :: proc(css_w, css_h, pixel_ratio: f32) -> bool {
 }
 
 scene_changed :: proc "contextless" () {
+	main_only()
+
 	state.dirty = true
 	state.scene_gen += 1
 	state.content_gen += 1
 }
 
 scene_moved :: proc "contextless" () {
+	main_only()
+
 	state.dirty = true
 	state.scene_gen += 1
 }
@@ -222,12 +231,16 @@ ramps_full :: proc() {
 }
 
 ramps_restart :: proc() {
+	main_only()
+
 	ramps_reset(&state.ramps)
 	state.base_gen += 1
 	resources_changed()
 }
 
 resources_changed :: proc "contextless" () {
+	main_only()
+
 	state.resource_gen += 1
 }
 
@@ -242,6 +255,8 @@ render_begin :: proc(scene: bool) {
 
 // Once a frame before anything draws: budgets, caches and layout.
 frame_begin :: proc() {
+	main_only()
+
 	prof.zone("frame begin")
 	state.frame_start = host_now()
 	state.frame_index += 1
@@ -301,6 +316,8 @@ frame_begin :: proc() {
 
 // The scene with its labels and highlights, drawn at the next flush.
 scene_push :: proc() {
+	main_only()
+
 	if !scene_reuse() do scene_build()
 
 	state.cache.pending = true

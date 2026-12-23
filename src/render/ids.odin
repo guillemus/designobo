@@ -26,11 +26,15 @@ ids_shard :: #force_inline proc(index: ^Id_Index, id: string) -> ^map[string]Nod
 }
 
 node_ref :: proc(id: string) -> (Node_Ref, bool) {
+	main_only()
+
 	shard := ids_shard(&state.node_ids, id)
 	return shard^[id]
 }
 
 node_ref_ptr :: proc(id: string) -> (^Node_Ref, bool) {
+	main_only()
+
 	shard := ids_shard(&state.node_ids, id)
 	return &shard^[id]
 }

@@ -47,6 +47,8 @@ image_source :: proc(url: string, allocator: runtime.Allocator) -> ([]u8, bool) 
 }
 
 image_intern :: proc(url: string) -> int {
+	main_only()
+
 	context.allocator = state.allocator
 	id := dui.image_cache_intern(&state.images, url)
 	if id >= len(state.image_used) {
@@ -60,6 +62,8 @@ image_intern :: proc(url: string) -> int {
 // Images load lazily the first time they are drawn, so off-screen frames fetch nothing.
 // box_w/box_h is the box the image is drawn into in device px, which sizes the decode.
 image_request :: proc(id: int, box_w, box_h: f32, fit: Image_Fit) -> ^Image {
+	main_only()
+
 	image := &state.images.list[id]
 	dui.image_cache_draw(&state.images, id, image_drawn_px(image, box_w, box_h, fit))
 	return image
@@ -88,6 +92,8 @@ image_drawn_px :: proc(image: ^Image, box_w, box_h: f32, fit: Image_Fit) -> f32 
 
 // Uploads finished decodes as the frame's image budget allows.
 images_poll :: proc() -> (arrived: bool) {
+	main_only()
+
 	for dui.sched_room(sched, dui.UNIT_IMAGE, dui.decode_next_weight(&state.decoder)) {
 		decoded := dui.decode_take_one(&state.decoder) or_break
 
@@ -126,6 +132,8 @@ image_recovered :: proc(missing: bool, loads: u64) -> bool {
 }
 
 image_release :: proc(id: int) {
+	main_only()
+
 	context.allocator = state.allocator
 	dui.image_cache_forget(&state.images, id)
 	state.image_missing[id] = false

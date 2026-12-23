@@ -57,6 +57,8 @@ def build [tree: string, bin: string] {
         -minimum-os-version:15.0
         -define:DUI_TEST=true
         -define:DESIGNOBO_TRACE=true
+        # Off, as in the build that ships.
+        -define:THREAD_CHECKS=false
         "-extra-linker-flags:-Wl,-no_warn_duplicate_libraries"
     ]
     ^odin build $"($tree)/src" ...$flags
