@@ -81,6 +81,39 @@ effect_layered :: proc(effect: ^Effect, blend := true) -> bool {
 	return effect.filter_count > 0 || blends || effect.has_clip || effect.mask >= 0
 }
 
+// Whether a node is a picture and nothing else, under color functions alone: its instance applies
+// them as it draws (filter_inline_matrix), without a layer. What a filter also covers (a border, a
+// shadow, an outline, a background) needs one.
+filter_inline :: proc(node: ^Node, effect: ^Effect) -> bool {
+	if effect == nil || effect.filter_count == 0 || node.kind != .Image do return false
+
+	for filter in effect.filters[:effect.filter_count] {
+		if filter.kind == .Blur || filter.kind == .Drop_Shadow do return false
+	}
+
+	alone :=
+		node.stroke_width <= 0 &&
+		node.outline_width <= 0 &&
+		node.shadow_count == 0 &&
+		node.layer_count == 0 &&
+		node.under.a == 0
+	other_effects :=
+		effect.blend != 0 ||
+		effect.has_clip ||
+		effect.mask >= 0 ||
+		effect.text_clip ||
+		effect.backdrop_count > 0
+	return alone && !other_effects
+}
+
+filter_inline_matrix :: proc(effect: ^Effect) -> Color_Matrix {
+	colors := MATRIX_IDENTITY
+	for filter in effect.filters[:effect.filter_count] {
+		colors = matrix_then(colors, filter_matrix(filter))
+	}
+	return colors
+}
+
 len_of :: proc(length: design.Length) -> Len {
 	if length.percent do return {f32(length.value) / 100, true}
 	return {f32(length.value), false}
@@ -222,6 +255,19 @@ matrix_then :: proc(a, b: Color_Matrix) -> (out: Color_Matrix) {
 	return
 }
 
+// A color through a matrix, as the shader's layer_effects.
+color_filtered :: proc(color: Color, colors: Color_Matrix) -> Color {
+	filtered: Color
+	for row in 0 ..< 4 {
+		value := colors[row][4]
+		for channel in 0 ..< 4 {
+			value += colors[row][channel] * f32(color[channel]) / 255
+		}
+		filtered[row] = u8(math.round(clamp(value, 0, 1) * 255))
+	}
+	return filtered
+}
+
 // Puts words in the paint storage once, where the shader reads them, and returns their offset.
 store_words :: proc(words: []u32) -> u32 {
 	store := &state.glyph_store
@@ -239,6 +285,9 @@ EFFECT_MASK :: 2
 EFFECT_PAINT :: 4
 EFFECT_POLYGON :: 8
 EFFECT_WARP :: 16
+
+// Tells the shader an image fill has an effect record at its color0, beside bg_repeat's two bits.
+IMAGE_FILTERED :: 4
 
 // An effect record (gpu.wgsl layer_effects). With EFFECT_WARP it ends in to_texels, a 3x3 row by
 // row from device px to the texels of a texture of size texels.

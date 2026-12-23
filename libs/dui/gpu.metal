@@ -2098,18 +2098,24 @@ fragment fsOutput fs(
                                         metal::float2 in_hi = metal::select(metal::float2(1.0), metal::clamp(((metal::float2(1.0) - uv_4) / px) + metal::float2(0.5), metal::float2(0.0), metal::float2(1.0)), hi_4 > metal::float2(1.0));
                                         metal::float4 _e409 = fill;
                                         fill = _e409 * (((in_lo.x * in_lo.y) * in_hi.x) * in_hi.y);
+                                        if ((v.extra.x & 4u) != 0u) {
+                                            metal::uint4 b_10 = naga_f2u32(metal::rint(v.color0_ * 255.0));
+                                            metal::float4 _e442 = fill;
+                                            metal::float4 _e446 = layer_effects(((b_10.x | (b_10.y << 8u)) | (b_10.z << 16u)) | (b_10.w << 24u), _e442, metal::float2(0.0), 1.0, bands, _buffer_sizes);
+                                            fill = _e446;
+                                        }
                                     } else {
                                         if (fill_kind == 4u) {
-                                            metal::uint4 b_10 = naga_f2u32(metal::rint(v.color0_ * 255.0));
-                                            metal::float4 _e443 = css_paint(((b_10.x | (b_10.y << 8u)) | (b_10.z << 16u)) | (b_10.w << 24u), pos_4 - v.rect.xy, v.rect.zw, bands, _buffer_sizes);
-                                            fill = _e443;
+                                            metal::uint4 b_11 = naga_f2u32(metal::rint(v.color0_ * 255.0));
+                                            metal::float4 _e472 = css_paint(((b_11.x | (b_11.y << 8u)) | (b_11.z << 16u)) | (b_11.w << 24u), pos_4 - v.rect.xy, v.rect.zw, bands, _buffer_sizes);
+                                            fill = _e472;
                                         }
                                     }
                                 }
                             }
-                            metal::float4 _e444 = fill;
-                            float _e445 = coverage(_e267);
-                            color = _e444 * _e445;
+                            metal::float4 _e473 = fill;
+                            float _e474 = coverage(_e267);
+                            color = _e473 * _e474;
                             float stroke_width = v.params.y;
                             if (stroke_width > 0.0) {
                                 uint stroke_align = v.kinds.w;
@@ -2119,50 +2125,50 @@ fragment fsOutput fs(
                                     metal::float2 hi_5 = (v.rect.xy + v.rect.zw) - metal::float2(v.uv.y, v.uv.z);
                                     metal::float4 shrink_1 = metal::float4(metal::max(v.uv.x, v.uv.w), metal::max(v.uv.x, v.uv.y), metal::max(v.uv.z, v.uv.y), metal::max(v.uv.z, v.uv.w));
                                     metal::float4 ir = metal::max(v.radii - shrink_1, metal::float4(0.0));
-                                    metal::float4 _e491 = inner_radii_y(v.radii_y, shrink_1);
+                                    metal::float4 _e520 = inner_radii_y(v.radii_y, shrink_1);
                                     if (hi_5.x > lo_7.x) {
                                         local_2 = hi_5.y > lo_7.y;
                                     } else {
                                         local_2 = false;
                                     }
-                                    bool _e503 = local_2;
-                                    if (_e503) {
-                                        float _e511 = sd_ellipse_box(pos_4 - ((lo_7 + hi_5) * 0.5), (hi_5 - lo_7) * 0.5, ir, _e491);
-                                        di = _e511;
+                                    bool _e532 = local_2;
+                                    if (_e532) {
+                                        float _e540 = sd_ellipse_box(pos_4 - ((lo_7 + hi_5) * 0.5), (hi_5 - lo_7) * 0.5, ir, _e520);
+                                        di = _e540;
                                     }
-                                    float _e512 = coverage(_e267);
-                                    float _e513 = di;
-                                    float _e514 = coverage(_e513);
-                                    s = metal::clamp(_e512 - _e514, 0.0, 1.0);
+                                    float _e541 = coverage(_e267);
+                                    float _e542 = di;
+                                    float _e543 = coverage(_e542);
+                                    s = metal::clamp(_e541 - _e543, 0.0, 1.0);
                                     uint style_3 = v.extra.y & 255u;
                                     if (style_3 != 0u) {
-                                        float _e525 = s;
-                                        float _e528 = dash_mask(p_20, half_size_7, v.radii, bw, stroke_width, 0.0, stroke_width, style_3);
-                                        s = _e525 * _e528;
+                                        float _e554 = s;
+                                        float _e557 = dash_mask(p_20, half_size_7, v.radii, bw, stroke_width, 0.0, stroke_width, style_3);
+                                        s = _e554 * _e557;
                                     }
                                     uint sides = (v.extra.y >> 8u) & 15u;
                                     if (sides != 0u) {
-                                        float _e538 = s;
-                                        uint _e544 = border_side(pos_4 - v.rect.xy, v.rect.zw, bw);
-                                        s = _e538 * static_cast<float>((sides >> _e544) & 1u);
+                                        float _e567 = s;
+                                        uint _e573 = border_side(pos_4 - v.rect.xy, v.rect.zw, bw);
+                                        s = _e567 * static_cast<float>((sides >> _e573) & 1u);
                                     }
                                 } else {
                                     float inner_1 = (stroke_align == 0u) ? stroke_width : ((stroke_align == 1u) ? (stroke_width * 0.5) : 0.0);
                                     float outer_1 = stroke_width - inner_1;
-                                    float _e561 = coverage(_e267 - outer_1);
-                                    float _e563 = coverage(_e267 + inner_1);
-                                    s = metal::clamp(_e561 - _e563, 0.0, 1.0);
+                                    float _e590 = coverage(_e267 - outer_1);
+                                    float _e592 = coverage(_e267 + inner_1);
+                                    s = metal::clamp(_e590 - _e592, 0.0, 1.0);
                                     if (v.extra.y != 0u) {
-                                        float _e572 = s;
-                                        float _e577 = dash_mask(p_20, half_size_7, v.radii, metal::float4(stroke_width), stroke_width, outer_1, inner_1, v.extra.y);
-                                        s = _e572 * _e577;
+                                        float _e601 = s;
+                                        float _e606 = dash_mask(p_20, half_size_7, v.radii, metal::float4(stroke_width), stroke_width, outer_1, inner_1, v.extra.y);
+                                        s = _e601 * _e606;
                                     }
                                 }
-                                metal::float4 _e580 = premul(v.color1_);
-                                float _e581 = s;
-                                metal::float4 stroke = _e580 * _e581;
-                                metal::float4 _e583 = color;
-                                color = stroke + (_e583 * (1.0 - stroke.w));
+                                metal::float4 _e609 = premul(v.color1_);
+                                float _e610 = s;
+                                metal::float4 stroke = _e609 * _e610;
+                                metal::float4 _e612 = color;
+                                color = stroke + (_e612 * (1.0 - stroke.w));
                             }
                         }
                     }
@@ -2172,16 +2178,16 @@ fragment fsOutput fs(
     }
     if (v.clip.z < 100000000.0) {
         metal::float2 clip_half = v.clip.zw * 0.5;
-        metal::float4 _e597 = color;
-        float _e606 = sd_ellipse_box(v.pos.zw - (v.clip.xy + clip_half), clip_half, v.clip_radii, v.clip_radii_y);
-        float _e607 = coverage(_e606);
-        color = _e597 * _e607;
+        metal::float4 _e626 = color;
+        float _e635 = sd_ellipse_box(v.pos.zw - (v.clip.xy + clip_half), clip_half, v.clip_radii, v.clip_radii_y);
+        float _e636 = coverage(_e635);
+        color = _e626 * _e636;
     }
     if (v.outer.z < 100000000.0) {
         metal::float2 inside_5 = metal::min(v.device_ - v.outer.xy, (v.outer.xy + v.outer.zw) - v.device_);
-        metal::float4 _e625 = color;
-        color = _e625 * metal::clamp(metal::min(inside_5.x, inside_5.y) + 0.5, 0.0, 1.0);
+        metal::float4 _e654 = color;
+        color = _e654 * metal::clamp(metal::min(inside_5.x, inside_5.y) + 0.5, 0.0, 1.0);
     }
-    metal::float4 _e635 = color;
-    return fsOutput { _e635 * v.params.w };
+    metal::float4 _e664 = color;
+    return fsOutput { _e664 * v.params.w };
 }

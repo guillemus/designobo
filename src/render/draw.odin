@@ -294,7 +294,8 @@ draw_frame :: proc(
 		own_opacity := node.opacity < 0.999 && !flat_root
 		wants_layer := has_children && own_opacity && !group_flat(frame, node_idx)
 		own_clip := clip_frame
-		if wants_layer || effect_layered(effect, blend = !flat_root) {
+		layered := effect_layered(effect, blend = !flat_root) && !filter_inline(node, effect)
+		if wants_layer || layered {
 			reach := effect_reach(effect) * node_transform.scale
 			// What paints into cull comes from as far on the other side.
 			area := rect_intersect(
@@ -1381,6 +1382,18 @@ push_box :: proc(
 			}
 			instance.meta[1] = u8(Instance_Fill.Solid)
 			instance.color0 = PLACEHOLDER_COLOR
+		}
+
+		effect := effect_of(frame, node)
+		if filter_inline(node, effect) {
+			colors := filter_inline_matrix(effect)
+			if ready {
+				at := effect_record(EFFECT_MATRIX, 0, 0, 0, colors)
+				instance.color0 = {u8(at), u8(at >> 8), u8(at >> 16), u8(at >> 24)}
+				instance.extra[0] |= IMAGE_FILTERED
+			} else {
+				instance.color0 = color_filtered(PLACEHOLDER_COLOR, colors)
+			}
 		}
 	} else {
 		switch node.fill_kind {

@@ -8,6 +8,12 @@
 	"effects/filter": {
 		"pixels": 821
 	},
+	"effects/filter-image": {
+		"pixels": 15575,
+		"warnings": [
+			"<div data-name=\"scene\"> display: inline — inline elements with a box or a size are placed on their own line here; put display: flex on the parent to place them in a row"
+		]
+	},
 	"effects/filter-rounded": {
 		"pixels": 0
 	},
