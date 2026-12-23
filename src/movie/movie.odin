@@ -38,8 +38,6 @@ foreign appkit {
 
 @(default_calling_convention = "c")
 foreign coregraphics {
-	kCGColorSpaceSRGB: rawptr
-	CGColorSpaceCreateWithName :: proc(name: rawptr) -> rawptr ---
 	CGImageCreateCopyWithColorSpace :: proc(image, space: rawptr) -> rawptr ---
 	CGImageGetWidth :: proc(image: rawptr) -> uint ---
 	CGImageGetHeight :: proc(image: rawptr) -> uint ---
@@ -258,9 +256,10 @@ still_take :: proc(path: string, allocator := context.allocator) -> (still: Stil
 	defer CFRelease(image)
 
 	// Playing shows the decoder's pixels as they are, so the still names them sRGB instead of
-	// converting them.
-	space := CGColorSpaceCreateWithName(kCGColorSpaceSRGB)
-	defer CFRelease(space)
+	// converting them. The space comes from AppKit because dui declares kCGColorSpaceSRGB, and a
+	// second declaration of a foreign variable doesn't link in the single-module build that ships.
+	srgb := msg(Obj, class("NSColorSpace"), "sRGBColorSpace")
+	space := msg(rawptr, srgb, "CGColorSpace")
 	if plain := CGImageCreateCopyWithColorSpace(image, space); plain != nil {
 		CFRelease(image)
 		image = plain
