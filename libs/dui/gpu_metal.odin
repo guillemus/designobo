@@ -410,7 +410,8 @@ new_texture :: proc(
 }
 
 // A sampled-only texture: Shared on unified-memory GPUs (Apple Silicon) so CPU uploads go straight
-// through replaceRegion with zero staging buffers, zero render-target backing, and zero upload pass.
+// through replaceRegion with zero staging buffers and zero upload pass. It can be drawn to for the
+// uploads that come while the GPU still reads it.
 new_sampled_texture :: proc(
 	renderer: ^Renderer,
 	format: Mtl_Pixel_Format,
@@ -432,7 +433,7 @@ new_sampled_texture :: proc(
 	msg(nil, descriptor, "setWidth:", UInt(w))
 	msg(nil, descriptor, "setHeight:", UInt(h))
 	msg(nil, descriptor, "setMipmapLevelCount:", UInt(levels))
-	msg(nil, descriptor, "setUsage:", UInt(1))
+	msg(nil, descriptor, "setUsage:", UInt(1 | 4))
 	msg(nil, descriptor, "setStorageMode:", UInt(0))
 	return msg(^Mtl_Texture, renderer.device, "newTextureWithDescriptor:", descriptor), true
 }
@@ -1349,8 +1350,16 @@ gpu_texture_upload :: proc(
 
 	tex := &renderer.textures[texture]
 	if tex.shared {
-		upload_shared_texture(renderer, tex, u32(x), u32(y), u32(w), u32(h), bytes_per_pixel, data)
-		return
+		if tex.bound_serial > renderer.completed do poll_completed(renderer)
+		if tex.bound_serial <= renderer.completed {
+			upload_shared_texture(renderer, tex, u32(x), u32(y), u32(w), u32(h), bytes_per_pixel, data)
+			return
+		}
+
+		// A frame the GPU hasn't finished reads the texture. Waiting for it would hold the app for
+		// as long as the GPU is behind, on each upload, so the pixels go with the next frame, after
+		// any staged before them.
+		tex.bound_serial = renderer.serial
 	}
 
 	bytes := ([^]u8)(data)[:int(w) * int(h) * bytes_per_pixel]

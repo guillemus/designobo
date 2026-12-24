@@ -244,7 +244,12 @@ COLOUR_FUNCTIONS :: [?]string{"rgb(", "rgba(", "hsl(", "hsla(", "oklch(", "oklab
 
 colour_literals :: proc(style: string, allocator := context.allocator) -> []string {
 	out := make([dynamic]string, allocator)
-	lowered := strings.to_lower(style, context.temp_allocator)
+	// Only ASCII is lowercased, so that offsets are the same in both.
+	lowered_bytes := make([]u8, len(style), context.temp_allocator)
+	for i in 0 ..< len(style) {
+		lowered_bytes[i] = ascii_lower(style[i])
+	}
+	lowered := string(lowered_bytes)
 	i := 0
 	for i < len(lowered) {
 		c := lowered[i]

@@ -36,6 +36,7 @@ Open_Error :: union #shared_nil {
 Schema_Error :: enum {
 	None,
 	Too_New, // made by a newer designobo
+	Bad_Version, // one designobo never writes: the file is damaged
 }
 
 // $DESIGNOBO_DB; else tmp/dev.db for a binary run from a checkout's build/; else main.db in

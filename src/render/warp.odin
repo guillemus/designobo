@@ -350,7 +350,13 @@ draw_warped :: proc(
 
 		instance := layer_instance(backdrop.texture, layer_rect, {}, 0, 0)
 		instance_record(&instance, effect_record(flags, 0, 0, 0, backdrop.colors, to_texels, size))
-		backdrop_clip(&instance, node, node_space_of(layer_transform, node))
+		// The ancestors clip the layer as it lands, not here.
+		unclipped := Clip_Frame {
+			clip       = NO_CLIP,
+			outer      = NO_CLIP,
+			clip_xform = MAT2_IDENTITY,
+		}
+		backdrop_clip(&instance, node, node_space_of(layer_transform, node), unclipped)
 		batch_push(&state.batch, instance)
 		state.batch.space = DEVICE_SPACE
 	}

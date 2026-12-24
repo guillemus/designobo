@@ -880,10 +880,18 @@ move_target :: proc(op: Te_Move, from: int) -> (to: int, upstream: bool) {
 		line := edit.lines[line_idx]
 
 		#partial switch op {
+		// Lines past where a text is cut aren't laid out: there the paragraph bounds the line.
 		case .Line_Start:
-			return to_source(line.start), false
+			para_start, _ := para_bounds(from)
+			return max(to_source(line.start), para_start), false
 		case .Line_End:
-			return to_source(line.end), !line.para_end
+			line_end := to_source(line.end)
+			if line_end < from {
+				_, para_end := para_bounds(from)
+				return para_end, false
+			}
+
+			return line_end, !line.para_end
 		}
 
 		if !edit.has_goal {

@@ -263,6 +263,24 @@ shown :: proc(detacher: ^Detacher, node: Node) -> bool {
 	return value != "false"
 }
 
+// written_children are the elements in el as its source has them: those in one the parser added,
+// such as a table's tbody, are el's own there.
+@(private = "file")
+written_children :: proc(el: ^Html_Node) -> [dynamic]^Html_Node {
+	found: [dynamic]^Html_Node
+	for child := el.first_child; child != nil; child = child.next_sibling {
+		if child.type != .Element || child.at == {} do continue
+
+		if child.at.open_end == child.at.start {
+			append(&found, ..written_children(child)[:])
+			continue
+		}
+		append(&found, child)
+	}
+
+	return found
+}
+
 // write_children writes el's content; nested are the slots of a nested instance el that the
 // instance fills, which replace what the component put in them.
 @(private = "file")
@@ -275,9 +293,7 @@ write_children :: proc(
 	src := detacher.src
 	replaced_default := "" in nested
 	cursor := el.at.open_end
-	for child := el.first_child; child != nil; child = child.next_sibling {
-		if child.type != .Element || child.at == {} do continue
-
+	for child in written_children(el) {
 		gap := src[cursor:child.at.start]
 		if !replaced_default || strings.trim_space(gap) == "" {
 			strings.write_string(builder, gap)

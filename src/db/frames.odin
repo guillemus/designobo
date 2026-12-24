@@ -310,9 +310,7 @@ html_words :: proc(html: string, allocator := context.allocator) -> string {
 		case char == '<':
 			in_tag = true
 			// Formatting doesn't split a word.
-			tag := strings.trim_prefix(html[i + 1:], "/")
-			inline := strings.has_prefix(tag, "span") || strings.has_prefix(tag, "a ")
-			if inline || strings.has_prefix(tag, "a>") do continue
+			if is_inline_tag(strings.trim_prefix(html[i + 1:], "/")) do continue
 			char = ' '
 		case char == '&':
 			entity, length := html_entity(html[i:])
@@ -338,6 +336,38 @@ html_words :: proc(html: string, allocator := context.allocator) -> string {
 	if all_ascii do return strings.clone(text, allocator)
 
 	return strings.to_lower(text, allocator)
+}
+
+// is_inline_tag reports whether a tag, from its name on, formats the text it is in.
+@(private = "file")
+is_inline_tag :: proc(tag: string) -> bool {
+	INLINE_TAGS :: [?]string {
+		"a",
+		"b",
+		"code",
+		"del",
+		"em",
+		"i",
+		"ins",
+		"mark",
+		"s",
+		"small",
+		"span",
+		"strike",
+		"strong",
+		"sub",
+		"sup",
+		"u",
+	}
+
+	name_end := strings.index_any(tag, " \t\r\n/>")
+	if name_end < 0 do return false
+
+	for inline_tag in INLINE_TAGS {
+		if strings.equal_fold(tag[:name_end], inline_tag) do return true
+	}
+
+	return false
 }
 
 @(private = "file")

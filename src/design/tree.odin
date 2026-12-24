@@ -369,6 +369,7 @@ clone_node :: proc(node: Node) -> Node {
 		clone.base = clone_base(source.base)
 		clone.grid.columns = slice.clone_to_dynamic(source.grid.columns[:])
 		clone.grid.rows = slice.clone_to_dynamic(source.grid.rows[:])
+		if source.control != nil do clone.control = new_clone(source.control^)
 		clone.children = make([dynamic]Node, len(source.children))
 		for child, i in source.children {
 			clone.children[i] = clone_node(child)

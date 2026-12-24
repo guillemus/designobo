@@ -287,13 +287,17 @@ export_start :: proc(items: []Export_Item, scale: int) {
 	job.scale = scale
 	job.frames = make([]Export_Frame, len(items))
 
-	used := make(map[string]int, allocator = context.temp_allocator)
+	// By lowercase name, as the disk doesn't tell Card from card.
+	used := make(map[string]bool, allocator = context.temp_allocator)
 	for item, i in items {
-		name := file_safe(item.name, context.temp_allocator)
-		used[name] += 1
-		if used[name] > 1 {
-			name = fmt.tprintf("%s %d", name, used[name])
+		base_name := file_safe(item.name, context.temp_allocator)
+		name := base_name
+		key := strings.to_lower(name, context.temp_allocator)
+		for number := 2; used[key]; number += 1 {
+			name = fmt.tprintf("%s %d", base_name, number)
+			key = strings.to_lower(name, context.temp_allocator)
 		}
+		used[key] = true
 		job.frames[i] = {item.frame.id, fmt.aprintf("%s/%s.png", folder, name), item.crop}
 	}
 

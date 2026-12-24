@@ -207,13 +207,37 @@ reclaim_space :: proc() {
 	}
 }
 
-// The scheduler gives background work less of a frame while the camera or the pointer moves.
+// Busy frames in a row that had no room for any background work.
 @(private = "file")
-frame_busy :: proc(ui: ^dui.UI, _: rawptr) -> bool {
+starved_frames: int
+
+STARVED_FRAMES_MAX :: 6
+
+// The camera or the pointer moves.
+@(private = "file")
+user_moving :: proc(ui: ^dui.UI) -> bool {
 	camera_moving := render.state.moving || render.state.zooming || camera_glide.active
 	pointer := ui.pointer
 	pinching := pointer.zoom != 0 && pointer.zoom != 1
 	return camera_moving || platform.state.down || pointer.wheel != {} || pinching
+}
+
+// The scheduler gives background work less of a frame while the user moves something.
+@(private = "file")
+frame_busy :: proc(ui: ^dui.UI, _: rawptr) -> bool {
+	busy := user_moving(ui)
+	if !busy || !render.sched.stalled {
+		starved_frames = 0
+		return busy
+	}
+
+	// Work that once took longer than a frame never fits a busy one, and only running it again
+	// shows it is quicker now: a frame that isn't busy runs one unit, whatever it takes.
+	starved_frames += 1
+	if starved_frames < STARVED_FRAMES_MAX do return true
+
+	starved_frames = 0
+	return false
 }
 
 // A beat after input keeps frames coming.
@@ -293,7 +317,7 @@ after_frame :: proc(ui: ^dui.UI, _: rawptr) {
 		prof.zone("tints")
 		tints_apply()
 	}
-	if !frame_timing.active && !frame_busy(ui, nil) do reclaim_space()
+	if !frame_timing.active && !user_moving(ui) do reclaim_space()
 	load_end := render.real_ms()
 	if wait := rec_timeout(); wait >= 0 {
 		wake_in(wait)

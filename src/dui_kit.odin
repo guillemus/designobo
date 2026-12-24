@@ -369,6 +369,8 @@ dk_scroll_view :: proc(id: dui.Id) -> Rect {
 
 Dk_Field :: struct {
 	editing: map[dui.Id]Dk_Edit,
+	// left are fields that lost focus: dui reads their text until the end of that tick.
+	left:    [dynamic]Dk_Edit,
 	scope:   u64,
 }
 
@@ -389,6 +391,12 @@ dk_field :: proc(value: string, options: Field, loc := #caller_location) -> (str
 		if edit.seen + 1 < clock.ticks {
 			strings.builder_destroy(&edit.text)
 			delete_key(&state.editing, edit_id)
+		}
+	}
+	for i := len(state.left) - 1; i >= 0; i -= 1 {
+		if state.left[i].seen < clock.ticks {
+			strings.builder_destroy(&state.left[i].text)
+			unordered_remove(&state.left, i)
 		}
 	}
 	if ui.focus == id && id not_in state.editing {
@@ -475,7 +483,7 @@ dk_field :: proc(value: string, options: Field, loc := #caller_location) -> (str
 		text = strings.clone(text, tick_alloc())
 	}
 	if editing && !result.focused {
-		strings.builder_destroy(&edit.text)
+		append(&state.left, edit^)
 		delete_key(&state.editing, id)
 	}
 	return text, done

@@ -85,8 +85,8 @@ project_create :: proc(name: string) -> (project, page: i64, err: Error) {
 
 project_copy :: proc(id: i64) -> (project: i64, pages: map[i64]i64, err: Error) {
 	insert_project :: `
-		INSERT INTO projects (name, created_at, updated_at, page, rules, description)
-		SELECT name || ' copy', ?, ?, 0, rules, description
+		INSERT INTO projects (name, created_at, updated_at, page, theme, rules, description)
+		SELECT name || ' copy', ?, ?, 0, theme, rules, description
 		FROM projects
 		WHERE id = ?`
 	insert_page :: `
@@ -94,6 +94,8 @@ project_copy :: proc(id: i64) -> (project: i64, pages: map[i64]i64, err: Error) 
 		SELECT ?, name, position, cam_x, cam_y, zoom, rules, description
 		FROM pages
 		WHERE id = ?`
+
+	_ = project_get(id, context.temp_allocator) or_return
 
 	now := now_unix()
 	project = dsql.insert(conn, insert_project, now, now, id) or_return

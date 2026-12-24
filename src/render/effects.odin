@@ -874,7 +874,7 @@ draw_backdrop :: proc(
 	if backdrop.has_matrix {
 		instance_record(&instance, effect_record(EFFECT_MATRIX, 0, 0, 0, backdrop.colors))
 	}
-	backdrop_clip(&instance, node, geometry)
+	backdrop_clip(&instance, node, geometry, clip_frame)
 	batch_push(&state.batch, instance)
 }
 
@@ -970,12 +970,28 @@ backdrop_capture :: proc(
 }
 
 // Clips a backdrop to the node's border box with its radii, in the node's rotated space.
-backdrop_clip :: proc(instance: ^Instance, node: ^Node, geometry: Node_Space) {
+backdrop_clip :: proc(
+	instance: ^Instance,
+	node: ^Node,
+	geometry: Node_Space,
+	clip_frame: Clip_Frame,
+) {
 	scale := geometry.scale.x
-	instance.clip = rect_to_clip(geometry.box)
-	instance.clip_radii = node.radius * scale
-	instance.clip_radii_y = node.radius_y * scale
-	state.batch.space.clip_xform = geometry.inverse
+	clip := clip_frame
+	clip_to(
+		&clip,
+		clip_frame,
+		geometry.box,
+		node.radius * scale,
+		node.radius_y * scale,
+		geometry.rotation,
+	)
+
+	instance.clip = clip.clip
+	instance.clip_radii = clip.radii
+	instance.clip_radii_y = clip.radii_y
+	state.batch.space.clip_xform = clip.clip_xform
+	state.batch.space.outer = clip.outer
 }
 
 // background-clip: text: the box's top background through the glyphs of the text inside it.

@@ -350,23 +350,36 @@ cli_setup :: proc(raw: []string) -> int {
 		return 1
 	}
 
+	for flag in args.flags {
+		if flag != "agents" {
+			fmt.eprintfln("designobo: setup has no flag -%s: it takes -agents", flag)
+			return 1
+		}
+	}
+
+	// A list written with spaces after its commas arrives as several words.
+	asked := make([dynamic]string)
+	append(&asked, ..strings.split(args.flags["agents"], ","))
+	for word in args.positional {
+		append(&asked, ..strings.split(word, ","))
+	}
+
 	picked: [len(SETUP_AGENTS)]bool
-	if agent_list := args.flags["agents"]; agent_list != "" {
-		for asked_id in strings.split(agent_list, ",") {
-			known := false
-			for agent, i in SETUP_AGENTS {
-				if agent.id != strings.trim_space(asked_id) {
-					continue
-				}
+	for asked_word in asked {
+		asked_id := strings.trim_space(asked_word)
+		if asked_id == "" do continue
 
-				picked[i] = true
-				known = true
-			}
+		known := false
+		for agent, i in SETUP_AGENTS {
+			if agent.id != asked_id do continue
 
-			if !known {
-				fmt.eprintf("designobo: unknown agent %q\n", asked_id)
-				return 1
-			}
+			picked[i] = true
+			known = true
+		}
+
+		if !known {
+			fmt.eprintfln("designobo: unknown agent %q", asked_id)
+			return 1
 		}
 	}
 

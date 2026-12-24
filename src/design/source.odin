@@ -76,14 +76,13 @@ load_source :: proc(
 
 	warnings: [dynamic]Warning
 	own_decls := decls_of_attr(root_el)
-	styles := make(Styles)
+	updates: [dynamic]Style_Update
 	for decl in own_decls {
-		styles[decl.prop] = decl.value
+		update := Style_Update{normalize_prop(decl.prop), strings.trim_space(decl.value)}
+		append(&updates, update)
 	}
-	if len(styles) > 0 {
-		root_warnings, style_err := style_root(&doc, styles)
-		if style_err != "" do return {}, nil, style_err
-
+	if len(updates) > 0 {
+		root_warnings := style_root(&doc, updates[:])
 		append(&warnings, ..root_warnings[:])
 	}
 	doc.root.at = root_el.at
@@ -124,11 +123,9 @@ load_source :: proc(
 	return doc, warnings, ""
 }
 
-// style_root gives a frame's root the styles its element writes, by the rules a frame keeps.
-style_root :: proc(doc: ^Document, styles: Styles) -> ([dynamic]Warning, string) {
-	updates, err := style_updates(styles)
-	if err != "" do return nil, err
-
+// style_root gives a frame's root the styles its element writes, in that order, by the rules a
+// frame keeps.
+style_root :: proc(doc: ^Document, updates: []Style_Update) -> [dynamic]Warning {
 	old_root := doc.root
 	warnings := new_warnings()
 	scope := node_scope(warnings, old_root)
@@ -168,7 +165,7 @@ style_root :: proc(doc: ^Document, styles: Styles) -> ([dynamic]Warning, string)
 	doc.hug_w, doc.hug_h = root_hug(kept[:], doc.hug_w, doc.hug_h)
 	doc.root, _ = rebuild_root(old_root, root, scope, doc.hug_w, doc.hug_h)
 
-	return warnings_result(warnings), ""
+	return warnings_result(warnings)
 }
 
 // reload reads source as doc's frame. Warnings are the ones doc did not have.
@@ -329,7 +326,7 @@ tag_set :: proc(tag, name, raw: string, boolean := false) -> string {
 
 			return tag
 		}
-		if attr.quoted {
+		if attr.quoted && tag[attr.value_start - 1] == '"' {
 			return splice(tag, attr.value_start, attr.value_end, raw)
 		}
 
@@ -352,7 +349,18 @@ tag_remove :: proc(tag, name: string) -> string {
 	return strings.concatenate({tag[:cut_start], tag[attr.end:]})
 }
 
-// restyle changes a style attribute as written: a property set takes the place of what the style
+// tag_restyle changes the style attribute of a start tag, dropping it when nothing is left.
+tag_restyle :: proc(tag: string, updates: []Style_Update) -> string {
+	raw, _ := tag_value(tag, "style")
+	style := html_unescape(raw, true)
+	restyled := restyle(style, updates)
+	if restyled == style do return tag
+	if strings.trim_space(restyled) == "" do return tag_remove(tag, "style")
+
+	return tag_set(tag, "style", escape_attr(restyled))
+}
+
+// restyle changes a style, without entities, as written: a property set takes the place of what the style
 // says of it and goes last; one removed takes only its own declarations.
 restyle :: proc(style: string, updates: []Style_Update) -> string {
 	style := style
@@ -419,9 +427,7 @@ restyle :: proc(style: string, updates: []Style_Update) -> string {
 			if restyled != "" {
 				restyled = strings.concatenate({restyled, " "})
 			}
-			restyled = strings.concatenate(
-				{restyled, update.prop, ": ", escape_attr(update.value)},
-			)
+			restyled = strings.concatenate({restyled, update.prop, ": ", update.value})
 		}
 		style = restyled
 	}
@@ -761,15 +767,7 @@ update_styles :: proc(
 			append(&tag_updates, update)
 		}
 
-		style, _ := tag_value(tag, "style")
-		restyled := restyle(style, tag_updates[:])
-		if restyled != style {
-			if strings.trim_space(restyled) == "" {
-				tag = tag_remove(tag, "style")
-			} else {
-				tag = tag_set(tag, "style", restyled)
-			}
-		}
+		tag = tag_restyle(tag, tag_updates[:])
 		source = splice(source, edit.span.start, edit.span.open_end, tag)
 	}
 
@@ -836,13 +834,8 @@ source_content :: proc(
 		tag := source[span.start:span.open_end]
 		style, _ := tag_value(tag, "style")
 		if !strings.contains(style, "white-space") {
-			wrapped_style := restyle(style, {{"white-space", "pre-wrap"}})
-			source = splice(
-				source,
-				span.start,
-				span.open_end,
-				tag_set(tag, "style", wrapped_style),
-			)
+			wrapped_tag := tag_restyle(tag, {{"white-space", "pre-wrap"}})
+			source = splice(source, span.start, span.open_end, wrapped_tag)
 		}
 	}
 

@@ -20,6 +20,19 @@ CONTROL_KINDS := map[string]Control_Kind {
 
 TEXT_INPUT_TYPES := [?]string{"search", "email", "password", "url", "tel", "number"}
 BUTTON_INPUT_TYPES := [?]string{"submit", "reset", "button"}
+CHECK_INPUT_TYPES := [?]string{"checkbox", "radio"}
+UNDRAWN_INPUT_TYPES := [?]string {
+	"range",
+	"date",
+	"datetime-local",
+	"month",
+	"week",
+	"time",
+	"color",
+	"file",
+	"image",
+	"hidden",
+}
 
 TRANSPARENT :: Color{0, 0, 0, 0}
 ACCENT :: Color{0, 117, 255, 255}
@@ -41,29 +54,22 @@ accent_of :: proc(decls: []Decl) -> Maybe(Color) {
 	return found
 }
 
-// input_type is the type an input is drawn as, and false when the design doesn't draw it.
+// input_type is the type an input is drawn as, and false when the design doesn't draw it. It's one
+// of the constants, as documents keep it longer than what is parsed here.
 input_type :: proc(el: ^Html_Node) -> (type: string, drawn: bool) {
 	raw, _ := html_attr(el, "type")
-	type = strings.to_lower(strings.trim_space(raw), context.temp_allocator)
-	switch type {
-	case "checkbox", "radio":
-		return type, true
-	case "submit", "reset", "button":
-		return type, true
-	case "range",
-	     "date",
-	     "datetime-local",
-	     "month",
-	     "week",
-	     "time",
-	     "color",
-	     "file",
-	     "image",
-	     "hidden":
-		return type, false
+	written := trim_lower(raw)
+	for known in CHECK_INPUT_TYPES {
+		if written == known do return known, true
+	}
+	for known in BUTTON_INPUT_TYPES {
+		if written == known do return known, true
 	}
 	for known in TEXT_INPUT_TYPES {
-		if type == known do return type, true
+		if written == known do return known, true
+	}
+	for known in UNDRAWN_INPUT_TYPES {
+		if written == known do return known, false
 	}
 	return "text", true
 }

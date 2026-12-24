@@ -2384,6 +2384,7 @@ box_prop :: proc(
 			)
 			return false, known
 		}
+		style.flow_column = false
 		return true, known
 
 	case .Grid_Column_Start, .Grid_Column_End:

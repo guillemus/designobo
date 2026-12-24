@@ -201,6 +201,7 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 
 		project, err := cli_project(args, 0)
 		if err != "" do return err
+		if err = cli_has_project(project); err != "" do return err
 
 		wanted := cli_join(args.positional[1:])
 		if strings.equal_fold(wanted, "none") {
@@ -333,8 +334,12 @@ cli_theme_name_free :: proc(name: string, own: i64) -> string {
 	if other, err := db.theme_named(name); err == nil && other.id != own {
 		return fmt.aprintf("theme %d is already called %q", other.id, other.name)
 	}
-	if _, is_preset := cli_preset(name); is_preset && own == 0 {
-		return fmt.aprintf("%s is a preset's name: pick another", name)
+	if _, is_preset := cli_preset(name); is_preset {
+		// A theme made from a preset has its name, and may change its case.
+		theme, err := db.theme_get(own)
+		if err != nil || !strings.equal_fold(theme.name, name) {
+			return fmt.aprintf("%s is a preset's name: pick another", name)
+		}
 	}
 
 	return ""
@@ -348,7 +353,7 @@ cli_theme_value :: proc(value: db.Theme_Var) -> string {
 		return fmt.aprintf("--%s needs a value", value.name)
 	}
 	if strings.contains_any(value.light, ";{}") || strings.contains_any(value.dark, ";{}") {
-		return fmt.aprintf("--%s: a value can't hold ; { or }", value.name)
+		return fmt.aprintf("--%s: a value can't hold %s", value.name, "; { or }")
 	}
 
 	return ""

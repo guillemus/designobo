@@ -344,6 +344,16 @@ style_updates :: proc(styles: Styles) -> ([dynamic]Style_Update, string) {
 		if prop == "" do return nil, "style names cannot be empty"
 
 		value := strings.trim_space(raw)
+		for update in updates {
+			if update.prop == prop && update.value != value {
+				return nil, fmt.aprintf(
+					"%s is set twice, to %q and %q: set it once",
+					prop,
+					min(update.value, value),
+					max(update.value, value),
+				)
+			}
+		}
 		append(&updates, Style_Update{prop, value})
 	}
 

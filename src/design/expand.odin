@@ -57,21 +57,45 @@ expander_frame :: proc(expander: ^Expander, doc: Document, stack: []i64, depth: 
 		root_inherited(expander_theme(expander), doc.dark),
 		root.text_style,
 	)
-	instances_in(expander, root, inherited, stack, depth)
+	instances_in(expander, root.children[:], inherited, stack, depth)
 
 	return root
 }
 
-// instances_in expands the instances in box, whose children inherit in.
-instances_in :: proc(expander: ^Expander, box: ^Box, in_: Inherited, stack: []i64, depth: int) {
-	for child, i in box.children {
+// instances_in expands the instances among layers, which inherit in_.
+instances_in :: proc(
+	expander: ^Expander,
+	layers: []Node,
+	in_: Inherited,
+	stack: []i64,
+	depth: int,
+) {
+	for child, i in layers {
 		#partial switch layer in child {
 		case ^Instance:
-			box.children[i] = expander_instance(expander, layer, in_, stack, depth)
+			layers[i] = expander_instance(expander, layer, in_, stack, depth)
 		case ^Box:
-			instances_in(expander, layer, inherited_with(in_, layer.text_style), stack, depth)
+			box_inherited := inherited_with(in_, layer.text_style)
+			instances_in(expander, layer.children[:], box_inherited, stack, depth)
+		case ^Text:
+			instances_in(expander, layer.children[:], text_inherited(in_, layer), stack, depth)
 		}
 	}
+}
+
+// text_inherited is what the layers on a text's lines inherit, in a parent that passes down in_.
+@(private = "file")
+text_inherited :: proc(in_: Inherited, text: ^Text) -> Inherited {
+	typography := text_base(text)
+	line_height := typography.line_height
+	if typography.line_height_px do line_height *= typography.font_size
+
+	inherited := in_
+	inherited.typo = typography
+	inherited.line_height = Line_Height{line_height, typography.line_height_px}
+	inherited.transform = text.transform
+
+	return inherited
 }
 
 with_stack :: proc(stack: []i64, file: i64) -> []i64 {
@@ -162,7 +186,7 @@ expander_instance :: proc(
 		content := new(Box)
 		content.children = holder.children
 		written := inherited_with(in_, holder.text_style)
-		instances_in(expander, content, written, stack, depth)
+		instances_in(expander, content.children[:], written, stack, depth)
 
 		if slot_inherited, has := slots_inherit[target]; has {
 			propagate_text(content.children[:], written, slot_inherited)

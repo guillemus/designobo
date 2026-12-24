@@ -821,7 +821,8 @@ sweep_step :: proc() {
 			end += 1
 		}
 
-		sweep_spent := sched.spent_by[unit_sweep] > SWEEP_FRAME_MS
+		// Without a scheduler, as in tests and the CLI, nothing starts the count over each frame.
+		sweep_spent := sched.on && sched.spent_by[unit_sweep] > SWEEP_FRAME_MS
 		if sweep_spent || !dui.sched_room(sched, unit_sweep, node_count) {
 			state.more_frames = true
 			return

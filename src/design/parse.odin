@@ -985,7 +985,8 @@ parser_base :: proc(parser: ^Document_Parser, el: ^Html_Node, fallback_name: str
 
 	if el == nil do return base
 
-	base.at = el.at
+	// An element the parser added, such as a table's tbody, has an empty span: nothing to edit.
+	if el.at.open_end > el.at.start do base.at = el.at
 	if prop, ok := html_attr(el, "data-prop"); ok {
 		prop := strings.trim_space(prop)
 		if valid_name(prop) {

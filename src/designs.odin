@@ -487,7 +487,7 @@ new_design :: proc(
 	^Design,
 	string,
 ) {
-	name := design.cap_name(name)
+	name := strings.clone(design.cap_name(name))
 	row, db_err := db.frame_insert(page, name, x, y, kind, parent)
 	#partial switch db_err {
 	case .None:
@@ -778,6 +778,14 @@ copy_designs :: proc(from, to: i64, pages: map[i64]i64) -> string {
 			)
 			if _, db_err := db.arrow_insert(copied_arrow); db_err != nil do return cli_db_error(db_err)
 		}
+	}
+
+	project, db_err := db.project_get(from, context.temp_allocator)
+	if db_err != nil do return cli_db_error(db_err)
+
+	old_cover := project.cover_frame.? or_else 0
+	if cover, ok := copied_ids[old_cover]; ok {
+		if cover_err := db.project_set_cover(to, cover); cover_err != nil do return cli_db_error(cover_err)
 	}
 
 	return save_designs(copies, copies.frames[:])

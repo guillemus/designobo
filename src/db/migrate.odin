@@ -483,6 +483,10 @@ migrate_steps :: proc(file_path: string) -> Open_Error {
 @(private = "file")
 migrate_next :: proc(file_path: string) -> (done: bool, err: Open_Error) {
 	version := schema_version() or_return
+	if version < 0 {
+		log.errorf("%s is at version %d, which designobo never writes", file_path, version)
+		return false, Schema_Error.Bad_Version
+	}
 	if version > len(steps) {
 		log.errorf(
 			"%s is at version %d, this build reads up to %d; update designobo",

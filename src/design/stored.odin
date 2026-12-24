@@ -73,16 +73,6 @@ frame_card :: proc(head: string) -> (f64, f64, string) {
 
 	tag := head[start:end + 1]
 
-	parse_side :: proc(raw: string, fallback: f64) -> f64 {
-		number := strings.trim_suffix(strings.trim_space(raw), "px")
-		side, ok := css_number(number)
-		if ok && side >= 1 && side <= MAX_FRAME_SIDE {
-			return side
-		}
-
-		return fallback
-	}
-
 	if raw, ok := tag_value(tag, "data-width"); ok {
 		width = parse_side(raw, width)
 	}
@@ -107,7 +97,13 @@ frame_card :: proc(head: string) -> (f64, f64, string) {
 
 card_side :: proc(el: ^Html_Node, attr: string, fallback: f64) -> f64 {
 	raw, _ := html_attr(el, attr)
-	side, ok := css_number(raw)
+	return parse_side(raw, fallback)
+}
+
+@(private = "file")
+parse_side :: proc(raw: string, fallback: f64) -> f64 {
+	number := strings.trim_suffix(strings.trim_space(raw), "px")
+	side, ok := css_number(number)
 	if ok && side >= 1 && side <= MAX_FRAME_SIDE {
 		return side
 	}
