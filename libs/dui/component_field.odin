@@ -2094,7 +2094,7 @@ field_draw :: proc(ui: ^UI, node: ^Node) {
 		)
 	}
 
-	wake(ui, field_draw.caret_wake)
+	wake_unawaited(ui, field_draw.caret_wake)
 	if field_draw.caret {
 		caret := caret_pos(text_layout, field_draw.head, field_draw.upstream, field_draw.after)
 		caret_x := origin_x + caret.x - style.caret_width / 2

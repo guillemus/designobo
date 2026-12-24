@@ -108,9 +108,8 @@ inherited_with :: proc(inherited: Inherited, text_style: Text_Style) -> Inherite
 font_ch_ex :: proc(family: string, font_size: f64) -> (ch, ex: f64) {
 	switch lower(family) {
 	case "inter":
-		t := clamp((font_size - 14) / 18, 0, 1)
-		return font_size * (0.6307 + (0.61328 - 0.6307) * t),
-			font_size * (0.5457 + (0.515625 - 0.5457) * t)
+		// Without optical sizing, as Google Fonts serves it.
+		return font_size * 0.6307, font_size * 0.5457
 	case "roboto mono":
 		return font_size * 0.6, 0
 	}
@@ -137,6 +136,7 @@ inherited_decoration :: proc(parent, own: Decoration) -> Decoration {
 		result.thickness = own.thickness
 	}
 	if own.underline_offset != nil do result.underline_offset = own.underline_offset
+	if own.skip_ink != nil do result.skip_ink = own.skip_ink
 	return result
 }
 
@@ -158,38 +158,43 @@ inherited_typography :: proc(inherited: Inherited) -> Typography {
 // Parent_Context is what a node's styles resolve against: its parent's inherited text style, layout
 // direction and content size.
 Parent_Context :: struct {
-	inherit:    Inherited,
+	inherit:       Inherited,
 	// layout is .None when there is no parent (the frame root).
-	layout:     Layout,
-	align:      Align,
-	inner_w:    Maybe(f64),
-	inner_h:    Maybe(f64),
+	layout:        Layout,
+	align:         Align,
+	inner_w:       Maybe(f64),
+	inner_h:       Maybe(f64),
 	// The padding box, what absolute children's percentages are of.
-	outer_w:    Maybe(f64),
-	outer_h:    Maybe(f64),
+	outer_w:       Maybe(f64),
+	outer_h:       Maybe(f64),
 	// border is the parent's stroke widths, which absolute offsets start inside of in CSS.
-	border:     Sides,
-	viewport:   Dimensions,
+	border:        Sides,
+	viewport:      Dimensions,
+	// justify_items is how a grid aligns its items along the row.
+	justify_items: Align,
 	// flow marks a block container (not flex), where inline content runs together into text.
-	flow:       bool,
+	flow:          bool,
 	// grid is what the children of a grid know of their cells' widths.
-	grid:       Maybe(Grid_Cells),
+	grid:          Maybe(Grid_Cells),
 	// inline marks an inline-level box in a block container: CSS sizes it to its content and
 	// places it by the parent's text-align instead of stretching it.
-	inline:     bool,
+	inline:        bool,
+	// wrap_back marks a wrap-reverse parent, whose lines end where they start in others.
+	wrap_back:     bool,
 	// positioned marks a parent that is the containing block of its absolute children.
-	positioned: bool,
+	positioned:    bool,
 	// areas are the named areas of a grid parent.
-	areas:      map[string][4]int,
+	areas:         map[string][4]int,
 }
 
 // box_context is what the children of f resolve against, given f's own parent context.
 box_context :: proc(box: ^Box, parent: Parent_Context) -> Parent_Context {
 	child_context := Parent_Context {
-		inherit  = inherited_with(parent.inherit, box.text_style),
-		layout   = box.layout,
-		align    = box.align,
-		viewport = parent.viewport,
+		inherit   = inherited_with(parent.inherit, box.text_style),
+		layout    = box.layout,
+		align     = box.align,
+		viewport  = parent.viewport,
+		wrap_back = box.wrap_back,
 	}
 	child_context.inherit.invisible = box.invisible
 
@@ -199,6 +204,10 @@ box_context :: proc(box: ^Box, parent: Parent_Context) -> Parent_Context {
 
 	if box.h.mode == .Fixed {
 		child_context.inner_h = max(box.h.px - box.padding[0] - box.padding[2], 0)
+	}
+	if size, ok := fixed_size(box.base).?; ok {
+		child_context.inner_w = max(size.w - box.padding[1] - box.padding[3], 0)
+		child_context.inner_h = max(size.h - box.padding[0] - box.padding[2], 0)
 	}
 
 	parent_height, has_parent_height := parent.inner_h.?
@@ -217,6 +226,7 @@ box_context :: proc(box: ^Box, parent: Parent_Context) -> Parent_Context {
 	}
 
 	if box.layout == .Grid {
+		child_context.justify_items = box.grid.justify_items
 		child_context.grid = cells_of(box, child_context.inner_w)
 	}
 
@@ -298,10 +308,14 @@ Size_Spec :: struct {
 	fit_content: bool,
 	// min_content is width: min-content, the narrowest the content gets.
 	min_content: bool,
+	// stretch is width: stretch, 100% less the margins.
+	stretch:     bool,
 }
 
 Border_Side :: struct {
 	width: f64,
+	// sized: its width was set, even to 0; a side with only a style is MEDIUM_BORDER wide.
+	sized: bool,
 	style: string,
 	color: Maybe(Color),
 }
@@ -310,17 +324,32 @@ Border_Side :: struct {
 Style :: struct {
 	display:            string,
 	direction:          Layout,
+	reversed:           bool,
+	wrap_back:          bool,
+	// justify_side is justify-content: left or right, which mean nothing along a column.
+	justify_side:       bool,
+	// These alignments name a side of the box (start, end), not of a line that may run backwards.
+	justify_physical:   bool,
+	align_physical:     bool,
+	self_physical:      bool,
+	content_physical:   bool,
+	safe_justify:       bool,
+	safe_content:       bool,
 	wrap:               bool,
 	row_gap:            Maybe(f64),
 	column_gap:         Maybe(f64),
-	// gap_percent is a row and column gap with a percentage, of the own content box.
-	gap_percent:        [2]string,
+	// gap_math are gaps with a percentage in min(), max() or clamp(), which need the own size here.
+	gap_math:           [2]string,
+	// percent_gap are the percentages of the row and column gaps, of the own content box.
+	percent_gap:        [2]f64,
 	align:              Maybe(Align),
 	justify:            Maybe(Justify),
 	align_self:         Maybe(Align),
 	grow:               Maybe(f64),
 	shrink:             Maybe(f64),
 	basis:              Maybe(Size),
+	basis_min:          bool,
+	content_limits:     [4]Content_Size,
 	width:              Maybe(Size_Spec),
 	height:             Maybe(Size_Spec),
 	min_w:              Maybe(f64),
@@ -332,6 +361,7 @@ Style :: struct {
 	min_h:              Maybe(f64),
 	max_h:              Maybe(f64),
 	aspect:             Maybe(f64),
+	aspect_auto:        bool,
 	position:           Positioning,
 	left:               Maybe(f64),
 	top:                Maybe(f64),
@@ -343,9 +373,12 @@ Style :: struct {
 	absolute_margins:   [4]Maybe(f64),
 	padding:            Sides,
 	margin:             Margin,
-	// Plain percentages of padding and margin sides, which a grid item takes of its cell instead.
-	percent_padding:    Sides,
-	percent_margin:     Sides,
+	// The sides written with a percentage, by the box it is of, which can be one the layout finds.
+	percent_padding:    [4]Percent_Length,
+	percent_margin:     [4]Percent_Length,
+	percent_insets:     [4]Percent_Length,
+	percent_min_h:      Percent_Length,
+	percent_max_h:      Percent_Length,
 	z_index:            Maybe(int),
 	isolate:            bool,
 	// content_box is box-sizing: content-box: sizes leave out padding and border.
@@ -370,6 +403,7 @@ Style :: struct {
 	auto_rows:          Track,
 	auto_columns:       Track,
 	flow_column:        bool,
+	flow_dense:         bool,
 	// areas are grid-template-areas: the row start, column start, row end and column end lines
 	// of each name.
 	areas:              map[string][4]int,
@@ -382,6 +416,8 @@ Style :: struct {
 	bg_image:           string,
 	bg_size:            string,
 	bg_position:        string,
+	bg_position_x:      string,
+	bg_position_y:      string,
 	bg_repeat:          string,
 	border:             [4]Border_Side,
 	outline:            Border_Side,
@@ -401,6 +437,7 @@ Style :: struct {
 	nowrap_set:         bool, // the element sets nowrap, else it inherits it
 	fit:                Maybe(Fit),
 	object_pos:         Maybe(Position),
+	object_offset:      [2]f64,
 	vertical_align:     string,
 	// valign is vertical-align top, middle or bottom, which a table cell takes.
 	valign:             Maybe(Valign),
@@ -728,7 +765,14 @@ work_out_style :: proc(
 	expand_into(&all_decls, with_user_agent[:], scope)
 
 	kept := 0
+	text_fill := ""
 	for decl in all_decls {
+		// The colour of the text alone, whichever comes first.
+		if decl.prop == "-webkit-text-fill-color" {
+			text_fill = decl.value
+			continue
+		}
+
 		if too_big(decl.value) {
 			warn(
 				scope,
@@ -744,6 +788,9 @@ work_out_style :: proc(
 		kept += 1
 	}
 	resize(&all_decls, kept)
+	if text_fill != "" && lower(text_fill) != "currentcolor" && !is_global(lower(text_fill)) {
+		append(&all_decls, Decl{"color", text_fill})
+	}
 
 	style := Style {
 		display = default_display(tag),
@@ -758,7 +805,7 @@ work_out_style :: proc(
 	for decl in all_decls {
 		if decl.prop != "font-size" do continue
 
-		if size, ok := computer_font_size(&computer, decl, font_size); ok {
+		if size, ok := computer_font_size(&computer, decl, parent.inherit.typo.font_size); ok {
 			font_size = size
 			style.text.font_size = size
 		}
@@ -784,6 +831,7 @@ work_out_style :: proc(
 	if has_decoration && decoration.lines == {} {
 		style.text.decoration = Decoration {
 			underline_offset = decoration.underline_offset,
+			skip_ink         = decoration.skip_ink,
 		}
 	}
 
@@ -822,8 +870,7 @@ work_out_style :: proc(
 			set[decl.prop] = true
 		}
 	}
-
-	resolve_gap_percents(&style, parent.viewport)
+	resolve_gap_math(&style, parent.viewport)
 
 	if style.line_clamp > 0 &&
 	   style.display != "-webkit-box" &&
@@ -841,7 +888,7 @@ work_out_style :: proc(
 	switch style.display {
 	case "block", "flex", "grid", "list-item", "flow-root":
 		style.inherit.shift = 0
-	case "inline-block", "inline-flex", "inline-grid":
+	case "inline-block", "inline-flex", "inline-grid", "inline-table":
 		// An atomic inline's own vertical-align places it on its line (parse_atom), not its text.
 		style.inherit.shift = 0
 		style.inherit.align = nil
@@ -853,31 +900,25 @@ work_out_style :: proc(
 	return style
 }
 
-// resolve_gap_percents turns percentage gaps into px of the own content box, or 0 when its size
-// is not known, as CSS does.
-resolve_gap_percents :: proc(style: ^Style, viewport: Dimensions) {
-	for value, i in style.gap_percent {
+// resolve_gap_math works out the gaps in gap_math from a set width or height, or 0 without one.
+resolve_gap_math :: proc(style: ^Style, viewport: Dimensions) {
+	for value, i in style.gap_math {
 		if value == "" do continue
-		vertical := i == 0
-		spec, has_spec := (style.height if vertical else style.width).?
-		size, known := spec.px.?
-		if has_spec && spec.size.mode == .Fixed {
-			size = spec.size.px
-			known = true
-		}
 
-		if !has_spec || !known {
-			size = 0
-		} else if !style.content_box {
+		vertical := i == 0
+		spec, _ := (style.height if vertical else style.width).?
+		size := spec.px.? or_else 0
+		if spec.size.mode == .Fixed do size = spec.size.px
+		if size > 0 && !style.content_box {
 			for side in ([2]int{0, 2} if vertical else [2]int{1, 3}) {
 				size -= style.padding[side]
-				if style.border[side].style != "none" do size -= style.border[side].width
+				if border_visible(style.border[side]) do size -= style.border[side].width
 			}
 		}
-		size = max(size, 0)
-		result, ok := eval_math(strings.concatenate({"calc(", value, ")"}), viewport, size)
-		gap := round2(max(result.value + result.percent * size / 100, 0)) if ok else 0
 
+		size = max(size, 0)
+		result, ok := eval_math(value, viewport, size)
+		gap := round2(max(result.value + result.percent * size / 100, 0)) if ok else 0
 		if vertical {
 			style.row_gap = gap
 		} else {
@@ -1051,6 +1092,7 @@ TEXT_PROPS := map[string]bool {
 	"text-decoration-color"     = true,
 	"text-decoration-thickness" = true,
 	"text-underline-offset"     = true,
+	"text-decoration-skip-ink"  = true,
 	"text-transform"            = true,
 	"white-space"               = true,
 	"text-shadow"               = true,
@@ -1135,6 +1177,16 @@ computer_decoration :: proc(computer: ^Computer, decl: Decl, value: string) {
 			decoration.underline_offset = offset
 		}
 
+	case "text-decoration-skip-ink":
+		switch value {
+		case "auto", "all":
+			decoration.skip_ink = true
+		case "none":
+			decoration.skip_ink = false
+		case:
+			warn_unsupported(computer, decl, "use auto or none")
+			return
+		}
 	}
 
 	computer.style.text.decoration = decoration
@@ -1273,7 +1325,8 @@ text_decl :: proc(computer: ^Computer, decl: Decl) -> bool {
 	     "text-decoration-style",
 	     "text-decoration-color",
 	     "text-decoration-thickness",
-	     "text-underline-offset":
+	     "text-underline-offset",
+	     "text-decoration-skip-ink":
 		computer_decoration(computer, decl, value)
 
 	case "text-transform":
@@ -1616,7 +1669,7 @@ computer_size :: proc(
 	case "auto", "none", "initial", "unset":
 		return nil, true
 	case "stretch", "-webkit-fill-available", "-moz-available":
-		return Size_Spec{size = SIZE_FILL}, true
+		return Size_Spec{size = Size{mode = .Percent, percent = 100}, stretch = true}, true
 	case "fit-content", "max-content", "-webkit-fit-content", "-moz-fit-content":
 		return Size_Spec{size = SIZE_HUG, fit_content = true}, true
 	case "min-content":
@@ -1661,6 +1714,26 @@ computer_size :: proc(
 		}
 	}
 
+	percent, lo, hi, limited := limited_percent(value, computer.font.viewport, computer.font)
+	if limited && percent.percent > 0 {
+		size := Size {
+			mode    = .Percent,
+			percent = round4(percent.percent),
+			offset  = round2(percent.value),
+			lo      = lo,
+			hi      = hi,
+		}
+		spec := Size_Spec {
+			size = size,
+		}
+		if base_px, known := base.?; known {
+			px := round2(base_px * percent.percent / 100 + percent.value)
+			spec.px = size_limited(size, px)
+		}
+
+		return spec, true
+	}
+
 	lengths := computer.font
 	lengths.percent = base
 	length, ok := lengths_px(lengths, value)
@@ -1696,6 +1769,25 @@ optional_length :: proc(computer: ^Computer, decl: Decl, base: Maybe(f64)) -> Ma
 	return length
 }
 
+// Percent_Length is a length with a percentage in it: 5%, or calc(5% + 2px).
+Percent_Length :: struct {
+	percent, px: f64,
+}
+
+percent_length :: proc(computer: ^Computer, value: string) -> (Percent_Length, bool) {
+	if percent, ok := is_percent(value); ok do return {percent = round4(percent)}, percent != 0
+	if !strings.has_prefix(value, "calc(") do return {}, false
+
+	result, ok := eval_math(value, computer.font.viewport, nil, computer.font)
+	return {round4(result.percent), round2(result.value)}, ok && result.percent != 0
+}
+
+// percent_px is what a length with a percentage comes to, once what it is of is known.
+percent_px :: proc(length: Percent_Length, base: Maybe(f64)) -> (f64, bool) {
+	base_px, known := base.?
+	return round2(length.px + length.percent * base_px / 100), known
+}
+
 // The length as an absolute box takes it, when it has a percentage of the padding box `outer`:
 // `length` is the same resolved against the content box.
 absolute_length :: proc(
@@ -1716,6 +1808,8 @@ absolute_length :: proc(
 }
 
 align_value :: proc(value: string) -> (Align, bool) {
+	value := strings.trim_prefix(value, "unsafe ")
+	value = strings.trim_prefix(value, "safe ")
 	switch value {
 	case "flex-start", "start", "self-start", "left":
 		return .Start, true
@@ -1733,6 +1827,8 @@ align_value :: proc(value: string) -> (Align, bool) {
 }
 
 justify_value :: proc(value: string) -> (Justify, bool) {
+	value := strings.trim_prefix(value, "unsafe ")
+	value = strings.trim_prefix(value, "safe ")
 	switch value {
 	case "flex-start", "start", "left", "normal", "stretch":
 		return .Start, true
@@ -1749,6 +1845,54 @@ justify_value :: proc(value: string) -> (Justify, bool) {
 	}
 
 	return {}, false
+}
+
+// names_side is whether an alignment names a side of the box, which stays where it is when the
+// line runs backwards, as flex-start and flex-end don't.
+names_side :: proc(value: string) -> bool {
+	value := strings.trim_prefix(value, "unsafe ")
+	value = strings.trim_prefix(value, "safe ")
+	switch value {
+	case "start", "end", "self-start", "self-end", "left", "right":
+		return true
+	}
+
+	return false
+}
+
+align_opposite :: proc(align: Align) -> Align {
+	#partial switch align {
+	case .Start:
+		return .End
+	case .End:
+		return .Start
+	}
+
+	return align
+}
+
+justify_opposite :: proc(justify: Justify) -> Justify {
+	#partial switch justify {
+	case .Start:
+		return .End
+	case .End:
+		return .Start
+	}
+
+	return justify
+}
+
+// warn_safe says that safe alignment is taken as the plain one.
+warn_safe :: proc(computer: ^Computer, decl: Decl) {
+	if !strings.has_prefix(keyword(decl), "safe ") do return
+
+	warn(
+		computer.scope,
+		decl.prop,
+		decl.value,
+		"safe is ignored, so an item bigger than its space spills over both sides",
+		"",
+	)
 }
 
 // box_decl applies a non-inherited property; it reports whether prop is supported.
@@ -1851,6 +1995,8 @@ BOX_PROPS :: []string {
 	"background-image",
 	"background-size",
 	"background-position",
+	"background-position-x",
+	"background-position-y",
 	"background-repeat",
 	"background-clip",
 	"-webkit-background-clip",
@@ -1957,6 +2103,8 @@ Box_Prop :: enum u8 {
 	Background_Image,
 	Background_Size,
 	Background_Position,
+	Background_Position_X,
+	Background_Position_Y,
 	Background_Repeat,
 	Background_Clip,
 	Webkit_Background_Clip,
@@ -2061,6 +2209,8 @@ BOX_PROP_NAMES := [Box_Prop]string {
 	.Background_Image       = "background-image",
 	.Background_Size        = "background-size",
 	.Background_Position    = "background-position",
+	.Background_Position_X  = "background-position-x",
+	.Background_Position_Y  = "background-position-y",
 	.Background_Repeat      = "background-repeat",
 	.Background_Clip        = "background-clip",
 	.Webkit_Background_Clip = "-webkit-background-clip",
@@ -2171,6 +2321,7 @@ box_prop :: proc(
 		     "inline-grid":
 			style.display = value
 		case "table",
+		     "inline-table",
 		     "table-row",
 		     "table-cell",
 		     "table-row-group",
@@ -2180,15 +2331,6 @@ box_prop :: proc(
 		     "table-column-group",
 		     "table-caption":
 			style.display = value
-		case "inline-table":
-			warn(
-				computer.scope,
-				decl.prop,
-				decl.value,
-				"inline tables are placed as block tables here",
-				"use display: table",
-			)
-			style.display = "table"
 		case:
 			warn_unsupported(computer, decl, "use flex or block")
 		}
@@ -2196,21 +2338,12 @@ box_prop :: proc(
 
 	case .Flex_Direction:
 		switch value {
-		case "row":
+		case "row", "row-reverse":
 			style.direction = .Row
-		case "column":
+			style.reversed = value != "row"
+		case "column", "column-reverse":
 			style.direction = .Column
-		case "row-reverse", "column-reverse":
-			style.direction = .Row
-			if value == "column-reverse" do style.direction = .Column
-
-			warn(
-				computer.scope,
-				decl.prop,
-				decl.value,
-				"reversed directions are not supported",
-				"write the children in the order to show them",
-			)
+			style.reversed = value != "column"
 		case:
 			warn_unsupported(computer, decl, "use row or column")
 		}
@@ -2218,19 +2351,12 @@ box_prop :: proc(
 
 	case .Flex_Wrap:
 		switch value {
-		case "wrap":
+		case "wrap", "wrap-reverse":
 			style.wrap = true
+			style.wrap_back = value != "wrap"
 		case "nowrap":
 			style.wrap = false
-		case "wrap-reverse":
-			style.wrap = true
-			warn(
-				computer.scope,
-				decl.prop,
-				decl.value,
-				"wrap-reverse is not supported; wrap was used",
-				"",
-			)
+			style.wrap_back = false
 		case:
 			warn_unsupported(computer, decl, "use wrap or nowrap")
 		}
@@ -2241,15 +2367,22 @@ box_prop :: proc(
 
 		axis := 1
 		if decl.prop == "row-gap" do axis = 0
-		if strings.contains(value, "%") {
-			style.gap_percent[axis] = value
+		gap: f64
+		style.percent_gap[axis] = 0
+		if length, is_length := percent_length(computer, value); is_length && length.percent > 0 {
+			gap = length.px
+			style.percent_gap[axis] = length.percent
+		} else if strings.contains(value, "%") {
+			style.gap_math[axis] = value
 			return true, known
+		} else {
+			px, ok := computer_length(computer, decl, nil)
+			if !ok do return false, known
+
+			gap = px
 		}
+		style.gap_math[axis] = ""
 
-		gap, ok := computer_length(computer, decl, nil)
-		if !ok do return false, known
-
-		style.gap_percent[axis] = ""
 		if decl.prop == "row-gap" {
 			style.row_gap = gap
 		} else {
@@ -2264,16 +2397,11 @@ box_prop :: proc(
 		}
 
 		align, ok := align_value(value)
+		if value == "left" || value == "right" do ok = false
 		if value == "last baseline" {
-			align = .Baseline
+			// Items share a last baseline at the end of their line, which is where one alone goes.
+			align = .End
 			ok = true
-			warn(
-				computer.scope,
-				decl.prop,
-				decl.value,
-				"last baseline alignment is not supported; the first baseline was used",
-				"",
-			)
 		}
 
 		if !ok {
@@ -2285,10 +2413,13 @@ box_prop :: proc(
 			return false, known
 		}
 
+		warn_safe(computer, decl)
 		if decl.prop == "align-items" {
 			style.align = align
+			style.align_physical = names_side(value)
 		} else {
 			style.align_self = align
+			style.self_physical = names_side(value)
 		}
 		return true, known
 
@@ -2300,6 +2431,9 @@ box_prop :: proc(
 		}
 
 		style.justify = justify
+		style.safe_justify = strings.has_prefix(value, "safe ")
+		style.justify_side = value == "left" || value == "right"
+		style.justify_physical = names_side(value)
 		return true, known
 
 	case .Grid_Template_Columns, .Grid_Template_Rows:
@@ -2353,7 +2487,10 @@ box_prop :: proc(
 		return true, known
 
 	case .Grid_Template_Areas:
-		if value == "none" do return true, known
+		if value == "none" {
+			style.areas = nil
+			return true, known
+		}
 
 		areas, ok := grid_areas(decl.value)
 		if !ok {
@@ -2369,22 +2506,15 @@ box_prop :: proc(
 		return true, known
 
 	case .Grid_Auto_Flow:
-		if value == "column" {
-			style.flow_column = true
-			return true, known
-		}
-
-		if value != "row" {
-			warn(
-				computer.scope,
-				decl.prop,
-				decl.value,
-				"only grid-auto-flow: row is supported",
-				"place items with grid-column and grid-row",
-			)
+		switch value {
+		case "row", "column", "dense", "row dense", "dense row", "column dense", "dense column":
+		case:
+			warn_unsupported(computer, decl, "use row, column or dense")
 			return false, known
 		}
-		style.flow_column = false
+
+		style.flow_column = strings.contains(value, "column")
+		style.flow_dense = strings.contains(value, "dense")
 		return true, known
 
 	case .Grid_Column_Start, .Grid_Column_End:
@@ -2393,6 +2523,11 @@ box_prop :: proc(
 		return grid_line(computer, decl, &style.grid_row), known
 
 	case .Justify_Items, .Justify_Self:
+		// normal stretches where the items' own alignment is something else.
+		if value == "normal" && decl.prop == "justify-self" {
+			style.justify_self = .Stretch
+			return true, known
+		}
 		if value == "auto" || value == "normal" || value == "legacy" {
 			if decl.prop == "justify-items" {
 				style.justify_items = nil
@@ -2403,10 +2538,18 @@ box_prop :: proc(
 		}
 
 		align, ok := align_value(value)
-		if !ok || align == .Baseline {
+		if value == "last baseline" {
+			align = .End
+			if decl.prop == "justify-self" && computer.parent.flow do align = .Start
+			ok = true
+		}
+		if !ok {
 			warn_unsupported(computer, decl, "use start, center, end or stretch")
 			return false, known
 		}
+		// Along the row there are no baselines to share.
+		if align == .Baseline do align = .Start
+		warn_safe(computer, decl)
 
 		if decl.prop == "justify-items" {
 			style.justify_items = align
@@ -2422,12 +2565,14 @@ box_prop :: proc(
 		}
 
 		align_content, ok := justify_value(value)
-		if !ok {
+		if !ok || value == "left" || value == "right" {
 			warn_unsupported(computer, decl, "use start, center, end or space-between")
 			return false, known
 		}
 
 		style.align_content = align_content
+		style.content_physical = names_side(value)
+		style.safe_content = strings.has_prefix(value, "safe ")
 		return true, known
 
 	case .Flex_Grow:
@@ -2455,8 +2600,9 @@ box_prop :: proc(
 		case "auto":
 			style.basis = nil
 			return true, known
-		case "content":
+		case "content", "max-content", "fit-content", "min-content":
 			style.basis = SIZE_HUG
+			style.basis_min = value == "min-content"
 			return true, known
 		}
 
@@ -2476,6 +2622,15 @@ box_prop :: proc(
 				basis.px = round2(base_px * percent / 100)
 			}
 			style.basis = basis
+			return true, known
+		}
+
+		if length, is_length := percent_length(computer, value); is_length && main_base == nil {
+			style.basis = Size {
+				mode    = .Percent,
+				percent = length.percent,
+				offset  = length.px,
+			}
 			return true, known
 		}
 
@@ -2499,6 +2654,36 @@ box_prop :: proc(
 		is_max := strings.has_prefix(decl.prop, "max-")
 		is_limit := strings.has_prefix(decl.prop, "min-") || is_max
 		if is_limit {
+			slot := 1 if is_max else 0
+			if strings.has_suffix(decl.prop, "height") do slot += 2
+			content: Content_Size
+			switch value {
+			case "min-content":
+				content = .Min_Content
+			case "max-content":
+				content = .Max_Content
+			case "fit-content":
+				content = .Fit_Content
+			}
+			style.content_limits[slot] = content
+			if content != .None {
+				switch slot {
+				case 0:
+					style.min_w = nil
+					style.min_w_pct = 0
+				case 1:
+					style.max_w = nil
+					style.max_w_pct = 0
+				case 2:
+					style.min_h = nil
+					style.percent_min_h = {}
+				case 3:
+					style.max_h = nil
+					style.percent_max_h = {}
+				}
+				return true, known
+			}
+
 			percent, is_percent_value := is_percent(value)
 			offset: f64
 			if strings.has_prefix(value, "calc(") {
@@ -2525,6 +2710,20 @@ box_prop :: proc(
 				return true, known
 			}
 
+			// In a grid it is of the item's cells, which the layout finds.
+			in_cells := computer.parent.layout == .Grid
+			if length, is_length := percent_length(computer, value);
+			   is_length && (base == nil || in_cells) && length.percent > 0 {
+				if decl.prop == "min-height" {
+					style.min_h = length.px
+					style.percent_min_h = length
+				} else {
+					style.max_h = length.px
+					style.percent_max_h = length
+				}
+				return true, known
+			}
+
 			limit := optional_length(computer, decl, base)
 			switch decl.prop {
 			case "min-width":
@@ -2537,8 +2736,10 @@ box_prop :: proc(
 				style.max_w_offset = 0
 			case "min-height":
 				style.min_h = limit
+				style.percent_min_h = {}
 			case:
 				style.max_h = limit
+				style.percent_max_h = {}
 			}
 			return true, known
 		}
@@ -2554,6 +2755,20 @@ box_prop :: proc(
 		return true, known
 
 	case .Aspect_Ratio:
+		// auto alone is no ratio; before or after one, an image's own wins.
+		style.aspect_auto = false
+		value := value
+		if value == "auto" {
+			style.aspect = nil
+			return true, known
+		}
+		if strings.has_prefix(value, "auto ") || strings.has_suffix(value, " auto") {
+			value = strings.trim_space(
+				strings.trim_suffix(strings.trim_prefix(value, "auto "), " auto"),
+			)
+			style.aspect_auto = true
+		}
+
 		width_text, height_text, has_slash := cut(value, "/")
 		ratio, ok := css_number(width_text)
 		if has_slash {
@@ -2589,48 +2804,69 @@ box_prop :: proc(
 		}
 		return true, known
 
-	case .Left, .Right:
-		offset := optional_length(computer, decl, computer.parent.inner_w)
-		absolute := absolute_length(computer, decl, offset, computer.parent.outer_w)
-		if decl.prop == "left" {
-			style.left = offset
-			style.absolute_insets[3] = absolute
-		} else {
-			style.right = offset
-			style.absolute_insets[1] = absolute
+	case .Top, .Right, .Bottom, .Left:
+		side, _ := slice.linear_search(SIDES[:], decl.prop)
+		inner := computer.parent.inner_w
+		outer := computer.parent.outer_w
+		if side == 0 || side == 2 {
+			inner = computer.parent.inner_h
+			outer = computer.parent.outer_h
 		}
-		return true, known
 
-	case .Top, .Bottom:
-		offset := optional_length(computer, decl, computer.parent.inner_h)
-		absolute := absolute_length(computer, decl, offset, computer.parent.outer_h)
-		if decl.prop == "top" {
-			style.top = offset
-			style.absolute_insets[0] = absolute
+		offset, absolute: Maybe(f64)
+		if length, is_length := percent_length(computer, value); is_length {
+			style.percent_insets[side] = length
+			if px, ok := percent_px(length, inner); ok do offset = px
+			if px, ok := percent_px(length, outer); ok do absolute = px
 		} else {
+			style.percent_insets[side] = {}
+			offset = optional_length(computer, decl, inner)
+			absolute = absolute_length(computer, decl, offset, outer)
+		}
+
+		style.absolute_insets[side] = absolute
+		switch side {
+		case 0:
+			style.top = offset
+		case 1:
+			style.right = offset
+		case 2:
 			style.bottom = offset
-			style.absolute_insets[2] = absolute
+		case 3:
+			style.left = offset
 		}
 		return true, known
 
 	case .Padding_Top, .Padding_Right, .Padding_Bottom, .Padding_Left:
+		side_name := strings.trim_prefix(decl.prop, "padding-")
+		side, _ := slice.linear_search(SIDES[:], side_name)
+		if length, is_length := percent_length(computer, value); is_length && length.percent > 0 {
+			style.padding[side] = 0
+			style.percent_padding[side] = length
+			return true, known
+		}
+
 		padding, ok := computer_length(computer, decl, computer.parent.inner_w)
 		if !ok do return false, known
 
-		side_name := strings.trim_prefix(decl.prop, "padding-")
-		side, _ := slice.linear_search(SIDES[:], side_name)
 		style.padding[side] = max(padding, 0)
-		style.percent_padding[side], _ = is_percent(value)
+		style.percent_padding[side] = {}
 		return true, known
 
 	case .Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left:
 		side_name := strings.trim_prefix(decl.prop, "margin-")
 		side, _ := slice.linear_search(SIDES[:], side_name)
+		style.percent_margin[side] = {}
+		style.absolute_margins[side] = nil
 		if value == "auto" {
 			style.margin.px[side] = 0
 			style.margin.auto[side] = true
-			style.absolute_margins[side] = nil
-			style.percent_margin[side] = 0
+			return true, known
+		}
+		if length, is_length := percent_length(computer, value); is_length {
+			style.margin.px[side] = 0
+			style.margin.auto[side] = false
+			style.percent_margin[side] = length
 			return true, known
 		}
 
@@ -2639,7 +2875,6 @@ box_prop :: proc(
 
 		style.margin.px[side] = margin
 		style.margin.auto[side] = false
-		style.percent_margin[side], _ = is_percent(value)
 		style.absolute_margins[side] = absolute_length(
 			computer,
 			decl,
@@ -2764,6 +2999,14 @@ box_prop :: proc(
 
 	case .Background_Position:
 		style.bg_position = value
+		style.bg_position_x = ""
+		style.bg_position_y = ""
+		return true, known
+	case .Background_Position_X:
+		style.bg_position_x = value
+		return true, known
+	case .Background_Position_Y:
+		style.bg_position_y = value
 		return true, known
 
 	case .Background_Repeat:
@@ -2927,11 +3170,12 @@ box_prop :: proc(
 		switch value {
 		case "cover":
 			style.fit = .Cover
-		case "contain", "scale-down", "none":
+		case "contain":
 			style.fit = .Contain
-			if value != "contain" {
-				warn(computer.scope, decl.prop, decl.value, "contain was used", "")
-			}
+		case "none":
+			style.fit = .None
+		case "scale-down":
+			style.fit = .Scale_Down
 		case "fill":
 			style.fit = .Fill
 		case:
@@ -2940,17 +3184,18 @@ box_prop :: proc(
 		return true, known
 
 	case .Object_Position:
-		position, ok := parse_position(value)
+		position, offset, ok := background_position(value, computer.font)
 		if !ok {
 			warn_unsupported(
 				computer,
 				decl,
-				"use keywords or percentages, such as center, top or 50% 20%",
+				"use keywords, percentages or lengths, such as center, top or 50% 20px",
 			)
 			return false, known
 		}
 
 		style.object_pos = position
+		style.object_offset = offset
 		return true, known
 
 	case .Line_Clamp:
@@ -3030,6 +3275,10 @@ box_prop :: proc(
 
 	case .Outline_Width, .Outline_Style, .Outline_Color:
 		part := strings.trim_prefix(decl.prop, "outline-")
+		if part == "style" && keyword(decl) == "hidden" {
+			warn_unsupported(computer, decl, "an outline can't be hidden; use none")
+			return false, known
+		}
 		border_decl(computer, decl, &style.outline, part)
 		return true, known
 
@@ -3105,16 +3354,19 @@ radius_prop :: proc(prop: string) -> (int, bool) {
 	return 0, false
 }
 
+MEDIUM_BORDER :: 3
+
 border_decl :: proc(computer: ^Computer, decl: Decl, side: ^Border_Side, part: string) {
 	value := keyword(decl)
 	switch part {
 	case "width":
+		side.sized = true
 		switch value {
 		case "thin":
 			side.width = 1
 			return
 		case "medium":
-			side.width = 3
+			side.width = MEDIUM_BORDER
 			return
 		case "thick":
 			side.width = 5
@@ -3136,6 +3388,9 @@ border_decl :: proc(computer: ^Computer, decl: Decl, side: ^Border_Side, part: s
 		}
 
 		side.style = value
+		if !side.sized {
+			side.width = MEDIUM_BORDER if border_has_style(side^) else 0
+		}
 
 	case "color":
 		if value == "currentcolor" {

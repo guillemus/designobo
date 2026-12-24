@@ -32,6 +32,11 @@ script_app_os :: proc(host: ^Sdl_Host, command, arg, step: string) -> bool {
 	case "open-file":
 		app_open_files(host, strings.split(arg, "|", context.temp_allocator))
 	case "open-url":
+		if windowless {
+			windowless_open(host, {arg})
+			return true
+		}
+
 		event := apple_event("GURL", "GURL")
 		descriptor := send(^NS.Object, desc_class(), "descriptorWithString:", ns_string(arg))
 		set_param(event, "----", descriptor)
@@ -192,6 +197,14 @@ clamp_content :: proc(nswindow: ^NS.Object, size: NS.Size) -> NS.Size {
 // What a click on the red button runs. SDL can add a quit of its own to it, which a pushed event
 // would miss.
 os_window_close :: proc(host: ^Sdl_Host) {
+	if windowless {
+		event: sdl.Event
+		event.type = .WINDOW_CLOSE_REQUESTED
+		event.window.windowID = sdl.GetWindowID(host.window)
+		_ = sdl.PushEvent(&event)
+		return
+	}
+
 	window := ns_window(host)
 	delegate := send(^NS.Object, window, "delegate")
 	_ = send(bool, delegate, "windowShouldClose:", window)
@@ -222,6 +235,8 @@ os_window_began :: proc(host: ^Sdl_Host, action: string) -> bool {
 }
 
 os_app_hidden :: proc() -> bool {
+	if windowless do return false
+
 	return send(bool, ns_app(), "isHidden")
 }
 
@@ -379,11 +394,20 @@ app_open_files :: proc(host: ^Sdl_Host, paths: []string, step := "") {
 	}
 
 	cwd, _ := os.get_working_directory(context.temp_allocator)
-	list := send(^NS.Object, desc_class(), "listDescriptor")
+	full_paths := make([]string, len(paths), context.temp_allocator)
 	for path, path_idx in paths {
-		full := path
-		if !strings.has_prefix(path, "/") do full = fmt.tprintf("%s/%s", cwd, path)
+		full_paths[path_idx] = path
+		if !strings.has_prefix(path, "/") {
+			full_paths[path_idx] = fmt.tprintf("%s/%s", cwd, path)
+		}
+	}
+	if windowless {
+		windowless_open(host, full_paths)
+		return
+	}
 
+	list := send(^NS.Object, desc_class(), "listDescriptor")
+	for full, path_idx in full_paths {
 		url := send(^NS.Object, ns_class("NSURL"), "fileURLWithPath:", ns_string(full))
 		file := send(^NS.Object, desc_class(), "descriptorWithFileURL:", url)
 		send(nil, list, "insertDescriptor:atIndex:", file, NS.Integer(path_idx + 1))
@@ -392,6 +416,20 @@ app_open_files :: proc(host: ^Sdl_Host, paths: []string, step := "") {
 	event := apple_event("aevt", "odoc")
 	set_param(event, "----", list)
 	send_apple_event(host, event, step)
+	activate(host)
+}
+
+// What SDL's app delegate sends for files and URLs the OS asks the app to open.
+@(private = "file")
+windowless_open :: proc(host: ^Sdl_Host, items: []string) {
+	for item in items {
+		event := ev_drop(host, .DROP_FILE, {}, item)
+		event.drop.windowID = 0
+		push_at(host, event, 0)
+	}
+	event := ev_drop(host, .DROP_COMPLETE, {}, "")
+	event.drop.windowID = 0
+	push_at(host, event, 0)
 	activate(host)
 }
 

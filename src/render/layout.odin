@@ -22,6 +22,7 @@ layout_frame :: proc(frame: ^Frame) {
 
 	link_parents(frame)
 	link_fixed(frame)
+	percents_reset(frame)
 	measure_w(frame, 0)
 	root_w := preferred_w(&frame.nodes[0])
 	resolve_w(frame, 0, root_w)
@@ -31,11 +32,175 @@ layout_frame :: proc(frame: ^Frame) {
 	place(frame, 0, 0, 0, root_h)
 	offset_positioned(frame, 0, 0)
 	layout_markers(frame)
+	layout_corners(frame)
 
 	clear(&frame.warps)
 	compute_bounds(frame, 0, 0, XFORM_IDENTITY, 0)
 	fixed_bounds(frame)
 	paint_order(frame)
+}
+
+// percents_reset leaves every percentage out until its parent's size is known. A flex basis is the
+// content's until then.
+percents_reset :: proc(frame: ^Frame) {
+	for percents in frame.percents {
+		node := &frame.nodes[percents.node]
+		node.padding = percents.padding_px
+		node.margin = percents.margin_px
+		node.y, node.right, node.bottom, node.x = expand_values(percents.inset_px)
+		node.w = percents.w_px
+		node.h = percents.h_px
+		node.min_w = percents.min_w_px
+		node.max_w = percents.max_w_px
+		node.min_h = percents.min_h_px
+		node.max_h = percents.max_h_px
+		if percents.min_h > 0 do node.min_h = 0
+		if percents.max_h > 0 do node.max_h = max(f32)
+		if percents.basis > 0 do node.basis_content = true
+		if percents.gap != {} {
+			gap_set(frame, node, 0, percents.gap_px[0])
+			gap_set(frame, node, 1, percents.gap_px[1])
+		}
+	}
+}
+
+// gap_set sets a box's gap between its rows (0) or its columns (1).
+gap_set :: proc(frame: ^Frame, node: ^Node, axis: int, gap: f32) {
+	switch {
+	case node.layout == .Grid && axis == 0:
+		grid_of(frame, node).row_gap = gap
+	case (node.layout == .Column) == (axis == 0):
+		node.gap = gap
+	case:
+		node.row_gap = gap
+	}
+}
+
+// gap_resolve resolves a percentage gap of a box against its content box, `inner` long.
+gap_resolve :: proc(frame: ^Frame, node_idx: int, axis: int, inner: f32) {
+	node := &frame.nodes[node_idx]
+	if node.percents == 0 do return
+
+	percents := &frame.percents[node.percents - 1]
+	if percents.gap[axis] == 0 do return
+	gap_set(frame, node, axis, max(percents.gap_px[axis] + percents.gap[axis] * inner, 0))
+}
+
+// percents_resolve_w resolves a node's percentages of its containing block's width, `base`.
+percents_resolve_w :: proc(frame: ^Frame, node_idx: int, base: f32) {
+	node := &frame.nodes[node_idx]
+	if node.percents == 0 do return
+
+	percents := &frame.percents[node.percents - 1]
+	added := percents.padding * base
+	old_pad := padding_main(node, true)
+	node.padding = percents.padding_px + added
+	for &side in node.padding do side = max(side, 0)
+	node.margin = percents.margin_px + percents.margin * base
+	node.right = percents.inset_px[1] + percents.inset[1] * base
+	node.x = percents.inset_px[3] + percents.inset[3] * base
+
+	pad := padding_main(node, true)
+	node.content_w += pad - old_pad
+	node.min_content += pad - old_pad
+	node.min_w = max(node.min_w, pad)
+	if percents.inner {
+		added_w := added[1] + added[3]
+		added_h := added[0] + added[2]
+		node.w = percents.w_px + added_w
+		node.h = percents.h_px + added_h
+		node.min_w = percents.min_w_px + added_w
+		node.min_h = percents.min_h_px + added_h
+		if percents.max_w_px < max(f32) do node.max_w = percents.max_w_px + added_w
+		if percents.max_h_px < max(f32) do node.max_h = percents.max_h_px + added_h
+	}
+	node.min_h = max(node.min_h, padding_main(node, false))
+
+	if percents.basis > 0 && frame.nodes[node.parent].layout == .Row {
+		node.basis = percents.basis_px + percents.basis * base
+		node.basis_content = false
+	}
+}
+
+// percent_size is a node's percentage width or height of `base`, within its limits.
+percent_size :: proc(frame: ^Frame, node: ^Node, horizontal: bool, base: f32) -> f32 {
+	size := node.percent_h * base + node.offset_h
+	axis := 1
+	if horizontal {
+		size = node.percent_w * base + node.offset_w
+		axis = 0
+	}
+	if node.percents != 0 {
+		percents := &frame.percents[node.percents - 1]
+		size = max(min(size, percents.size_hi[axis]), percents.size_lo[axis])
+	}
+
+	return max(size, 0)
+}
+
+// percents_resolve_h resolves a node's percentages of its containing block's height, when that is
+// known before its content.
+percents_resolve_h :: proc(frame: ^Frame, node_idx: int, base: f32, known: bool) {
+	node := &frame.nodes[node_idx]
+	if node.percents == 0 do return
+
+	percents := &frame.percents[node.percents - 1]
+	if percents.inset[0] != 0 {
+		node.y = percents.inset_px[0] + percents.inset[0] * base if known else 0
+	}
+	if percents.inset[2] != 0 {
+		node.bottom = percents.inset_px[2] + percents.inset[2] * base if known else 0
+	}
+	if percents.min_h > 0 {
+		node.min_h = padding_main(node, false)
+		if known do node.min_h = max(node.min_h, percents.min_h_px + percents.min_h * base)
+	}
+	if percents.max_h > 0 {
+		node.max_h = max(f32)
+		if known do node.max_h = max(percents.max_h_px + percents.max_h * base, 0)
+	}
+	if percents.basis > 0 && frame.nodes[node.parent].layout == .Column {
+		node.basis_content = !known
+		if known do node.basis = percents.basis_px + percents.basis * base
+	}
+}
+
+// layout_corners resolves corner radii against the boxes they round, and scales down all of a
+// box's when two of them don't fit its side, as CSS does.
+layout_corners :: proc(frame: ^Frame) {
+	for corners in frame.corners {
+		node := &frame.nodes[corners.node]
+		w, h := node.box.w, node.box.h
+		x := corners.radius
+		y := corners.radius
+		for i in 0 ..< 4 {
+			percent_y := corners.percent[i]
+			if corners.radius_y[i] != 0 || corners.percent_y[i] != 0 {
+				percent_y = corners.percent_y[i]
+				y[i] = corners.radius_y[i]
+			}
+			x[i] += corners.percent[i] / 100 * w
+			y[i] += percent_y / 100 * h
+			if x[i] <= 0 || y[i] <= 0 {
+				x[i] = 0
+				y[i] = 0
+			}
+		}
+
+		fit: f32 = 1
+		sums := [4]f32{x[0] + x[1], y[1] + y[2], x[2] + x[3], y[3] + y[0]}
+		for side, i in ([4]f32{w, h, w, h}) {
+			if sums[i] > side && sums[i] > 0 do fit = min(fit, side / sums[i])
+		}
+		x *= fit
+		y *= fit
+
+		// Circular corners keep the circles' drawing, which clamps them to half of the box.
+		half := min(w, h) / 2 + 0.01
+		circular := x == y && max(x[0], x[1], x[2], x[3]) <= half
+		node.radius = x
+		node.radius_y = {} if circular else y
+	}
 }
 
 in_flow :: #force_inline proc(parent: ^Node, child: ^Node) -> bool {
@@ -60,9 +225,16 @@ preferred_w :: #force_inline proc(node: ^Node) -> f32 {
 	return clamp_w(node, w)
 }
 
+// set_h is the height a node was given. A table's is the least it takes.
+set_h :: #force_inline proc(node: ^Node) -> f32 {
+	if node.layout == .Table && node.h_mode == .Fixed do return max(node.h, node.content_h)
+
+	return node.h
+}
+
 preferred_h :: #force_inline proc(node: ^Node) -> f32 {
 	h := node.content_h
-	if node.h_mode == .Fixed || (node.h_mode == .Fill && node.h > 0) do h = node.h
+	if node.h_mode == .Fixed || (node.h_mode == .Fill && node.h > 0) do h = set_h(node)
 
 	return clamp_h(node, h)
 }
@@ -140,7 +312,178 @@ align_in :: proc(node: ^Node, horizontal: bool, align: Align, avail, size: f32) 
 	return start_margin
 }
 
+// ratio_of is a node's width over height: its aspect-ratio, else that of its image; 0 for none.
+ratio_of :: #force_inline proc(node: ^Node) -> f32 {
+	if node.aspect > 0 do return node.aspect
+	if node.natural.x > 0 && node.natural.y > 0 do return node.natural.x / node.natural.y
+
+	return 0
+}
+
+// ratio_pads is the padding a node's ratio leaves out, on both axes.
+ratio_pads :: #force_inline proc(node: ^Node) -> (x, y: f32) {
+	if node.aspect > 0 && !node.aspect_inner do return 0, 0
+
+	return padding_main(node, true), padding_main(node, false)
+}
+
+// ratio_w is the width a node's ratio gives it from a height, both of its border box.
+ratio_w :: proc(node: ^Node, h: f32) -> f32 {
+	pad_x, pad_y := ratio_pads(node)
+	return max(h - pad_y, 0) * ratio_of(node) + pad_x
+}
+
+ratio_h :: proc(node: ^Node, w: f32) -> f32 {
+	pad_x, pad_y := ratio_pads(node)
+	return max(w - pad_x, 0) / ratio_of(node) + pad_y
+}
+
+// ratio_limited keeps a width that nothing sets within what its height's limits leave by its ratio.
+ratio_limited :: proc(node: ^Node, w: f32) -> f32 {
+	w := w
+	if node.max_h < max(f32) do w = min(w, ratio_w(node, node.max_h))
+	if node.min_h > padding_main(node, false) do w = max(w, ratio_w(node, node.min_h))
+
+	return w
+}
+
+// natural_w is the width an image takes on its own: from its height by its ratio when that is
+// known, else its own width, within what its height's limits leave.
+natural_w :: proc(frame: ^Frame, node_idx: int) -> f32 {
+	node := &frame.nodes[node_idx]
+	if h, known := known_h(frame, node_idx); known do return ratio_w(node, h)
+
+	return ratio_limited(node, node.natural.x + padding_main(node, true))
+}
+
+// compressible is whether an image's width has a percentage, or its height within a grid: like
+// CSS, it then lets its parent shrink to nothing instead of asking for its own width.
+@(private)
+compressible :: proc(frame: ^Frame, node: ^Node) -> bool {
+	if node.natural.x <= 0 do return false
+	if node.percent_w > 0 || node.percent_max_w > 0 || node.percent_min_w > 0 do return true
+	if frame.nodes[node.parent].layout != .Grid do return false
+	if node.percent_h > 0 do return true
+
+	return node.percents != 0 && frame.percents[node.percents - 1].max_h > 0
+}
+
+// ratio_measure_w replaces the width a box takes from its content by what its aspect-ratio makes
+// of its height, but no narrower than its content.
+ratio_measure_w :: proc(frame: ^Frame, node_idx: int) {
+	node := &frame.nodes[node_idx]
+	if node.aspect <= 0 || node.percent_w > 0 do return
+
+	h, known := known_h(frame, node_idx)
+	if node.w_mode != .Hug && !(node.w_mode == .Fill && node.basis_content) {
+		// With its height known too, a flex item doesn't shrink below what that makes of its width.
+		if known do node.min_content = ratio_w(node, h)
+		return
+	}
+	if !known {
+		node.content_w = ratio_limited(node, node.content_w)
+		node.min_content = ratio_limited(node, node.min_content)
+		return
+	}
+
+	w := ratio_w(node, h)
+	if !node.min_w_set && !node.scroller do w = max(w, node.min_content)
+	node.content_w = w
+	node.min_content = w
+}
+
+// ratio_stretched_w is the width of a box stretched across a block container or a grid's cell: with
+// an aspect-ratio, its height's when that is known.
+ratio_stretched_w :: proc(frame: ^Frame, parent: ^Node, child_idx: int, stretched: f32) -> f32 {
+	child := &frame.nodes[child_idx]
+	if child.aspect <= 0 || child.w_mode != .Hug || !parent.flow do return stretched
+	if _, known := known_h(frame, child_idx); known do return child.content_w
+
+	return ratio_limited(child, stretched)
+}
+
+// known_h is a node's height when it doesn't depend on its content, before its frame is laid out:
+// set, a percentage of one that is, or stretched to one.
+known_h :: proc(frame: ^Frame, node_idx: int) -> (h: f32, known: bool) {
+	node := &frame.nodes[node_idx]
+	if node.percent_h == 0 && node.h_mode == .Fixed do return clamp_h(node, node.h), true
+	if node.aspect > 0 && node.percent_h == 0 && node.h_mode == .Hug {
+		sets_w := node.w_mode == .Fixed && node.percent_w == 0
+		if sets_w do return clamp_h(node, ratio_h(node, clamp_w(node, node.w))), true
+	}
+	if node_idx == 0 do return 0, false
+
+	parent_idx := int(node.parent)
+	// An atomic inline sits in a text, whose own parent holds its line.
+	if frame.nodes[parent_idx].kind == .Text do parent_idx = int(frame.nodes[parent_idx].parent)
+	parent := &frame.nodes[parent_idx]
+
+	flows := in_flow(parent, node)
+	stretches :=
+		flows &&
+		parent.layout == .Row &&
+		!parent.wrap &&
+		node.h_mode == .Hug &&
+		self_align(parent, node) == .Stretch &&
+		auto_margins_y(node) == 0
+	stretchable := node.h_mode == .Hug && auto_margins_y(node) == 0 && node.natural.x <= 0
+	if flows && parent.layout == .Grid && stretchable {
+		// A box with a ratio keeps it when it is placed, but its cells take the stretched height's.
+		keeps_ratio := node.aspect > 0 && parent.align == .Stretch && node.align_self == .Start
+		stretches = self_align(parent, node) == .Stretch || keeps_ratio
+	}
+	between := !flows && node.natural.x <= 0 && .Top in node.anchors && .Bottom in node.anchors
+	fills := node.h_mode == .Fill && parent.layout != .Column
+	if node.fixed || (node.percent_h == 0 && !stretches && !between && !fills) do return 0, false
+	if parent.layout == .Grid && flows {
+		area_h := grid_known_h(frame, parent_idx, node) or_return
+		if node.percent_h > 0 do area_h = percent_size(frame, node, false, area_h)
+		if stretches do area_h -= margin_y(node)
+		return clamp_h(node, max(area_h, 0)), true
+	}
+
+	parent_h := known_h(frame, parent_idx) or_return
+	base := parent_h - padding_main(parent, false)
+	if !flows {
+		inset := stroke_inset(parent)
+		base = parent_h - inset[0] - inset[2]
+	}
+
+	h = base
+	switch {
+	case node.percent_h > 0:
+		h = percent_size(frame, node, false, base)
+	case between:
+		h = base - node.y - node.bottom - margin_y(node)
+	case stretches:
+		h = base - margin_y(node)
+	}
+
+	return clamp_h(node, max(h, 0)), true
+}
+
 measure_w :: proc(frame: ^Frame, node_idx: int) {
+	measure_content_w(frame, node_idx)
+
+	node := &frame.nodes[node_idx]
+	if node.content_limits.xy == {} do return
+
+	for limit, i in node.content_limits.xy {
+		size := node.content_w
+		if limit == .Min do size = node.min_content
+		switch {
+		case limit == .None:
+		case i == 0:
+			node.min_w = size
+			node.min_w_set = true
+		case:
+			node.max_w = size
+		}
+	}
+}
+
+@(private = "file")
+measure_content_w :: proc(frame: ^Frame, node_idx: int) {
 	node := &frame.nodes[node_idx]
 
 	// Like CSS, a percentage width contributes its content to the parent's.
@@ -168,10 +511,18 @@ measure_w :: proc(frame: ^Frame, node_idx: int) {
 		return
 
 	case .Rect, .Image, .Svg:
+		if node.natural.x > 0 {
+			node.content_w = natural_w(frame, node_idx)
+			node.min_content = node.content_w
+			if compressible(frame, node) do node.min_content = padding_main(node, true)
+			return
+		}
+
 		node.content_w = node.w
 		if node.percent_w > 0 do node.content_w = 0
 
 		node.min_content = node.content_w
+		ratio_measure_w(frame, node_idx)
 		return
 
 	case .Box:
@@ -238,6 +589,7 @@ measure_w :: proc(frame: ^Frame, node_idx: int) {
 		node.content_w = max_content + pad_x
 		node.min_content = min_content + pad_x
 	}
+	ratio_measure_w(frame, node_idx)
 }
 
 // What a child adds to its parent's min-content width: a fixed width as is, else its own
@@ -254,13 +606,15 @@ min_contribution :: #force_inline proc(node: ^Node) -> f32 {
 // is never less than padding + border.
 flex_basis :: #force_inline proc(node: ^Node, horizontal: bool) -> f32 {
 	mode, size, content := node.w_mode, node.w, node.content_w
-	if !horizontal do mode, size, content = node.h_mode, node.h, node.content_h
+	if !horizontal do mode, size, content = node.h_mode, set_h(node), node.content_h
 
 	basis := content
+	if horizontal && node.min_content_w && mode == .Hug do basis = node.min_content
 	switch {
 	case mode == .Fill || node.basis_set:
 		basis = node.basis
 		if node.basis_content do basis = content
+		if node.basis_min && horizontal do basis = node.min_content
 	case mode == .Fixed:
 		basis = size
 	}
@@ -286,7 +640,7 @@ flex_min :: #force_inline proc(node: ^Node, horizontal: bool) -> f32 {
 	min_set := node.min_w_set
 	if !horizontal {
 		mode, size, content, min_size, max_size =
-			node.h_mode, node.h, node.content_h, node.min_h, node.max_h
+			node.h_mode, set_h(node), node.content_h, node.min_h, node.max_h
 		min_set = node.min_h_set
 	}
 	if min_set do return min_size
@@ -295,7 +649,14 @@ flex_min :: #force_inline proc(node: ^Node, horizontal: bool) -> f32 {
 	switch {
 	case node.scroller || (node.kind == .Text && node.max_lines > 0):
 		auto_min = 0
-	case node.kind == .Rect || node.kind == .Image || node.kind == .Svg:
+	case node.kind == .Svg:
+		auto_min = 0 // browsers give an svg overflow: hidden
+	case node.natural.x > 0:
+		auto_min = node.content_w if horizontal else node.content_h
+		if mode == .Fixed || (mode == .Fill && size > 0) do auto_min = min(size, auto_min)
+	case node.aspect > 0 && mode == .Hug:
+		auto_min = content
+	case node.kind == .Rect || node.kind == .Image:
 		auto_min = size
 	case mode == .Fixed || (mode == .Fill && size > 0):
 		auto_min = min(size, content)
@@ -309,10 +670,16 @@ flex_min :: #force_inline proc(node: ^Node, horizontal: bool) -> f32 {
 // What a flex item adds to its parent's max-content size on the main axis: its own, kept to its
 // flex base size on the sides it can't flex past (CSS flexbox 9.9.1).
 flex_contribution :: proc(node: ^Node, horizontal: bool) -> f32 {
-	size := preferred_w(node) if horizontal else preferred_h(node)
 	basis := flex_clamp(node, flex_basis(node, horizontal), horizontal)
-	mode := node.w_mode if horizontal else node.h_mode
-	if mode != .Fill do size = min(size, basis)
+	// A column's own height comes from what its items take before they flex: flex: 1 is a basis of
+	// 0%, which is the content's height there.
+	if !horizontal {
+		if node.h_mode == .Fill && !node.basis_set do return flex_clamp(node, node.content_h, false)
+		return basis
+	}
+
+	size := preferred_w(node)
+	if node.w_mode != .Fill do size = min(size, basis)
 	if node.shrink == 0 do size = max(size, basis)
 
 	return size
@@ -476,6 +843,8 @@ resolve_w :: proc(frame: ^Frame, node_idx: int, requested_w: f32) {
 	end := int(node.end)
 	inner := max(node_w - node.padding[1] - node.padding[3], 0)
 
+	gap_resolve(frame, node_idx, 1, inner)
+
 	// Absolute children's percentages are of the padding box. A grid's items' are of their cells,
 	// which it resolves once it has sized its tracks.
 	inset := stroke_inset(node)
@@ -484,13 +853,38 @@ resolve_w :: proc(frame: ^Frame, node_idx: int, requested_w: f32) {
 		child := &frame.nodes[child_idx]
 		if node.layout == .Grid && in_flow(node, child) do continue
 
+		if child.percents != 0 {
+			base := padding_w
+			if in_flow(node, child) do base = inner
+			if child.fixed do base = fixed_area(frame, child).w
+			percents_resolve_w(frame, child_idx, base)
+		}
+
+		// A width that follows from the height by a ratio does from its limits too.
+		if child.percents != 0 && (child.natural.x > 0 || child.aspect > 0) {
+			h, known := known_h(frame, node_idx)
+			pads := padding_main(node, false) if in_flow(node, child) else inset[0] + inset[2]
+			percents_resolve_h(frame, child_idx, max(h - pads, 0), known)
+			if child.natural.x == 0 {
+				ratio_measure_w(frame, child_idx)
+			} else if child.w_mode == .Hug && child.percent_w == 0 {
+				child.content_w = natural_w(frame, child_idx)
+				child.min_content = child.content_w
+			}
+		}
+
 		if child.percent_w > 0 {
 			percent_base := padding_w
 			if in_flow(node, child) do percent_base = inner
 			if child.fixed do percent_base = fixed_area(frame, child).w
 
-			child.w = max(child.percent_w * percent_base + child.offset_w, 0)
+			child.w = percent_size(frame, child, true, percent_base)
 			child.w_mode = .Fixed
+			if child.aspect > 0 && in_flow(node, child) && node.layout == .Row {
+				if h, known := known_h(frame, child_idx); known {
+					child.min_content = ratio_w(child, h)
+				}
+			}
 		}
 
 		if child.percent_max_w > 0 || child.percent_min_w > 0 {
@@ -554,7 +948,7 @@ resolve_w :: proc(frame: ^Frame, node_idx: int, requested_w: f32) {
 
 			child_w := child.box.w
 			if !in_flow(node, child) {
-				child_w = absolute_w(child, fixed_area(frame, child).w if child.fixed else node_w)
+				child_w = absolute_w(frame, node, child, node_w)
 			}
 
 			resolve_w(frame, child_idx, child_w)
@@ -571,13 +965,15 @@ resolve_w :: proc(frame: ^Frame, node_idx: int, requested_w: f32) {
 		child_w: f32
 		switch {
 		case !in_flow(node, child):
-			child_w = absolute_w(child, fixed_area(frame, child).w if child.fixed else node_w)
+			child_w = absolute_w(frame, node, child, node_w)
 		case child.w_mode == .Fill:
 			child_w = inner
 		case self_align(node, child) == .Stretch &&
+		     !node.wrap &&
 		     child.w_mode != .Fixed &&
 		     auto_margins_x(child) == 0:
 			child_w = max(inner - margin_x(child), 0)
+			child_w = ratio_stretched_w(frame, node, child_idx, child_w)
 		case child.w_mode == .Hug:
 			// CSS shrink-to-fit: min(max-content, max(min-content, available)).
 			avail := inner - margin_x(child)
@@ -591,16 +987,32 @@ resolve_w :: proc(frame: ^Frame, node_idx: int, requested_w: f32) {
 	}
 }
 
-// Absolute children are placed against the parent's box (CSS: its padding box, since strokes
-// take no space). left + right with a non-fixed width stretches between them.
-absolute_w :: proc(child: ^Node, parent_w: f32) -> f32 {
+// Absolute children are placed against the parent's padding box: their offsets come with its border.
+// left + right with a non-fixed width stretches between them.
+absolute_w :: proc(frame: ^Frame, parent, child: ^Node, parent_w: f32) -> f32 {
 	if child.w_mode == .Fixed do return child.w
+	if child.natural.x > 0 && child.w_mode == .Hug do return child.content_w
 
-	left: f32 = 0
-	if .Left in child.anchors do left = child.x
+	parent_w := parent_w
+	inset := stroke_inset(parent)
+	if child.fixed {
+		parent_w = fixed_area(frame, child).w
+		inset = 0
+	}
 
-	right: f32 = 0
-	if .Right in child.anchors do right = child.right
+	// Without offsets it has the room from its static position to the far side.
+	left := inset[3]
+	right := inset[1]
+	switch {
+	case child.anchors & {.Left, .Right} != {}:
+		if .Left in child.anchors do left = child.x
+		if .Right in child.anchors do right = child.right
+	case child.fixed || parent.layout == .Grid:
+	case static_align(parent, child, true) == .End:
+		right = parent.padding[1]
+	case static_align(parent, child, true) != .Center:
+		left = parent.padding[3]
+	}
 
 	avail := max(parent_w - left - right - margin_x(child), 0)
 
@@ -615,10 +1027,11 @@ absolute_w :: proc(child: ^Node, parent_w: f32) -> f32 {
 
 absolute_h :: proc(child: ^Node, parent_h: f32) -> f32 {
 	if child.h_mode == .Fixed {
-		return clamp_h(child, child.h)
+		return clamp_h(child, set_h(child))
 	}
 
 	both_anchors := .Top in child.anchors && .Bottom in child.anchors
+	if child.natural.x > 0 do both_anchors = false
 	if both_anchors || child.h_mode == .Fill {
 		top: f32 = 0
 		if .Top in child.anchors do top = child.y
@@ -634,6 +1047,18 @@ absolute_h :: proc(child: ^Node, parent_h: f32) -> f32 {
 }
 
 measure_h :: proc(frame: ^Frame, node_idx: int) {
+	measure_content_h(frame, node_idx)
+
+	node := &frame.nodes[node_idx]
+	if node.content_limits[2] != .None {
+		node.min_h = node.content_h
+		node.min_h_set = true
+	}
+	if node.content_limits[3] != .None do node.max_h = node.content_h
+}
+
+@(private = "file")
+measure_content_h :: proc(frame: ^Frame, node_idx: int) {
 	node := &frame.nodes[node_idx]
 
 	switch node.kind {
@@ -641,11 +1066,16 @@ measure_h :: proc(frame: ^Frame, node_idx: int) {
 		return // set by layout_text
 
 	case .Rect, .Image, .Svg:
+		if node.natural.x > 0 {
+			node.content_h = ratio_h(node, node.box.w)
+			return
+		}
+
 		node.content_h = node.h
 		if node.percent_h > 0 && node.h_mode == .Hug {
 			node.content_h = 0
 		}
-		if node.aspect > 0 && node.h_mode == .Hug do node.content_h = node.box.w / node.aspect
+		if node.aspect > 0 && node.h_mode == .Hug do node.content_h = ratio_h(node, node.box.w)
 		return
 
 	case .Box:
@@ -654,7 +1084,14 @@ measure_h :: proc(frame: ^Frame, node_idx: int) {
 	// A grid item's percentage height is of its cells, known when it is placed.
 	own_h := clamp_h(node, node.h)
 	known_h := node.h_mode == .Fixed && node.layout != .Grid
+	if node.aspect > 0 && node.h_mode == .Hug && node.percent_h == 0 && node.layout != .Grid {
+		own_h = clamp_h(node, ratio_h(node, node.box.w))
+		known_h = true
+	}
 	resolve_pct_h(frame, node_idx, own_h, known_h)
+	if node.h_mode == .Fixed {
+		gap_resolve(frame, node_idx, 0, max(own_h - padding_main(node, false), 0))
+	}
 	node = &frame.nodes[node_idx]
 
 	if node.layout == .Table {
@@ -746,8 +1183,12 @@ measure_h :: proc(frame: ^Frame, node_idx: int) {
 	}
 
 	node.content_h = max(content, absolute_reach) + pad_y
-	if node.aspect > 0 && node.h_mode == .Hug {
-		node.content_h = max(node.content_h, node.box.w / node.aspect)
+	if node.aspect > 0 {
+		h := ratio_h(node, node.box.w)
+		parent := &frame.nodes[node.parent]
+		in_column := node_idx > 0 && parent.layout == .Column && !parent.flow && !node.absolute
+		if !node.min_h_set && !node.scroller && !in_column do h = max(h, node.content_h)
+		node.content_h = h
 	}
 }
 
@@ -762,15 +1203,21 @@ resolve_pct_h :: proc(frame: ^Frame, node_idx: int, h: f32, known: bool, placed 
 	    child_idx < int(node.end);
 	    child_idx = int(frame.nodes[child_idx].end) {
 		child := &frame.nodes[child_idx]
+		if child.percent_h == 0 && child.percents == 0 do continue
+
+		inset := stroke_inset(node)
+		percent_base := max(h - inset[0] - inset[2], 0)
+		if in_flow(node, child) do percent_base = inner
+		if child.fixed do percent_base = fixed_area(frame, child).h
+
+		// A grid item's are of its cells, whose rows are sized as if it had none.
+		of_cells := node.layout == .Grid && in_flow(node, child)
+		resolved := (known && !of_cells) || child.fixed || (placed && child.absolute)
+		percents_resolve_h(frame, child_idx, percent_base, resolved)
 		if child.percent_h == 0 do continue
 
-		if known || child.fixed || (placed && child.absolute) {
-			inset := stroke_inset(node)
-			percent_base := max(h - inset[0] - inset[2], 0)
-			if in_flow(node, child) do percent_base = inner
-			if child.fixed do percent_base = fixed_area(frame, child).h
-
-			child.h = max(child.percent_h * percent_base + child.offset_h, 0)
+		if resolved {
+			child.h = percent_size(frame, child, false, percent_base)
 			child.h_mode = .Fixed
 		} else {
 			child.h_mode = .Hug
@@ -783,7 +1230,7 @@ resolve_pct_h :: proc(frame: ^Frame, node_idx: int, h: f32, known: bool, placed 
 // item stretched on the cross axis, an absolute box between top and bottom).
 definite_h :: proc(frame: ^Frame, node_idx: int) -> bool {
 	node := &frame.nodes[node_idx]
-	if node.h_mode != .Hug do return true
+	if node.h_mode != .Hug || node.aspect > 0 do return true
 	if node_idx == 0 do return false
 
 	parent := &frame.nodes[node.parent]
@@ -799,16 +1246,75 @@ definite_h :: proc(frame: ^Frame, node_idx: int) -> bool {
 	return false
 }
 
+// layout_px cuts a length to the 1/64 px Chrome lays out in, which decides the px a box halfway
+// between two is drawn on.
+layout_px :: #force_inline proc(length: f32) -> f32 {
+	return math.floor(length * 64) / 64
+}
+
 cross_offset :: proc(align: Align, avail, size: f32) -> f32 {
 	switch align {
 	case .Center:
-		return (avail - size) * 0.5
+		return layout_px((avail - size) * 0.5)
 	case .End:
 		return avail - size
 	case .Start, .Stretch, .Baseline:
 	}
 
 	return 0
+}
+
+Axis :: enum u8 {
+	X,
+	Y,
+}
+
+// flipped_axes are the axes a flex box runs backwards on: row-reverse, column-reverse and
+// wrap-reverse.
+flipped_axes :: proc(node: ^Node) -> bit_set[Axis] {
+	axes: bit_set[Axis]
+	if node.reversed do axes += {.X if node.layout == .Row else .Y}
+	if node.wrap_back do axes += {.Y if node.layout == .Row else .X}
+
+	return axes
+}
+
+// margins_flip swaps the margins of a box's items on the axes it runs backwards on, so that they
+// are placed forwards and then mirrored by children_flip. Twice puts them back.
+margins_flip :: proc(frame: ^Frame, node_idx: int, axes: bit_set[Axis]) {
+	node := &frame.nodes[node_idx]
+	for child_idx := node_idx + 1;
+	    child_idx < int(node.end);
+	    child_idx = int(frame.nodes[child_idx].end) {
+		child := &frame.nodes[child_idx]
+		if !in_flow(node, child) do continue
+
+		autos := child.margin_auto
+		for axis in axes {
+			start, end := 3, 1
+			if axis == .Y do start, end = 0, 2
+			child.margin[start], child.margin[end] = child.margin[end], child.margin[start]
+
+			child.margin_auto -= {start, end}
+			if start in autos do child.margin_auto += {end}
+			if end in autos do child.margin_auto += {start}
+		}
+	}
+}
+
+children_flip :: proc(frame: ^Frame, node_idx: int, axes: bit_set[Axis], content: Rect) {
+	node := &frame.nodes[node_idx]
+	for child_idx := node_idx + 1;
+	    child_idx < int(node.end);
+	    child_idx = int(frame.nodes[child_idx].end) {
+		child := &frame.nodes[child_idx]
+		if !in_flow(node, child) do continue
+
+		shift: [2]f32
+		if .X in axes do shift.x = 2 * (content.x - child.box.x) + content.w - child.box.w
+		if .Y in axes do shift.y = 2 * (content.y - child.box.y) + content.h - child.box.h
+		shift_subtree(frame, child_idx, shift)
+	}
 }
 
 // h is the final (already clamped) height chosen by the parent.
@@ -839,6 +1345,11 @@ place :: proc(frame: ^Frame, node_idx: int, x, y, h: f32) {
 	inner_w := max(node.box.w - node.padding[1] - node.padding[3], 0)
 	inner_h := max(h - node.padding[0] - node.padding[2], 0)
 
+	if definite_h(frame, node_idx) do gap_resolve(frame, node_idx, 0, inner_h)
+
+	flip := flipped_axes(node)
+	if flip != {} do margins_flip(frame, node_idx, flip)
+
 	switch node.layout {
 	case .None:
 	case .Grid:
@@ -850,10 +1361,13 @@ place :: proc(frame: ^Frame, node_idx: int, x, y, h: f32) {
 		node = &frame.nodes[node_idx]
 
 	case .Column:
-		// A wrapping column (one line here) never shrinks its items; it would wrap them.
-		line_h := inner_h
-		if node.wrap do line_h = max(inner_h, node.content_h - node.padding[0] - node.padding[2])
-		resolve_line(frame, node_idx, node_idx + 1, end, line_h, false)
+		if node.wrap {
+			place_columns(frame, node_idx, content_x, content_y, inner_w, inner_h)
+			node = &frame.nodes[node_idx]
+			break
+		}
+
+		resolve_line(frame, node_idx, node_idx + 1, end, inner_h, false)
 		node = &frame.nodes[node_idx]
 
 		used: f32
@@ -871,8 +1385,10 @@ place :: proc(frame: ^Frame, node_idx: int, x, y, h: f32) {
 		}
 
 		free := inner_h - used - f32(max(count - 1, 0)) * node.gap
+		// The content of a block that overflows it stays at its start.
+		if node.flow do free = max(free, 0)
 		share, rest := auto_share(free, autos)
-		cursor, spacing := main_start(node.justify, rest, count, node.gap)
+		cursor, spacing := main_start(node.justify, node.safe_main, rest, count, node.gap)
 
 		for child_idx := node_idx + 1;
 		    child_idx < end;
@@ -882,6 +1398,14 @@ place :: proc(frame: ^Frame, node_idx: int, x, y, h: f32) {
 
 			child_h := child.box.h
 			child_align := self_align(node, child)
+			// An image shrunk along the column keeps its ratio, unless it is stretched across it.
+			own_w := child.w_mode == .Hug && child.percent_w == 0
+			if ratio_of(child) > 0 && own_w && child_align != .Stretch && !node.flow {
+				w := ratio_w(child, child_h)
+				is_box := child.natural.x <= 0
+				if is_box && !child.min_w_set && !child.scroller do w = max(w, child.min_content)
+				child.box.w = clamp_w(child, w)
+			}
 			child_x := content_x + align_in(child, true, child_align, inner_w, child.box.w)
 			cursor += margin_at(child, 0, share)
 			after := margin_at(child, 2, share)
@@ -912,7 +1436,7 @@ place :: proc(frame: ^Frame, node_idx: int, x, y, h: f32) {
 
 			free := inner_w - used - f32(max(count - 1, 0)) * node.gap
 			share, rest := auto_share(free, autos)
-			cursor, spacing := main_start(node.justify, rest, count, node.gap)
+			cursor, spacing := main_start(node.justify, node.safe_main, rest, count, node.gap)
 
 			for child_idx := node_idx + 1;
 			    child_idx < end;
@@ -934,6 +1458,12 @@ place :: proc(frame: ^Frame, node_idx: int, x, y, h: f32) {
 
 			align_baselines(frame, node_idx, node_idx + 1, end)
 		}
+	}
+
+	if flip != {} {
+		margins_flip(frame, node_idx, flip)
+		children_flip(frame, node_idx, flip, {content_x, content_y, inner_w, inner_h})
+		node = &frame.nodes[node_idx]
 	}
 
 	// Absolutely positioned children (layout none, or `absolute` inside auto layout).
@@ -969,11 +1499,29 @@ place :: proc(frame: ^Frame, node_idx: int, x, y, h: f32) {
 			child_y = area.y + child.y + align_in(child, false, .Start, span, child_h)
 		}
 
-		if !child.fixed && child.anchors & {.Left, .Right} == {} {
+		if child.anchors & {.Left, .Right} == {} {
 			child_x = x + static_start(node, child, true, node.box.w, child.box.w)
+			if node.flow {
+				inner_margin := inner_w - margin_x(child)
+				align :=
+					Align(u8(child.justify_self) - 1) if child.justify_self != .Auto else node.align
+				offset := cross_offset(align, inner_margin, child.box.w)
+				child_x = content_x + child.margin[3] + offset
+			}
 		}
-		if !child.fixed && child.anchors & {.Top, .Bottom} == {} {
+		if child.anchors & {.Top, .Bottom} == {} {
 			child_y = y + static_start(node, child, false, h, child_h)
+			// In a block it goes under what comes before, a line without height that align-self
+			// places it on.
+			if node.flow {
+				child_y = static_flow_y(frame, node_idx, child_idx)
+				#partial switch child.align_self {
+				case .Center:
+					child_y -= (child_h + margin_y(child)) / 2
+				case .End:
+					child_y -= child_h + margin_y(child)
+				}
+			}
 		}
 
 		place(frame, child_idx, child_x, child_y, child_h)
@@ -981,39 +1529,79 @@ place :: proc(frame: ^Frame, node_idx: int, x, y, h: f32) {
 	}
 }
 
+// static_flow_y is where an absolute child of a block container without top and bottom goes: under
+// the children before it.
+static_flow_y :: proc(frame: ^Frame, node_idx, child_idx: int) -> f32 {
+	node := &frame.nodes[node_idx]
+	y := node.box.y + node.padding[0]
+	if node.justify != .Start {
+		// align-content moves an empty block's line as it does its content.
+		content_h: f32
+		for i := node_idx + 1; i < int(node.end); i = int(frame.nodes[i].end) {
+			child := &frame.nodes[i]
+			if in_flow(node, child) do content_h += child.box.h + margin_y(child)
+		}
+		free := max(node.box.h - padding_main(node, false) - content_h, 0)
+		start, _ := main_start(node.justify, true, free, 1, 0)
+		y += start
+	}
+	for before_idx := node_idx + 1;
+	    before_idx < child_idx;
+	    before_idx = int(frame.nodes[before_idx].end) {
+		before := &frame.nodes[before_idx]
+		if in_flow(node, before) do y = before.box.y + before.box.h + before.margin[2]
+	}
+
+	return y + frame.nodes[child_idx].margin[0]
+}
+
+// static_align is how a parent aligns an absolute child without insets on an axis, by
+// justify-content or align-items.
+static_align :: proc(parent, child: ^Node, horizontal: bool) -> Align {
+	switch parent.layout {
+	case .None, .Table:
+		return .Start
+
+	case .Grid:
+		return grid_justify(parent, child) if horizontal else self_align(parent, child)
+
+	case .Row, .Column:
+		if (parent.layout == .Row) != horizontal {
+			align := self_align(parent, child)
+			if parent.wrap_back && align == .Start do return .End
+			if parent.wrap_back && align == .End do return .Start
+
+			return align
+		}
+
+		#partial switch parent.justify {
+		case .Center, .Space_Around, .Space_Evenly:
+			return .Center
+		case .End:
+			return .Start if parent.reversed else .End
+		}
+		if parent.reversed do return .End
+	}
+
+	return .Start
+}
+
 // CSS static position of an absolute child without insets on an axis, from its parent's border box
-// `outer` long: where it would sit as the parent's only item, in its content box, placed by
-// justify-content or align-items (a grid's in its padding box).
+// `outer` long: where it would sit as the parent's only item, in its content box (a grid's in its
+// padding box).
 static_start :: proc(parent, child: ^Node, horizontal: bool, outer, size: f32) -> f32 {
 	start_side, end_side := 0, 2
 	if horizontal do start_side, end_side = 3, 1
+	if parent.layout == .None || parent.layout == .Table do return child.margin[start_side]
 
-	align := Align.Start
-	switch parent.layout {
-	case .None, .Table:
-		return child.margin[start_side]
+	inset := parent.padding
+	if parent.layout == .Grid do inset = stroke_inset(parent)
 
-	case .Grid:
-		align = grid_justify(parent, child) if horizontal else self_align(parent, child)
-		inset := stroke_inset(parent)
-		avail := outer - inset[start_side] - inset[end_side]
-		return inset[start_side] + align_in(child, horizontal, align, avail, size)
-
-	case .Row, .Column:
-		if (parent.layout == .Row) == horizontal {
-			#partial switch parent.justify {
-			case .Center, .Space_Around, .Space_Evenly:
-				align = .Center
-			case .End:
-				align = .End
-			}
-		} else {
-			align = self_align(parent, child)
-		}
-	}
-
-	avail := outer - parent.padding[start_side] - parent.padding[end_side]
-	return parent.padding[start_side] + align_in(child, horizontal, align, avail, size)
+	align := static_align(parent, child, horizontal)
+	// Auto margins only share the room between two insets.
+	margins := child.margin[start_side] + child.margin[end_side]
+	avail := outer - inset[start_side] - inset[end_side] - margins
+	return inset[start_side] + child.margin[start_side] + cross_offset(align, avail, size)
 }
 
 // Puts each list item's marker before its first line, outside its content box, with Chrome's
@@ -1073,7 +1661,12 @@ offset_positioned :: proc(frame: ^Frame, node_idx, port_idx: int) {
 		if child.positioned && !child.absolute {
 			shift: [2]f32
 			if child.sticky {
-				shift = sticky_shift(&frame.nodes[node_idx], &frame.nodes[child_port], child)
+				shift = sticky_shift(
+					frame,
+					&frame.nodes[node_idx],
+					&frame.nodes[child_port],
+					child,
+				)
 			} else {
 				if .Left in child.anchors {
 					shift.x = child.x
@@ -1117,9 +1710,15 @@ moves_with :: proc(frame: ^Frame, node: ^Node, node_idx: int) -> bool {
 
 // CSS sticky positioning at scroll offset 0: inside the port's padding box less its insets,
 // within the parent's content box. Top wins over bottom, and left over right.
-sticky_shift :: proc(parent, port, node: ^Node) -> (shift: [2]f32) {
+sticky_shift :: proc(frame: ^Frame, parent, port, node: ^Node) -> (shift: [2]f32) {
 	box := node.box
 	view := inset_rect(port.box, stroke_inset(port))
+	if node.percents != 0 {
+		percents := &frame.percents[node.percents - 1]
+		insets := percents.inset_px + percents.inset * [4]f32{view.h, view.w, view.h, view.w}
+		node.y, node.right, node.bottom, node.x = expand_values(insets)
+	}
+
 	block := inset_rect(parent.box, stroke_inset(parent))
 	block = inset_rect(block, parent.padding)
 	lowest := block.y + block.h - box.h - node.margin[2]
@@ -1203,7 +1802,10 @@ cross_h :: proc(child: ^Node, child_align: Align, line_h: f32) -> f32 {
 	switch {
 	case child.h_mode == .Fill:
 		return clamp_h(child, line_h)
-	case child_align == .Stretch && child.h_mode != .Fixed && auto_margins_y(child) == 0:
+	case child_align == .Stretch &&
+	     child.h_mode != .Fixed &&
+	     child.percent_h == 0 &&
+	     auto_margins_y(child) == 0:
 		return clamp_h(child, max(line_h - margin_y(child), 0))
 	}
 
@@ -1212,31 +1814,41 @@ cross_h :: proc(child: ^Node, child_align: Align, line_h: f32) -> f32 {
 
 // Like CSS, content that overflows spills past both edges when centered and past the start when
 // at the end; the space-* values fall back to the start, as browsers do.
-main_start :: proc(justify: Justify, free: f32, count: int, gap: f32) -> (start, spacing: f32) {
+main_start :: proc(
+	justify: Justify,
+	safe: bool,
+	free: f32,
+	count: int,
+	gap: f32,
+) -> (
+	start, spacing: f32,
+) {
+	if safe && free < 0 do return 0, gap
+
 	space := max(free, 0)
 	switch justify {
 	case .Start:
 		return 0, gap
 
 	case .Center:
-		return free * 0.5, gap
+		return layout_px(free * 0.5), gap
 
 	case .End:
 		return free, gap
 
 	case .Space_Between:
 		if count > 1 {
-			return 0, gap + space / f32(count - 1)
+			return 0, gap + layout_px(space / f32(count - 1))
 		}
 
 	case .Space_Around:
 		if count > 0 {
-			slot := space / f32(count)
-			return slot * 0.5, gap + slot
+			slot := layout_px(space / f32(count))
+			return layout_px(slot * 0.5), gap + slot
 		}
 
 	case .Space_Evenly:
-		slot := space / f32(count + 1)
+		slot := layout_px(space / f32(count + 1))
 		return slot, gap + slot
 	}
 
@@ -1310,7 +1922,7 @@ place_wrapped :: proc(frame: ^Frame, node_idx: int, content_x, content_y, inner_
 	line_y, spacing := content_y, node.row_gap
 	if node.align_content_set {
 		start: f32
-		start, spacing = main_start(node.align_content, free, lines, node.row_gap)
+		start, spacing = main_start(node.align_content, node.safe_lines, free, lines, node.row_gap)
 		line_y += start
 	} else if free > 0 && lines > 0 {
 		stretch = free / f32(lines)
@@ -1322,7 +1934,7 @@ place_wrapped :: proc(frame: ^Frame, node_idx: int, content_x, content_y, inner_
 
 		node = &frame.nodes[node_idx]
 		share, rest := auto_share(inner_w - line_w, autos)
-		start, item_spacing := main_start(node.justify, rest, items, node.gap)
+		start, item_spacing := main_start(node.justify, node.safe_main, rest, items, node.gap)
 		item_x := content_x + start
 
 		for item_idx := line_start;
@@ -1349,6 +1961,120 @@ place_wrapped :: proc(frame: ^Frame, node_idx: int, content_x, content_y, inner_
 
 		align_baselines(frame, node_idx, line_start, line_end)
 		line_y += line_h + spacing
+		line_start = line_end
+	}
+}
+
+// column_line is one line of a wrapping column from line_start: where the next starts, and the
+// widest of its items.
+column_line :: proc(
+	frame: ^Frame,
+	node_idx, line_start: int,
+	inner_h: f32,
+) -> (
+	line_end: int,
+	line_w: f32,
+) {
+	node := &frame.nodes[node_idx]
+	line_h: f32
+	items := 0
+	for line_end = line_start;
+	    line_end < int(node.end);
+	    line_end = int(frame.nodes[line_end].end) {
+		child := &frame.nodes[line_end]
+		if !in_flow(node, child) do continue
+
+		child_h := flex_clamp(child, flex_basis(child, false), false) + margin_y(child)
+		if items > 0 do child_h += node.gap
+		if items > 0 && line_h + child_h > inner_h + 0.01 do break
+
+		line_h += child_h
+		line_w = max(line_w, child.box.w + margin_x(child))
+		items += 1
+	}
+
+	return line_end, line_w
+}
+
+// place_columns places a wrapping column's lines side by side in its content box, as place_wrapped
+// does a row's. row_gap is the gap between them.
+place_columns :: proc(frame: ^Frame, node_idx: int, content_x, content_y, inner_w, inner_h: f32) {
+	node := &frame.nodes[node_idx]
+	end := int(node.end)
+	total: f32
+	lines := 0
+	for line_start := node_idx + 1; line_start < end; {
+		line_end, line_w := column_line(frame, node_idx, line_start, inner_h)
+		total += line_w
+		lines += 1
+		line_start = line_end
+	}
+
+	free := inner_w - total - f32(max(lines - 1, 0)) * node.row_gap
+	stretch: f32
+	line_x := content_x
+	spacing := node.row_gap
+	if node.align_content_set {
+		start: f32
+		start, spacing = main_start(node.align_content, node.safe_lines, free, lines, node.row_gap)
+		line_x += start
+	} else if free > 0 && lines > 0 {
+		stretch = free / f32(lines)
+	}
+
+	for line_start := node_idx + 1; line_start < end; {
+		line_end, line_w := column_line(frame, node_idx, line_start, inner_h)
+		line_w += stretch
+		resolve_line(frame, node_idx, line_start, line_end, inner_h, false)
+		node = &frame.nodes[node_idx]
+
+		used: f32
+		items := 0
+		autos := 0
+		for item_idx := line_start;
+		    item_idx < line_end;
+		    item_idx = int(frame.nodes[item_idx].end) {
+			child := &frame.nodes[item_idx]
+			if !in_flow(node, child) do continue
+
+			used += child.box.h + margin_y(child)
+			autos += auto_margins_y(child)
+			items += 1
+		}
+
+		free_h := inner_h - used - f32(max(items - 1, 0)) * node.gap
+		share, rest := auto_share(free_h, autos)
+		start, item_spacing := main_start(node.justify, node.safe_main, rest, items, node.gap)
+		item_y := content_y + start
+
+		for item_idx := line_start;
+		    item_idx < line_end;
+		    item_idx = int(frame.nodes[item_idx].end) {
+			child := &frame.nodes[item_idx]
+			if !in_flow(node, child) do continue
+
+			align := self_align(node, child)
+			child_h := child.box.h
+			stretches := align == .Stretch && child.w_mode == .Hug && auto_margins_x(child) == 0
+			if stretches && child.natural.x == 0 {
+				child_w := clamp_w(child, max(line_w - margin_x(child), 0))
+				if child_w != child.box.w {
+					resolve_w(frame, item_idx, child_w)
+					measure_h(frame, item_idx)
+					node = &frame.nodes[node_idx]
+					child = &frame.nodes[item_idx]
+				}
+			}
+
+			item_y += margin_at(child, 0, share)
+			after := margin_at(child, 2, share)
+			child_x := line_x + align_in(child, true, align, line_w, child.box.w)
+			place(frame, item_idx, child_x, item_y, child_h)
+			node = &frame.nodes[node_idx]
+			item_y += child_h + after + item_spacing
+		}
+
+		line_x += line_w + spacing
 		line_start = line_end
 	}
 }
@@ -1385,7 +2111,7 @@ align_baselines :: proc(frame: ^Frame, node_idx, first, end: int) {
 // baseline-aligned item, else the first item. -1 when it has no items.
 baseline_child :: proc(frame: ^Frame, node_idx: int) -> int {
 	node := &frame.nodes[node_idx]
-	if node.kind != .Box || node.layout == .None {
+	if node.kind != .Box || (node.layout == .None && node.table != .Row) {
 		return -1
 	}
 
@@ -1400,7 +2126,9 @@ baseline_child :: proc(frame: ^Frame, node_idx: int) -> int {
 			return child_idx
 		}
 
-		if first < 0 do first = child_idx
+		// The items of a reversed column start from its bottom.
+		from_end := node.reversed && node.layout == .Column
+		if first < 0 || from_end do first = child_idx
 	}
 
 	return first
@@ -1423,6 +2151,14 @@ item_ascent :: proc(frame: ^Frame, node_idx: int) -> f32 {
 	if baseline_idx < 0 do return preferred_h(node)
 
 	child := &frame.nodes[baseline_idx]
+	if node.layout == .Table {
+		return(
+			node.padding[0] +
+			table_spacing(frame, node_idx)[1] +
+			item_ascent(frame, baseline_idx) \
+		)
+	}
+	if node.table == .Row do return item_ascent(frame, baseline_idx)
 	if node.layout == .Grid {
 		return node.padding[0] + child.margin[0] + item_ascent(frame, baseline_idx)
 	}
@@ -1444,7 +2180,7 @@ item_ascent :: proc(frame: ^Frame, node_idx: int) -> f32 {
 			}
 		}
 
-		start, _ := main_start(node.justify, free, count, node.gap)
+		start, _ := main_start(node.justify, node.safe_main, free, count, node.gap)
 		return node.padding[0] + start + child.margin[0] + item_ascent(frame, baseline_idx)
 	}
 
@@ -1539,12 +2275,24 @@ text_atoms :: proc(frame: ^Frame, node_idx: int, width: Atom_Width) {
 // resolve_atoms sizes the atomic inlines of a text box_w wide, as CSS sizes inline-blocks and
 // replaced elements, and lays them out where they start, for their baselines.
 resolve_atoms :: proc(frame: ^Frame, node_idx: int, box_w: f32) {
+	if int(frame.nodes[node_idx].end) == node_idx + 1 do return
+
+	holder_idx := int(frame.nodes[node_idx].parent)
+	holder_h, holder_known := known_h(frame, holder_idx)
+	holder_h = max(holder_h - padding_main(&frame.nodes[holder_idx], false), 0)
+
 	for child_idx := node_idx + 1;
 	    child_idx < int(frame.nodes[node_idx].end);
 	    child_idx = int(frame.nodes[child_idx].end) {
 		child := &frame.nodes[child_idx]
+		percents_resolve_w(frame, child_idx, box_w)
+		percents_resolve_h(frame, child_idx, holder_h, holder_known)
+		// An image without a size takes it from the limits of its height too.
+		if child.natural.x > 0 && child.percents != 0 && child.w_mode == .Hug {
+			child.content_w = natural_w(frame, child_idx)
+		}
 		if child.percent_w > 0 {
-			child.w = max(child.percent_w * box_w + child.offset_w, 0)
+			child.w = percent_size(frame, child, true, box_w)
 			child.w_mode = .Fixed
 		}
 		if child.percent_max_w > 0 {
@@ -1553,6 +2301,13 @@ resolve_atoms :: proc(frame: ^Frame, node_idx: int, box_w: f32) {
 		if child.percent_min_w > 0 {
 			child.min_w = max(child.percent_min_w * box_w + child.offset_min_w, 0)
 			child.min_w_set = true
+		}
+		if child.percent_h > 0 {
+			child.h_mode = .Hug
+			if h, known := known_h(frame, child_idx); known {
+				child.h = h
+				child.h_mode = .Fixed
+			}
 		}
 
 		child_w: f32
@@ -1687,6 +2442,9 @@ compute_bounds :: proc(
 
 		bounds = rect_expand(bounds, stroke_reach)
 	}
+	if node.outline_width > 0 {
+		bounds = rect_expand(bounds, max(node.outline_offset + node.outline_width, 0))
+	}
 
 	for shadow in frame.shadows[node.shadow_first:][:node.shadow_count] {
 		if shadow.inset do continue
@@ -1716,7 +2474,7 @@ compute_bounds :: proc(
 
 	bounds = xform_rect(node.xform, bounds)
 	end := int(node.end)
-	clip := node.clip
+	clip := node.clip && node.clip_axis == .Both
 
 	// Area children may paint without touching the stroke.
 	inner := xform_rect(node.xform, inset_rect(node.box, stroke_inset(node)))
@@ -1745,6 +2503,8 @@ compute_bounds :: proc(
 		bounds = rect_grow(bounds, effect_reach(effect) * scale)
 	}
 	node.late_stroke = clip && child_crosses_stroke && node.stroke_width > 0
+	// An outline goes over what the box holds.
+	if node.stroke_align != .Inside && node.stroke_width > 0 do node.late_stroke = true
 
 	if warp := warp_of(frame, node); warp != nil {
 		warp.flat_bounds = bounds
@@ -1840,6 +2600,9 @@ paint_order :: proc(frame: ^Frame) {
 			reorder = true
 		}
 	}
+	for node_idx := 0; node_idx < len(frame.nodes) && !reorder; node_idx += 1 {
+		reorder = flow_overlaps(frame, node_idx)
+	}
 
 	if !reorder do return
 
@@ -1893,6 +2656,82 @@ stacking_members :: proc(frame: ^Frame, node_idx: int, members: ^[dynamic]int) {
 	}
 }
 
+// flow_overlaps tells whether what a block container holds reaches over a later block, so painting
+// each block whole would put its text under the next one's background.
+flow_overlaps :: proc(frame: ^Frame, node_idx: int) -> bool {
+	node := &frame.nodes[node_idx]
+	if !node.flow do return false
+
+	reach := min(f32)
+	for child_idx := node_idx + 1;
+	    child_idx < int(node.end);
+	    child_idx = int(frame.nodes[child_idx].end) {
+		child := &frame.nodes[child_idx]
+		if child.marker != .None || !in_flow(node, child) do continue
+		if child.bounds.y < reach - 0.01 do return true
+
+		reach = max(reach, child.bounds.y + child.bounds.h)
+	}
+
+	return false
+}
+
+// flow_box tells whether a block's background paints with its container's other blocks, before
+// the text of any of them. What clips, a table or a picture paints whole, with the text.
+flow_box :: proc(node: ^Node) -> bool {
+	if node.marker != .None do return false
+
+	return node.kind == .Rect || (node.kind == .Box && !node.clip && node.layout != .Table)
+}
+
+// paint_flow_boxes places the blocks of a block container, without their text, and returns how
+// many positions that takes.
+paint_flow_boxes :: proc(frame: ^Frame, node_idx, position: int) -> int {
+	at := position
+	for child_idx := node_idx + 1;
+	    child_idx < int(frame.nodes[node_idx].end);
+	    child_idx = int(frame.nodes[child_idx].end) {
+		child := &frame.nodes[child_idx]
+		if z_member(child) || paint_positioned(frame, child_idx) || !flow_box(child) do continue
+
+		frame.paint[at] = u32(child_idx)
+		frame.paint_pos[child_idx] = u32(at)
+		child.paint_span = 1
+		at += 1
+		if child.flow do at += paint_flow_boxes(frame, child_idx, at)
+	}
+
+	return at - position
+}
+
+// paint_flow_content places what paint_flow_boxes left out: the text, and what paints whole.
+paint_flow_content :: proc(frame: ^Frame, node_idx, position: int) -> int {
+	at := position
+	for child_idx := node_idx + 1;
+	    child_idx < int(frame.nodes[node_idx].end);
+	    child_idx = int(frame.nodes[child_idx].end) {
+		child := &frame.nodes[child_idx]
+		if z_member(child) || paint_positioned(frame, child_idx) do continue
+
+		switch {
+		case !flow_box(child):
+			at += paint_place(frame, child_idx, at)
+		case child.flow:
+			at += paint_flow_content(frame, child_idx, at)
+		case:
+			for item_idx := child_idx + 1;
+			    item_idx < int(child.end);
+			    item_idx = int(frame.nodes[item_idx].end) {
+				if z_member(&frame.nodes[item_idx]) || paint_positioned(frame, item_idx) do continue
+
+				at += paint_place(frame, item_idx, at)
+			}
+		}
+	}
+
+	return at - position
+}
+
 // Puts the node at `node_idx` and what paints with it in paint order from `position`, and
 // returns how many positions that takes.
 paint_place :: proc(frame: ^Frame, node_idx, position: int) -> int {
@@ -1920,10 +2759,17 @@ paint_place :: proc(frame: ^Frame, node_idx, position: int) -> int {
 		}
 	}
 
-	for child_idx := node_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
-		if z_member(&frame.nodes[child_idx]) || paint_positioned(frame, child_idx) do continue
+	if flow_overlaps(frame, node_idx) {
+		at += paint_flow_boxes(frame, node_idx, at)
+		at += paint_flow_content(frame, node_idx, at)
+	} else {
+		for child_idx := node_idx + 1;
+		    child_idx < end;
+		    child_idx = int(frame.nodes[child_idx].end) {
+			if z_member(&frame.nodes[child_idx]) || paint_positioned(frame, child_idx) do continue
 
-		at += paint_place(frame, child_idx, at)
+			at += paint_place(frame, child_idx, at)
+		}
 	}
 
 	if stacking_context(frame, node_idx) || paint_positioned(frame, node_idx) {

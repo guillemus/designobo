@@ -1,0 +1,13 @@
+<!-- 300x320 -->
+<template data-component="Item" style="width: 100px; height: 40px; background: #3b82f6"><div style="width: 20px; height: 10px; background: #ef4444"></div></template>
+<template data-component="Hug" style="width: 60px; height: fit-content; background: #f59e0b"><div style="width: 20px; height: 10px; background: #ef4444"></div></template>
+<template data-component="Square" style="width: 50px; height: fit-content; aspect-ratio: 1; background: #8b5cf6"><div style="width: 20px; height: 10px; background: #ef4444"></div></template>
+<div data-name="row a" style="display: flex; align-items: flex-start; gap: 10px; margin-bottom: 10px">
+  <Hug data-name="a1" style="aspect-ratio: 1"/>
+  <Hug data-name="a2" style="width: 80px; aspect-ratio: 2"/>
+  <Square data-name="a3"/>
+</div>
+<div data-name="col b" style="display: flex; flex-direction: column; width: 200px">
+  <Item data-name="b1" style="width: 100%; height: auto; aspect-ratio: 4"/>
+  <Square data-name="b2" style="width: 80px"/>
+</div>

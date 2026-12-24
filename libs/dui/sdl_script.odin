@@ -16,35 +16,35 @@ Pending :: struct {
 }
 
 Script :: struct {
-	active:        bool,
-	steps:         [dynamic]string,
-	at:            int,
-	queue:         [dynamic]Pending,
-	wait_until:    f64,
-	pick_until:    f64,
-	idle:          bool,
-	idle_until:    f64,
+	active:           bool,
+	steps:            [dynamic]string,
+	at:               int,
+	queue:            [dynamic]Pending,
+	wait_until:       f64,
+	pick_until:       f64,
+	idle:             bool,
+	idle_until:       f64,
 	// SDL ticks until which an idle past its limit still waits for glyphs and images being drawn.
-	drawing_until: u64,
-	fails:         int,
-	passes:        int,
-	pending_shot:  string,
-	size:          [2]i32,
-	keep:          [dynamic]cstring,
-	pos:           [2]f32,
-	reset_mods:    bool,
-	native_open:   string,
-	activates:     bool,
-	insert_at:     int,
-	real_until:    u64,
+	drawing_until:    u64,
+	fails:            int,
+	passes:           int,
+	pending_shot:     string,
+	size:             [2]i32,
+	keep:             [dynamic]cstring,
+	pos:              [2]f32,
+	reset_mods:       bool,
+	native_open:      string,
+	activates:        bool,
+	insert_at:        int,
+	real_until:       u64,
 	// The virtual clock's time, and when it last skipped, in SDL ticks.
-	clock:         f64,
-	skipped_at:    u64,
+	clock:            f64,
+	skipped_at:       u64,
 	// Before this (SDL ticks) the virtual clock doesn't skip: a step waits on the OS.
-	hold_until:    u64,
-	record:        Record,
+	hold_until:       u64,
+	record:           Record,
 	// The steps ran out and Script_Hooks.done was called; script_run adds more.
-	ended:         bool,
+	ended:            bool,
 	fails_seen:       int,
 	aimed:            bool,
 	needs_each_paint: bool,
@@ -833,6 +833,11 @@ script_step :: proc(host: ^Sdl_Host) {
 	if script_hooks.on_step != nil do script_hooks.on_step(&host.ui, host.data, script.at - 1, step)
 
 	if script_app_step(host, command, arg) do return
+	// Steps added by script_run come too late to open the app with a window.
+	if windowless && script_step_native(command, arg) {
+		report(host, false, step, "needs a window: run with --dui-show, or start with this step")
+		return
+	}
 
 	switch command {
 	case "click", "dbl", "tpl", "sclick", "rclick", "hover", "move":

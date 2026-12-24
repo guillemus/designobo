@@ -57,7 +57,6 @@ table_col_width :: proc(frame: ^Frame, table_idx, c: int) -> f32 {
 
 // table_spacing is the table's space between columns and between rows, its cells' edges
 // included.
-@(private = "file")
 table_spacing :: proc(frame: ^Frame, table_idx: int) -> [2]f32 {
 	return {frame.nodes[table_idx].gap, grid_of(frame, &frame.nodes[table_idx]).row_gap}
 }
@@ -267,6 +266,8 @@ table_resolve_w :: proc(frame: ^Frame, table_idx: int, w: f32) {
 			col, _, span := cell_span(grid_of(frame, cell))
 			if span != 1 || cell.w_mode != .Fixed do continue
 
+			// An earlier pass may have resolved the cell's percentages, which its column leaves out.
+			percents_resolve_w(frame, cell_idx, 0)
 			fixed[col] = true
 			min_w, _ := cell_min_max(cell)
 			cell_width[col] = max(cell.w, min_w)
@@ -330,6 +331,13 @@ table_resolve_w :: proc(frame: ^Frame, table_idx: int, w: f32) {
 			widths := table_sizes(frame, table_idx).width
 			span_w := f32(span - 1) * spacing[0]
 			for c in col ..< col + span do span_w += widths[c]
+
+			// Percentages are of the table's width. The columns are sized without them, so they don't
+			// widen the cell.
+			cell := &frame.nodes[cell_idx]
+			min_w := cell.min_w
+			percents_resolve_w(frame, cell_idx, inner)
+			cell.min_w = min_w
 			resolve_w(frame, cell_idx, span_w)
 		}
 	}
@@ -518,43 +526,127 @@ valign_justify :: proc(valign: Valign) -> Justify {
 // Border is one border on one edge of the grid: the candidates for an edge are the cells and
 // rows on either side and the table's outer border. The widest wins, a cell over a row over the
 // table on a tie, and then the first, which is the cell left or above.
+//
+// painter is the cell that draws the edge, the later one of its two so that no background covers
+// it, and other is the earlier one. Both are -1 without a cell.
 @(private = "file")
 Border :: struct {
-	width: f32,
-	color: Color,
-	style: Stroke_Style,
-	rank:  int,
-	owner: int,
+	width:   f32,
+	color:   Color,
+	style:   Stroke_Style,
+	rank:    int,
+	painter: int,
+	other:   int,
 }
 
 @(private = "file")
-side_border :: proc(node: ^Node, side, rank, owner: int) -> Border {
+RANK_TABLE :: 1
+
+@(private = "file")
+RANK_ROW :: 2
+
+@(private = "file")
+RANK_CELL :: 3
+
+// Edge_Grid is a collapsed table's edges: across[y * cols + x] is the one above row y, over column
+// x, and down[y * (cols + 1) + x] the one left of column x, in row y.
+@(private = "file")
+Edge_Grid :: struct {
+	cols, rows:   int,
+	across, down: []Border,
+}
+
+// Cell_Edges is the grid's edges along one side of a cell.
+@(private = "file")
+Cell_Edges :: struct {
+	edges:              []Border,
+	first, step, count: int,
+}
+
+@(private = "file")
+side_border :: proc(node: ^Node, side, rank: int) -> Border {
 	return Border {
 		width = node.stroke_widths[side],
 		color = node.stroke_colors[side],
 		style = node.stroke_styles[side],
 		rank = rank,
-		owner = owner,
 	}
 }
 
 @(private = "file")
 strongest :: proc(borders: []Border) -> Border {
-	best := Border {
-		owner = -1,
-	}
-	for b in borders {
-		if b.width > best.width || (b.width == best.width && b.width > 0 && b.rank > best.rank) {
-			best = b
-		}
+	best: Border
+	for border in borders {
+		if stronger(border, best) do best = border
 	}
 	return best
+}
+
+@(private = "file")
+stronger :: proc(a, b: Border) -> bool {
+	return a.width > b.width || (a.width == b.width && a.width > 0 && a.rank > b.rank)
+}
+
+@(private = "file")
+cell_edges :: proc(frame: ^Frame, grid: ^Edge_Grid, cell_idx, side: int) -> Cell_Edges {
+	info := grid_of(frame, &frame.nodes[cell_idx])
+	col, row, col_span := cell_span(info)
+	row_span := table_row_span(info, grid.rows, row)
+	line := grid.cols + 1
+
+	switch side {
+	case 0:
+		return {grid.across, row * grid.cols + col, 1, col_span}
+	case 1:
+		return {grid.down, row * line + col + col_span, line, row_span}
+	case 2:
+		return {grid.across, (row + row_span) * grid.cols + col, 1, col_span}
+	}
+	return {grid.down, row * line + col, line, row_span}
+}
+
+// edges_hand_over leaves a side whose edges don't all look the same to the cells across it, as a
+// cell draws each of its sides as one line.
+@(private = "file")
+edges_hand_over :: proc(side: Cell_Edges, cell_idx: int) {
+	first := side.edges[side.first]
+	alike := true
+	for i in 1 ..< side.count {
+		edge := side.edges[side.first + i * side.step]
+		if edge.width != first.width || edge.color != first.color || edge.style != first.style {
+			alike = false
+		}
+	}
+	if alike do return
+
+	for i in 0 ..< side.count {
+		edge := &side.edges[side.first + i * side.step]
+		if edge.painter == cell_idx && edge.other >= 0 do edge.painter = edge.other
+	}
+}
+
+// edge_joint is how line ends at the grid point (x, y): the width of the lines crossing it there,
+// negative when a stronger one takes the joint and line stops at it.
+@(private = "file")
+edge_joint :: proc(grid: ^Edge_Grid, x, y: int, line: Border, horizontal: bool) -> f32 {
+	left, right, above, below: Border
+	if x > 0 do left = grid.across[y * grid.cols + x - 1]
+	if x < grid.cols do right = grid.across[y * grid.cols + x]
+	if y > 0 do above = grid.down[(y - 1) * (grid.cols + 1) + x]
+	if y < grid.rows do below = grid.down[y * (grid.cols + 1) + x]
+
+	width := max(left.width, right.width)
+	if horizontal do width = max(above.width, below.width)
+	for edge in ([4]Border{left, right, above, below}) {
+		if stronger(edge, line) do return -width
+	}
+	return width
 }
 
 // collapse_node swaps a box's CSS border, which the design already pads it by, for the inset
 // it has when collapsed, and moves its min sizes with it.
 @(private = "file")
-collapse_node :: proc(node: ^Node, inset: [4]f32) {
+collapse_node :: proc(frame: ^Frame, node: ^Node, inset: [4]f32) {
 	border := node.stroke_widths
 	old_w := node.padding[1] + node.padding[3] + border[1] + border[3]
 	old_h := node.padding[0] + node.padding[2] + border[0] + border[2]
@@ -563,16 +655,24 @@ collapse_node :: proc(node: ^Node, inset: [4]f32) {
 	new_h := node.padding[0] + node.padding[2] + inset[0] + inset[2]
 	if node.min_w <= old_w do node.min_w = new_w
 	if node.min_h <= old_h do node.min_h = new_h
+	if node.percents != 0 {
+		percents := &frame.percents[node.percents - 1]
+		percents.padding_px = node.padding
+		percents.min_w_px = node.min_w
+		percents.min_h_px = node.min_h
+	}
 
 	node.collapse = true
 	node.edge_inset = inset
 }
 
 // table_collapse resolves border-collapse: collapse once the table's subtree is built. Each grid
-// edge is drawn once, by its winning border. A cell paints the sides it wins centred on its own
-// edges (its bleed is half of each), and its inset is half of each side's winner, so cells meet
-// on the edge's centre line. A row paints nothing and the table paints the outer sides it wins,
-// inside its box. A side that spans several edges takes the winner of its first edge.
+// edge is drawn once, as its winning border, by a cell beside it (push_collapsed), whether the
+// border is a cell's, a row's or the table's. A cell's inset is half of each side's winner, so
+// cells meet on the edge's centre line. The table's is half of the widest on its top and bottom
+// and of the first row's on its left and right. The table itself only draws the outer sides it
+// wins where a row is short of cells, inside its box. A side that spans several edges takes the
+// winner of its first edge.
 table_collapse :: proc(frame: ^Frame, table_idx: int) {
 	table_place_cells(frame, table_idx)
 	table_info := grid_of(frame, &frame.nodes[table_idx])
@@ -603,9 +703,13 @@ table_collapse :: proc(frame: ^Frame, table_idx: int) {
 		}
 	}
 
-	// hwin[y * cols + x] is the edge above row y, over column x; vwin[y * (cols + 1) + x] the
-	// edge left of column x, in row y.
-	hwin := make([]Border, (rows + 1) * cols, context.temp_allocator)
+	grid := Edge_Grid {
+		cols   = cols,
+		rows   = rows,
+		across = make([]Border, (rows + 1) * cols, context.temp_allocator),
+		down   = make([]Border, rows * (cols + 1), context.temp_allocator),
+	}
+	table_sides: [4]Border
 	for y in 0 ..= rows {
 		for x in 0 ..< cols {
 			above := -1 if y == 0 else owner[(y - 1) * cols + x]
@@ -619,31 +723,39 @@ table_collapse :: proc(frame: ^Frame, table_idx: int) {
 			candidates: [6]Border
 			n := 0
 			if above >= 0 {
-				candidates[n] = side_border(&frame.nodes[above], 2, 3, above)
+				candidates[n] = side_border(&frame.nodes[above], 2, RANK_CELL)
 				n += 1
 			}
 			if below >= 0 {
-				candidates[n] = side_border(&frame.nodes[below], 0, 3, below)
+				candidates[n] = side_border(&frame.nodes[below], 0, RANK_CELL)
 				n += 1
 			}
 			if y > 0 {
-				candidates[n] = side_border(&frame.nodes[row_nodes[y - 1]], 2, 2, row_nodes[y - 1])
+				candidates[n] = side_border(&frame.nodes[row_nodes[y - 1]], 2, RANK_ROW)
 				n += 1
 			}
 			if y < rows {
-				candidates[n] = side_border(&frame.nodes[row_nodes[y]], 0, 2, row_nodes[y])
+				candidates[n] = side_border(&frame.nodes[row_nodes[y]], 0, RANK_ROW)
 				n += 1
 			}
 			if y == 0 || y == rows {
 				side := 0 if y == 0 else 2
-				candidates[n] = side_border(&frame.nodes[table_idx], side, 1, table_idx)
+				candidates[n] = side_border(&frame.nodes[table_idx], side, RANK_TABLE)
 				n += 1
 			}
-			hwin[y * cols + x] = strongest(candidates[:n])
+
+			winner := strongest(candidates[:n])
+			winner.painter = max(above, below)
+			winner.other = min(above, below)
+			if winner.painter < 0 && winner.rank == RANK_TABLE {
+				winner.painter = table_idx
+				side := 0 if y == 0 else 2
+				table_sides[side] = winner
+			}
+			grid.across[y * cols + x] = winner
 		}
 	}
 
-	vwin := make([]Border, rows * (cols + 1), context.temp_allocator)
 	for y in 0 ..< rows {
 		for x in 0 ..= cols {
 			left := -1 if x == 0 else owner[y * cols + x - 1]
@@ -656,24 +768,33 @@ table_collapse :: proc(frame: ^Frame, table_idx: int) {
 			candidates: [4]Border
 			n := 0
 			if left >= 0 {
-				candidates[n] = side_border(&frame.nodes[left], 1, 3, left)
+				candidates[n] = side_border(&frame.nodes[left], 1, RANK_CELL)
 				n += 1
 			}
 			if right >= 0 {
-				candidates[n] = side_border(&frame.nodes[right], 3, 3, right)
+				candidates[n] = side_border(&frame.nodes[right], 3, RANK_CELL)
 				n += 1
 			}
 			if x == 0 || x == cols {
 				side := 3 if x == 0 else 1
-				candidates[n] = side_border(&frame.nodes[table_idx], side, 1, table_idx)
+				candidates[n] = side_border(&frame.nodes[table_idx], side, RANK_TABLE)
 				n += 1
 			}
-			vwin[y * (cols + 1) + x] = strongest(candidates[:n])
+
+			winner := strongest(candidates[:n])
+			winner.painter = max(left, right)
+			winner.other = min(left, right)
+			if winner.painter < 0 && winner.rank == RANK_TABLE {
+				winner.painter = table_idx
+				side := 3 if x == 0 else 1
+				table_sides[side] = winner
+			}
+			grid.down[y * (cols + 1) + x] = winner
 		}
 	}
 
 	for row_idx in row_nodes {
-		collapse_node(&frame.nodes[row_idx], {})
+		collapse_node(frame, &frame.nodes[row_idx], {})
 		row := &frame.nodes[row_idx]
 		row.stroke_widths = {}
 		row.stroke_width = 0
@@ -682,48 +803,69 @@ table_collapse :: proc(frame: ^Frame, table_idx: int) {
 	}
 
 	for cell_idx in cells {
-		col, row, col_span := cell_span(grid_of(frame, &frame.nodes[cell_idx]))
-		row_span := table_row_span(grid_of(frame, &frame.nodes[cell_idx]), rows, row)
-		sides := [4]Border {
-			hwin[row * cols + col],
-			vwin[row * (cols + 1) + col + col_span],
-			hwin[(row + row_span) * cols + col],
-			vwin[row * (cols + 1) + col],
-		}
-		apply_winners(frame, cell_idx, sides, cell_idx)
+		for side in 0 ..< 4 do edges_hand_over(cell_edges(frame, &grid, cell_idx, side), cell_idx)
 	}
 
-	sides := [4]Border {
-		hwin[0 * cols + 0] if cols > 0 && rows > 0 else Border{owner = -1},
-		vwin[0 * (cols + 1) + cols] if cols > 0 && rows > 0 else Border{owner = -1},
-		hwin[rows * cols + 0] if cols > 0 && rows > 0 else Border{owner = -1},
-		vwin[0] if cols > 0 && rows > 0 else Border{owner = -1},
+	for cell_idx in cells {
+		info := grid_of(frame, &frame.nodes[cell_idx])
+		col, row, col_span := cell_span(info)
+		right := col + col_span
+		bottom := row + table_row_span(info, rows, row)
+
+		sides: [4]Border
+		inset: [4]f32
+		for side in 0 ..< 4 {
+			edges := cell_edges(frame, &grid, cell_idx, side)
+			sides[side] = edges.edges[edges.first]
+			inset[side] = sides[side].width / 2
+		}
+		frame.nodes[cell_idx].joints = {
+			{
+				edge_joint(&grid, col, row, sides[0], true),
+				edge_joint(&grid, right, row, sides[0], true),
+			},
+			{
+				edge_joint(&grid, right, row, sides[1], false),
+				edge_joint(&grid, right, bottom, sides[1], false),
+			},
+			{
+				edge_joint(&grid, col, bottom, sides[2], true),
+				edge_joint(&grid, right, bottom, sides[2], true),
+			},
+			{
+				edge_joint(&grid, col, row, sides[3], false),
+				edge_joint(&grid, col, bottom, sides[3], false),
+			},
+		}
+		apply_winners(frame, cell_idx, sides, inset)
 	}
-	apply_winners(frame, table_idx, sides, table_idx)
+
+	inset: [4]f32
+	if rows > 0 && cols > 0 {
+		for x in 0 ..< cols {
+			inset[0] = max(inset[0], grid.across[x].width / 2)
+			inset[2] = max(inset[2], grid.across[rows * cols + x].width / 2)
+		}
+		inset[1] = grid.down[cols].width / 2
+		inset[3] = grid.down[0].width / 2
+	}
+	apply_winners(frame, table_idx, table_sides, inset)
 }
 
-// apply_winners gives a collapsed box the sides it wins as its stroke, bled out to the edge's
-// centre line, and the half of each side's winner as its inset.
+// apply_winners gives a collapsed box its inset, and the sides it paints as its stroke.
 @(private = "file")
-apply_winners :: proc(frame: ^Frame, idx: int, sides: [4]Border, owner: int) {
+apply_winners :: proc(frame: ^Frame, idx: int, sides: [4]Border, inset: [4]f32) {
 	node := &frame.nodes[idx]
-	inset: [4]f32
-	bleed: [4]f32
 	widths: [4]f32
 	colors: [4]Color
 	styles: [4]Stroke_Style
 	for side, i in sides {
-		inset[i] = side.width / 2
 		colors[i] = side.color
 		styles[i] = side.style
-		if side.owner == owner {
-			widths[i] = side.width
-			bleed[i] = side.width / 2
-		}
+		if side.painter == idx do widths[i] = side.width
 	}
 
-	collapse_node(node, inset)
-	node.bleed = bleed
+	collapse_node(frame, node, inset)
 	node.stroke_widths = widths
 	node.stroke_colors = colors
 	node.stroke_styles = styles

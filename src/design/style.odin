@@ -59,33 +59,38 @@ longhands_of :: proc(prop: string) -> []string {
 
 @(private = "file")
 LONGHANDS := map[string][]string {
-	"padding"              = {"padding-top", "padding-right", "padding-bottom", "padding-left"},
-	"padding-inline"       = {"padding-left", "padding-right"},
-	"padding-block"        = {"padding-top", "padding-bottom"},
-	"padding-inline-start" = {"padding-left"},
-	"padding-inline-end"   = {"padding-right"},
-	"padding-block-start"  = {"padding-top"},
-	"padding-block-end"    = {"padding-bottom"},
-	"margin"               = {"margin-top", "margin-right", "margin-bottom", "margin-left"},
-	"margin-inline"        = {"margin-left", "margin-right"},
-	"margin-block"         = {"margin-top", "margin-bottom"},
-	"margin-inline-start"  = {"margin-left"},
-	"margin-inline-end"    = {"margin-right"},
-	"margin-block-start"   = {"margin-top"},
-	"margin-block-end"     = {"margin-bottom"},
-	"inset-inline"         = {"left", "right"},
-	"inset-block"          = {"top", "bottom"},
-	"inset-inline-start"   = {"left"},
-	"inset-inline-end"     = {"right"},
-	"inset-block-start"    = {"top"},
-	"inset-block-end"      = {"bottom"},
-	"inline-size"          = {"width"},
-	"block-size"           = {"height"},
-	"min-inline-size"      = {"min-width"},
-	"min-block-size"       = {"min-height"},
-	"max-inline-size"      = {"max-width"},
-	"max-block-size"       = {"max-height"},
-	"border-inline"        = {
+	"padding"                   = {
+		"padding-top",
+		"padding-right",
+		"padding-bottom",
+		"padding-left",
+	},
+	"padding-inline"            = {"padding-left", "padding-right"},
+	"padding-block"             = {"padding-top", "padding-bottom"},
+	"padding-inline-start"      = {"padding-left"},
+	"padding-inline-end"        = {"padding-right"},
+	"padding-block-start"       = {"padding-top"},
+	"padding-block-end"         = {"padding-bottom"},
+	"margin"                    = {"margin-top", "margin-right", "margin-bottom", "margin-left"},
+	"margin-inline"             = {"margin-left", "margin-right"},
+	"margin-block"              = {"margin-top", "margin-bottom"},
+	"margin-inline-start"       = {"margin-left"},
+	"margin-inline-end"         = {"margin-right"},
+	"margin-block-start"        = {"margin-top"},
+	"margin-block-end"          = {"margin-bottom"},
+	"inset-inline"              = {"left", "right"},
+	"inset-block"               = {"top", "bottom"},
+	"inset-inline-start"        = {"left"},
+	"inset-inline-end"          = {"right"},
+	"inset-block-start"         = {"top"},
+	"inset-block-end"           = {"bottom"},
+	"inline-size"               = {"width"},
+	"block-size"                = {"height"},
+	"min-inline-size"           = {"min-width"},
+	"min-block-size"            = {"min-height"},
+	"max-inline-size"           = {"max-width"},
+	"max-block-size"            = {"max-height"},
+	"border-inline"             = {
 		"border-left-width",
 		"border-left-style",
 		"border-left-color",
@@ -93,7 +98,7 @@ LONGHANDS := map[string][]string {
 		"border-right-style",
 		"border-right-color",
 	},
-	"border-block"         = {
+	"border-block"              = {
 		"border-top-width",
 		"border-top-style",
 		"border-top-color",
@@ -101,11 +106,19 @@ LONGHANDS := map[string][]string {
 		"border-bottom-style",
 		"border-bottom-color",
 	},
-	"border-inline-start"  = {"border-left-width", "border-left-style", "border-left-color"},
-	"border-inline-end"    = {"border-right-width", "border-right-style", "border-right-color"},
-	"border-block-start"   = {"border-top-width", "border-top-style", "border-top-color"},
-	"border-block-end"     = {"border-bottom-width", "border-bottom-style", "border-bottom-color"},
-	"border"               = {
+	"border-inline-start"       = {"border-left-width", "border-left-style", "border-left-color"},
+	"border-inline-end"         = {
+		"border-right-width",
+		"border-right-style",
+		"border-right-color",
+	},
+	"border-block-start"        = {"border-top-width", "border-top-style", "border-top-color"},
+	"border-block-end"          = {
+		"border-bottom-width",
+		"border-bottom-style",
+		"border-bottom-color",
+	},
+	"border"                    = {
 		"border-top-width",
 		"border-top-style",
 		"border-top-color",
@@ -119,76 +132,101 @@ LONGHANDS := map[string][]string {
 		"border-left-style",
 		"border-left-color",
 	},
-	"border-top"           = {"border-top-width", "border-top-style", "border-top-color"},
-	"border-right"         = {"border-right-width", "border-right-style", "border-right-color"},
-	"border-bottom"        = {"border-bottom-width", "border-bottom-style", "border-bottom-color"},
-	"border-left"          = {"border-left-width", "border-left-style", "border-left-color"},
-	"border-width"         = {
+	"border-top"                = {"border-top-width", "border-top-style", "border-top-color"},
+	"border-right"              = {
+		"border-right-width",
+		"border-right-style",
+		"border-right-color",
+	},
+	"border-bottom"             = {
+		"border-bottom-width",
+		"border-bottom-style",
+		"border-bottom-color",
+	},
+	"border-left"               = {"border-left-width", "border-left-style", "border-left-color"},
+	"border-width"              = {
 		"border-top-width",
 		"border-right-width",
 		"border-bottom-width",
 		"border-left-width",
 	},
-	"border-style"         = {
+	"border-style"              = {
 		"border-top-style",
 		"border-right-style",
 		"border-bottom-style",
 		"border-left-style",
 	},
-	"border-color"         = {
+	"border-color"              = {
 		"border-top-color",
 		"border-right-color",
 		"border-bottom-color",
 		"border-left-color",
 	},
-	"border-radius"        = {
+	"border-start-start-radius" = {"border-top-left-radius"},
+	"border-start-end-radius"   = {"border-top-right-radius"},
+	"border-end-end-radius"     = {"border-bottom-right-radius"},
+	"border-end-start-radius"   = {"border-bottom-left-radius"},
+	"border-radius"             = {
 		"border-top-left-radius",
 		"border-top-right-radius",
 		"border-bottom-right-radius",
 		"border-bottom-left-radius",
 	},
-	"background"           = {
+	"background"                = {
 		"background-color",
 		"background-image",
 		"background-size",
 		"background-position",
 		"background-repeat",
 	},
-	"font"                 = {
+	"font"                      = {
 		"font-style",
 		"font-weight",
 		"font-size",
 		"line-height",
 		"font-family",
 	},
-	"flex"                 = {"flex-grow", "flex-shrink", "flex-basis"},
-	"flex-flow"            = {"flex-direction", "flex-wrap"},
-	"gap"                  = {"row-gap", "column-gap"},
-	"inset"                = {"top", "right", "bottom", "left"},
-	"overflow"             = {"overflow-x", "overflow-y"},
-	"text-decoration"      = {
+	"flex"                      = {"flex-grow", "flex-shrink", "flex-basis"},
+	"flex-flow"                 = {"flex-direction", "flex-wrap"},
+	"gap"                       = {"row-gap", "column-gap"},
+	"inset"                     = {"top", "right", "bottom", "left"},
+	"overflow"                  = {"overflow-x", "overflow-y"},
+	"text-decoration"           = {
 		"text-decoration-line",
 		"text-decoration-style",
 		"text-decoration-color",
 		"text-decoration-thickness",
 	},
-	"outline"              = {"outline-width", "outline-style", "outline-color"},
-	"place-items"          = {"align-items", "justify-items"},
-	"place-content"        = {"align-content", "justify-content"},
-	"place-self"           = {"align-self", "justify-self"},
-	"grid-column"          = {"grid-column-start", "grid-column-end"},
-	"grid-row"             = {"grid-row-start", "grid-row-end"},
-	"grid-area"            = {
+	"outline"                   = {"outline-width", "outline-style", "outline-color"},
+	"place-items"               = {"align-items", "justify-items"},
+	"place-content"             = {"align-content", "justify-content"},
+	"place-self"                = {"align-self", "justify-self"},
+	"grid-column"               = {"grid-column-start", "grid-column-end"},
+	"grid-row"                  = {"grid-row-start", "grid-row-end"},
+	"grid-area"                 = {
 		"grid-row-start",
 		"grid-column-start",
 		"grid-row-end",
 		"grid-column-end",
 	},
-	"grid-gap"             = {"row-gap", "column-gap"},
-	"grid-row-gap"         = {"row-gap"},
-	"grid-column-gap"      = {"column-gap"},
-	"-webkit-line-clamp"   = {"line-clamp"},
-	"list-style"           = {"list-style-type", "list-style-position", "list-style-image"},
+	"grid-template"             = {
+		"grid-template-rows",
+		"grid-template-columns",
+		"grid-template-areas",
+	},
+	"grid"                      = {
+		"grid-template-rows",
+		"grid-template-columns",
+		"grid-template-areas",
+		"grid-auto-rows",
+		"grid-auto-columns",
+		"grid-auto-flow",
+	},
+	"grid-gap"                  = {"row-gap", "column-gap"},
+	"grid-row-gap"              = {"row-gap"},
+	"grid-column-gap"           = {"column-gap"},
+	"-webkit-line-clamp"        = {"line-clamp"},
+	"list-style"                = {"list-style-type", "list-style-position", "list-style-image"},
 }
 
 // expand turns shorthands into the longhands compute_style reads. Order is kept, so a later
@@ -317,7 +355,11 @@ expand_one :: proc(out: ^[dynamic]Decl, decl: Decl, scope: Scope) -> (keep: bool
 		set_decls(out, longhands_of(decl.prop), parts[:])
 		return false
 
-	case "padding-inline-start",
+	case "border-start-start-radius",
+	     "border-start-end-radius",
+	     "border-end-end-radius",
+	     "border-end-start-radius",
+	     "padding-inline-start",
 	     "padding-inline-end",
 	     "padding-block-start",
 	     "padding-block-end",
@@ -482,6 +524,14 @@ expand_one :: proc(out: ^[dynamic]Decl, decl: Decl, scope: Scope) -> (keep: bool
 		}
 
 		set_decls(out, longhands_of(decl.prop), parts[:])
+		return false
+	case "grid", "grid-template":
+		made, ok := expand_grid(decl.prop, value)
+		if !ok {
+			return warn_invalid(decl, scope, "write it as rows / columns, such as auto / 1fr 2fr")
+		}
+
+		append(out, ..made[:])
 		return false
 	case "grid-column", "grid-row":
 		append(out, ..expand_grid_place(decl.prop, value)[:])
@@ -687,14 +737,16 @@ expand_font :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 	parts := split_top(decl.value, ' ')
 	style := "normal"
 	weight := "normal"
+	small_caps := false
 
 	for part, i in parts {
 		lowered := lower(part)
 		switch {
 		case lowered == "italic" || lowered == "oblique":
 			style = lowered
+		case lowered == "small-caps":
+			small_caps = true
 		case lowered == "normal" ||
-		     lowered == "small-caps" ||
 		     strings.has_suffix(lowered, "condensed") ||
 		     strings.has_suffix(lowered, "expanded"):
 		case lowered == "bold" ||
@@ -727,6 +779,7 @@ expand_font :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 				Decl{"line-height", line_height},
 				Decl{"font-family", family},
 			)
+			if small_caps do append(&out, Decl{"font-variant", "small-caps"})
 			return out
 		}
 	}

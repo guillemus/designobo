@@ -167,7 +167,14 @@ host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
 	}
 	when DUI_TEST {
 		script_parse_args()
-		if script_args.no_gpu {
+		script_load(&host.script)
+		script_hidden := false
+		if host.script.active && !script_args.show {
+			script_hidden = !script_app_shows_window(&host.script)
+		}
+		windowless = script_args.no_gpu
+		if script_hidden && script_windowless(&host.script, config) do windowless = true
+		if windowless {
 			_ = sdl.SetHintWithPriority(sdl.HINT_VIDEO_DRIVER, "dummy", .OVERRIDE)
 		}
 	}
@@ -182,6 +189,9 @@ host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
 			fmt.eprintln("SDL_Init:", sdl.GetError())
 			return false
 		}
+		// macOS sends one for each step as it adjusts the screen's brightness, some hundred in a
+		// row, and nothing here depends on it, while every event draws a frame.
+		sdl.SetEventEnabled(.WINDOW_HDR_STATE_CHANGED, false)
 		when DUI_TEST {
 			if serve.on && script_args.no_gpu do serve_text_cache.sdl_ready = true
 		}
@@ -194,7 +204,6 @@ host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
 		size = DEFAULT_WINDOW_SIZE
 	}
 	when DUI_TEST {
-		script_load(&host.script)
 		if script_args.no_gpu && !script_no_gpu_ok(&host.script, config) {
 			script_free(&host.script)
 			if !serve_text_cache.sdl_ready do sdl.Quit()
@@ -203,9 +212,7 @@ host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
 		host.use_fake = host.script.active
 		clip_scripted = host.use_fake
 		os_drag.scripted = host.script.active
-		if host.script.active && !script_args.show && !script_app_shows_window(&host.script) {
-			flags += {.HIDDEN}
-		}
+		if script_hidden do flags += {.HIDDEN}
 		if script_args.show do config.hidden = false
 		if host.script.size != {} {
 			size = host.script.size
@@ -274,6 +281,7 @@ host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
 	host.win.maximize = maximize
 	host.win.hz = config.hz
 	when DUI_TEST do if script_args.hz > 0 do host.win.hz = script_args.hz
+	if windowless && !script_args.no_gpu do host.win.scale = WINDOWLESS_SCALE
 	window_attach(&host.win, host.window, &host.ui)
 	if DUI_TEST && script_args.no_gpu {
 		// The same shaper and fonts drive layout and hit testing. With no device the

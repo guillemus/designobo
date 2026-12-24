@@ -375,6 +375,88 @@ grid_areas :: proc(value: string) -> (map[string][4]int, bool) {
 	return areas, row > 0
 }
 
+// expand_grid turns grid-template, or grid, into its longhands: rows / columns, the rows of named
+// areas, or auto-flow in place of one of them.
+expand_grid :: proc(prop, value: string) -> ([dynamic]Decl, bool) {
+	rows := "none"
+	columns := "none"
+	areas := "none"
+	auto_rows := "auto"
+	auto_columns := "auto"
+	flow := "row"
+
+	// auto_flow reads the auto-flow side: whether it is one, and the sizes after it.
+	auto_flow :: proc(side: string) -> (is_flow, dense: bool, sizes: string) {
+		rest: [dynamic]string
+		for word in split_top(side, ' ') {
+			switch lower(word) {
+			case "auto-flow":
+				is_flow = true
+			case "dense":
+				dense = true
+			case:
+				append(&rest, word)
+			}
+		}
+
+		return is_flow, dense, strings.join(rest[:], " ")
+	}
+
+	before, after, has_columns := cut_top(value, '/')
+	before = strings.trim_space(before)
+	after = strings.trim_space(after)
+	row_flow, row_dense, row_sizes := auto_flow(before)
+	column_flow, column_dense, column_sizes := auto_flow(after)
+
+	switch {
+	case lower(value) == "none":
+	case row_flow && prop == "grid":
+		if !has_columns || column_flow do return nil, false
+
+		if row_dense do flow = "row dense"
+		if row_sizes != "" do auto_rows = row_sizes
+		columns = after
+	case column_flow && prop == "grid":
+		flow = "column dense" if column_dense else "column"
+		if column_sizes != "" do auto_columns = column_sizes
+		rows = before
+	case row_flow || column_flow:
+		return nil, false
+	case strings.contains_any(before, "\"'"):
+		names, sizes: [dynamic]string
+		for word in split_top(before, ' ') {
+			switch {
+			case word[0] == '"' || word[0] == '\'':
+				append(&names, word)
+				append(&sizes, "auto")
+			case strings.has_prefix(word, "["):
+			case len(sizes) > 0:
+				sizes[len(sizes) - 1] = word
+			case:
+				return nil, false
+			}
+		}
+		areas = strings.join(names[:], " ")
+		rows = strings.join(sizes[:], " ")
+		if has_columns do columns = after
+	case has_columns:
+		rows = before
+		columns = after
+	case:
+		return nil, false
+	}
+
+	out: [dynamic]Decl
+	append(&out, Decl{"grid-template-rows", rows}, Decl{"grid-template-columns", columns})
+	append(&out, Decl{"grid-template-areas", areas})
+	if prop == "grid" {
+		append(&out, Decl{"grid-auto-rows", auto_rows}, Decl{"grid-auto-columns", auto_columns})
+		append(&out, Decl{"grid-auto-flow", flow})
+	}
+
+	return out, true
+}
+
 // grid_line reads grid-column-start and its kin into place: a line number, or span N.
 grid_line :: proc(computer: ^Computer, decl: Decl, place: ^Grid_Place) -> bool {
 	line_text := keyword(decl)
@@ -552,11 +634,10 @@ cells_of :: proc(box: ^Box, inner_w: Maybe(f64)) -> Maybe(Grid_Cells) {
 
 	column_width: f64
 	switch {
-	case column.max.unit == .Fr && (column.min.unit == .Fr || column.min.unit == .Px):
+	// A plain 1fr is at least as wide as its content, so only the layout knows it.
+	case column.max.unit == .Fr && column.min.unit == .Px:
 		column_width = (inner_width - box.gap * f64(column_count - 1)) / f64(column_count)
-		if column.min.unit == .Px {
-			column_width = max(column_width, column.min.value)
-		}
+		column_width = max(column_width, column.min.value)
 	case column.min == column.max && column.max.unit == .Px:
 		column_width = column.max.value
 	case column.min == column.max && column.max.unit == .Percent:
@@ -596,8 +677,19 @@ apply_grid :: proc(style: ^Style, box: ^Box) {
 		auto_rows     = style.auto_rows,
 		auto_columns  = style.auto_columns,
 		flow_column   = style.flow_column,
+		dense         = style.flow_dense,
 		justify_items = style.justify_items.? or_else Align.Stretch,
 		align_content = style.align_content,
+	}
+
+	// Named areas past the columns written add automatic ones.
+	area_columns := 0
+	for _, area in style.areas do area_columns = max(area_columns, area[3] - 1)
+	if len(box.grid.columns) < area_columns {
+		columns := make([dynamic]Track)
+		append(&columns, ..style.columns[:])
+		for len(columns) < area_columns do append(&columns, style.auto_columns)
+		box.grid.columns = columns
 	}
 
 	row_gap := style.row_gap.? or_else 0
@@ -621,21 +713,21 @@ grid_css :: proc(box: ^Box) -> [dynamic]Decl {
 	if box.grid.auto_columns != {} {
 		append(&decls, Decl{"grid-auto-columns", track_css(box.grid.auto_columns)})
 	}
-	if box.grid.flow_column {
+	switch {
+	case box.grid.flow_column && box.grid.dense:
+		append(&decls, Decl{"grid-auto-flow", "column dense"})
+	case box.grid.flow_column:
 		append(&decls, Decl{"grid-auto-flow", "column"})
-	}
-
-	if row_gap, ok := box.grid.row_gap.?; ok {
-		append(&decls, Decl{"gap", strings.concatenate({css_px(row_gap), " ", css_px(box.gap)})})
-	} else if box.gap != 0 {
-		append(&decls, Decl{"gap", css_px(box.gap)})
+	case box.grid.dense:
+		append(&decls, Decl{"grid-auto-flow", "row dense"})
 	}
 
 	if box.grid.justify_items != .Stretch {
 		append(&decls, Decl{"justify-items", grid_align_css(box.grid.justify_items)})
 	}
 	if align, ok := box.grid.align_content.?; ok {
-		append(&decls, Decl{"align-content", grid_justify_css(align)})
+		value := safe_css(box.safe_content, grid_justify_css(align))
+		append(&decls, Decl{"align-content", value})
 	}
 
 	return decls

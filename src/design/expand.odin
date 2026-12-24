@@ -1,6 +1,7 @@
 package design
 
 import "core:fmt"
+import "core:slice"
 import "core:strings"
 
 expand_frame :: proc(doc: Document, lib: ^Library) -> Document {
@@ -34,9 +35,24 @@ needs_expansion :: proc(doc: Document) -> bool {
 }
 
 Expander :: struct {
-	lib:   ^Library,
-	nodes: int,
+	lib:    ^Library,
+	nodes:  int,
+	// placed are the components read so far, by file: one placed again in a place like it is copied
+	// instead of read from its source.
+	placed: map[i64][dynamic]Placed_Component,
 }
+
+// Placed_Component is what component_in_place read for a place, before props and slots.
+Placed_Component :: struct {
+	placement: ^Placement,
+	theme:     ^Theme,
+	dark:      bool,
+	root:      ^Box,
+	contents:  bool,
+}
+
+// The most places kept of one component, as looking through them takes time too.
+MAX_PLACES_KEPT :: 8
 
 expander_theme :: proc(expander: ^Expander) -> ^Theme {
 	if expander.lib == nil do return nil
@@ -57,30 +73,41 @@ expander_frame :: proc(expander: ^Expander, doc: Document, stack: []i64, depth: 
 		root_inherited(expander_theme(expander), doc.dark),
 		root.text_style,
 	)
-	instances_in(expander, root.children[:], inherited, stack, depth)
+	instances_in(expander, &root.children, inherited, stack, depth)
 
 	return root
 }
 
-// instances_in expands the instances among layers, which inherit in_.
+// instances_in expands the instances among a layer's children, which inherit in_.
 instances_in :: proc(
 	expander: ^Expander,
-	layers: []Node,
+	children: ^[dynamic]Node,
 	in_: Inherited,
 	stack: []i64,
 	depth: int,
 ) {
-	for child, i in layers {
+	expanded := make([dynamic]Node, 0, len(children))
+	for child in children {
 		#partial switch layer in child {
 		case ^Instance:
-			layers[i] = expander_instance(expander, layer, in_, stack, depth)
+			root, contents := expander_instance(expander, layer, in_, stack, depth)
+			if contents {
+				append(&expanded, ..root.children[:])
+				continue
+			}
+
+			append(&expanded, root)
+			continue
 		case ^Box:
 			box_inherited := inherited_with(in_, layer.text_style)
-			instances_in(expander, layer.children[:], box_inherited, stack, depth)
+			instances_in(expander, &layer.children, box_inherited, stack, depth)
 		case ^Text:
-			instances_in(expander, layer.children[:], text_inherited(in_, layer), stack, depth)
+			instances_in(expander, &layer.children, text_inherited(in_, layer), stack, depth)
 		}
+
+		append(&expanded, child)
 	}
+	children^ = expanded
 }
 
 // text_inherited is what the layers on a text's lines inherit, in a parent that passes down in_.
@@ -106,33 +133,199 @@ with_stack :: proc(stack: []i64, file: i64) -> []i64 {
 	return extended
 }
 
-// expander_component is an instance's component tree with its props and the style its tag
-// gives the root, its ids still the component's own.
+// expander_component is an instance's component tree where the instance places it, with its
+// props, its ids still the component's own. The component's source is read again there, as a div
+// with its root's style and then the tag's: what a style means depends on the parent. The second
+// result is whether it is display: contents, when only the box's children are drawn.
 expander_component :: proc(
 	expander: ^Expander,
 	component: Component,
 	instance: ^Instance,
+	in_: Inherited,
 	stack: []i64,
 	depth: int,
-	dark: bool,
-) -> ^Box {
-	doc := component.doc
-	if doc.dark != dark && doc.source != "" && strings.contains(doc.source, "var(") {
-		moded, _, err := load_source(doc.source, doc.next_id, doc.lib, dark)
-		if err == "" {
-			moded.root.name = doc.root.name
-			doc = moded
-		}
-	}
-	if len(instance.css) > 0 && doc.source != "" {
-		styled, _, err := update_styles(doc, {doc.root.id}, instance.css)
-		if err == "" do doc = styled
-	}
+) -> (
+	root: ^Box,
+	contents: bool,
+	read: bool,
+) {
+	root, contents, read = expander_place(expander, component, instance, in_)
+	if !read do return nil, false, false
+
+	expander.nodes += count_nodes(root)
 
 	component_stack := with_stack(stack, component.file)
-	root := expander_frame(expander, doc, component_stack, depth + 1)
+	instances_in(
+		expander,
+		&root.children,
+		inherited_with(in_, root.text_style),
+		component_stack,
+		depth + 1,
+	)
 
-	return apply_props(root, instance.props, signature_of(component.doc))
+	return apply_props(root, instance.props, signature_of(component.doc)), contents, true
+}
+
+// expander_place is component_in_place, copying what it read before for a place like this one.
+expander_place :: proc(
+	expander: ^Expander,
+	component: Component,
+	instance: ^Instance,
+	in_: Inherited,
+) -> (
+	root: ^Box,
+	contents: bool,
+	read: bool,
+) {
+	places := expander.placed[component.file]
+	for place in places {
+		same_theme := place.theme == in_.theme && place.dark == in_.dark
+		if same_theme && same_place(place.placement, instance.placed) {
+			return clone_node(place.root).(^Box), place.contents, true
+		}
+	}
+
+	root, contents, read = component_in_place(component, instance, in_)
+	if !read || len(places) >= MAX_PLACES_KEPT do return root, contents, read
+
+	place := Placed_Component {
+		placement = instance.placed,
+		theme     = in_.theme,
+		dark      = in_.dark,
+		root      = clone_node(root).(^Box),
+		contents  = contents,
+	}
+	append(&places, place)
+	expander.placed[component.file] = places
+
+	return root, contents, true
+}
+
+// same_place reports two places where a component reads the same. Margins don't matter to that.
+same_place :: proc(a, b: ^Placement) -> bool {
+	if a == b do return true
+	if a == nil || b == nil || a.atom != b.atom do return false
+	if !slice.equal(a.decls, b.decls) do return false
+
+	// What a grid knows of its cells isn't compared.
+	parent := a.parent
+	other := b.parent
+	if parent.grid != nil || other.grid != nil do return false
+	if len(parent.areas) > 0 || len(other.areas) > 0 do return false
+
+	same_sides :=
+		parent.inner_w == other.inner_w &&
+		parent.inner_h == other.inner_h &&
+		parent.outer_w == other.outer_w &&
+		parent.outer_h == other.outer_h &&
+		parent.border == other.border &&
+		parent.viewport == other.viewport
+	same_layout :=
+		parent.layout == other.layout &&
+		parent.align == other.align &&
+		parent.justify_items == other.justify_items &&
+		parent.flow == other.flow &&
+		parent.inline == other.inline &&
+		parent.wrap_back == other.wrap_back &&
+		parent.positioned == other.positioned
+	return same_sides && same_layout && parent.inherit == other.inherit
+}
+
+component_in_place :: proc(
+	component: Component,
+	instance: ^Instance,
+	in_: Inherited,
+) -> (
+	root: ^Box,
+	contents: bool,
+	read: bool,
+) {
+	if instance.placed == nil do return nil, false, false
+
+	fragment, err := parse_source(component.doc.source, component.doc.lib)
+	if err != "" do return nil, false, false
+
+	root_el: ^Html_Node
+	for html_node in fragment {
+		if html_node.type == .Element do root_el = html_node
+	}
+	if root_el == nil do return nil, false, false
+
+	drop_layout_space(root_el)
+
+	// The parser numbers its nodes on a document of its own.
+	doc := component.doc
+	doc.dark = in_.dark
+	doc.root = new_clone(component.doc.root^)
+	doc.root.children = nil
+	parser := new_parser(&doc, index_tree(&doc), new_warnings(), 0, 0)
+	defer parser_free(parser)
+	parser.lib = component.doc.lib
+	parser.stored = true
+	parser.component_root = root_el
+	parser.viewport = instance.placed.parent.viewport
+	parser.reusable[component.doc.root.id] = true
+	keep_ids(parser, root_el)
+	decls := component_decls(component.doc, root_el, instance.placed.decls)
+	parser.styles[root_el] = decls
+
+	parent := instance.placed.parent
+	parent.inherit.theme = in_.theme
+	parent.inherit.dark = in_.dark
+	nodes: []Node
+	contents = display_of(decls) == "contents"
+	only_text := contents && root_el.first_child != nil
+	for child in child_nodes(root_el) do only_text &&= child.type == .Text
+	if only_text {
+		// Its text is in a line of the parent's font.
+		text := anonymous_text(parser, {root_el}, parent, 0)
+		if text != nil do nodes = slice.clone([]Node{text})
+	} else {
+		nodes = parse_element(parser, root_el, parent, 0)
+	}
+	if parser.err != "" do return nil, false, false
+
+	if contents {
+		root = new(Box)
+		root.id = component.doc.root.id
+		append(&root.children, ..nodes)
+		return root, true, true
+	}
+
+	if len(nodes) != 1 do return nil, false, false
+
+	if instance.placed.atom do atom_set(parser, root_el, nodes[0], parent)
+	root, read = nodes[0].(^Box)
+
+	return root, false, read
+}
+
+// component_decls are what styles a component's root where it is placed: a frame's flex column,
+// the size the component has as a frame unless it fits its content, its own style and the tag's.
+component_decls :: proc(doc: Document, root_el: ^Html_Node, placed: []Decl) -> []Decl {
+	own_decls := decls_of_attr(root_el)
+	sets_display := false
+	for decl in own_decls do sets_display ||= decl.prop == "display"
+
+	decls: [dynamic]Decl
+	// As in its frame, a root that sets its display starts over: display: flex is a row.
+	if !sets_display {
+		append(&decls, Decl{"display", "flex"}, Decl{"flex-direction", "column"})
+	}
+	if !doc.hug_w do append(&decls, Decl{"width", css_px(doc.root.w.px)})
+	if !doc.hug_h do append(&decls, Decl{"height", css_px(doc.root.h.px)})
+
+	for decl in own_decls {
+		// A frame's own sides are px, or fit its content.
+		is_side := decl.prop == "width" || decl.prop == "height"
+		in_frame := strings.contains(decl.value, "%") || strings.contains(decl.value, "content")
+		if is_side && in_frame do continue
+
+		append(&decls, decl)
+	}
+	append(&decls, ..placed)
+
+	return decls[:]
 }
 
 // expander_instance is an instance's component with its props and slot content, placed where
@@ -141,13 +334,17 @@ expander_component :: proc(
 // Layers keep their inherited text styles resolved, so each part is moved from what it was
 // resolved against to where it is drawn, as CSS inheritance would: the component, written as a
 // frame of its own, to the instance's place; slot content, written in the host, to its slot box.
+// The second result is whether its children take its place, as display: contents does.
 expander_instance :: proc(
 	expander: ^Expander,
 	instance: ^Instance,
 	in_: Inherited,
 	stack: []i64,
 	depth: int,
-) -> ^Box {
+) -> (
+	^Box,
+	bool,
+) {
 	in_stack := false
 	for file in stack {
 		if file == instance.component do in_stack = true
@@ -156,20 +353,25 @@ expander_instance :: proc(
 	component, ok := instance_component(expander.lib, instance)
 	switch {
 	case !ok:
-		return placeholder(instance, "missing component")
+		return placeholder(instance, "missing component"), false
 	case depth >= MAX_INSTANCE_DEPTH:
-		return placeholder(instance, "nested too deep")
+		return placeholder(instance, "nested too deep"), false
 	case in_stack:
-		return placeholder(instance, "places itself")
+		return placeholder(instance, "places itself"), false
 	case expander.nodes > MAX_EXPANDED_NODES:
-		return placeholder(instance, "too many layers")
+		return placeholder(instance, "too many layers"), false
 	}
 
-	root := expander_component(expander, component, instance, stack, depth, in_.dark)
-	propagate_text({root}, root_inherited(expander_theme(expander), in_.dark), in_)
-	slots := slot_boxes(root)
+	root, contents, read := expander_component(expander, component, instance, in_, stack, depth)
+	if !read do return placeholder(instance, "unreadable component"), false
+
+	slots: map[string]^Box
+	slots_inherit: map[^Box]Inherited
+	if len(instance.children) > 0 {
+		slots = slot_boxes(root)
+		slots_inherit = slots_inherited(root, in_)
+	}
 	prefix_ids(root, instance.id)
-	slots_inherit := slots_inherited(root, in_)
 
 	for child in instance.children {
 		holder := child.(^Box) or_continue
@@ -186,7 +388,7 @@ expander_instance :: proc(
 		content := new(Box)
 		content.children = holder.children
 		written := inherited_with(in_, holder.text_style)
-		instances_in(expander, content.children[:], written, stack, depth)
+		instances_in(expander, &content.children, written, stack, depth)
 
 		if slot_inherited, has := slots_inherit[target]; has {
 			propagate_text(content.children[:], written, slot_inherited)
@@ -194,15 +396,14 @@ expander_instance :: proc(
 		target.children = content.children
 	}
 
-	place(root, instance)
-	if !instance.sized_w && component.doc.hug_w {
-		root.w = SIZE_HUG
-	}
-	if !instance.sized_h && component.doc.hug_h {
-		root.h = SIZE_HUG
+	if contents {
+		if instance.hidden do root.children = nil
+		return root, true
 	}
 
-	return root
+	place(root, instance)
+
+	return root, false
 }
 
 // nested_slot finds the slot box of an instance nested in an expanded component, by the slot's
@@ -260,52 +461,19 @@ placed_relative :: proc(root: ^Box) -> bool {
 	return false
 }
 
-// place puts an expanded component's root where its instance is.
+// place makes an expanded component's root its instance.
 place :: proc(root: ^Box, instance: ^Instance) {
-	relative := placed_relative(root)
 	base := &root.base
+	if base.positioning == .Static && placed_relative(root) do base.positioning = .Relative
 	base.id = instance.id
 	base.name = instance.name
 	base.prop = instance.prop
-	base.hidden = instance.hidden
-
-	base.positioning = instance.positioning
-	if base.positioning == .Static && relative do base.positioning = .Relative
-	base.x = instance.x
-	base.y = instance.y
-	base.right = instance.right
-	base.bottom = instance.bottom
-
-	base.min_w = instance.min_w
-	base.max_w = instance.max_w
-	base.min_h = instance.min_h
-	base.max_h = instance.max_h
-
-	base.align_self = instance.align_self
-	base.margin = instance.margin
-	base.z = instance.z
-	// A component's root is a frame root, a stacking context, also where it is placed.
-	base.isolate = base.isolate || under_content(root)
-
-	base.grid_column = instance.grid_column
-	base.grid_row = instance.grid_row
-	base.justify_self = instance.justify_self
-
-	if len(instance.transforms) > 0 {
-		base.transforms = instance.transforms
-		base.origin = instance.origin
-	}
-	if instance.backface_hidden do base.backface_hidden = true
-	if instance.invisible {
-		walk(root, nil, proc(node: Node, depth: int, data: rawptr) -> bool {
-			base_of(node).invisible = true
-			return true
-		})
-	}
+	base.hidden ||= instance.hidden
 	if instance.to != "" do base.to = instance.to
-	if instance.opacity != nil do base.opacity = instance.opacity
-	if instance.sized_w do base.w = instance.w
-	if instance.sized_h do base.h = instance.h
+	// Its frame may have collapsed its margins with its neighbours'.
+	if instance.margin != instance.placed.margin do base.margin = instance.margin
+	// A component's root is a frame root, a stacking context, also where it is placed.
+	base.isolate ||= under_content(root)
 }
 
 // placeholder draws an instance that can't be expanded.

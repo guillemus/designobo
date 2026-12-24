@@ -372,6 +372,8 @@ frame_arrays_init :: proc(frame: ^Frame, allocator: runtime.Allocator) {
 	frame.strings = make([dynamic]u8, allocator)
 	frame.fills = make([dynamic]Fill_Layer, allocator)
 	frame.shadows = make([dynamic]Shadow, allocator)
+	frame.corners = make([dynamic]Corners, allocator)
+	frame.percents = make([dynamic]Percents, allocator)
 	frame.transforms = make([dynamic]Transform_Fn, allocator)
 	frame.spans = make([dynamic]Span, allocator)
 	frame.texts = make([dynamic]Text_Info, allocator)
@@ -393,6 +395,8 @@ frame_arrays_clear :: proc(frame: ^Frame) {
 	clear(&frame.strings)
 	clear(&frame.fills)
 	clear(&frame.shadows)
+	clear(&frame.corners)
+	clear(&frame.percents)
 	clear(&frame.transforms)
 	clear(&frame.spans)
 	clear(&frame.texts)
@@ -410,6 +414,8 @@ frame_arrays_append :: proc(to, from: ^Frame) {
 	append(&to.strings, ..from.strings[:])
 	append(&to.fills, ..from.fills[:])
 	append(&to.shadows, ..from.shadows[:])
+	append(&to.corners, ..from.corners[:])
+	append(&to.percents, ..from.percents[:])
 	append(&to.transforms, ..from.transforms[:])
 	append(&to.spans, ..from.spans[:])
 	append(&to.texts, ..from.texts[:])
@@ -440,6 +446,8 @@ frame_pack :: proc(from: ^Frame) -> Frame {
 		MADE_STRING_SPARE +
 		len(from.fills) * size_of(Fill_Layer) +
 		len(from.shadows) * size_of(Shadow) +
+		len(from.corners) * size_of(Corners) +
+		len(from.percents) * size_of(Percents) +
 		len(from.transforms) * size_of(Transform_Fn) +
 		len(from.spans) * size_of(Span) +
 		len(from.texts) * size_of(Text_Info) +
@@ -463,6 +471,8 @@ frame_pack :: proc(from: ^Frame) -> Frame {
 		strings = array_pack(from.strings[:], allocator, MADE_STRING_SPARE),
 		fills = array_pack(from.fills[:], allocator),
 		shadows = array_pack(from.shadows[:], allocator),
+		corners = array_pack(from.corners[:], allocator),
+		percents = array_pack(from.percents[:], allocator),
 		transforms = array_pack(from.transforms[:], allocator),
 		spans = array_pack(from.spans[:], allocator),
 		texts = array_pack(from.texts[:], allocator),

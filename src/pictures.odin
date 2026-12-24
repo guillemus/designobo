@@ -32,6 +32,7 @@ cli_renderer_open :: proc() -> string {
 
 	context.allocator = runtime.heap_allocator()
 	sdl.SetHint(sdl.HINT_MAC_BACKGROUND_APP, "1")
+	_ = sdl.SetHintWithPriority(sdl.HINT_VIDEO_DRIVER, "dummy", .OVERRIDE)
 	if !sdl.Init({.VIDEO}) do return "can't reach the display"
 
 	if !dui.offscreen_init(&render.own_gpu) do return "can't open the GPU"

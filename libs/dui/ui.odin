@@ -751,6 +751,8 @@ UI :: struct {
 	selection_note:         Selection_Note,
 	title:                  string,
 	wake_at:                f64,
+	// The same without the wakes of wake_unawaited: when what is under way goes on, 0 once settled.
+	awaited_at:             f64,
 	// How often a frame was asked for, also when one was already due sooner.
 	wakes:                  int,
 	next_frame:             bool,
@@ -1187,4 +1189,16 @@ wake :: proc(ui: ^UI, at: f64) {
 	if ui.wake_at == 0 || wake_at < ui.wake_at {
 		ui.wake_at = wake_at
 	}
+	if ui.awaited_at == 0 || wake_at < ui.awaited_at {
+		ui.awaited_at = wake_at
+	}
+}
+
+// wake for what goes on for as long as the UI is left alone, as a caret's blink does. A UI with
+// only these left has settled, so a script's idle doesn't wait for them.
+@(private)
+wake_unawaited :: proc(ui: ^UI, at: f64) {
+	awaited_at := ui.awaited_at
+	wake(ui, at)
+	ui.awaited_at = awaited_at
 }

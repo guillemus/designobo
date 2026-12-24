@@ -60,12 +60,13 @@ test_table_round_trip :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_table_parts_outside_table_warn :: proc(t: ^testing.T) {
+test_table_parts_outside_table :: proc(t: ^testing.T) {
 	src := `<div data-name="Page" style="display: flex; flex-direction: column">
 	  <div data-name="Loose" style="display: table-cell">x</div>
 	</div>`
-	_, result := write_into(t, new_doc(t), "5-0", src)
-	expect_warnings(t, result.warnings[:], {"display"})
+	doc, result := write_into(t, new_doc(t), "5-0", src)
+	expect_warnings(t, result.warnings[:], {})
+	text_with(t, doc, "x")
 }
 
 @(test)

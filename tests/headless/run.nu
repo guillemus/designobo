@@ -29,11 +29,23 @@ def main [...prefixes: string] {
         exit 2
     }
 
+    # The slowest first, by the last run's times, so that none is left running alone at the end.
+    # One without a time may be slow, so it goes before them.
+    let times_file = $"($dir)/times.nuon"
+    let times = try { open $times_file } catch { {} }
+    let queue = $cases | sort-by --reverse {|file| $times | get -o (stem $file) | default 1day }
+
     let started = date now
     rm -rf $"($dir)/results"
-    let results = $cases | enumerate | par-each --keep-order --threads $jobs {|case|
-        run-case $case.item ($port + $case.index) $dir
-    }
+    let runs = $queue | enumerate | par-each --threads $jobs {|case|
+        let began = date now
+        let result = run-case $case.item ($port + $case.index) $dir
+        {name: (stem $case.item), result: $result, took: ((date now) - $began)}
+    } | sort-by name
+    let new_times = $runs | reduce --fold $times {|run, all| $all | upsert $run.name $run.took }
+    $new_times | save --force $times_file
+
+    let results = $runs | get result
     let report = $results | str join "\n"
     $report | save --force $"($dir)/results.txt"
     print $report

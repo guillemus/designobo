@@ -204,7 +204,7 @@ leaf_at_inside :: proc(frame: ^Frame, x, y: f32) -> int {
 		}
 
 		inside := !blocked && node_contains(frame, node, x, y)
-		if !blocked && node.clip && !inside {
+		if !blocked && node.clip && node.clip_axis == .Both && !inside {
 			append(&ranges, Range{end = paint_pos + span, clip = node_idx, blocked = true})
 		}
 		if inside && node.marker == .None && !node.part do hit = node_idx
@@ -239,7 +239,8 @@ ancestor_clips_out :: proc(frame: ^Frame, node_idx: int, x, y: f32) -> bool {
 
 	for ancestor := next(frame, node_idx); ancestor > 0; ancestor = next(frame, ancestor) {
 		ancestor_node := &frame.nodes[ancestor]
-		if ancestor_node.clip && !node_contains(frame, ancestor_node, x, y) {
+		clips := ancestor_node.clip && ancestor_node.clip_axis == .Both
+		if clips && !node_contains(frame, ancestor_node, x, y) {
 			return true
 		}
 	}
@@ -1276,8 +1277,8 @@ resize_frame :: proc(id: string, x, y, w, h: f64) -> bool {
 	root := &frame.nodes[0]
 	frame.x = x
 	frame.y = y
-	root.w = f32(max(w, 1))
-	root.h = f32(max(h, 1))
+	node_set_size(frame, root, 0, f32(max(w, 1)))
+	node_set_size(frame, root, 1, f32(max(h, 1)))
 	root.w_mode = .Fixed
 	root.h_mode = .Fixed
 

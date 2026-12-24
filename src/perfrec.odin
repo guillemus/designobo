@@ -806,7 +806,7 @@ rec_finish :: proc(worker: ^thread.Thread) {
 	if has_video {
 		sheet_every := max(session.video_frames / SHEET_FRAMES, 1)
 		sheet_command := fmt.ctprintf(
-			"'%s' -loglevel error -y -i '%s' -vf \"select=not(mod(n\\,%d)),scale=640:-2,tile=4x3\" -frames:v 1 -fps_mode vfr '%s/sheet.png'",
+			"'%s' -nostdin -loglevel error -y -i '%s' -vf \"select=not(mod(n\\,%d)),scale=640:-2,tile=4x3\" -frames:v 1 -fps_mode vfr '%s/sheet.png'",
 			session.ffmpeg_path,
 			video_path,
 			sheet_every,
@@ -821,7 +821,7 @@ rec_finish :: proc(worker: ^thread.Thread) {
 
 			last_frame_at := max(f64(session.video_frames) / REC_FPS - 0.04, 0)
 			still_command := fmt.ctprintf(
-				"'%s' -loglevel error -y -ss %.3f -i '%s' -frames:v 1 '%s/%s'",
+				"'%s' -nostdin -loglevel error -y -ss %.3f -i '%s' -frames:v 1 '%s/%s'",
 				session.ffmpeg_path,
 				min(video_at, last_frame_at),
 				video_path,

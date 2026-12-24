@@ -181,6 +181,58 @@ vector_glyph_build :: proc(store: ^Glyph_Store, font: int, glyph: u32) -> Vector
 	return vector
 }
 
+// vector_span is how far left and right a glyph's outline reaches between two heights, em, y up;
+// left is over right where it doesn't reach there.
+vector_span :: proc(
+	store: ^Glyph_Store,
+	vector: Vector_Glyph,
+	bottom, top: f32,
+) -> (
+	left, right: f32,
+) {
+	STEPS :: 8
+
+	left, right = max(f32), min(f32)
+	if vector.bbox[1] >= top || vector.bbox[3] <= bottom do return left, right
+
+	band_count := int(store.bands[vector.base])
+	headers := int(vector.base) + 2
+	for band_index in 0 ..< band_count {
+		first := store.bands[headers + 2 * band_index]
+		count := store.bands[headers + 2 * band_index + 1]
+		for at in store.bands[first:][:count] {
+			p1 := store.curves[at].xy
+			p2 := store.curves[at].zw
+			p3 := store.curves[at + 1].xy
+			if max(p1.y, p2.y, p3.y) <= bottom || min(p1.y, p2.y, p3.y) >= top do continue
+
+			from := p1
+			for step in 1 ..= STEPS {
+				t := f32(step) / STEPS
+				to := (1 - t) * (1 - t) * p1 + 2 * t * (1 - t) * p2 + t * t * p3
+				defer from = to
+				if max(from.y, to.y) <= bottom || min(from.y, to.y) >= top do continue
+
+				for end in ([2]f32{bottom, top}) {
+					if (from.y - end) * (to.y - end) >= 0 do continue
+
+					x := from.x + (to.x - from.x) * (end - from.y) / (to.y - from.y)
+					left = min(left, x)
+					right = max(right, x)
+				}
+				for point in ([2][2]f32{from, to}) {
+					if point.y <= bottom || point.y >= top do continue
+
+					left = min(left, point.x)
+					right = max(right, point.x)
+				}
+			}
+		}
+	}
+
+	return left, right
+}
+
 @(private = "file")
 Decompose :: struct {
 	ctx:        runtime.Context,

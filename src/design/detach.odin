@@ -13,38 +13,6 @@ Detached :: struct {
 	ids: map[string]string,
 }
 
-// The props, base-group properties a placed root takes from its instance, not its component.
-PLACED_PROPS :: [?]string {
-	"width",
-	"height",
-	"min-width",
-	"max-width",
-	"min-height",
-	"max-height",
-	"margin",
-	"margin-top",
-	"margin-right",
-	"margin-bottom",
-	"margin-left",
-	"align-self",
-	"justify-self",
-	"place-self",
-	"z-index",
-	"grid-area",
-	"grid-column",
-	"grid-column-start",
-	"grid-column-end",
-	"grid-row",
-	"grid-row-start",
-	"grid-row-end",
-	"position",
-	"top",
-	"right",
-	"bottom",
-	"left",
-	"inset",
-}
-
 detach :: proc(host: Document, instance_id: string, lib: ^Library) -> (Detached, string) {
 	instance, found := instance_of(host, instance_id)
 	if !found || instance.at == {} {
@@ -495,10 +463,15 @@ detached_root_tag :: proc(
 
 	decls: [dynamic]Decl
 	component_style, _ := html_attr(root_el, "style")
-	placed: for decl in parse_style_attr(component_style) {
-		for prop in PLACED_PROPS {
-			if decl.prop == prop do continue placed
-		}
+	own_decls := parse_style_attr(component_style)
+	// A frame without a display is a flex column.
+	if !has_decl(own_decls[:], "display") {
+		append(&decls, Decl{"display", "flex"}, Decl{"flex-direction", "column"})
+	}
+	for decl in own_decls {
+		// Its size as a frame is written below.
+		if decl.prop == "width" || decl.prop == "height" do continue
+
 		append(&decls, decl)
 	}
 
@@ -514,10 +487,10 @@ detached_root_tag :: proc(
 	// An axis the component hugs on is left to its content, as the instance draws it: a parent
 	// that stretches still stretches it, where fit-content would not.
 	root := component.doc.root
-	if !sets_width && !instance.sized_w && !component.doc.hug_w {
+	if !sets_width && !component.doc.hug_w {
 		set_decl(&decls, Decl{"width", css_px(root.w.px)})
 	}
-	if !sets_height && !instance.sized_h && !component.doc.hug_h {
+	if !sets_height && !component.doc.hug_h {
 		set_decl(&decls, Decl{"height", css_px(root.h.px)})
 	}
 

@@ -5,6 +5,7 @@ package dui
 import "base:intrinsics"
 import "base:runtime"
 import "core:fmt"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 import NS "core:sys/darwin/Foundation"
@@ -642,16 +643,7 @@ ax_query :: proc(
 	query := name
 	if open_idx >= 0 do query = name[:open_idx]
 
-	switch query {
-	case "Actions",
-	     "LineForIndex",
-	     "RangeForLine",
-	     "StringForRange",
-	     "BoundsForRange",
-	     "ComposedRange":
-	case:
-		return "", false, ""
-	}
+	if !slice.contains(AX_QUERIES, query) do return "", false, ""
 
 	element: ^NS.Object
 	element, err = node_element(host, node)

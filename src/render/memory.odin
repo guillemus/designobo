@@ -161,6 +161,8 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 		fields[5] += cap(frame.spans) * size_of(Span)
 		fields[6] += cap(frame.fills) * size_of(Fill_Layer)
 		fields[7] += cap(frame.shadows) * size_of(Shadow)
+		fields[7] += cap(frame.corners) * size_of(Corners)
+		fields[7] += cap(frame.percents) * size_of(Percents)
 		fields[8] += cap(frame.transforms) * size_of(Transform_Fn)
 		fields[9] += (cap(frame.paint) + cap(frame.paint_pos)) * size_of(u32)
 		fields[9] += cap(frame.warps) * size_of(Warp)

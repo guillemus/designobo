@@ -7,6 +7,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:time"
+import sdl "libs/sdl3"
 
 // --dui-serve=FILE runs many checks in one process, which saves the launch each would cost: a
 // line of FILE is a log path then the check's arguments, tab apart. Each check runs the app's
@@ -79,6 +80,8 @@ serve_reset :: proc() {
 	secure_input_hook = nil
 	layout_shifted_hook = nil
 	file_panel_denied = false
+	if windowless do _ = sdl.ResetHint(sdl.HINT_VIDEO_DRIVER)
+	windowless = false
 	script_clip_close()
 	delete(no_gpu_clip)
 	no_gpu_clip = ""

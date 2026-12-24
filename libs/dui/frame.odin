@@ -124,8 +124,12 @@ frame_begin :: proc(ui: ^UI, size: Vec2, time: f64) {
 	ui.dirty = false
 	ui.has_gpu_region = false
 	ui.wake_at = 0
+	ui.awaited_at = 0
 	// Hover comes back when the scroll settles, with or without a pointer move.
-	if time < ui.scroll_busy_until do ui.wake_at = ui.scroll_busy_until
+	if time < ui.scroll_busy_until {
+		ui.wake_at = ui.scroll_busy_until
+		ui.awaited_at = ui.scroll_busy_until
+	}
 	ui.next_frame = false
 	clear(&ui.hidden_states)
 	clear(&ui.memo_states)

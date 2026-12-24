@@ -40,6 +40,7 @@ Svg :: struct {
 	band_ms:   f32,
 	text:      design.Svg_Text, // read on first draw (svg_text_read)
 	text_read: bool,
+	view:      [2]f32, // the viewBox's size, which the drawing keeps the ratio of; 0 to fill the box
 }
 
 Svg_Raster :: struct {
@@ -490,21 +491,70 @@ svg_cache_begin_frame :: proc() {
 draw_svg :: proc(node: ^Node, box: Rect, clip_frame: ^Clip_Frame, opacity: f32) {
 	if node.svg < 0 do return
 
-	draw_svg_id(int(node.svg), box, clip_frame, opacity)
-	draw_svg_text(int(node.svg), box, clip_frame, opacity)
+	padding := node.padding
+	content := box
+	if padding != {} && node.box.w > 0 do content = inset_rect(box, padding * box.w / node.box.w)
+	if content.w <= 0 || content.h <= 0 do return
+
+	draw_svg_id(int(node.svg), content, clip_frame, opacity)
+	draw_svg_text(int(node.svg), content, clip_frame, opacity)
+}
+
+// svg_sizeless is an svg's markup without its width and height, which resvg then draws at the size
+// of its viewBox. Only when the drawing goes centred and whole into its box, the default.
+@(private = "file")
+svg_sizeless :: proc(markup: string) -> (string, [2]f32) {
+	tag_end := strings.index_byte(markup, '>')
+	if tag_end < 0 do return markup, {}
+
+	tag := markup[:tag_end]
+	if strings.contains(tag, "preserveAspectRatio=") do return markup, {}
+
+	VIEW_BOX :: ` viewBox="`
+	view_at := strings.index(tag, VIEW_BOX)
+	if view_at < 0 do return markup, {}
+
+	value := tag[view_at + len(VIEW_BOX):]
+	value = value[:max(strings.index_byte(value, '"'), 0)]
+	view, ok := design.view_box_size(value)
+	if !ok do return markup, {}
+
+	for prefix in ([2]string{` width="`, ` height="`}) {
+		at := strings.index(tag, prefix)
+		if at < 0 do continue
+
+		end := strings.index_byte(tag[at + len(prefix):], '"')
+		if end < 0 do continue
+		tag = strings.concatenate(
+			{tag[:at], tag[at + len(prefix) + end + 1:]},
+			context.temp_allocator,
+		)
+	}
+
+	sizeless := strings.concatenate({tag, markup[tag_end:]}, context.temp_allocator)
+	return sizeless, {f32(view.w), f32(view.h)}
 }
 
 draw_svg_id :: proc(id: int, box: Rect, clip_frame: ^Clip_Frame, opacity: f32) {
 	svg := &state.svgs[id]
 
 	if svg.doc == nil && !svg.failed {
-		markup := svg_markup(svg)
+		markup: string
+		markup, svg.view = svg_sizeless(svg_markup(svg))
 		svg.doc = resvg.parse(raw_data(markup), len(markup), color_u32(svg.color))
 		svg.failed = svg.doc == nil
 	}
 
 	if svg.doc == nil || svg.failed {
 		return
+	}
+
+	box := box
+	if svg.view.x > 0 && svg.view.y > 0 {
+		scale := min(box.w / svg.view.x, box.h / svg.view.y)
+		w := svg.view.x * scale
+		h := svg.view.y * scale
+		box = {box.x + (box.w - w) / 2, box.y + (box.h - h) / 2, w, h}
 	}
 
 	raster_w, raster_h, exact := svg_raster_size(box.w, box.h)

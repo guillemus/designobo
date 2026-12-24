@@ -14,6 +14,8 @@ State :: struct {
 	allocator:                 runtime.Allocator, // what the caches allocate from
 	freetype:                  ft.FT_Library,
 	css_w, css_h, pixel_ratio: f32,
+	// edge_density is how many edges boxes snap to in a CSS px; 0 for the screen's pixel_ratio.
+	edge_density:              f32,
 	camera:                    Camera,
 	background:                Color,
 	frames:                    [dynamic]Frame,
@@ -58,6 +60,7 @@ State :: struct {
 	clip_stack:                [dynamic]Clip_Frame,
 	// Text drawn in one color instead of its own: shadows and background-clip: text masks.
 	ink:                       Maybe(Color),
+	ink_span:                  u16, // 1 + the only span of the text it draws, 0 for all of them
 	// The first layer depth free for effect passes while drawing a node.
 	free_depth:                i32,
 	alone:                     Frame, // the picture being drawn (picture.odin)

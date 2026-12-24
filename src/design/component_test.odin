@@ -614,6 +614,28 @@ test_detach_keeps_absolute_layers_in_place :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_detach_keeps_a_column_without_display :: proc(t: ^testing.T) {
+	test_lib := new_lib()
+	lib_frame(t, test_lib, 85, "Stack", nil, `<p>a</p><p>b</p>`)
+	stored := `<div id="85-0" data-name="Stack" style="width: 90px; height: 60px; gap: 8px"><p id="85-1">a</p><p id="85-2">b</p></div>`
+	stack, _, load_err := load_source(stored, 3, &test_lib.lib, false)
+	ok_or_fail(t, load_err)
+	component := test_lib.frames[85]
+	component.doc = stack
+	test_lib.frames[85] = component
+	screen := lib_frame(t, test_lib, 86, "Screen", nil, `<Stack data-name="stack"/>`)
+	placed := expand_lib(screen, test_lib).root.children[0].(^Box)
+
+	detached, err := detach(screen, id_named(t, screen, "stack"), &test_lib.lib)
+	ok_or_fail(t, err)
+	box := box_named(t, detached.doc, "stack")
+	testing.expect_value(t, box.gap, 8)
+	testing.expect_value(t, box.gap, placed.gap)
+	testing.expect_value(t, box.layout, placed.layout)
+	testing.expect_value(t, len(box.children), len(placed.children))
+}
+
+@(test)
 test_detach_keeps_icons :: proc(t: ^testing.T) {
 	test_lib := new_lib()
 	lib_frame(
@@ -637,4 +659,56 @@ test_detach_keeps_icons :: proc(t: ^testing.T) {
 		source,
 	)
 	testing.expectf(t, strings.contains(source, `after</p>`), "%s", source)
+}
+
+@(test)
+test_components_placed_alike_stay_apart :: proc(t: ^testing.T) {
+	test_lib := new_lib()
+	lib_frame(
+		t,
+		test_lib,
+		40,
+		"Tag",
+		nil,
+		`<div data-name="Row" style="display: flex; min-width: 128px"><p data-name="Label" data-prop="label">Tag</p></div>`,
+	)
+	screen := lib_frame(
+		t,
+		test_lib,
+		41,
+		"Screen",
+		nil,
+		`<Tag label="One"/><Tag label="Two"/><Tag/><div style="width: 90px"><Tag label="Four"/></div>`,
+	)
+	expanded := expand_lib(screen, test_lib)
+
+	labels: [dynamic]string
+	ids: map[string]bool
+	for visited in all_nodes(expanded.root) {
+		base := base_of(visited.node)
+		testing.expectf(t, base.id not_in ids, "two layers are %s", base.id)
+		ids[base.id] = true
+
+		if text, is_text := visited.node.(^Text); is_text do append(&labels, text.text)
+	}
+	testing.expect_value(t, strings.join(labels[:], " "), "One Two Tag Four")
+}
+
+@(test)
+test_placed_component_keeps_its_direction :: proc(t: ^testing.T) {
+	test_lib := new_lib()
+	lib_frame(t, test_lib, 40, "Row", nil, `<p>a</p><p>b</p>`)
+	stored := `<div id="40-0" data-name="Row" style="display: flex; width: 90px; height: 20px"><p id="40-1">a</p><p id="40-2">b</p></div>`
+	row, _, err := load_source(stored, 3, &test_lib.lib, false)
+	ok_or_fail(t, err)
+	component := test_lib.frames[40]
+	component.doc = row
+	test_lib.frames[40] = component
+	testing.expect_value(t, row.root.layout, Layout.Row)
+	lib_frame(t, test_lib, 42, "Stack", nil, `<p>a</p><p>b</p>`)
+	screen := lib_frame(t, test_lib, 41, "Screen", nil, `<Row/><Stack/>`)
+
+	children := expand_lib(screen, test_lib).root.children
+	testing.expect_value(t, children[0].(^Box).layout, Layout.Row)
+	testing.expect_value(t, children[1].(^Box).layout, Layout.Column)
 }

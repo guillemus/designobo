@@ -29,6 +29,46 @@ rgba :: proc(color: design.Color) -> Color {
 }
 
 @(private = "file")
+percents_from_design :: proc(frame: ^Frame, node: ^Node, base: ^design.Base) {
+	percents := base.percents
+
+	fractions :: proc(sides: design.Sides) -> [4]f32 {
+		return {f32(sides[0]), f32(sides[1]), f32(sides[2]), f32(sides[3])} / 100
+	}
+
+	kept := Percents {
+		node       = u32(len(frame.nodes) - 1),
+		inset      = fractions(percents.inset),
+		padding    = fractions(percents.padding),
+		margin     = fractions(percents.margin),
+		inset_px   = {node.y, node.right, node.bottom, node.x},
+		padding_px = node.padding,
+		margin_px  = node.margin,
+		min_h      = f32(percents.min_h / 100),
+		max_h      = f32(percents.max_h / 100),
+		basis      = f32(percents.basis / 100),
+		w_px       = node.w,
+		h_px       = node.h,
+		basis_px   = node.basis,
+		min_w_px   = node.min_w,
+		max_w_px   = node.max_w,
+		min_h_px   = node.min_h,
+		max_h_px   = node.max_h,
+		inner      = percents.inner,
+		gap        = {f32(percents.gap[0]), f32(percents.gap[1])} / 100,
+		gap_px     = {node.row_gap, node.gap},
+	}
+	for size, axis in ([2]design.Size{base.w, base.h}) {
+		kept.size_lo[axis] = round2_f32(size.lo)
+		kept.size_hi[axis] = max(f32)
+		if size.hi > 0 do kept.size_hi[axis] = round2_f32(size.hi)
+	}
+	if node.layout == .Column do kept.gap_px = kept.gap_px.yx
+	if node.layout == .Grid do kept.gap_px[0] = grid_of(frame, node).row_gap
+	append(&frame.percents, kept)
+	node.percents = u32(len(frame.percents))
+}
+
 round_quad :: proc(quad: [4]f64) -> [4]f32 {
 	return {round2_f32(quad[0]), round2_f32(quad[1]), round2_f32(quad[2]), round2_f32(quad[3])}
 }
@@ -89,6 +129,9 @@ text_decoration_of :: proc(decoration: design.Decoration) -> Text_Decoration {
 		text_decoration.has_offset = true
 		text_decoration.underline_offset = round2_f32(offset)
 	}
+
+	skip_ink := decoration.skip_ink.? or_else true
+	text_decoration.no_skip = !skip_ink
 
 	return text_decoration
 }
@@ -196,6 +239,7 @@ gradient_of :: proc(fill: design.Gradient) -> Gradient {
 		if fill.at[axis].percent do gradient.at_pct += {axis}
 		gradient.tile_pos[axis] = length_px_or_fraction(fill.tile.position[axis])
 		if fill.tile.position[axis].percent do gradient.tile_pct += {axis}
+		gradient.tile_px[axis] = round2_f32(fill.tile.offset[axis])
 	}
 
 	for i in 0 ..< int(gradient.count) {
@@ -274,6 +318,7 @@ paint :: proc(frame: ^Frame, node: ^Node, design_paint: design.Paint) {
 		}
 
 		widths := round_quad(stroke.width)
+		stroke_shade(node, widths)
 		node.stroke_widths = widths
 		node.stroke_width = max(widths[0], widths[1], widths[2], widths[3])
 
@@ -286,7 +331,22 @@ paint :: proc(frame: ^Frame, node: ^Node, design_paint: design.Paint) {
 	}
 
 	node.bg_clip = Bg_Clip(design_paint.bg_clip)
-	if outline, ok := design_paint.outline.?; ok {
+	outline, has_outline := design_paint.outline.?
+	if stroke, ok := design_paint.stroke.?; ok && stroke.align != .Inside && !has_outline {
+		// Drawn as any outline is, whose corners are square around a square box.
+		has_outline = true
+		outline = {
+			color = stroke.color,
+			width = stroke.width[0],
+			style = stroke.style,
+		}
+		if stroke.align == .Center do outline.offset = -outline.width / 2
+		node.stroke_width = 0
+		node.stroke_widths = {}
+		node.stroke_sides = false
+		node.stroke_multi = false
+	}
+	if has_outline {
 		node.outline = rgba(outline.color)
 		node.outline_width = round2_f32(outline.width)
 		node.outline_offset = round2_f32(outline.offset)
@@ -296,16 +356,28 @@ paint :: proc(frame: ^Frame, node: ^Node, design_paint: design.Paint) {
 	node.radius = round_quad(design_paint.radius)
 	node.under = rgba(design_paint.under)
 	node.radius_y = round_quad(design_paint.radius_y)
+	alike := node.radius == node.radius[0] && node.radius_y == {}
+	has_percents := design_paint.radius_pct != {} || design_paint.radius_pct_y != {}
+	if has_percents || !alike {
+		corners := Corners {
+			node      = u32(len(frame.nodes) - 1),
+			radius    = node.radius,
+			radius_y  = node.radius_y,
+			percent   = round_quad(design_paint.radius_pct),
+			percent_y = round_quad(design_paint.radius_pct_y),
+		}
+		append(&frame.corners, corners)
+	}
 	node.shadow_first = u32(len(frame.shadows))
 
 	for shadow in design_paint.shadows {
 		new_shadow := Shadow {
-			round2_f32(shadow.x),
-			round2_f32(shadow.y),
-			round2_f32(shadow.blur),
-			round2_f32(shadow.spread),
-			rgba(shadow.color),
-			shadow.inset,
+			x      = round2_f32(shadow.x),
+			y      = round2_f32(shadow.y),
+			blur   = round2_f32(shadow.blur),
+			spread = round2_f32(shadow.spread),
+			color  = rgba(shadow.color),
+			inset  = shadow.inset,
 		}
 		append(&frame.shadows, new_shadow)
 	}
@@ -534,12 +606,16 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 		node.max_h = round2_f32(max_h)
 	}
 
+	for content, i in base.content_limits do node.content_limits[i] = Content_Size(content)
+
 	node.grow = round2_f32(base.grow)
 	node.aspect = f32(base.aspect)
+	node.aspect_inner = base.aspect_inner
 	node.min_content_w = base.min_content_w
 	if basis, ok := base.basis.?; ok {
 		node.basis = round2_f32(basis.px)
 		node.basis_content = basis.mode == .Hug
+		node.basis_min = base.basis_min
 		node.basis_set = true
 	}
 	if shrink, ok := base.shrink.?; ok {
@@ -626,9 +702,16 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 		node.align = Align(variant.align)
 		node.justify = Justify(variant.justify)
 		node.wrap = variant.wrap
+		node.reversed = variant.reversed
+		node.safe_main = variant.safe_justify
+		node.safe_lines = variant.safe_content
+		node.wrap_back = variant.wrap_back
 		node.clip = variant.clip
+		if variant.clip_x do node.clip_axis = .X
+		if variant.clip_y do node.clip_axis = .Y
 		node.scroller = variant.clip && !variant.clip_only
 		node.inline_block = variant.inline_block
+		node.flow = variant.flow
 		node.row_gap = node.gap
 		if row_gap, ok := variant.grid.row_gap.?; ok do node.row_gap = round2_f32(row_gap)
 		table_from_design(frame, node, variant)
@@ -639,6 +722,7 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 			grid_info.auto_row = track(variant.grid.auto_rows)
 			grid_info.auto_column = track(variant.grid.auto_columns)
 			grid_info.flow_column = variant.grid.flow_column
+			grid_info.dense = variant.grid.dense
 			grid_info.row_gap = node.gap
 			if row_gap, ok := variant.grid.row_gap.?; ok {
 				grid_info.row_gap = round2_f32(row_gap)
@@ -664,6 +748,8 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 
 	case ^design.Image:
 		node.kind = .Image
+		node.natural = {f32(variant.natural.w), f32(variant.natural.h)}
+		node.padding = round_quad(variant.padding)
 		paint(frame, node, variant.paint)
 		if variant.src != "" {
 			node.image = image_ref(variant.src)
@@ -675,9 +761,13 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 
 		node.fit = Image_Fit(variant.fit)
 		node.image_pos = {f32(variant.position[0]), f32(variant.position[1])}
+		node.image_px = {f32(variant.offset[0]), f32(variant.offset[1])}
 
 	case ^design.SVG:
 		node.kind = .Svg
+		node.natural = {f32(variant.natural.w), f32(variant.natural.h)}
+		node.padding = round_quad(variant.padding)
+		paint(frame, node, variant.paint)
 		if variant.markup != "" {
 			node.svg = svg_ref(variant.markup, rgba(variant.color))
 		}
@@ -700,6 +790,9 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 	inset := stroke_inset(node)
 	node.min_w = max(node.min_w, node.padding[1] + node.padding[3], inset[1] + inset[3])
 	node.min_h = max(node.min_h, node.padding[0] + node.padding[2], inset[0] + inset[2])
+
+	limited := base.w.lo > 0 || base.w.hi > 0 || base.h.lo > 0 || base.h.hi > 0
+	if base.percents != {} || limited do percents_from_design(frame, node, base)
 
 	if base.marker != nil {
 		marker_from_design(frame, base.id, base.marker)
@@ -748,7 +841,14 @@ span_from_design :: proc(typography: design.Typography, design_span: design.Span
 		color    = rgba(span_color),
 		features = feature_ref(string(features)),
 		size     = round2_f32(span_size),
+		letter   = round2_f32(design_span.letter_spacing.? or_else typography.letter_spacing),
+		word     = round2_f32(design_span.word_spacing.? or_else typography.word_spacing),
 		shift    = round2_f32(design_span.shift.? or_else 0),
+	}
+	if line_height, ok := design_span.line_height.?; ok {
+		span.line_height = f32(line_height.value)
+		span.line_height_px = line_height.px
+		span.line_height_own = true
 	}
 	if span.size <= 0 do span.size = round2_f32(typography.font_size)
 	if span.size <= 0 do span.size = 16
@@ -766,6 +866,28 @@ span_from_design :: proc(typography: design.Typography, design_span: design.Span
 	span.decoration.lines += text_lines.lines
 
 	return span
+}
+
+// text_shadows adds the shadows of a text, or of one of its spans, 1 + its index.
+@(private = "file")
+text_shadows :: proc(
+	frame: ^Frame,
+	text_info: ^Text_Info,
+	shadows: design.Text_Shadows,
+	span: int,
+) {
+	shadows := shadows
+	for shadow in shadows.shadows[:shadows.count] {
+		text_shadow := Shadow {
+			x     = round2_f32(shadow.x),
+			y     = round2_f32(shadow.y),
+			blur  = round2_f32(shadow.blur),
+			color = rgba(shadow.color),
+			span  = u16(span),
+		}
+		append(&frame.shadows, text_shadow)
+		text_info.shadow_count += 1
+	}
 }
 
 @(private = "file")
@@ -801,19 +923,14 @@ text_from_design :: proc(frame: ^Frame, node: ^Node, text: ^design.Text) {
 	text_info.wrap = typography.wrap
 	text_info.lists = text.lists
 	text_info.shadow_first = u32(len(frame.shadows))
-	for shadow in typography.shadows.shadows[:typography.shadows.count] {
-		append(
-			&frame.shadows,
-			Shadow {
-				round2_f32(shadow.x),
-				round2_f32(shadow.y),
-				round2_f32(shadow.blur),
-				0,
-				rgba(shadow.color),
-				false,
-			},
-		)
-		text_info.shadow_count += 1
+	spans_differ := false
+	for span in text.spans do spans_differ ||= span.shadows != nil
+	if spans_differ {
+		#reverse for span, i in text.spans {
+			text_shadows(frame, text_info, span.shadows.? or_else typography.shadows, i + 1)
+		}
+	} else {
+		text_shadows(frame, text_info, typography.shadows, 0)
 	}
 	node.max_lines = u16(clamp(text.max_lines, 0, 65535))
 	node.nowrap = text.no_wrap

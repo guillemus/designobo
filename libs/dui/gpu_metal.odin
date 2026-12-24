@@ -525,7 +525,8 @@ gpu_device_init :: proc(
 	renderer.free_buffers = make([dynamic]u32, 0, 16)
 	renderer.queue = msg(Obj, device, "newCommandQueue")
 
-	if window != nil {
+	// Without a layer, frames are painted into the main texture and never shown.
+	if window != nil && !windowless {
 		renderer.metal_view = sdl.Metal_CreateView(window)
 		renderer.layer = (Obj)(sdl.Metal_GetLayer(renderer.metal_view))
 	}
@@ -698,7 +699,10 @@ commit :: proc(renderer: ^Renderer, drawable: Obj = nil) -> ^Mtl_Command_Buffer 
 	}
 	objc_autoreleasePoolPop(pool)
 
-	invariant(len(renderer.in_flight) < MAX_IN_FLIGHT, "dui: more command buffers in flight than MAX_IN_FLIGHT")
+	invariant(
+		len(renderer.in_flight) < MAX_IN_FLIGHT,
+		"dui: more command buffers in flight than MAX_IN_FLIGHT",
+	)
 	append(&renderer.in_flight, In_Flight{command_buffer, renderer.serial})
 	renderer.serial += 1
 	return command_buffer
@@ -1352,7 +1356,16 @@ gpu_texture_upload :: proc(
 	if tex.shared {
 		if tex.bound_serial > renderer.completed do poll_completed(renderer)
 		if tex.bound_serial <= renderer.completed {
-			upload_shared_texture(renderer, tex, u32(x), u32(y), u32(w), u32(h), bytes_per_pixel, data)
+			upload_shared_texture(
+				renderer,
+				tex,
+				u32(x),
+				u32(y),
+				u32(w),
+				u32(h),
+				bytes_per_pixel,
+				data,
+			)
 			return
 		}
 

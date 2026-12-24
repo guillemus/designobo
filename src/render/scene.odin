@@ -149,6 +149,7 @@ Text_Decoration :: struct {
 	thickness:        f32,
 	has_offset:       bool,
 	underline_offset: f32, // px from the baseline, set by text-underline-offset
+	no_skip:          bool, // text-decoration-skip-ink: none
 }
 
 Text_Align :: enum u8 {
@@ -176,12 +177,26 @@ Stroke_Style :: enum u8 {
 	Solid,
 	Dashed,
 	Dotted,
+	Double,
+	Groove,
+	Ridge,
+	Inset,
+	Outset,
 }
 
 Image_Fit :: enum u8 {
 	Cover,
 	Contain,
 	Fill,
+	None,
+	Scale_Down,
+}
+
+Content_Size :: enum u8 {
+	None,
+	Min,
+	Max,
+	Fit,
 }
 
 Transform_Kind :: enum u8 {
@@ -255,7 +270,7 @@ Node :: struct {
 	valign:               Valign, // a table cell's vertical alignment
 	collapse:             bool, // a table or its cell in border-collapse: collapse
 	edge_inset:           [4]f32, // a collapsed box's inset: half its winning borders, top, right, bottom, left
-	bleed:                [4]f32, // a collapsed cell's paint outset: half its own borders, the same sides
+	joints:               [4][2]f32, // where a collapsed cell's sides start and end (edge_joint), left or top first
 	fixed_layout:         bool, // a table's table-layout: fixed
 	wrap:                 bool,
 	absolute:             bool,
@@ -266,6 +281,7 @@ Node :: struct {
 	anchor:               u32, // layout output: a fixed node's containing block, the root or a holds_fixed ancestor
 	holds_fixed:          bool, // a transform, perspective or filter: the containing block of fixed nodes inside
 	clip:                 bool,
+	flow:                 bool, // a block container: its boxes paint before their text
 	scroller:             bool, // clips as a scroll container (not overflow: clip): no automatic minimum size
 	fill_kind:            Fill_Kind,
 	stroke_align:         Stroke_Align,
@@ -282,12 +298,19 @@ Node :: struct {
 	nowrap:               bool, // text stays on one line and overflows, without an ellipsis
 	size_probe:           bool, // a control's size text: its width is what its size attribute gives
 	round_up:             bool, // a select's size text: its width is whole px
+	clip_axis:            Clip_Axis, // the one axis overflow-x or overflow-y: clip clips
+	safe_main:            bool, // CSS justify-content: safe, which doesn't overflow past the start
+	safe_lines:           bool, // likewise align-content
+	reversed:             bool, // CSS row-reverse or column-reverse
+	wrap_back:            bool, // CSS wrap-reverse
 	part:                 bool, // drawn from a control's state, not a document node: no layer, no hit
 	min_content_w:        bool, // a hugging width takes the min-content width, as CSS width: min-content
 	min_w_set:            bool, // minW was given, which replaces CSS's automatic minimum of flex items
 	min_h_set:            bool, // likewise minH
 	late_stroke:          bool, // a clipping box whose child reaches into the stroke band paints the stroke after the subtree
 	basis_content:        bool,
+	basis_min:            bool, // flex-basis: min-content
+	content_limits:       [4]Content_Size, // min and max width, then min and max height
 	basis_set:            bool, // a flex-basis on an item that doesn't fill, used instead of its size
 	written_clip:         bool,
 	z_set:                bool, // z is CSS z-index; without it, auto
@@ -304,6 +327,7 @@ Node :: struct {
 	max_lines:            u16,
 	text_index:           u32, // 1 + its index in fr.texts, 0 for none (text_of)
 	grid_index:           u32, // 1 + its index in fr.grids, 0 for none (grid_of)
+	percents:             u32, // 1 + its index in fr.percents, 0 for none
 	effect_index:         u32, // 1 + its index in fr.effects, 0 for none (effect_of)
 	x, y, w, h:           f32,
 	right, bottom:        f32,
@@ -315,7 +339,9 @@ Node :: struct {
 	row_gap:              f32, // between a wrapping row's lines
 	grow:                 f32, // a fill's weight against its siblings that fill, as CSS flex-grow; 0 is 1
 	basis:                f32,
-	aspect:               f32, // CSS aspect-ratio for a hugging height, width over height; 0 for none
+	aspect:               f32, // CSS aspect-ratio, width over height; 0 for none
+	aspect_inner:         bool, // the ratio is the content box's
+	natural:              [2]f32, // the size of an image itself, which sizes it; 0 when unknown
 	shrink:               f32,
 	// A percentage of the parent's content box as a fraction, 0 for none: layout turns it into a
 	// fixed size once it knows the parent's, and hugs until then.
@@ -425,6 +451,7 @@ Grid_Info :: struct {
 	auto_row:      Track,
 	auto_column:   Track,
 	flow_column:   bool,
+	dense:         bool, // grid-auto-flow: dense
 	row_gap:       f32,
 	grid_column:   [3]i16,
 	grid_row:      [3]i16,
@@ -496,6 +523,7 @@ Gradient :: struct {
 	at_pct:     bit_set[0 ..< 2;u8],
 	tile_pos:   [2]f32,
 	tile_pct:   bit_set[0 ..< 2;u8],
+	tile_px:    [2]f32, // added to a tile_pos that is a fraction
 	count:      u32,
 	stops:      [MAX_STOPS]Gradient_Stop,
 }
@@ -529,6 +557,7 @@ Shadow :: struct {
 	x, y, blur, spread: f32,
 	color:              Color,
 	inset:              bool,
+	span:               u16, // 1 + the only span of the text it is of, 0 for all of them
 }
 
 Glyph :: struct {
@@ -551,22 +580,32 @@ Inline_Align :: enum u8 {
 
 // A run of rich text: a byte range of the node's text with its own font, color and decoration.
 Span :: struct {
-	start, end: u32, // relative to the node's text
-	font:       u16,
-	decoration: Text_Decoration,
-	color:      Color,
-	features:   u16,
-	size:       f32, // font size in px
-	shift:      f32, // baseline raised by vertical-align, px
-	align:      Inline_Align,
+	start, end:      u32, // relative to the node's text
+	font:            u16,
+	decoration:      Text_Decoration,
+	color:           Color,
+	features:        u16,
+	size:            f32, // font size in px
+	letter:          f32, // letter-spacing and word-spacing, px
+	word:            f32,
+	line_height:     f32, // a multiple of size, or px; 0 for normal
+	line_height_px:  bool,
+	line_height_own: bool, // set on the span, not the text's
+	shift:           f32, // baseline raised by vertical-align, px
+	align:           Inline_Align,
 }
 
 // One decoration line, laid out with the text (relative to the node box). h is its thickness; a
-// double line is two, and a wavy one runs between y and y + (1 + 2 * WAVE_AMPLITUDE) * h.
+// double line is two, and a wavy one h thick starts at the top of its wave.
 Decoration_Rect :: struct {
-	x, y, w, h: f32,
-	color:      Color,
-	style:      Decoration_Style,
+	x, y, w, h:     f32,
+	color:          Color,
+	style:          Decoration_Style,
+	// Glyphs of the text's line reaching into the band skip_h tall at skip_y open a gap in it; 0
+	// for none.
+	skip_y, skip_h: f32,
+	line:           u32,
+	span:           u16,
 }
 
 Text_Line :: struct {
@@ -579,6 +618,36 @@ Text_Line :: struct {
 	rtl:         bool, // the paragraph's base direction
 }
 
+// Corners are a node's radii as its style sets them, which its size changes: percentages, and
+// ones too big for a side.
+Corners :: struct {
+	node:               u32,
+	radius, radius_y:   [4]f32,
+	percent, percent_y: [4]f32,
+}
+
+Clip_Axis :: enum u8 {
+	Both,
+	X,
+	Y,
+}
+
+// Percents are the percentages of a node's style the layout resolves against its parent's size, as
+// fractions, and the px they are added to. Sides go top, right, bottom, left.
+Percents :: struct {
+	node:                                   u32,
+	inset, padding, margin:                 [4]f32,
+	inset_px, padding_px, margin_px:        [4]f32,
+	min_h, max_h, basis:                    f32,
+	// size_lo and size_hi keep a percentage width and height between them.
+	size_lo, size_hi:                       [2]f32,
+	gap, gap_px:                            [2]f32, // the node's own, between rows and columns
+	w_px, h_px, basis_px:                   f32,
+	min_w_px, max_w_px, min_h_px, max_h_px: f32,
+	// inner is box-sizing: content-box, whose set sizes grow by the padding.
+	inner:                                  bool,
+}
+
 Frame :: struct {
 	arena:        ^virtual.Arena,
 	name:         Str,
@@ -588,6 +657,8 @@ Frame :: struct {
 	garbage:      int, // pool bytes no node references any more
 	fills:        [dynamic]Fill_Layer,
 	shadows:      [dynamic]Shadow,
+	percents:     [dynamic]Percents, // by Node.percents
+	corners:      [dynamic]Corners, // corner radii the layout works out, by node
 	transforms:   [dynamic]Transform_Fn,
 	spans:        [dynamic]Span,
 	texts:        [dynamic]Text_Info,
@@ -664,6 +735,8 @@ frame_make :: proc(small := false) -> Frame {
 		strings = make([dynamic]u8, 0, string_capacity, allocator),
 		fills = make([dynamic]Fill_Layer, 0, 4 * big, allocator),
 		shadows = make([dynamic]Shadow, 0, 8 * big, allocator),
+		corners = make([dynamic]Corners, 0, 0, allocator),
+		percents = make([dynamic]Percents, 0, 0, allocator),
 		transforms = make([dynamic]Transform_Fn, 0, 0, allocator),
 		spans = make([dynamic]Span, 0, 0, allocator),
 		texts = make([dynamic]Text_Info, 0, 0, allocator),
@@ -1080,6 +1153,8 @@ compact_frame :: proc(frame: ^Frame) {
 	moved.lines = copy_into(frame.lines, allocator)
 	moved.decorations = copy_into(frame.decorations, allocator)
 	moved.warps = copy_into(frame.warps, allocator)
+	moved.corners = copy_into(frame.corners, allocator)
+	moved.percents = copy_into(frame.percents, allocator)
 	moved.paint = copy_into(frame.paint, allocator)
 	moved.paint_pos = copy_into(frame.paint_pos, allocator)
 	moved.grid = copy_into(frame.grid, allocator)

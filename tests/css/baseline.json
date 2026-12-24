@@ -1,91 +1,4589 @@
 {
 	"effects/backdrop-filter": {
-		"pixels": 725
+		"pixels": 675
 	},
 	"effects/blend": {
-		"pixels": 1350
+		"pixels": 511
 	},
 	"effects/filter": {
-		"pixels": 821
+		"pixels": 399
 	},
 	"effects/filter-image": {
-		"pixels": 15575,
+		"pixels": 13734,
 		"warnings": [
 			"<div data-name=\"scene\"> display: inline — inline elements with a box or a size are placed on their own line here; put display: flex on the parent to place them in a row"
 		]
 	},
 	"effects/filter-rounded": {
-		"pixels": 0
+		"pixels": 10
 	},
 	"effects/glass": {
-		"pixels": 520
+		"pixels": 519
 	},
 	"effects/mask-clip": {
-		"pixels": 425
+		"pixels": 429
 	},
 	"effects/text-effects": {
-		"pixels": 29344
+		"pixels": 7167
 	},
 	"effects/text-shadow": {
-		"pixels": 28847,
+		"pixels": 17102,
 		"boxes": {
 			"emoji text": 3
 		}
 	},
 	"elements/form-like": {
-		"pixels": 2232
+		"pixels": 1685
 	},
 	"elements/forms-button": {
-		"pixels": 1237
+		"pixels": 845
 	},
 	"elements/forms-check": {
-		"pixels": 704
+		"pixels": 392
 	},
 	"elements/forms-disabled": {
-		"pixels": 2332
+		"pixels": 1211
 	},
 	"elements/forms-input": {
-		"pixels": 1909
+		"pixels": 1655
 	},
 	"elements/forms-radio": {
-		"pixels": 612
+		"pixels": 480
 	},
 	"elements/forms-select": {
 		"pixels": 1287
 	},
 	"elements/forms-submit": {
-		"pixels": 2163
+		"pixels": 1819
 	},
 	"elements/forms-textarea": {
-		"pixels": 1554
+		"pixels": 1578
 	},
 	"elements/icons": {
-		"pixels": 1107
+		"pixels": 941
 	},
 	"elements/image": {
 		"pixels": 0
 	},
 	"elements/inline-images": {
-		"pixels": 4297
+		"pixels": 3855
 	},
 	"elements/links-buttons": {
-		"pixels": 5948
+		"pixels": 2619
 	},
 	"elements/picture": {
 		"pixels": 3771
 	},
 	"elements/svg-text": {
-		"pixels": 3702
+		"pixels": 3200
 	},
 	"elements/text-box": {
-		"pixels": 4282
+		"pixels": 3684
 	},
-	"layout/align-items": {
-		"pixels": 3098,
+	"hunt/absolute-01-flex-abs-skips-flow": {
+		"pixels": 0
+	},
+	"hunt/absolute-02-overconstrained-insets": {
+		"pixels": 0
+	},
+	"hunt/absolute-03-left-right-stretch": {
+		"pixels": 0
+	},
+	"hunt/absolute-04-grid-top-bottom-stretch": {
+		"pixels": 0
+	},
+	"hunt/absolute-05-right-bottom-only": {
+		"pixels": 0
+	},
+	"hunt/absolute-06-inset-zero-border": {
+		"pixels": 0
+	},
+	"hunt/absolute-07-percent-insets": {
+		"pixels": 0
+	},
+	"hunt/absolute-08-margin-auto-center": {
+		"pixels": 0
+	},
+	"hunt/absolute-09-margin-auto-overflow": {
+		"pixels": 0
+	},
+	"hunt/absolute-10-flex-static-center": {
+		"pixels": 0
+	},
+	"hunt/absolute-11-grid-static-end": {
+		"pixels": 0
+	},
+	"hunt/absolute-12-padding-border-origin": {
+		"pixels": 0
+	},
+	"hunt/absolute-13-percent-padding-box": {
+		"pixels": 0
+	},
+	"hunt/absolute-14-flex-gap-skips-abs": {
+		"pixels": 0
+	},
+	"hunt/absolute-15-grid-cells-skip-abs": {
+		"pixels": 0
+	},
+	"hunt/absolute-16-relative-offsets": {
+		"pixels": 0
+	},
+	"hunt/absolute-17-relative-percent-offset": {
+		"pixels": 0
+	},
+	"hunt/absolute-18-flex-static-stretch": {
+		"pixels": 0
+	},
+	"hunt/absolute-19-max-width-margin-auto": {
+		"pixels": 0
+	},
+	"hunt/absolute-20-min-width-overflow": {
+		"pixels": 0
+	},
+	"hunt/absolute-21-nested-containing-block": {
+		"pixels": 0
+	},
+	"hunt/absolute-22-static-ancestor-skipped": {
+		"pixels": 0
+	},
+	"hunt/absolute-23-negative-insets": {
+		"pixels": 0
+	},
+	"hunt/absolute-24-zero-width-parent": {
+		"pixels": 0
+	},
+	"hunt/absolute-25-min-height-overflow": {
+		"pixels": 0
+	},
+	"hunt/block-01-stack-children": {
+		"pixels": 0
+	},
+	"hunt/block-02-auto-width-minus-margins": {
+		"pixels": 0
+	},
+	"hunt/block-03-auto-width-content-box-padding-border": {
+		"pixels": 0
+	},
+	"hunt/block-04-margin-auto-centers": {
+		"pixels": 0
+	},
+	"hunt/block-05-margin-auto-overflow-zero": {
+		"pixels": 0
+	},
+	"hunt/block-06-sibling-margins-max": {
+		"pixels": 0
+	},
+	"hunt/block-07-sibling-margin-negative-sum": {
+		"pixels": 0
+	},
+	"hunt/block-08-sibling-both-negative": {
+		"pixels": 0
+	},
+	"hunt/block-09-first-child-margin-escapes-parent": {
+		"pixels": 0
+	},
+	"hunt/block-10-first-child-padding-blocks-collapse": {
+		"pixels": 0
+	},
+	"hunt/block-11-first-child-border-blocks-collapse": {
+		"pixels": 0
+	},
+	"hunt/block-12-last-child-margin-escapes-parent": {
+		"pixels": 0
+	},
+	"hunt/block-13-empty-block-margins-through": {
+		"pixels": 0
+	},
+	"hunt/block-14-empty-block-border-stops-collapse": {
+		"pixels": 0
+	},
+	"hunt/block-15-percent-width-border-box-margin": {
+		"pixels": 0
+	},
+	"hunt/block-16-percent-width-content-box": {
+		"pixels": 0
+	},
+	"hunt/block-17-min-height-empty-block": {
+		"pixels": 0
+	},
+	"hunt/block-18-max-height-clamps-flow": {
+		"pixels": 0
+	},
+	"hunt/block-19-min-over-max-height": {
+		"pixels": 0
+	},
+	"hunt/block-20-fixed-height-overflow-flow": {
+		"pixels": 0
+	},
+	"hunt/block-21-overflow-hidden-stops-collapse": {
+		"pixels": 0
+	},
+	"hunt/block-22-block-in-flex-item": {
+		"pixels": 0
+	},
+	"hunt/block-23-flex-in-block-no-collapse": {
+		"pixels": 0
+	},
+	"hunt/block-24-block-in-grid-cell": {
+		"pixels": 0
+	},
+	"hunt/block-25-width-overflow-no-shrink": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-01-content-box-shrink-row": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-02-border-box-padding-over-width": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-03-border-box-height-padding-over": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-04-per-side-borders-child-fill": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-05-fractional-border-sizes": {
+		"pixels": 1222,
+		"boxes": {
+			"inner": 1,
+			"odd": 1
+		}
+	},
+	"hunt/boxmodel-06-percent-padding-of-width": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-07-percent-padding-flex-grow": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-08-min-width-vs-padding": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-09-max-width-content-vs-border": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-10-max-width-below-padding": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-11-child-of-big-padding": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-12-content-box-child-overflows": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-13-flex-grow-content-box-basis": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-14-flex-shrink-mixed-sizing": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-15-grid-content-box-track-overflow": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-16-grid-stretch-padding-over-track": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-17-aspect-ratio-content-box": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-18-aspect-ratio-max-height": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-19-auto-margin-negative-space": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-20-absolute-auto-margin-overflow": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-21-absolute-insets-padding-zero": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-22-absolute-overconstrained-width": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-23-column-center-padding-overflow": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-24-space-between-padding-overflow": {
+		"pixels": 0
+	},
+	"hunt/boxmodel-25-nested-percent-padding-overflow": {
+		"pixels": 0
+	},
+	"hunt/clamps-01-min-beats-max-width": {
+		"pixels": 0
+	},
+	"hunt/clamps-02-min-beats-max-height": {
+		"pixels": 0
+	},
+	"hunt/clamps-03-flex-grow-max-width": {
+		"pixels": 0
+	},
+	"hunt/clamps-04-flex-shrink-min-width": {
+		"pixels": 0
+	},
+	"hunt/clamps-05-flex-basis-under-min": {
+		"pixels": 0
+	},
+	"hunt/clamps-06-column-grow-max-height": {
+		"pixels": 0
+	},
+	"hunt/clamps-07-stretch-min-height": {
+		"pixels": 0
+	},
+	"hunt/clamps-08-stretch-max-height": {
+		"pixels": 0
+	},
+	"hunt/clamps-09-max-width-content-overflow": {
+		"pixels": 0
+	},
+	"hunt/clamps-10-min-width-over-parent": {
+		"pixels": 0
+	},
+	"hunt/clamps-11-zero-size-padding": {
+		"pixels": 0
+	},
+	"hunt/clamps-12-zero-height-sibling": {
+		"pixels": 0
+	},
+	"hunt/clamps-13-column-max-height-overflow": {
+		"pixels": 0
+	},
+	"hunt/clamps-14-grid-item-max-width": {
+		"pixels": 0
+	},
+	"hunt/clamps-15-grid-fr-min-width": {
+		"pixels": 0
+	},
+	"hunt/clamps-16-aspect-max-width": {
+		"pixels": 0
+	},
+	"hunt/clamps-17-aspect-min-height": {
+		"pixels": 0
+	},
+	"hunt/clamps-18-percent-min-width": {
+		"pixels": 0
+	},
+	"hunt/clamps-19-percent-max-height": {
+		"pixels": 0
+	},
+	"hunt/clamps-20-abs-max-width-left": {
+		"pixels": 0
+	},
+	"hunt/clamps-21-abs-min-width-right": {
+		"pixels": 0
+	},
+	"hunt/clamps-22-center-min-overflow": {
+		"pixels": 0
+	},
+	"hunt/clamps-23-content-box-max-width": {
+		"pixels": 0
+	},
+	"hunt/clamps-24-negative-calc-min": {
+		"pixels": 0
+	},
+	"hunt/clamps-25-grid-row-fr-min-height": {
+		"pixels": 0
+	},
+	"hunt/clip-01-row-hidden-shrinks-below-content": {
+		"pixels": 0
+	},
+	"hunt/clip-02-row-visible-min-auto-holds": {
+		"pixels": 0
+	},
+	"hunt/clip-03-column-hidden-shrinks-below-content": {
+		"pixels": 0
+	},
+	"hunt/clip-04-column-visible-min-auto-holds": {
+		"pixels": 0
+	},
+	"hunt/clip-05-overflow-clip-keeps-min-auto": {
+		"pixels": 0
+	},
+	"hunt/clip-06-overflow-x-only-column-min-zero": {
+		"pixels": 0
+	},
+	"hunt/clip-07-overflow-y-only-row-min-zero": {
+		"pixels": 0
+	},
+	"hunt/clip-08-overflow-auto-row-min-zero": {
+		"pixels": 0
+	},
+	"hunt/clip-09-overflow-scroll-column-min-zero": {
+		"pixels": 0
+	},
+	"hunt/clip-10-hidden-parent-keeps-child-min-auto": {
+		"pixels": 0
+	},
+	"hunt/clip-11-hidden-explicit-min-width-wins": {
+		"pixels": 0
+	},
+	"hunt/clip-12-grid-1fr-hidden-item-min-zero": {
+		"pixels": 0
+	},
+	"hunt/clip-13-grid-1fr-visible-min-content-control": {
+		"pixels": 0
+	},
+	"hunt/clip-14-hidden-box-fit-content-width": {
+		"pixels": 0
+	},
+	"hunt/clip-15-nested-hidden-row-inner-shrinks": {
+		"pixels": 0
+	},
+	"hunt/clip-16-hidden-stretch-tall-child-row-height": {
+		"pixels": 0
+	},
+	"hunt/clip-17-hidden-radius-abs-overhang": {
+		"pixels": 75
+	},
+	"hunt/clip-18-abs-child-unpositioned-hidden-parent": {
+		"pixels": 0
+	},
+	"hunt/clip-19-hidden-positioned-negative-insets": {
+		"pixels": 0
+	},
+	"hunt/clip-20-hidden-block-auto-margin-overflow": {
+		"pixels": 0
+	},
+	"hunt/clip-21-hidden-cross-stretch-wide-child": {
+		"pixels": 0
+	},
+	"hunt/clip-22-grid-auto-row-hidden-min-zero": {
+		"pixels": 0
+	},
+	"hunt/clip-23-hidden-percent-child-shrunk-item": {
+		"pixels": 0
+	},
+	"hunt/clip-24-hidden-column-gap-shrink": {
+		"pixels": 0
+	},
+	"hunt/clip-25-hidden-center-spill-both-sides": {
+		"pixels": 0
+	},
+	"hunt/flexcol-01-fixed-height-fill": {
+		"pixels": 0
+	},
+	"hunt/flexcol-02-flex1-min-max-clamp": {
+		"pixels": 0
+	},
+	"hunt/flexcol-03-flex1-min-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexcol-04-content-height-in-fixed": {
+		"pixels": 0
+	},
+	"hunt/flexcol-05-stretch-column-in-row": {
+		"pixels": 0
+	},
+	"hunt/flexcol-06-justify-center-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexcol-07-justify-between-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexcol-08-justify-around-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexcol-09-justify-evenly-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexcol-10-justify-end-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexcol-11-gap-with-shrink": {
+		"pixels": 0
+	},
+	"hunt/flexcol-12-gap-no-shrink": {
+		"pixels": 0
+	},
+	"hunt/flexcol-13-min-height-auto-content": {
+		"pixels": 0
+	},
+	"hunt/flexcol-14-flex1-min-beats-max": {
+		"pixels": 0
+	},
+	"hunt/flexcol-15-flex1-max-then-center": {
+		"pixels": 0
+	},
+	"hunt/flexcol-16-basis-overrides-height": {
+		"pixels": 0
+	},
+	"hunt/flexcol-17-min-exceeds-container": {
+		"pixels": 0
+	},
+	"hunt/flexcol-18-aspect-ratio-column": {
+		"pixels": 0
+	},
+	"hunt/flexcol-19-nested-flex1-column": {
+		"pixels": 0
+	},
+	"hunt/flexcol-20-cross-center-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexcol-21-cross-end-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexcol-22-content-height-beside-stretch": {
+		"pixels": 0
+	},
+	"hunt/flexcol-23-overflow-hidden-min-zero": {
+		"pixels": 0
+	},
+	"hunt/flexcol-24-auto-margin-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexcol-25-auto-margin-loses-to-grow": {
+		"pixels": 0
+	},
+	"hunt/flexcross-01-center-overflow-row": {
+		"pixels": 0
+	},
+	"hunt/flexcross-02-flex-end-overflow-row": {
+		"pixels": 0
+	},
+	"hunt/flexcross-03-flex-start-overflow-row": {
+		"pixels": 0
+	},
+	"hunt/flexcross-04-align-self-mixed-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexcross-05-stretch-min-height-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexcross-06-stretch-max-height-clamp": {
+		"pixels": 0
+	},
+	"hunt/flexcross-07-stretch-fixed-height-kept": {
+		"pixels": 0
+	},
+	"hunt/flexcross-08-stretch-margin-top-auto": {
+		"pixels": 0
+	},
+	"hunt/flexcross-09-stretch-auto-margins-center": {
+		"pixels": 0
+	},
+	"hunt/flexcross-10-stretch-margins-subtract": {
+		"pixels": 0
+	},
+	"hunt/flexcross-11-stretch-padding-exceeds-height": {
+		"pixels": 0
+	},
+	"hunt/flexcross-12-stretch-border-padding": {
+		"pixels": 0
+	},
+	"hunt/flexcross-13-align-content-center-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexcross-14-align-content-space-between-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexcross-15-align-content-space-around-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexcross-16-align-content-stretch-min-height-lines": {
+		"pixels": 0
+	},
+	"hunt/flexcross-17-column-center-wide-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexcross-18-column-flex-end-wide-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexcross-19-column-stretch-fixed-and-min-width": {
+		"pixels": 0
+	},
+	"hunt/flexcross-20-column-stretch-max-width-clamp": {
+		"pixels": 0
+	},
+	"hunt/flexcross-21-column-auto-margin-wide-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexcross-22-row-height-tallest-margins": {
+		"pixels": 0
+	},
+	"hunt/flexcross-23-row-height-nested-child-stretch": {
+		"pixels": 0
+	},
+	"hunt/flexcross-24-stretch-percent-child-auto-host": {
+		"pixels": 0
+	},
+	"hunt/flexcross-25-baseline-no-text-items": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-01-weights-1-2-3": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-02-fractional-sum-under-one": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-03-flex-1-padding-basis-zero": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-04-shorthand-2-1-50px": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-05-flex-none-and-auto": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-06-flex-auto-width-basis": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-07-basis-percent-grow": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-08-min-max-freeze-mixed": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-09-min-max-conflict": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-10-negative-space-min-floor": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-11-max-cascade-freeze": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-12-min-floor-freeze": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-13-automatic-min-size": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-14-padding-border-floor": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-15-padding-exceeds-basis": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-16-column-grow-fixed-height": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-17-column-gap-min-height": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-18-row-gap-shrink-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-19-gap-percent-basis": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-20-clamped-justify-center": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-21-center-overflow-grow-items": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-22-end-justify-after-clamp": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-23-nested-grow-column": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-24-grow-aspect-ratio": {
+		"pixels": 0
+	},
+	"hunt/flexgrow-25-column-max-min-cascade": {
+		"pixels": 0
+	},
+	"hunt/flexmain-01-row-start-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexmain-02-row-end-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexmain-03-row-center-overflow-many": {
+		"pixels": 0
+	},
+	"hunt/flexmain-04-row-center-overflow-single": {
+		"pixels": 0
+	},
+	"hunt/flexmain-05-row-space-between-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexmain-06-row-space-around-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexmain-07-row-space-evenly-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexmain-08-row-start-gap-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexmain-09-row-center-gap-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexmain-10-row-end-gap-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexmain-11-row-space-between-gap-exceeds-free": {
+		"pixels": 0
+	},
+	"hunt/flexmain-12-row-center-gap-larger-than-box": {
+		"pixels": 0
+	},
+	"hunt/flexmain-13-row-auto-margins-overflow-start": {
+		"pixels": 0
+	},
+	"hunt/flexmain-14-row-auto-margins-overflow-center": {
+		"pixels": 0
+	},
+	"hunt/flexmain-15-row-margin-left-auto-overflow-end": {
+		"pixels": 0
+	},
+	"hunt/flexmain-16-row-auto-margins-positive-space-center": {
+		"pixels": 0
+	},
+	"hunt/flexmain-17-row-auto-margin-gap-positive-space": {
+		"pixels": 0
+	},
+	"hunt/flexmain-18-column-center-overflow-fixed-height": {
+		"pixels": 0
+	},
+	"hunt/flexmain-19-column-end-gap-overflow-fixed-height": {
+		"pixels": 0
+	},
+	"hunt/flexmain-20-column-space-between-overflow-fixed-height": {
+		"pixels": 0
+	},
+	"hunt/flexmain-21-column-auto-margins-overflow-fixed-height": {
+		"pixels": 0
+	},
+	"hunt/flexmain-22-nested-centred-row-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexmain-23-nested-centred-column-in-row": {
+		"pixels": 0
+	},
+	"hunt/flexmain-24-row-space-between-single-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexmain-25-column-center-overflow-single": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-01-default-shrink-equal": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-02-weighted-shrink": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-03-zero-shrink-beside-shrinking": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-04-all-zero-shrink-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-05-shrink-clamped-at-zero": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-06-min-width-auto-fixed-child": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-07-min-width-zero-child-overflows": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-08-min-width-explicit": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-09-max-width-clamp-during-shrink": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-10-max-width-below-shrink-target": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-11-shrink-with-padding-border-box": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-12-shrink-content-box-border": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-13-nested-row-inside-shrink": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-14-nested-column-min-content": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-15-column-fixed-height-shrink": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-16-column-min-height-fixed-child": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-17-column-aspect-ratio-min-size": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-18-row-aspect-ratio-min-size": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-19-gap-shrink-two-items": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-20-gap-exact-fit-no-shrink": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-21-shrink-with-margins": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-22-auto-margin-with-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-23-shrink-before-justify-center": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-24-min-width-auto-overflow-hidden": {
+		"pixels": 0
+	},
+	"hunt/flexshrink-25-deep-nested-min-chain": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-01-mixed-sizes-rows": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-02-item-wider-than-row": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-03-oversize-shrinkable-item": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-04-gap-row-column": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-05-gap-exact-fit": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-06-align-content-start": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-07-align-content-center": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-08-align-content-end": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-09-align-content-space-between": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-10-align-content-stretch-auto-height": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-11-align-content-center-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-12-align-content-space-between-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-13-align-content-space-around-overflow": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-14-zero-size-items-gap": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-15-align-items-center-per-line": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-16-align-items-flex-end-auto-height": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-17-justify-center-per-line": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-18-justify-space-between-last-line": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-19-justify-center-oversize-line": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-20-justify-flex-end-oversize-line": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-21-padding-border-exact-fit": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-22-margin-auto-in-wrap": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-23-flex-grow-wrapped": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-24-flex-basis-zero-min-width": {
+		"pixels": 0
+	},
+	"hunt/flexwrap-25-nested-wrap-intrinsic": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-column-fits-gap0-nopad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-column-fits-gap0-pad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-column-fits-gap10-nopad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-column-fits-gap10-pad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-column-overflows-gap0-nopad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-column-overflows-gap0-pad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-column-overflows-gap10-nopad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-column-overflows-gap10-pad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-column-shrinks-gap0-nopad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-column-shrinks-gap0-pad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-column-shrinks-gap10-nopad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-column-shrinks-gap10-pad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-row-fits-gap0-nopad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-row-fits-gap0-pad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-row-fits-gap10-nopad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-row-fits-gap10-pad": {
+		"pixels": 752
+	},
+	"hunt/gen-flex-row-overflows-gap0-nopad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-row-overflows-gap0-pad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-row-overflows-gap10-nopad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-row-overflows-gap10-pad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-row-shrinks-gap0-nopad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-row-shrinks-gap0-pad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-row-shrinks-gap10-nopad": {
+		"pixels": 0
+	},
+	"hunt/gen-flex-row-shrinks-gap10-pad": {
+		"pixels": 0
+	},
+	"hunt/gen-grid-fits-gap0": {
+		"pixels": 0
+	},
+	"hunt/gen-grid-fits-gap10": {
+		"pixels": 0
+	},
+	"hunt/gen-grid-overflows-gap0": {
+		"pixels": 0
+	},
+	"hunt/gen-grid-overflows-gap10": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-01-justify-center-free": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-02-justify-space-between-free": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-03-justify-space-around-free": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-04-justify-space-evenly-free": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-05-justify-stretch-auto-free": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-06-justify-center-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-07-justify-safe-center-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-08-justify-end-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-09-justify-space-around-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-10-justify-space-evenly-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-11-justify-space-between-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-12-justify-center-column-gap-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-13-align-space-between-row-gap": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-14-align-center-free": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-15-align-center-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-16-align-space-around-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-17-align-stretch-auto-rows": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-18-place-content-center-free": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-19-place-content-end-start-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-20-single-column-center-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-21-single-row-space-around": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-22-fixed-height-implicit-rows-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-23-fixed-height-fr-row-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-24-padding-border-center-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridcontent-25-grid-in-flex-item-center-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridplace-01-span-two-tracks": {
+		"pixels": 0
+	},
+	"hunt/gridplace-02-reversed-lines": {
+		"pixels": 0
+	},
+	"hunt/gridplace-03-negative-line-full": {
+		"pixels": 0
+	},
+	"hunt/gridplace-04-span-past-explicit": {
+		"pixels": 0
+	},
+	"hunt/gridplace-05-implicit-row-far": {
+		"pixels": 0
+	},
+	"hunt/gridplace-06-implicit-rows-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridplace-07-auto-around-placed": {
+		"pixels": 0
+	},
+	"hunt/gridplace-08-dense-fill-hole": {
+		"pixels": 0
+	},
+	"hunt/gridplace-09-auto-track-span-grows": {
+		"pixels": 0
+	},
+	"hunt/gridplace-10-auto-track-span-end": {
+		"pixels": 0
+	},
+	"hunt/gridplace-11-justify-items-end-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridplace-12-justify-items-center-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridplace-13-align-items-center-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridplace-14-justify-self-stretch-fixed": {
+		"pixels": 0
+	},
+	"hunt/gridplace-15-align-self-stretch-clamp": {
+		"pixels": 0
+	},
+	"hunt/gridplace-16-stretch-with-margins": {
+		"pixels": 0
+	},
+	"hunt/gridplace-17-auto-margin-over-self": {
+		"pixels": 0
+	},
+	"hunt/gridplace-18-margin-auto-start": {
+		"pixels": 0
+	},
+	"hunt/gridplace-19-span-gap-centered": {
+		"pixels": 0
+	},
+	"hunt/gridplace-20-justify-content-center-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridplace-21-space-between-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridplace-22-fr-min-content-floor": {
+		"pixels": 0
+	},
+	"hunt/gridplace-23-minmax-clamp-mix": {
+		"pixels": 0
+	},
+	"hunt/gridplace-24-row-span-height": {
+		"pixels": 0
+	},
+	"hunt/gridplace-25-abs-child-grid-area": {
+		"pixels": 49520,
+		"boxes": {
+			"abs": 90
+		},
+		"warnings": [
+			"<div data-name=\"abs\"> grid-column/grid-row — only children of a grid are placed in its cells; put display: grid on the parent"
+		]
+	},
+	"hunt/gridsize-01-height-from-rows": {
+		"pixels": 0
+	},
+	"hunt/gridsize-02-auto-rows-tallest-item": {
+		"pixels": 0
+	},
+	"hunt/gridsize-03-fixed-height-in-stretch-rows": {
+		"pixels": 0
+	},
+	"hunt/gridsize-04-margins-in-auto-tracks": {
+		"pixels": 0
+	},
+	"hunt/gridsize-05-auto-rows-implicit-gap": {
+		"pixels": 0
+	},
+	"hunt/gridsize-06-auto-columns-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridsize-07-padding-border-no-height": {
+		"pixels": 0
+	},
+	"hunt/gridsize-08-grid-in-flex1-wrapper": {
+		"pixels": 0
+	},
+	"hunt/gridsize-09-grid-flex-item-shrink": {
+		"pixels": 0
+	},
+	"hunt/gridsize-10-fr-rows-stretched-flex-parent": {
+		"pixels": 0
+	},
+	"hunt/gridsize-11-minmax-100-auto-rows": {
+		"pixels": 0
+	},
+	"hunt/gridsize-12-fit-content-80-wrapped": {
+		"pixels": 0
+	},
+	"hunt/gridsize-13-span-auto-and-fr": {
+		"pixels": 0
+	},
+	"hunt/gridsize-14-aspect-ratio-squares": {
+		"pixels": 0
+	},
+	"hunt/gridsize-15-aspect-item-auto-row": {
+		"pixels": 0,
+		"boxes": {
+			"sq": 40
+		}
+	},
+	"hunt/gridsize-16-fixed-height-rows-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridsize-17-min-height-sets-row": {
+		"pixels": 0
+	},
+	"hunt/gridsize-18-max-height-auto-row": {
+		"pixels": 0
+	},
+	"hunt/gridsize-19-fr-rows-indefinite-height": {
+		"pixels": 0
+	},
+	"hunt/gridsize-20-minmax-40-implicit-rows": {
+		"pixels": 0
+	},
+	"hunt/gridsize-21-nested-grid-auto-column": {
+		"pixels": 0
+	},
+	"hunt/gridsize-22-min-width-auto-column": {
+		"pixels": 0
+	},
+	"hunt/gridsize-23-max-width-fixed-tracks": {
+		"pixels": 0
+	},
+	"hunt/gridsize-24-row-span-distributes-auto": {
+		"pixels": 0
+	},
+	"hunt/gridsize-25-percent-height-auto-row": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-01-fr-item-wider-than-share": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-02-minmax-px-fr-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-03-minmax-0-fr-child-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-04-auto-fr-auto-mix": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-05-auto-tracks-stretch": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-06-auto-tracks-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-07-fixed-plus-fr-min-content-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-08-fr-rows-min-content-wins": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-09-fixed-fr-fixed-rows-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-10-column-gap-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-11-row-gap-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-12-fr-with-gap-takes-space": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-13-gap-exceeds-fr-negative-space": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-14-minmax-px-fr-min-clamp": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-15-minmax-auto-max-below-min": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-16-repeat-fixed-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-17-repeat-auto-fill-wrap": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-18-repeat-auto-fit-collapse": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-19-repeat-auto-fill-min-exceeds-width": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-20-nested-fr-in-auto-track": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-21-nested-grid-tracks-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-22-nested-grid-height-spill": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-23-justify-center-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-24-justify-space-between-overflow": {
+		"pixels": 0
+	},
+	"hunt/gridtracks-25-align-content-center-rows-overflow": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-01-fit-content-max-clamp": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-02-max-content-flex-row": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-03-min-content-wrap-row": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-04-min-content-nowrap-row": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-05-height-fit-content-max-clamp": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-06-hug-row-in-row": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-07-hug-column-height-only": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-08-hug-row-flex1-min-width": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-09-hug-column-flex1-min-height": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-10-hug-nested-margin-padding": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-11-hug-row-grid": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-12-fr-grid-hug-width": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-13-aspect-width-only-row": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-14-aspect-height-only-column": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-15-aspect-min-height-clamp": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-16-aspect-max-width-clamp": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-17-aspect-max-height-clamp": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-18-aspect-hug-content": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-19-aspect-border-box-padding": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-20-aspect-shrink-row": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-21-fit-content-min-beats-max": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-22-max-content-cyclic-percent": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-23-hug-wrap-clamped": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-24-height-fit-content-flex-children": {
+		"pixels": 0
+	},
+	"hunt/intrinsic-25-hug-min-content-held-in-shrink": {
+		"pixels": 0
+	},
+	"hunt/margins-01-row-negative-left": {
+		"pixels": 0
+	},
+	"hunt/margins-02-column-negative-top": {
+		"pixels": 0
+	},
+	"hunt/margins-03-negative-outside-parent": {
+		"pixels": 0
+	},
+	"hunt/margins-04-stretch-negative-sides": {
+		"pixels": 0
+	},
+	"hunt/margins-05-row-auto-one-side": {
+		"pixels": 0
+	},
+	"hunt/margins-06-row-auto-both-sides": {
+		"pixels": 0
+	},
+	"hunt/margins-07-auto-all-four": {
+		"pixels": 0
+	},
+	"hunt/margins-08-column-auto-one-side": {
+		"pixels": 0
+	},
+	"hunt/margins-09-auto-no-free-space": {
+		"pixels": 0
+	},
+	"hunt/margins-10-row-auto-overflow": {
+		"pixels": 0
+	},
+	"hunt/margins-11-auto-beats-justify": {
+		"pixels": 0
+	},
+	"hunt/margins-12-column-auto-overflow": {
+		"pixels": 0
+	},
+	"hunt/margins-13-auto-with-grow-clamp": {
+		"pixels": 0
+	},
+	"hunt/margins-14-row-margins-gap": {
+		"pixels": 0
+	},
+	"hunt/margins-15-column-gap-negative": {
+		"pixels": 0
+	},
+	"hunt/margins-16-percent-margin-row": {
+		"pixels": 0
+	},
+	"hunt/margins-17-percent-margin-column": {
+		"pixels": 0
+	},
+	"hunt/margins-18-grid-margins-stretch": {
+		"pixels": 0
+	},
+	"hunt/margins-19-grid-auto-margin": {
+		"pixels": 0
+	},
+	"hunt/margins-20-row-stretch-margins": {
+		"pixels": 0
+	},
+	"hunt/margins-21-block-sibling-collapse": {
+		"pixels": 0
+	},
+	"hunt/margins-22-block-negative-collapse": {
+		"pixels": 0
+	},
+	"hunt/margins-23-block-two-negatives": {
+		"pixels": 0
+	},
+	"hunt/margins-24-block-parent-child-collapse": {
+		"pixels": 0
+	},
+	"hunt/margins-25-block-auto-odd": {
+		"pixels": 0
+	},
+	"hunt/min-a-aspect": {
+		"pixels": 0
+	},
+	"hunt/min-a-content-box": {
+		"pixels": 0
+	},
+	"hunt/min-a-minauto-fill": {
+		"pixels": 0
+	},
+	"hunt/min-a-minauto-shrink": {
+		"pixels": 0
+	},
+	"hunt/min-b-baseline-empty": {
+		"pixels": 326
+	},
+	"hunt/min-b-baseline-round4": {
+		"pixels": 856
+	},
+	"hunt/min-b-nested-wrap-hug-in-column": {
+		"pixels": 0
+	},
+	"hunt/min-b-nested-wrap-hug-overflow": {
+		"pixels": 0
+	},
+	"hunt/min-b-nested-wrap-maxcontent": {
+		"pixels": 0
+	},
+	"hunt/min-b-wrap-default-stretch": {
+		"pixels": 0
+	},
+	"hunt/min-b-wrap-min-height": {
+		"pixels": 0
+	},
+	"hunt/min-b-wrap-nested-row-fit": {
+		"pixels": 0
+	},
+	"hunt/min-b-wrap-single-line-center": {
+		"pixels": 0
+	},
+	"hunt/min-b-wrap-stretch-auto-items": {
+		"pixels": 0
+	},
+	"hunt/min-c-bb-13": {
+		"pixels": 0
+	},
+	"hunt/min-c-bb-14": {
+		"pixels": 0
+	},
+	"hunt/min-c-bb-15": {
+		"pixels": 0
+	},
+	"hunt/min-c-bb-19": {
+		"pixels": 0
+	},
+	"hunt/min-c-bb-24": {
+		"pixels": 0
+	},
+	"hunt/min-c-bb-8": {
+		"pixels": 0
+	},
+	"hunt/min-c-bb-9": {
+		"pixels": 0
+	},
+	"hunt/min-c-bb-fs12": {
+		"pixels": 0
+	},
+	"hunt/min-c-border-snap": {
+		"pixels": 1887,
+		"boxes": {
+			"in05": 1,
+			"in15": 1,
+			"in25": 1
+		}
+	},
+	"hunt/min-c-content-box-width": {
+		"pixels": 0
+	},
+	"hunt/min-d-bb-20": {
+		"pixels": 0
+	},
+	"hunt/min-d-bb-21": {
+		"pixels": 0
+	},
+	"hunt/min-d-bb-22": {
+		"pixels": 0
+	},
+	"hunt/min-d-cb-height": {
+		"pixels": 0
+	},
+	"hunt/min-d-pct-border": {
+		"pixels": 0
+	},
+	"hunt/min-d-pct-padding": {
+		"pixels": 0
+	},
+	"hunt/min-d-static-block-padding": {
+		"pixels": 0
+	},
+	"hunt/min-d-static-flex": {
+		"pixels": 0
+	},
+	"hunt/min-d-static-flex-end-padding": {
+		"pixels": 0
+	},
+	"hunt/min-e-aspect-clamp": {
+		"pixels": 0
+	},
+	"hunt/min-e-aspect-shrink-vs-px": {
+		"pixels": 0
+	},
+	"hunt/min-e-grow-col-frac": {
+		"pixels": 0
+	},
+	"hunt/min-e-maxc-grow-auto": {
+		"pixels": 0
+	},
+	"hunt/min-e-maxc-grow-width": {
+		"pixels": 0
+	},
+	"hunt/min-e-pct-flexitem": {
+		"pixels": 0,
+		"boxes": {
+			"col-child": 15
+		}
+	},
+	"hunt/min-e-wrap-fit-nomax": {
+		"pixels": 0
+	},
+	"hunt/min-f-aspect-stretch": {
+		"pixels": 0
+	},
+	"hunt/min-f-aspect-stretch-w": {
+		"pixels": 0
+	},
+	"hunt/min-f-fit-min-content": {
+		"pixels": 0
+	},
+	"hunt/min-f-fit-min-content-block": {
+		"pixels": 0
+	},
+	"hunt/min-g-divider-noshrink": {
+		"pixels": 0
+	},
+	"hunt/min-g-fit-80px": {
+		"pixels": 0
+	},
+	"hunt/min-g-helper-noshrink": {
+		"pixels": 613
+	},
+	"hunt/min-g-login-noshrink": {
+		"pixels": 364
+	},
+	"hunt/min-g-menu-noshrink": {
+		"pixels": 0
+	},
+	"hunt/min-g-negmargin-noshrink": {
+		"pixels": 0
+	},
+	"hunt/min-g-vtabs-noshrink": {
+		"pixels": 1522
+	},
+	"hunt/min-g-wrap-gap-same": {
+		"pixels": 0
+	},
+	"hunt/min-h-clip-hidden-row": {
+		"pixels": 0
+	},
+	"hunt/min-h-clip-hidden-row-clipvalue": {
+		"pixels": 0
+	},
+	"hunt/min-h-col-scroll-basis0": {
+		"pixels": 0
+	},
+	"hunt/min-h-fit-hidden-block": {
+		"pixels": 0
+	},
+	"hunt/min-h-fit-hidden-wide-parent": {
+		"pixels": 0
+	},
+	"hunt/min-h-fit-visible": {
+		"pixels": 0
+	},
+	"hunt/min-h-grid-col-hidden": {
+		"pixels": 0
+	},
+	"hunt/min-h-grid-row-hidden-fr": {
+		"pixels": 0
+	},
+	"hunt/min-h-grid-row-hidden-minzero": {
+		"pixels": 0
+	},
+	"hunt/min-h-grid-row-visible": {
+		"pixels": 0
+	},
+	"hunt/min-w3a-auto-fit-interior-empty": {
+		"pixels": 8000,
+		"boxes": {
+			"a": 50,
+			"b": 50
+		}
+	},
+	"hunt/min-w3a-percent-item-auto-track": {
+		"pixels": 0
+	},
+	"hunt/min-w3a-span-base-ignores-limit": {
+		"pixels": 0
+	},
+	"hunt/min-w3a-span-limit-below-base": {
+		"pixels": 0
+	},
+	"hunt/min-w3b-aspect-stretch-both": {
+		"pixels": 0
+	},
+	"hunt/min-w3b-baseline-first": {
+		"pixels": 0
+	},
+	"hunt/min-w3b-fr-percent-3": {
+		"pixels": 0
+	},
+	"hunt/min-w3b-fr-percent-width-item": {
+		"pixels": 0
+	},
+	"hunt/min-w3b-fr-percent-width-item2": {
+		"pixels": 0
+	},
+	"hunt/min-w3b-percent-margin-area": {
+		"pixels": 0
+	},
+	"hunt/min-w3b-percent-padding-area": {
+		"pixels": 0
+	},
+	"hunt/min-w3c-block-text-and-block-child": {
+		"pixels": 475,
+		"warnings": [
+			"<div data-name=\"box\"> — the text \"Lead text\" sits beside elements, so it has no layer of its own; put it in its own element, such as a <span> or a <p>"
+		]
+	},
+	"hunt/min-w3c-block-text-both": {
+		"pixels": 884,
+		"warnings": [
+			"<div data-name=\"box\"> — the text \"Lead text\" sits beside elements, so it has no layer of its own; put it in its own element, such as a <span> or a <p>"
+		]
+	},
+	"hunt/min-w3c-fitcontent-maxwidth-wrap": {
+		"pixels": 1122
+	},
+	"hunt/min-w3c-grid-baseline": {
+		"pixels": 1384
+	},
+	"hunt/min-w3c-grid-row-locked-order": {
+		"pixels": 0
+	},
+	"hunt/min-w3c-grid-span-auto-box": {
+		"pixels": 0
+	},
+	"hunt/min-w3c-grid-span-auto-text": {
+		"pixels": 3691
+	},
+	"hunt/min-w3c-grid-span-extra-space": {
+		"pixels": 0
+	},
+	"hunt/min-w3c-lh-px-inherit-font-size": {
+		"pixels": 3718
+	},
+	"hunt/min-w3c-lh-px-inherit-span": {
+		"pixels": 1635
+	},
+	"hunt/min-w3c-lone-br": {
+		"pixels": 149
+	},
+	"hunt/min-w3c-maxcontent-maxwidth-wrap": {
+		"pixels": 1122
+	},
+	"hunt/min-w3c-pre-fixed-width": {
+		"pixels": 2057
+	},
+	"hunt/min-w3c-wrapped-span-box": {
+		"pixels": 19794,
+		"boxes": {
+			"s": 3
+		}
+	},
+	"hunt/min-w3d-basis-content-width": {
+		"pixels": 0
+	},
+	"hunt/min-w3d-basis-percent-grow": {
+		"pixels": 0
+	},
+	"hunt/min-w3d-basis-px-auto-min": {
+		"pixels": 0
+	},
+	"hunt/min-w3d-basis-zero-shrink1": {
+		"pixels": 0
+	},
+	"hunt/min-w3d-basis-zero-width": {
+		"pixels": 0
+	},
+	"hunt/min-w3d-hug-basis-percent": {
+		"pixels": 0
+	},
+	"hunt/min-w3d-hug-basis-percent-column": {
+		"pixels": 0
+	},
+	"hunt/min-w3d-percent-grow-basis": {
+		"pixels": 0
+	},
+	"hunt/min-w3d-percent-grow-shrink": {
+		"pixels": 0
+	},
+	"hunt/min-w3f-abs-aspect-insets": {
+		"pixels": 0
+	},
+	"hunt/min-w3f-abs-pct-calc-insets": {
+		"pixels": 0
+	},
+	"hunt/min-w3f-abs-pct-h-flowchild": {
+		"pixels": 0
+	},
+	"hunt/min-w3f-abs-pct-h-under-inset-stretch": {
+		"pixels": 0
+	},
+	"hunt/min-w3f-abs-width-100pct": {
+		"pixels": 0
+	},
+	"hunt/min-w3f-pct100-margin-flow": {
+		"pixels": 0
+	},
+	"hunt/min-w3g-abs-fixed-child-hug": {
+		"pixels": 0
+	},
+	"hunt/min-w3g-abs-nowrap-shrink": {
+		"pixels": 725
+	},
+	"hunt/min-w3g-opsz": {
+		"pixels": 66721,
+		"boxes": {
+			"col": 40,
+			"s18": 5.1,
+			"s24": 16.9,
+			"s32": 40,
+			"s32-off": 40
+		},
+		"warnings": [
+			"<p data-name=\"s32-off\"> font-optical-sizing: none — property is not supported"
+		]
+	},
+	"hunt/min-w3g-text-widths": {
+		"pixels": 26734,
+		"boxes": {
+			"av-20": 1.5,
+			"n1234-40": 13.4,
+			"n29-40": 3.4,
+			"to-20": 0.8,
+			"total-20": 1.4,
+			"word-20": 8.5
+		}
+	},
+	"hunt/min-w3g-ws-inherit": {
+		"pixels": 2635
+	},
+	"hunt/min-w3h-block-100pct-margin": {
+		"pixels": 0
+	},
+	"hunt/min-w3h-block-100pct-sibling": {
+		"pixels": 0
+	},
+	"hunt/min-w3h-block-100pct-sibling-before": {
+		"pixels": 0
+	},
+	"hunt/min-w3h-block-100pct-two": {
+		"pixels": 0
+	},
+	"hunt/min-w3h-block-w100-margin": {
+		"pixels": 0
+	},
+	"hunt/min-w3h-col-100pct-sibling": {
+		"pixels": 0
+	},
+	"hunt/min-w3h-col-flex1-pct": {
+		"pixels": 0
+	},
+	"hunt/min-w3h-col-hug-auto-pct": {
+		"pixels": 36000,
+		"boxes": {
+			"k": 15,
+			"k2": 15
+		}
+	},
+	"hunt/min-w3h-col-minheight-pct": {
+		"pixels": 60000,
+		"boxes": {
+			"k": 50
+		}
+	},
+	"hunt/min-w3h-grid-fr-rows-pct": {
+		"pixels": 0
+	},
+	"hunt/min-w3h-grid-pct-100": {
+		"pixels": 0
+	},
+	"hunt/min-w3h-grid-pct-50": {
+		"pixels": 0
+	},
+	"hunt/min-w3h-grid-pct-50-padded": {
+		"pixels": 0
+	},
+	"hunt/min-w3h-grid-width-and-height-pct": {
+		"pixels": 0
+	},
+	"hunt/min-w3h-row-100pct-sibling": {
+		"pixels": 0
+	},
+	"hunt/min-w3h-row-stretch-pct": {
+		"pixels": 0
+	},
+	"hunt/min-we-abs-pct-margin": {
+		"pixels": 0
+	},
+	"hunt/min-we-flexitem-pct-h-auto": {
+		"pixels": 32000,
+		"boxes": {
+			"in": 20,
+			"in2": 20
+		}
+	},
+	"hunt/min-we-flexitem-pct-h-grow": {
+		"pixels": 0
+	},
+	"hunt/min-we-flexitem-pct-h-row-grow": {
+		"pixels": 0
+	},
+	"hunt/min-we-gp-a": {
+		"pixels": 0
+	},
+	"hunt/min-we-gp-b": {
+		"pixels": 0
+	},
+	"hunt/min-we-gp-c": {
+		"pixels": 0
+	},
+	"hunt/min-we-gp-d": {
+		"pixels": 0
+	},
+	"hunt/min-we-grid-auto-pct-item": {
+		"pixels": 0
+	},
+	"hunt/min-we-grid-col-pct-1fr": {
+		"pixels": 0
+	},
+	"hunt/min-we-grid-col-pct-1fr-auto-place": {
+		"pixels": 0
+	},
+	"hunt/min-we-grid-col-pct-px": {
+		"pixels": 0
+	},
+	"hunt/min-we-grid-fr-pct-item": {
+		"pixels": 0
+	},
+	"hunt/min-we-grid-item-pct-margin": {
+		"pixels": 0
+	},
+	"hunt/min-we-grid-span-pct": {
+		"pixels": 0
+	},
+	"hunt/min-we-grid-span-pct-b": {
+		"pixels": 0
+	},
+	"hunt/min-we-grid-span-pct-c": {
+		"pixels": 0
+	},
+	"hunt/min-we-limit-order": {
+		"pixels": 0
+	},
+	"hunt/min-we-row-pct100-shrink": {
+		"pixels": 0
+	},
+	"hunt/min-we-row-pct90-shrink": {
+		"pixels": 0
+	},
+	"hunt/min-we-wrap-pct100": {
+		"pixels": 0
+	},
+	"hunt/min-we-wrap-pct100-b": {
+		"pixels": 0
+	},
+	"hunt/min-we-wrap-pct90": {
+		"pixels": 0
+	},
+	"hunt/nested-01-row-col-row-mixed": {
+		"pixels": 0
+	},
+	"hunt/nested-02-flex1-in-content-box": {
+		"pixels": 0
+	},
+	"hunt/nested-03-flex1-col-align-center": {
+		"pixels": 0
+	},
+	"hunt/nested-04-min-width-zero-deep": {
+		"pixels": 0
+	},
+	"hunt/nested-05-min-width-auto-deep": {
+		"pixels": 0
+	},
+	"hunt/nested-06-min-height-zero-column": {
+		"pixels": 0
+	},
+	"hunt/nested-07-min-height-auto-column": {
+		"pixels": 0
+	},
+	"hunt/nested-08-grid-flex-grid-overflow": {
+		"pixels": 0
+	},
+	"hunt/nested-09-overflow-hidden-min-size": {
+		"pixels": 0
+	},
+	"hunt/nested-10-overflow-auto-column-shrink": {
+		"pixels": 0
+	},
+	"hunt/nested-11-stretched-col-empty-shrink": {
+		"pixels": 0
+	},
+	"hunt/nested-12-holy-grail-main-fill": {
+		"pixels": 0
+	},
+	"hunt/nested-13-holy-grail-min-width-auto": {
+		"pixels": 0
+	},
+	"hunt/nested-14-holy-grail-min-width-zero": {
+		"pixels": 0
+	},
+	"hunt/nested-15-holy-grail-header-min-height": {
+		"pixels": 0
+	},
+	"hunt/nested-16-holy-grail-all-shrink-min": {
+		"pixels": 0
+	},
+	"hunt/nested-17-weighted-shrink-nested": {
+		"pixels": 0
+	},
+	"hunt/nested-18-flex-basis-border-box": {
+		"pixels": 0
+	},
+	"hunt/nested-19-max-clamp-redistribute": {
+		"pixels": 0
+	},
+	"hunt/nested-20-min-clamp-negative-free": {
+		"pixels": 0
+	},
+	"hunt/nested-21-justify-center-overflow-nested": {
+		"pixels": 0
+	},
+	"hunt/nested-22-space-around-overflow-fallback": {
+		"pixels": 0
+	},
+	"hunt/nested-23-gap-center-overflow": {
+		"pixels": 0
+	},
+	"hunt/nested-24-grid-minmax-zero-in-flex": {
+		"pixels": 0
+	},
+	"hunt/nested-25-abs-in-positioned-middle": {
+		"pixels": 0
+	},
+	"hunt/percent-01-flex-row-width-sum": {
+		"pixels": 0
+	},
+	"hunt/percent-02-flex-row-fixed-overflow": {
+		"pixels": 0
+	},
+	"hunt/percent-03-column-height-sum": {
+		"pixels": 0
+	},
+	"hunt/percent-04-column-pinned-overflow": {
+		"pixels": 0
+	},
+	"hunt/percent-05-grid-tracks-overflow": {
+		"pixels": 0
+	},
+	"hunt/percent-06-grid-rows-fill": {
+		"pixels": 0
+	},
+	"hunt/percent-07-grid-item-width-track": {
+		"pixels": 0
+	},
+	"hunt/percent-08-height-auto-parent": {
+		"pixels": 0,
+		"boxes": {
+			"child": 15
+		}
+	},
+	"hunt/percent-09-height-fixed-parent": {
+		"pixels": 0
+	},
+	"hunt/percent-10-height-stretched-item": {
+		"pixels": 0
+	},
+	"hunt/percent-11-height-nested-column": {
+		"pixels": 0
+	},
+	"hunt/percent-12-width-content-box": {
+		"pixels": 0
+	},
+	"hunt/percent-13-padding-percent-width": {
+		"pixels": 0
+	},
+	"hunt/percent-14-calc-width-negative": {
+		"pixels": 0
+	},
+	"hunt/percent-15-calc-width-plus-row": {
+		"pixels": 0
+	},
+	"hunt/percent-16-calc-height-column": {
+		"pixels": 0
+	},
+	"hunt/percent-17-min-width-row": {
+		"pixels": 0
+	},
+	"hunt/percent-18-max-width-clamp": {
+		"pixels": 0
+	},
+	"hunt/percent-19-min-height-column": {
+		"pixels": 0
+	},
+	"hunt/percent-20-max-height-auto-parent": {
+		"pixels": 48000,
+		"boxes": {
+			"child": 75
+		}
+	},
+	"hunt/percent-21-flex-basis-grow": {
+		"pixels": 0
+	},
+	"hunt/percent-22-flex-basis-min-clamp": {
+		"pixels": 0
+	},
+	"hunt/percent-23-margin-percent-width": {
+		"pixels": 0
+	},
+	"hunt/percent-24-absolute-padding-box": {
+		"pixels": 0
+	},
+	"hunt/percent-25-absolute-border-padding": {
+		"pixels": 0
+	},
+	"hunt/textflex-01-wrap-grow-item": {
+		"pixels": 2041
+	},
+	"hunt/textflex-02-nowrap-min-content-floor": {
+		"pixels": 1708
+	},
+	"hunt/textflex-03-ellipsis-min-width-zero": {
+		"pixels": 1336
+	},
+	"hunt/textflex-04-ellipsis-overflow-only": {
+		"pixels": 1336
+	},
+	"hunt/textflex-05-label-auto-basis-wraps": {
+		"pixels": 1833
+	},
+	"hunt/textflex-06-icon-box-shrinks-to-zero": {
+		"pixels": 1708
+	},
+	"hunt/textflex-07-content-box-nowrap-column": {
+		"pixels": 849
+	},
+	"hunt/textflex-08-content-box-wrap-column": {
+		"pixels": 1899
+	},
+	"hunt/textflex-09-grid-fr-text-cells": {
+		"pixels": 3063
+	},
+	"hunt/textflex-10-grid-fr-min-content-grows": {
+		"pixels": 1371
+	},
+	"hunt/textflex-11-grid-minmax-zero-nowrap": {
+		"pixels": 735
+	},
+	"hunt/textflex-12-grid-auto-track-text": {
+		"pixels": 1708
+	},
+	"hunt/textflex-13-align-center-text-taller": {
+		"pixels": 880
+	},
+	"hunt/textflex-14-align-end-text-taller": {
+		"pixels": 880
+	},
+	"hunt/textflex-15-two-flex1-min-clamp": {
+		"pixels": 1863
+	},
+	"hunt/textflex-16-flex1-padding-floor": {
+		"pixels": 1050
+	},
+	"hunt/textflex-17-shrink-weighted-text": {
+		"pixels": 3275
+	},
+	"hunt/textflex-18-column-text-min-height-auto": {
+		"pixels": 880
+	},
+	"hunt/textflex-19-column-text-overflow-shrinks": {
+		"pixels": 638
+	},
+	"hunt/textflex-20-space-between-negative-text": {
+		"pixels": 2033
+	},
+	"hunt/textflex-21-justify-center-nowrap-text": {
+		"pixels": 1618
+	},
+	"hunt/textflex-22-nested-ellipsis-chain": {
+		"pixels": 1019
+	},
+	"hunt/textflex-23-grid-row-fixed-text-center": {
+		"pixels": 880
+	},
+	"hunt/textflex-24-stretch-text-row-height": {
+		"pixels": 875
+	},
+	"hunt/textflex-25-stretch-nowrap-column-overflow": {
+		"pixels": 1718
+	},
+	"hunt/uicards-01-stat-trend-badge": {
+		"pixels": 691
+	},
+	"hunt/uicards-02-pricing-stretch-featured": {
+		"pixels": 0
+	},
+	"hunt/uicards-03-pricing-start-featured": {
+		"pixels": 0
+	},
+	"hunt/uicards-04-pricing-center-featured": {
+		"pixels": 0
+	},
+	"hunt/uicards-05-pricing-overflow-center": {
+		"pixels": 0
+	},
+	"hunt/uicards-06-pricing-min-width-clamp": {
+		"pixels": 0
+	},
+	"hunt/uicards-07-dashboard-span-chart-grid": {
+		"pixels": 0
+	},
+	"hunt/uicards-08-dashboard-autofit-span-overflow": {
+		"pixels": 0
+	},
+	"hunt/uicards-09-card-image-aspect-16x9": {
+		"pixels": 0
+	},
+	"hunt/uicards-10-aspect-max-height-clamp": {
+		"pixels": 0
+	},
+	"hunt/uicards-11-aspect-stretch-row": {
+		"pixels": 0
+	},
+	"hunt/uicards-12-card-header-menu-pinned": {
+		"pixels": 0
+	},
+	"hunt/uicards-13-card-header-menu-shrinks": {
+		"pixels": 0
+	},
+	"hunt/uicards-14-bar-chart-percent-heights": {
+		"pixels": 0
+	},
+	"hunt/uicards-15-bar-chart-min-max-height": {
+		"pixels": 0
+	},
+	"hunt/uicards-16-bar-chart-bar-overflow-flexend": {
+		"pixels": 0
+	},
+	"hunt/uicards-17-progress-list-fill": {
+		"pixels": 0
+	},
+	"hunt/uicards-18-progress-fill-overflow-clip": {
+		"pixels": 0
+	},
+	"hunt/uicards-19-calendar-7col-grid": {
+		"pixels": 0
+	},
+	"hunt/uicards-20-calendar-event-overlap": {
+		"pixels": 0
+	},
+	"hunt/uicards-21-activity-feed-absolute-line": {
+		"pixels": 0
+	},
+	"hunt/uicards-22-activity-line-static-parent": {
+		"pixels": 288
+	},
+	"hunt/uicards-23-empty-state-centred-overflow": {
+		"pixels": 732
+	},
+	"hunt/uicards-24-empty-state-grid-1fr-overflow": {
+		"pixels": 0
+	},
+	"hunt/uicards-25-card-footer-margin-auto-overflow": {
+		"pixels": 0
+	},
+	"hunt/uicontrols-01-checkbox-inner-fills": {
+		"pixels": 0
+	},
+	"hunt/uicontrols-02-checkbox-inner-overflows": {
+		"pixels": 0
+	},
+	"hunt/uicontrols-03-radio-circle-centred": {
+		"pixels": 0
+	},
+	"hunt/uicontrols-04-radio-dot-margin-auto": {
+		"pixels": 0
+	},
+	"hunt/uicontrols-05-toggle-knob-margin-left-auto": {
+		"pixels": 0
+	},
+	"hunt/uicontrols-06-toggle-knob-overflow-flex-end": {
+		"pixels": 0
+	},
+	"hunt/uicontrols-07-badge-min-width-beats-max": {
+		"pixels": 0
+	},
+	"hunt/uicontrols-08-badge-max-width-grows-row": {
+		"pixels": 0
+	},
+	"hunt/uicontrols-09-avatar-status-dot-corner": {
+		"pixels": 32
+	},
+	"hunt/uicontrols-10-avatar-dot-negative-inset": {
+		"pixels": 48
+	},
+	"hunt/uicontrols-11-avatar-clipped-photo": {
+		"pixels": 72
+	},
+	"hunt/uicontrols-12-icon-button-centred": {
+		"pixels": 0
+	},
+	"hunt/uicontrols-13-icon-odd-free-space": {
+		"pixels": 0
+	},
+	"hunt/uicontrols-14-segmented-equal-grow": {
+		"pixels": 848
+	},
+	"hunt/uicontrols-15-segmented-min-width-overflow": {
+		"pixels": 855
+	},
+	"hunt/uicontrols-16-stepper-value-min-width": {
+		"pixels": 0
+	},
+	"hunt/uicontrols-17-cross-axis-centre-overflow": {
+		"pixels": 0
+	},
+	"hunt/uicontrols-18-slider-thumb-mid-calc": {
+		"pixels": 8
+	},
+	"hunt/uicontrols-19-slider-thumb-at-edges": {
+		"pixels": 0
+	},
+	"hunt/uicontrols-20-slider-thumb-negative-margin-row": {
+		"pixels": 8
+	},
+	"hunt/uicontrols-21-progress-fill-min-width": {
+		"pixels": 0
+	},
+	"hunt/uicontrols-22-progress-fill-max-clamp": {
+		"pixels": 0
+	},
+	"hunt/uicontrols-23-checkbox-row-shrinks": {
+		"pixels": 0
+	},
+	"hunt/uicontrols-24-switch-row-both-shrink": {
+		"pixels": 0
+	},
+	"hunt/uicontrols-25-select-chevron-centred-calc": {
+		"pixels": 0
+	},
+	"hunt/uiforms-01-label-above-stretch-min": {
+		"pixels": 310
+	},
+	"hunt/uiforms-02-label-beside-min-overflow": {
+		"pixels": 310
+	},
+	"hunt/uiforms-03-label-beside-shrink-basis": {
+		"pixels": 0
+	},
+	"hunt/uiforms-04-icon-box-border-flex": {
+		"pixels": 0
+	},
+	"hunt/uiforms-05-icon-box-clip-trailing": {
+		"pixels": 0
+	},
+	"hunt/uiforms-06-chevron-auto-margin-negative": {
+		"pixels": 788
+	},
+	"hunt/uiforms-07-chevron-space-between-negative": {
+		"pixels": 0
+	},
+	"hunt/uiforms-08-two-inputs-min-narrow": {
+		"pixels": 0
+	},
+	"hunt/uiforms-09-two-inputs-gap-overflow": {
+		"pixels": 0
+	},
+	"hunt/uiforms-10-grid-span-fr-min": {
+		"pixels": 0
+	},
+	"hunt/uiforms-11-grid-span-percent-track": {
+		"pixels": 0
+	},
+	"hunt/uiforms-12-helper-flex-fill": {
+		"pixels": 600
+	},
+	"hunt/uiforms-13-helper-min-freeze": {
+		"pixels": 600
+	},
+	"hunt/uiforms-14-search-chip-intrinsic": {
+		"pixels": 266
+	},
+	"hunt/uiforms-15-search-icon-shrink-zero": {
+		"pixels": 251
+	},
+	"hunt/uiforms-16-input-group-joined-center": {
+		"pixels": 0
+	},
+	"hunt/uiforms-17-input-group-joined-overflow": {
+		"pixels": 0
+	},
+	"hunt/uiforms-18-input-stack-negative-shrink": {
+		"pixels": 0
+	},
+	"hunt/uiforms-19-textarea-handle-padding-box": {
+		"pixels": 0
+	},
+	"hunt/uiforms-20-textarea-handle-clipped": {
+		"pixels": 0
+	},
+	"hunt/uiforms-21-error-icon-squeeze": {
+		"pixels": 363
+	},
+	"hunt/uiforms-22-error-message-min-zero": {
+		"pixels": 600
+	},
+	"hunt/uiforms-23-login-card-auto-margin-overflow": {
+		"pixels": 364
+	},
+	"hunt/uiforms-24-login-card-grid-center-overflow": {
+		"pixels": 0
+	},
+	"hunt/uiforms-25-login-card-space-between-overflow": {
+		"pixels": 364
+	},
+	"hunt/uilanding-01-hero-centred-column-overflow": {
+		"pixels": 3705,
+		"boxes": {
+			"title": 1
+		}
+	},
+	"hunt/uilanding-02-hero-split-min-content": {
+		"pixels": 8444,
+		"boxes": {
+			"body": 2.2,
+			"copy": 2.2,
+			"image": 2.2,
+			"title": 2.2
+		}
+	},
+	"hunt/uilanding-03-feature-grid-fixed-cols": {
+		"pixels": 4089,
+		"boxes": {
+			"body-3": 0.8,
+			"feature-3": 0.8,
+			"icon-3": 0.8,
+			"preview": 0.8
+		}
+	},
+	"hunt/uilanding-04-logo-strip-space-evenly": {
+		"pixels": 0
+	},
+	"hunt/uilanding-05-testimonial-avatar-overlap": {
+		"pixels": 2383
+	},
+	"hunt/uilanding-06-pricing-three-tiers": {
+		"pixels": 7902
+	},
+	"hunt/uilanding-07-footer-four-columns": {
+		"pixels": 5370
+	},
+	"hunt/uilanding-08-cta-banner-button-right": {
+		"pixels": 7508,
+		"boxes": {
+			"cta-button": 2,
+			"cta-title": 2
+		}
+	},
+	"hunt/uilanding-09-stats-row-dividers": {
+		"pixels": 3239
+	},
+	"hunt/uilanding-10-centred-max-width-container": {
+		"pixels": 0
+	},
+	"hunt/uilanding-11-min-beats-max-width": {
+		"pixels": 0
+	},
+	"hunt/uilanding-12-nav-auto-margin-overflow": {
+		"pixels": 953
+	},
+	"hunt/uilanding-13-card-badge-clipped": {
+		"pixels": 854
+	},
+	"hunt/uilanding-14-avatar-stack-negative-margin": {
+		"pixels": 1162
+	},
+	"hunt/uilanding-15-feature-cards-aspect-ratio": {
+		"pixels": 4957
+	},
+	"hunt/uilanding-16-hero-min-max-height-conflict": {
+		"pixels": 0
+	},
+	"hunt/uilanding-17-grid-auto-fill-narrow": {
+		"pixels": 0
+	},
+	"hunt/uilanding-18-pricing-badge-absolute-centred": {
+		"pixels": 442
+	},
+	"hunt/uilanding-19-space-between-mixed-shrink": {
+		"pixels": 0
+	},
+	"hunt/uilanding-20-chips-wrap-align-content": {
+		"pixels": 0
+	},
+	"hunt/uilanding-21-split-hero-image-height": {
+		"pixels": 5587
+	},
+	"hunt/uilanding-22-testimonial-clipped-row": {
+		"pixels": 2196
+	},
+	"hunt/uilanding-23-cta-wrap-centred-buttons": {
+		"pixels": 1883,
+		"boxes": {
+			"title": 0.7
+		}
+	},
+	"hunt/uilanding-24-footer-bottom-margin-auto": {
+		"pixels": 761
+	},
+	"hunt/uilanding-25-hero-column-center-overflow-height": {
+		"pixels": 1458,
+		"boxes": {
+			"title": 1
+		}
+	},
+	"hunt/uilayouts-01-toolbar-spacer-overflow": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-02-toolbar-group-min-content": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-03-toolbar-space-between-negative": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-04-card-body-min-content-footer": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-05-card-body-clip-footer": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-06-list-row-fixed-child": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-07-list-row-avatar-center-tall": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-08-sidebar-nav-auto-margin": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-09-sidebar-min-over-max": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-10-modal-scrim-centred": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-11-modal-max-height-center": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-12-modal-footer-flex-end-spill": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-13-tabs-underline-absolute": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-14-tabs-overflow-clip": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-15-form-row-min-width-specified": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-16-form-row-baseline-empty": {
+		"pixels": 633
+	},
+	"hunt/uilayouts-17-form-grid-auto-track": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-18-stats-auto-fit-collapse": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-19-stats-auto-fill-keep": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-20-stats-fr-min-content": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-21-table-rows-fixed-track-overflow": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-22-kanban-min-width-columns": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-23-kanban-card-shrink-empty": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-24-kanban-implicit-columns-center": {
+		"pixels": 0
+	},
+	"hunt/uilayouts-25-avatar-stack-flex-end": {
+		"pixels": 386
+	},
+	"hunt/uilists-01-table-fixed-widths": {
+		"pixels": 0
+	},
+	"hunt/uilists-02-grid-shared-template": {
+		"pixels": 0
+	},
+	"hunt/uilists-03-flex1-min-width-zero": {
+		"pixels": 0
+	},
+	"hunt/uilists-04-flex1-min-width-auto": {
+		"pixels": 0
+	},
+	"hunt/uilists-05-sticky-first-column": {
+		"pixels": 0
+	},
+	"hunt/uilists-06-row-checkbox-avatar-pill": {
+		"pixels": 0
+	},
+	"hunt/uilists-07-actions-auto-margin-overflow": {
+		"pixels": 0
+	},
+	"hunt/uilists-08-row-divider-min-content": {
+		"pixels": 0
+	},
+	"hunt/uilists-09-nested-indent-padding": {
+		"pixels": 0
+	},
+	"hunt/uilists-10-fixed-height-list-shrink": {
+		"pixels": 0
+	},
+	"hunt/uilists-11-fixed-height-footer-shrink": {
+		"pixels": 0
+	},
+	"hunt/uilists-12-tree-view-guides": {
+		"pixels": 0
+	},
+	"hunt/uilists-13-file-grid-auto-fill": {
+		"pixels": 1830
+	},
+	"hunt/uilists-14-minmax-max-below-min": {
+		"pixels": 0
+	},
+	"hunt/uilists-15-grid-span-overflow": {
+		"pixels": 0
+	},
+	"hunt/uilists-16-grid-fr-min-content-floor": {
+		"pixels": 0
+	},
+	"hunt/uilists-17-wrap-chips-oversize": {
+		"pixels": 0
+	},
+	"hunt/uilists-18-zero-width-rows": {
+		"pixels": 0
+	},
+	"hunt/uilists-19-justify-negative-space": {
+		"pixels": 0
+	},
+	"hunt/uilists-20-auto-margin-beats-justify": {
+		"pixels": 0
+	},
+	"hunt/uilists-21-stretch-row-heights": {
+		"pixels": 0
+	},
+	"hunt/uilists-22-grid-justify-self-max": {
+		"pixels": 0
+	},
+	"hunt/uilists-23-width-100-shrink-min": {
+		"pixels": 0
+	},
+	"hunt/uilists-24-scroll-table-min-width": {
+		"pixels": 0
+	},
+	"hunt/uilists-25-thumb-aspect-clamp": {
+		"pixels": 0
+	},
+	"hunt/uinav-01-navbar-space-between-fit": {
+		"pixels": 0
+	},
+	"hunt/uinav-02-navbar-space-between-negative": {
+		"pixels": 0
+	},
+	"hunt/uinav-03-navbar-middle-center-overflow": {
+		"pixels": 0
+	},
+	"hunt/uinav-04-navbar-middle-auto-margin-overflow": {
+		"pixels": 0
+	},
+	"hunt/uinav-05-navbar-middle-max-width-free-space": {
+		"pixels": 0
+	},
+	"hunt/uinav-06-breadcrumb-min-content-overflow": {
+		"pixels": 0
+	},
+	"hunt/uinav-07-breadcrumb-min-width-zero-shrink": {
+		"pixels": 0
+	},
+	"hunt/uinav-08-pagination-squares-center-overflow": {
+		"pixels": 0
+	},
+	"hunt/uinav-09-pagination-wrap-center-last-line": {
+		"pixels": 0
+	},
+	"hunt/uinav-10-pagination-grid-center-overflow": {
+		"pixels": 0
+	},
+	"hunt/uinav-11-mobile-header-grid-fr-min-content": {
+		"pixels": 0
+	},
+	"hunt/uinav-12-sidebar-label-min-width-zero": {
+		"pixels": 0
+	},
+	"hunt/uinav-13-sidebar-label-min-content-overflow": {
+		"pixels": 0
+	},
+	"hunt/uinav-14-sidebar-collapsed-gap-zero-label": {
+		"pixels": 0
+	},
+	"hunt/uinav-15-sidebar-rail-aspect-min-height": {
+		"pixels": 0
+	},
+	"hunt/uinav-16-dropdown-under-button-right-edge": {
+		"pixels": 0
+	},
+	"hunt/uinav-17-dropdown-max-height-items-shrink": {
+		"pixels": 0
+	},
+	"hunt/uinav-18-mobile-header-title-min-content-overflow": {
+		"pixels": 0
+	},
+	"hunt/uinav-19-tabbar-padding-unequal-basis-zero": {
+		"pixels": 0
+	},
+	"hunt/uinav-20-tabbar-flex1-min-content-widest": {
+		"pixels": 0
+	},
+	"hunt/uinav-21-stepper-lines-min-width-overflow": {
+		"pixels": 0
+	},
+	"hunt/uinav-22-stepper-abs-line-padding-box": {
+		"pixels": 0
+	},
+	"hunt/uinav-23-vtabs-indicator-negative-insets": {
+		"pixels": 0
+	},
+	"hunt/uinav-24-vtabs-min-height-auto-overflow": {
+		"pixels": 1522
+	},
+	"hunt/uinav-25-palette-scrim-width-over-frame": {
+		"pixels": 0
+	},
+	"hunt/uioverflow-01-toolbar-center-overflow": {
+		"pixels": 1347
+	},
+	"hunt/uioverflow-02-toolbar-shrink-min-content": {
+		"pixels": 1657
+	},
+	"hunt/uioverflow-03-toolbar-flex-end-overflow": {
+		"pixels": 1111
+	},
+	"hunt/uioverflow-04-toolbar-space-between-overflow": {
+		"pixels": 1112
+	},
+	"hunt/uioverflow-05-toolbar-space-around-overflow": {
+		"pixels": 1112
+	},
+	"hunt/uioverflow-06-toolbar-space-evenly-overflow": {
+		"pixels": 1112
+	},
+	"hunt/uioverflow-07-chips-nowrap-overflow": {
+		"pixels": 1730
+	},
+	"hunt/uioverflow-08-chips-wrap-height-overflow": {
+		"pixels": 0
+	},
+	"hunt/uioverflow-09-chips-wrap-align-center-overflow": {
+		"pixels": 0
+	},
+	"hunt/uioverflow-10-chip-wider-than-row-center": {
+		"pixels": 0
+	},
+	"hunt/uioverflow-11-button-label-nowrap-fixed-width": {
+		"pixels": 630
+	},
+	"hunt/uioverflow-12-button-label-wrap-fixed-height": {
+		"pixels": 899
+	},
+	"hunt/uioverflow-13-card-content-wider-than-card": {
+		"pixels": 0
+	},
+	"hunt/uioverflow-14-card-min-width-beats-max": {
+		"pixels": 0
+	},
+	"hunt/uioverflow-15-flex-min-max-clamp-overflow": {
+		"pixels": 0
+	},
+	"hunt/uioverflow-16-modal-centered-taller-than-frame": {
+		"pixels": 0
+	},
+	"hunt/uioverflow-17-modal-shrink-blocked-by-content": {
+		"pixels": 0
+	},
+	"hunt/uioverflow-18-sidebar-main-min-content-overflow": {
+		"pixels": 0
+	},
+	"hunt/uioverflow-19-sidebar-main-shrink-weights": {
+		"pixels": 0
+	},
+	"hunt/uioverflow-20-avatar-stack-negative-margin-overflow": {
+		"pixels": 916
+	},
+	"hunt/uioverflow-21-avatar-stack-centered-negative": {
+		"pixels": 612
+	},
+	"hunt/uioverflow-22-header-nowrap-title-fixed-actions": {
+		"pixels": 2103
+	},
+	"hunt/uioverflow-23-header-title-min-width-zero": {
+		"pixels": 1408
+	},
+	"hunt/uioverflow-24-tile-grid-fixed-tracks-overflow": {
+		"pixels": 0
+	},
+	"hunt/uioverflow-25-clip-centered-content": {
+		"pixels": 0
+	},
+	"hunt/w3a-01-fr-sum-under-one-wide": {
+		"pixels": 0
+	},
+	"hunt/w3a-02-fr-sum-under-one-minmax": {
+		"pixels": 0
+	},
+	"hunt/w3a-03-fr-rows-sum-under-one": {
+		"pixels": 0
+	},
+	"hunt/w3a-04-fr-minmax-px-frac": {
+		"pixels": 0
+	},
+	"hunt/w3a-05-fr-two-wide-items-freeze": {
+		"pixels": 0
+	},
+	"hunt/w3a-06-percent-tracks-with-fr-and-gap": {
+		"pixels": 0
+	},
+	"hunt/w3a-07-percent-over-100-overflow": {
+		"pixels": 0
+	},
+	"hunt/w3a-08-percent-track-hug-flex-row": {
+		"pixels": 0
+	},
+	"hunt/w3a-09-fr-track-hug-flex-row": {
+		"pixels": 0
+	},
+	"hunt/w3a-10-minmax-auto-fr-hug": {
+		"pixels": 0
+	},
+	"hunt/w3a-11-span-two-auto-one-fixed": {
+		"pixels": 0
+	},
+	"hunt/w3a-12-span-fr-fr-item-wide": {
+		"pixels": 0
+	},
+	"hunt/w3a-13-span-auto-fr-item-wide": {
+		"pixels": 0
+	},
+	"hunt/w3a-14-span-with-gap-auto": {
+		"pixels": 0
+	},
+	"hunt/w3a-15-span-minmax-fixed-limit": {
+		"pixels": 0
+	},
+	"hunt/w3a-16-auto-fill-gap-count": {
+		"pixels": 0
+	},
+	"hunt/w3a-17-auto-fill-with-fixed-siblings": {
+		"pixels": 0
+	},
+	"hunt/w3a-18-auto-fit-few-items-stretch": {
+		"pixels": 0
+	},
+	"hunt/w3a-19-auto-fill-few-items-empty-tracks": {
+		"pixels": 0
+	},
+	"hunt/w3a-20-auto-fill-percent-min": {
+		"pixels": 0
+	},
+	"hunt/w3a-21-auto-fill-hug-max-width": {
+		"pixels": 0
+	},
+	"hunt/w3a-22-auto-fit-explicit-placement": {
+		"pixels": 8000,
+		"boxes": {
+			"a": 50,
+			"b": 50
+		}
+	},
+	"hunt/w3a-23-auto-fill-padding-border": {
+		"pixels": 0
+	},
+	"hunt/w3a-24-repeat-multi-track-pattern": {
+		"pixels": 0
+	},
+	"hunt/w3a-25-repeat-auto-fill-two-track-pattern": {
+		"pixels": 9600,
+		"boxes": {
+			"b": 20,
+			"c": 20,
+			"d": 20,
+			"e": 40
+		},
+		"warnings": [
+			"<div data-name=\"grid\"> grid-template-columns: repeat(auto-fill, 40px 60px) — repeat(auto-fill) repeats one track here; the first was used; write repeat(auto-fill, minmax(200px, 1fr))"
+		]
+	},
+	"hunt/w3a-26-gap-overflow-fr-negative": {
+		"pixels": 0
+	},
+	"hunt/w3a-27-gap-overflow-auto-stretch": {
+		"pixels": 0
+	},
+	"hunt/w3a-28-percent-gap": {
+		"pixels": 8640,
+		"boxes": {
+			"c": 4,
+			"d": 4
+		}
+	},
+	"hunt/w3a-29-item-max-width-auto-track": {
+		"pixels": 0
+	},
+	"hunt/w3a-30-item-min-width-in-minmax-px": {
+		"pixels": 0
+	},
+	"hunt/w3a-31-item-percent-width-auto-track": {
+		"pixels": 0
+	},
+	"hunt/w3a-32-item-margin-in-fr-track": {
+		"pixels": 0
+	},
+	"hunt/w3a-33-nested-grid-fr-in-fr": {
+		"pixels": 0
+	},
+	"hunt/w3a-34-nested-grid-auto-in-auto": {
+		"pixels": 0
+	},
+	"hunt/w3a-35-nested-grid-percent-tracks": {
+		"pixels": 0
+	},
+	"hunt/w3a-36-rows-mixed-px-fr-auto": {
+		"pixels": 0
+	},
+	"hunt/w3a-37-rows-span-auto-fr": {
+		"pixels": 0
+	},
+	"hunt/w3a-38-rows-span-auto-hug": {
+		"pixels": 0
+	},
+	"hunt/w3a-39-rows-minmax-auto-1fr-hug": {
+		"pixels": 0
+	},
+	"hunt/w3a-40-rows-fr-hug-min-height": {
+		"pixels": 0
+	},
+	"hunt/w3a-41-rows-fr-max-height": {
+		"pixels": 0
+	},
+	"hunt/w3a-42-rows-percent-hug": {
+		"pixels": 0
+	},
+	"hunt/w3a-43-rows-percent-definite": {
+		"pixels": 0
+	},
+	"hunt/w3a-44-item-max-height-auto-row": {
+		"pixels": 0
+	},
+	"hunt/w3a-45-item-min-height-fr-row": {
+		"pixels": 0
+	},
+	"hunt/w3a-46-percent-item-single-auto-track": {
+		"pixels": 0
+	},
+	"hunt/w3a-47-percent-item-hug-grid": {
+		"pixels": 0
+	},
+	"hunt/w3a-48-percent-item-in-fr-track": {
+		"pixels": 0
+	},
+	"hunt/w3a-49-span-limit-two-tracks": {
+		"pixels": 0
+	},
+	"hunt/w3a-50-span-fixed-limit-hug": {
+		"pixels": 0
+	},
+	"hunt/w3a-51-auto-fit-interior-gap": {
+		"pixels": 12800,
+		"boxes": {
+			"a": 80,
+			"b": 80
+		}
+	},
+	"hunt/w3a-52-auto-fit-fixed-px-collapse": {
+		"pixels": 0
+	},
+	"hunt/w3a-53-auto-fit-sibling-fixed": {
+		"pixels": 0
+	},
+	"hunt/w3a-54-auto-fit-span-item": {
+		"pixels": 0
+	},
+	"hunt/w3a-55-percent-max-width-auto-track": {
+		"pixels": 0
+	},
+	"hunt/w3a-56-percent-min-width-auto-track": {
+		"pixels": 0
+	},
+	"hunt/w3a-57-percent-min-width-fr-tracks": {
+		"pixels": 0
+	},
+	"hunt/w3a-58-percent-width-span-auto": {
+		"pixels": 0
+	},
+	"hunt/w3a-59-span-rows-limit": {
+		"pixels": 0
+	},
+	"hunt/w3a-60-minmax-px-auto-span": {
+		"pixels": 0
+	},
+	"hunt/w3a-61-minmax-auto-px-spans-grow": {
+		"pixels": 0
+	},
+	"hunt/w3a-62-span-over-limit-beyond": {
+		"pixels": 0
+	},
+	"hunt/w3a-63-min-content-keyword-track": {
+		"pixels": 0
+	},
+	"hunt/w3a-64-minmax-min-content-fr": {
+		"pixels": 0
+	},
+	"hunt/w3a-65-minmax-px-max-content": {
+		"pixels": 0
+	},
+	"hunt/w3a-66-auto-tracks-different-limits-free": {
+		"pixels": 0
+	},
+	"hunt/w3a-67-minmax-px-pct": {
+		"pixels": 0
+	},
+	"hunt/w3a-68-nested-grid-hug-in-fr-min-content": {
+		"pixels": 0
+	},
+	"hunt/w3a-69-nested-grid-fr-min-content-inside": {
+		"pixels": 0
+	},
+	"hunt/w3a-70-nested-grid-in-flex-row-grow": {
+		"pixels": 0
+	},
+	"hunt/w3a-71-nested-grid-max-width-item": {
+		"pixels": 0
+	},
+	"hunt/w3a-72-grid-item-min-height-row-stretch": {
+		"pixels": 0
+	},
+	"hunt/w3a-73-rows-gap-overflow-fr": {
+		"pixels": 0
+	},
+	"hunt/w3a-74-auto-rows-stretch-spread": {
+		"pixels": 0
+	},
+	"hunt/w3a-75-rows-auto-minmax-limit-stretch": {
+		"pixels": 0
+	},
+	"hunt/w3a-76-rows-auto-min-size-fr": {
+		"pixels": 0
+	},
+	"hunt/w3a-77-rows-implicit-explicit-mix": {
+		"pixels": 0
+	},
+	"hunt/w3a-78-fr-with-padding-items": {
+		"pixels": 0
+	},
+	"hunt/w3a-79-hug-grid-max-width-fr": {
+		"pixels": 0
+	},
+	"hunt/w3a-80-hug-grid-min-width-auto": {
+		"pixels": 0
+	},
+	"hunt/w3a-81-hug-grid-gap-in-column": {
+		"pixels": 0
+	},
+	"hunt/w3b-01-place-self-two-values": {
+		"pixels": 0
+	},
+	"hunt/w3b-02-place-items-hug-child": {
+		"pixels": 0
+	},
+	"hunt/w3b-03-justify-self-keywords": {
+		"pixels": 0
+	},
+	"hunt/w3b-04-align-self-end-overflow-up": {
+		"pixels": 0
+	},
+	"hunt/w3b-05-auto-margins-overflowing-item": {
+		"pixels": 0
+	},
+	"hunt/w3b-06-auto-margin-in-span-with-gap": {
+		"pixels": 0
+	},
+	"hunt/w3b-07-auto-margin-beats-justify-self-hug": {
+		"pixels": 0
+	},
+	"hunt/w3b-08-negative-lines-four-cols": {
+		"pixels": 0
+	},
+	"hunt/w3b-09-negative-start-with-span": {
+		"pixels": 0
+	},
+	"hunt/w3b-10-negative-line-with-implicit-cols": {
+		"pixels": 0
+	},
+	"hunt/w3b-11-span-end-defined-start-span": {
+		"pixels": 0
+	},
+	"hunt/w3b-12-grid-area-shorthand-four": {
+		"pixels": 0
+	},
+	"hunt/w3b-13-grid-area-two-and-one-value": {
+		"pixels": 0
+	},
+	"hunt/w3b-14-overlap-same-cell-stacking": {
+		"pixels": 0
+	},
+	"hunt/w3b-15-auto-placement-skips-overlap": {
+		"pixels": 0
+	},
+	"hunt/w3b-16-container-padding-border-justify-center": {
+		"pixels": 0
+	},
+	"hunt/w3b-17-item-border-padding-stretch": {
+		"pixels": 0
+	},
+	"hunt/w3b-18-item-padding-wider-than-track": {
+		"pixels": 0
+	},
+	"hunt/w3b-19-stretch-min-width-over-area": {
+		"pixels": 0
+	},
+	"hunt/w3b-20-max-width-with-justify-center": {
+		"pixels": 0
+	},
+	"hunt/w3b-21-aspect-ratio-normal-alignment": {
+		"pixels": 0
+	},
+	"hunt/w3b-22-aspect-ratio-stretch-clamp": {
+		"pixels": 0
+	},
+	"hunt/w3b-23-aspect-ratio-center-self": {
+		"pixels": 0
+	},
+	"hunt/w3b-24-min-height-stretch-align-center": {
+		"pixels": 0
+	},
+	"hunt/w3b-25-row-span-align-center-gaps": {
+		"pixels": 0
+	},
+	"hunt/w3b-26-align-content-end-padding-gaps": {
+		"pixels": 0
+	},
+	"hunt/w3b-27-space-evenly-with-spans-gaps": {
+		"pixels": 0
+	},
+	"hunt/w3b-28-justify-content-negative-with-stretch-items": {
+		"pixels": 0
+	},
+	"hunt/w3b-29-place-content-fr-tracks-no-free": {
+		"pixels": 0
+	},
+	"hunt/w3b-30-percent-sizes-and-margins-of-area": {
+		"pixels": 0
+	},
+	"hunt/w3b-31-percent-height-child-in-item": {
+		"pixels": 0
+	},
+	"hunt/w3b-32-negative-margins-items": {
+		"pixels": 0
+	},
+	"hunt/w3b-33-implicit-rows-align-items-center": {
+		"pixels": 0
+	},
+	"hunt/w3b-34-align-items-end-auto-rows-spans": {
+		"pixels": 0
+	},
+	"hunt/w3b-35-baseline-align-empty-boxes": {
+		"pixels": 0
+	},
+	"hunt/w3b-36-nested-grid-item-place-self": {
+		"pixels": 0
+	},
+	"hunt/w3b-37-flex-item-in-grid-hug-stretch": {
+		"pixels": 0
+	},
+	"hunt/w3b-38-percent-padding-of-area": {
+		"pixels": 0
+	},
+	"hunt/w3b-39-baseline-self-mixed": {
+		"pixels": 0
+	},
+	"hunt/w3b-40-width-100-with-margins": {
+		"pixels": 0
+	},
+	"hunt/w3b-41-rows-negative-no-explicit": {
+		"pixels": 9600,
+		"boxes": {
+			"a": 30,
+			"c": 30
+		}
+	},
+	"hunt/w3b-42-span-wider-than-grid": {
+		"pixels": 0
+	},
+	"hunt/w3b-43-max-height-align-end-stretch": {
+		"pixels": 0
+	},
+	"hunt/w3b-44-auto-rows-margin-center-hug": {
+		"pixels": 0
+	},
+	"hunt/w3b-45-gap-padding-place-content-end": {
+		"pixels": 0
+	},
+	"hunt/w3b-46-justify-self-stretch-hug-nested": {
+		"pixels": 0
+	},
+	"hunt/w3b-47-fr-span-item-center": {
+		"pixels": 0
+	},
+	"hunt/w3b-48-auto-track-percent-width": {
+		"pixels": 0
+	},
+	"hunt/w3c-01-long-word-block-overflow": {
+		"pixels": 2095
+	},
+	"hunt/w3c-02-long-word-flex-item-shrink": {
+		"pixels": 1073
+	},
+	"hunt/w3c-03-line-height-normal": {
+		"pixels": 8031
+	},
+	"hunt/w3c-04-line-height-unitless-fraction": {
+		"pixels": 5354
+	},
+	"hunt/w3c-05-line-height-px-smaller-than-font": {
+		"pixels": 4477
+	},
+	"hunt/w3c-06-padding-border-wrap-shrink": {
+		"pixels": 2882
+	},
+	"hunt/w3c-07-column-multiline-heights-gap": {
+		"pixels": 7707
+	},
+	"hunt/w3c-08-baseline-sizes": {
+		"pixels": 4532,
 		"boxes": {
 			"big": 3.2,
-			"small": 3.2
+			"mid": 3.2,
+			"small": 3.7
 		}
+	},
+	"hunt/w3c-09-baseline-padding": {
+		"pixels": 3813,
+		"boxes": {
+			"b": 3.5,
+			"c": 3.5
+		}
+	},
+	"hunt/w3c-10-baseline-multiline-first-line": {
+		"pixels": 6374,
+		"boxes": {
+			"single": 2.3,
+			"wrap": 2.3,
+			"wrap-text": 2.3
+		}
+	},
+	"hunt/w3c-11-baseline-box-no-text": {
+		"pixels": 1702,
+		"boxes": {
+			"blk": 1.2,
+			"t": 1.2,
+			"t2": 1.2
+		}
+	},
+	"hunt/w3c-12-grid-auto-track-long-word": {
+		"pixels": 2489
+	},
+	"hunt/w3c-13-grid-fr-long-word": {
+		"pixels": 2302
+	},
+	"hunt/w3c-14-grid-row-heights-wrapped-text": {
+		"pixels": 4584
+	},
+	"hunt/w3c-15-hug-text-fit-content-in-column-start": {
+		"pixels": 4172
+	},
+	"hunt/w3c-16-hug-text-center-column": {
+		"pixels": 4356
+	},
+	"hunt/w3c-17-nowrap-hug-in-row": {
+		"pixels": 2555
+	},
+	"hunt/w3c-18-width-min-max-fit-content": {
+		"pixels": 4156
+	},
+	"hunt/w3c-19-ellipsis-grid-cell": {
+		"pixels": 1392
+	},
+	"hunt/w3c-20-ellipsis-padding-border": {
+		"pixels": 1080
+	},
+	"hunt/w3c-21-nowrap-overflow-hidden-no-min-zero": {
+		"pixels": 817
+	},
+	"hunt/w3c-22-inline-span-bigger-font-line-box": {
+		"pixels": 6388
+	},
+	"hunt/w3c-23-whitespace-collapse-widths": {
+		"pixels": 2144
+	},
+	"hunt/w3c-24-white-space-pre-lines": {
+		"pixels": 4834
+	},
+	"hunt/w3c-25-hyphen-break-opportunities": {
+		"pixels": 1919
+	},
+	"hunt/w3c-26-break-all-min-content": {
+		"pixels": 1844
+	},
+	"hunt/w3c-27-overflow-wrap-anywhere-flex": {
+		"pixels": 1844
+	},
+	"hunt/w3c-28-abs-text-shrink-to-fit": {
+		"pixels": 2302
+	},
+	"hunt/w3c-29-wrap-row-text-items": {
+		"pixels": 3053
+	},
+	"hunt/w3c-30-flex-basis-zero-text-grow": {
+		"pixels": 4409
+	},
+	"hunt/w3c-31-percent-width-text-wrap": {
+		"pixels": 3510
+	},
+	"hunt/w3c-32-text-margins-block-height": {
+		"pixels": 3559
+	},
+	"hunt/w3c-33-empty-and-space-only-text": {
+		"pixels": 0
+	},
+	"hunt/w3c-34-text-align-spans": {
+		"pixels": 25296,
+		"boxes": {
+			"cs": 3,
+			"rs": 3,
+			"ws": 15.8
+		}
+	},
+	"hunt/w3c-35-heading-body-stack-hug": {
+		"pixels": 15442
+	},
+	"hunt/w3c-36-lh-em-inherit-big-child": {
+		"pixels": 3745
+	},
+	"hunt/w3c-37-lh-percent-inherit": {
+		"pixels": 3745
+	},
+	"hunt/w3c-38-lh-px-nested-span-shrink": {
+		"pixels": 3174
+	},
+	"hunt/w3c-39-lh-unitless-span": {
+		"pixels": 3524
+	},
+	"hunt/w3c-40-min-width-zero-text-collapse": {
+		"pixels": 1768
+	},
+	"hunt/w3c-41-zero-width-text": {
+		"pixels": 890
+	},
+	"hunt/w3c-42-fixed-height-text-overflow": {
+		"pixels": 3224
+	},
+	"hunt/w3c-43-anon-text-in-flex": {
+		"pixels": 768,
+		"warnings": [
+			"<div data-name=\"row\"> — the text \"Loose text here\" sits beside elements, so it has no layer of its own; put it in its own element, such as a <span> or a <p>"
+		]
+	},
+	"hunt/w3c-44-text-with-block-sibling": {
+		"pixels": 2847,
+		"warnings": [
+			"<div data-name=\"box\"> — the text \"Lead text before\" sits beside elements, so it has no layer of its own; put it in its own element, such as a <span> or a <p>"
+		]
+	},
+	"hunt/w3c-45-grid-span-text": {
+		"pixels": 10276,
+		"boxes": {
+			"b": 62.9,
+			"fixed": 62.9
+		}
+	},
+	"hunt/w3c-46-grid-auto-overflow-shrink": {
+		"pixels": 2401
+	},
+	"hunt/w3c-47-grid-baseline": {
+		"pixels": 2772,
+		"boxes": {
+			"a": 1.4,
+			"b": 1.4,
+			"c": 0.8
+		}
+	},
+	"hunt/w3c-48-letter-spacing-wrap": {
+		"pixels": 2934
+	},
+	"hunt/w3c-49-nested-hug-padded-text": {
+		"pixels": 3479
+	},
+	"hunt/w3c-50-shrink-two-text-items": {
+		"pixels": 4149
+	},
+	"hunt/w3c-51-baseline-wrap-lines": {
+		"pixels": 5838,
+		"boxes": {
+			"a": 2.9,
+			"b": 2.9,
+			"c": 2.9,
+			"d": 2.7
+		}
+	},
+	"hunt/w3c-52-pre-wrap-trailing-newline": {
+		"pixels": 1338
+	},
+	"hunt/w3c-53-pre-in-flex-shrink": {
+		"pixels": 1720
+	},
+	"hunt/w3c-54-default-headings": {
+		"pixels": 6307
+	},
+	"hunt/w3c-55-line-clamp-height": {
+		"pixels": 5252,
+		"warnings": [
+			"<p data-name=\"a\"> -webkit-line-clamp: 2 — browsers clamp only a display: -webkit-box, so it was ignored; add display: -webkit-box and -webkit-box-orient: vertical",
+			"<p data-name=\"b\"> -webkit-line-clamp: 3 — browsers clamp only a display: -webkit-box, so it was ignored; add display: -webkit-box and -webkit-box-orient: vertical"
+		]
+	},
+	"hunt/w3c-56-flex-col-hug-text-in-row": {
+		"pixels": 5504
+	},
+	"hunt/w3c-57-text-center-column-wrap-width": {
+		"pixels": 5299
+	},
+	"hunt/w3c-58-text-abs-both-insets": {
+		"pixels": 4020
+	},
+	"hunt/w3c-59-wrap-flex-text-chips-grow": {
+		"pixels": 2876
+	},
+	"hunt/w3d-01-width-plus-grow": {
+		"pixels": 0
+	},
+	"hunt/w3d-02-basis-zero-beats-width": {
+		"pixels": 0
+	},
+	"hunt/w3d-03-basis-px-beats-width": {
+		"pixels": 0
+	},
+	"hunt/w3d-04-basis-percent-padding-parent": {
+		"pixels": 0
+	},
+	"hunt/w3d-05-basis-content-with-width": {
+		"pixels": 0
+	},
+	"hunt/w3d-06-auto-min-max-width": {
+		"pixels": 0
+	},
+	"hunt/w3d-07-grow-max-freeze-weights": {
+		"pixels": 0
+	},
+	"hunt/w3d-08-shrink-min-freeze": {
+		"pixels": 0
+	},
+	"hunt/w3d-09-shorthand-mix": {
+		"pixels": 0
+	},
+	"hunt/w3d-10-flex-none-hug-content": {
+		"pixels": 0
+	},
+	"hunt/w3d-11-auto-margins-both-axes": {
+		"pixels": 0
+	},
+	"hunt/w3d-12-auto-margin-top-with-center": {
+		"pixels": 0
+	},
+	"hunt/w3d-13-align-self-overrides": {
+		"pixels": 0
+	},
+	"hunt/w3d-14-baseline-padding-border": {
+		"pixels": 2090,
+		"boxes": {
+			"b": 1.3,
+			"c": 1.3
+		}
+	},
+	"hunt/w3d-15-baseline-nested-box": {
+		"pixels": 2991,
+		"boxes": {
+			"a": 1.3,
+			"b": 1.3,
+			"b-t": 1.3,
+			"c": 1.3,
+			"c-s": 1.3,
+			"c-t": 1.3
+		}
+	},
+	"hunt/w3d-16-baseline-nested-row-margin": {
+		"pixels": 1727,
+		"boxes": {
+			"b": 0.9,
+			"b-t": 0.9,
+			"c": 0.9,
+			"c-t": 0.9
+		}
+	},
+	"hunt/w3d-17-baseline-self-mix": {
+		"pixels": 4369,
+		"boxes": {
+			"b": 2.6,
+			"c": 2.6,
+			"d": 2.6
+		}
+	},
+	"hunt/w3d-18-nested-row-in-row-grow": {
+		"pixels": 0
+	},
+	"hunt/w3d-19-hug-row-grow-basis": {
+		"pixels": 0
+	},
+	"hunt/w3d-20-hug-row-grow-min-width": {
+		"pixels": 0
+	},
+	"hunt/w3d-21-hug-row-grow-nested-content": {
+		"pixels": 0
+	},
+	"hunt/w3d-22-basis-px-under-content-min": {
+		"pixels": 0
+	},
+	"hunt/w3d-23-basis-zero-padding-grow": {
+		"pixels": 0
+	},
+	"hunt/w3d-24-max-width-padding-freeze": {
+		"pixels": 0
+	},
+	"hunt/w3d-25-width-grow-max": {
+		"pixels": 0
+	},
+	"hunt/w3d-26-basis-under-min-shrink": {
+		"pixels": 0
+	},
+	"hunt/w3d-27-grow-mixed-auto-hug": {
+		"pixels": 0
+	},
+	"hunt/w3d-28-negative-margin-grow": {
+		"pixels": 0
+	},
+	"hunt/w3d-29-margins-gap-grow": {
+		"pixels": 0
+	},
+	"hunt/w3d-30-stretch-auto-cross-margins": {
+		"pixels": 0
+	},
+	"hunt/w3d-31-percent-width-grow": {
+		"pixels": 0
+	},
+	"hunt/w3d-32-min-width-percent-shrink": {
+		"pixels": 0
+	},
+	"hunt/w3d-33-nested-hug-row-center": {
+		"pixels": 0
+	},
+	"hunt/w3d-34-column-in-row-grow-cross": {
+		"pixels": 0
+	},
+	"hunt/w3d-35-order-property": {
+		"pixels": 0
+	},
+	"hunt/w3d-36-flex-one-ignores-width": {
+		"pixels": 0
+	},
+	"hunt/w3d-37-fractional-shrink": {
+		"pixels": 0
+	},
+	"hunt/w3d-38-fractional-grow-sum-over-one": {
+		"pixels": 0
+	},
+	"hunt/w3d-39-fixed-width-max-shrink": {
+		"pixels": 0
+	},
+	"hunt/w3d-40-min-width-over-container": {
+		"pixels": 0
+	},
+	"hunt/w3d-41-baseline-fixed-width-text": {
+		"pixels": 1421
+	},
+	"hunt/w3d-42-baseline-stretch-self": {
+		"pixels": 1634
+	},
+	"hunt/w3d-43-baseline-taller-than-container": {
+		"pixels": 746
+	},
+	"hunt/w3d-44-baseline-nested-row-border": {
+		"pixels": 843
+	},
+	"hunt/w3d-45-baseline-column-nested": {
+		"pixels": 682
+	},
+	"hunt/w3d-46-baseline-grow-items": {
+		"pixels": 1584
+	},
+	"hunt/w3d-47-nested-row-percent-widths": {
+		"pixels": 0
+	},
+	"hunt/w3d-48-hug-row-basis-percent": {
+		"pixels": 0
+	},
+	"hunt/w3d-49-hug-row-grow-max-width": {
+		"pixels": 0
+	},
+	"hunt/w3d-50-hug-row-in-column-center": {
+		"pixels": 0
+	},
+	"hunt/w3d-51-hug-row-max-width-shrink": {
+		"pixels": 0
+	},
+	"hunt/w3d-52-hug-row-min-width-grow": {
+		"pixels": 0
+	},
+	"hunt/w3d-53-auto-margin-grow-sibling-hug": {
+		"pixels": 0
+	},
+	"hunt/w3d-54-align-self-baseline-margins": {
+		"pixels": 967
+	},
+	"hunt/w3d-55-basis-zero-text-grow": {
+		"pixels": 0
+	},
+	"hunt/w3d-56-fixed-width-shrink-nested-min": {
+		"pixels": 0
+	},
+	"hunt/w3d-57-basis-zero-min-width-shrink": {
+		"pixels": 0
+	},
+	"hunt/w3d-58-basis-below-padding": {
+		"pixels": 0
+	},
+	"hunt/w3d-59-basis-percent-min-clamp": {
+		"pixels": 0
+	},
+	"hunt/w3d-60-width-grow-shrink-auto-min": {
+		"pixels": 0
+	},
+	"hunt/w3d-61-align-self-stretch-hug-padding": {
+		"pixels": 0
+	},
+	"hunt/w3d-62-flex-basis-zero-hug-row": {
+		"pixels": 0
+	},
+	"hunt/w3e-01-pct-padding-vertical-block": {
+		"pixels": 0
+	},
+	"hunt/w3e-02-pct-padding-flex-column-item": {
+		"pixels": 0
+	},
+	"hunt/w3e-03-pct-margin-top-flex-row-item": {
+		"pixels": 0
+	},
+	"hunt/w3e-04-pct-margin-grid-item": {
+		"pixels": 0
+	},
+	"hunt/w3e-05-pct-gap-flex-row": {
+		"pixels": 0
+	},
+	"hunt/w3e-06-pct-gap-flex-column-fixed-height": {
+		"pixels": 0
+	},
+	"hunt/w3e-07-pct-gap-grid": {
+		"pixels": 0
+	},
+	"hunt/w3e-08-calc-pct-plus-px-nested": {
+		"pixels": 0
+	},
+	"hunt/w3e-09-calc-in-padded-parent": {
+		"pixels": 0
+	},
+	"hunt/w3e-10-calc-thirds-with-gap": {
+		"pixels": 0
+	},
+	"hunt/w3e-11-calc-sum-of-percents": {
+		"pixels": 0
+	},
+	"hunt/w3e-12-min-pct-px-width": {
+		"pixels": 0
+	},
+	"hunt/w3e-13-clamp-pct-width-two-parents": {
+		"pixels": 0
+	},
+	"hunt/w3e-14-max-width-then-min-width-fn-order": {
+		"pixels": 0
+	},
+	"hunt/w3e-15-height-clamp-pct-fixed-parent": {
+		"pixels": 0
+	},
+	"hunt/w3e-16-padding-calc-pct-px": {
+		"pixels": 0
+	},
+	"hunt/w3e-17-padding-min-max-pct": {
+		"pixels": 0
+	},
+	"hunt/w3e-18-gap-calc-and-min-pct": {
+		"pixels": 0
+	},
+	"hunt/w3e-19-min-over-max-pct": {
+		"pixels": 0
+	},
+	"hunt/w3e-20-max-width-pct-hugging-parent": {
+		"pixels": 0
+	},
+	"hunt/w3e-21-chain-nested-width-pct": {
+		"pixels": 0
+	},
+	"hunt/w3e-22-chain-nested-height-pct": {
+		"pixels": 0
+	},
+	"hunt/w3e-23-height-pct-through-auto-middle": {
+		"pixels": 0
+	},
+	"hunt/w3e-24-grid-tracks-pct-fr-pct-gap": {
+		"pixels": 0
+	},
+	"hunt/w3e-25-grid-pct-tracks-gap-overflow": {
+		"pixels": 0
+	},
+	"hunt/w3e-26-grid-rows-pct-auto": {
+		"pixels": 0
+	},
+	"hunt/w3e-27-grid-pct-tracks-hug-parent": {
+		"pixels": 0
+	},
+	"hunt/w3e-28-grid-item-pct-with-padding-track": {
+		"pixels": 0
+	},
+	"hunt/w3e-29-flex-column-item-width-pct-auto-basis": {
+		"pixels": 0
+	},
+	"hunt/w3e-30-flex-row-item-height-pct-auto-basis": {
+		"pixels": 0
+	},
+	"hunt/w3e-31-flex-row-pct-widths-with-grow-sibling": {
+		"pixels": 0
+	},
+	"hunt/w3e-32-pct-width-in-hugging-parent": {
+		"pixels": 0
+	},
+	"hunt/w3e-33-pct-padding-in-hugging-parent": {
+		"pixels": 0
+	},
+	"hunt/w3e-34-pct-width-border-and-padding": {
+		"pixels": 0
+	},
+	"hunt/w3e-35-pct-margin-negative-auto": {
+		"pixels": 0
+	},
+	"hunt/w3e-36-min-height-pct-auto-parent": {
+		"pixels": 0
+	},
+	"hunt/w3e-37-flex-basis-calc-pct-gap": {
+		"pixels": 0
+	},
+	"hunt/w3e-38-flex-basis-pct-column-auto-parent": {
+		"pixels": 0
+	},
+	"hunt/w3e-39-flex-item-pct-width-nested-pct-pad": {
+		"pixels": 0
+	},
+	"hunt/w3e-40-pct-width-absolute-in-padded-pct": {
+		"pixels": 0
+	},
+	"hunt/w3e-41-grid-item-pct-padding-of-area": {
+		"pixels": 0
+	},
+	"hunt/w3e-42-grid-item-pct-margin-auto-track": {
+		"pixels": 0
+	},
+	"hunt/w3e-43-flex-column-item-pct-margin-vertical": {
+		"pixels": 0
+	},
+	"hunt/w3e-44-abs-pct-margin-padding": {
+		"pixels": 0
+	},
+	"hunt/w3e-45-calc-min-nested": {
+		"pixels": 0
+	},
+	"hunt/w3e-46-calc-min-max-width-height": {
+		"pixels": 0
+	},
+	"hunt/w3e-47-calc-height-auto-parent": {
+		"pixels": 28000,
+		"boxes": {
+			"a": 20,
+			"b": 35
+		}
+	},
+	"hunt/w3e-48-flex-wrap-pct-widths": {
+		"pixels": 0
+	},
+	"hunt/w3e-49-flex-wrap-pct-basis-gap": {
+		"pixels": 0
+	},
+	"hunt/w3e-50-height-100-chain-from-frame": {
+		"pixels": 0
+	},
+	"hunt/w3e-51-flex-item-pct-min-max-shrink": {
+		"pixels": 0
+	},
+	"hunt/w3e-52-flex-item-max-pct-grow": {
+		"pixels": 0
+	},
+	"hunt/w3e-53-grid-minmax-pct-tracks": {
+		"pixels": 0
+	},
+	"hunt/w3e-54-grid-calc-track": {
+		"pixels": 0
+	},
+	"hunt/w3e-55-grid-pct-track-auto-height-container": {
+		"pixels": 0
+	},
+	"hunt/w3e-56-grid-item-pct-size-spanning": {
+		"pixels": 0
+	},
+	"hunt/w3e-57-pct-width-margin-auto-flex": {
+		"pixels": 0
+	},
+	"hunt/w3e-58-pct-width-text-child-hug": {
+		"pixels": 2275
+	},
+	"hunt/w3e-59-pct-width-inside-padded-hug-row": {
+		"pixels": 0
+	},
+	"hunt/w3e-60-pct-height-in-aspect-ratio-parent": {
+		"pixels": 0
+	},
+	"hunt/w3e-61-pct-width-with-negative-margin-flow": {
+		"pixels": 0
+	},
+	"hunt/w3e-62-pct-offsets-relative": {
+		"pixels": 0
+	},
+	"hunt/w3e-63-pct-padding-flex-item-stretch-col-nested": {
+		"pixels": 0
+	},
+	"hunt/w3e-64-clamp-height-in-grid-row-pct": {
+		"pixels": 0
+	},
+	"hunt/w3e-65-width100-with-margins": {
+		"pixels": 0
+	},
+	"hunt/w3e-66-height100-column-sibling": {
+		"pixels": 0
+	},
+	"hunt/w3e-67-height100-flex-row-margin": {
+		"pixels": 0
+	},
+	"hunt/w3e-68-width100-two-siblings-row": {
+		"pixels": 0
+	},
+	"hunt/w3e-69-width100-grow-sibling": {
+		"pixels": 0
+	},
+	"hunt/w3e-70-width100-in-hug-parent": {
+		"pixels": 0
+	},
+	"hunt/w3e-71-wrap-width100-rows": {
+		"pixels": 0
+	},
+	"hunt/w3e-72-width100-min-width-override": {
+		"pixels": 0
+	},
+	"hunt/w3e-73-width100-padding-parent-calc": {
+		"pixels": 0
+	},
+	"hunt/w3f-01-rel-in-grid": {
+		"pixels": 0
+	},
+	"hunt/w3f-02-rel-block-offsets": {
+		"pixels": 0
+	},
+	"hunt/w3f-03-rel-all-four": {
+		"pixels": 0
+	},
+	"hunt/w3f-04-rel-auto-width-offset": {
+		"pixels": 0
+	},
+	"hunt/w3f-05-rel-hug-parent": {
+		"pixels": 0
+	},
+	"hunt/w3f-06-rel-abs-child": {
+		"pixels": 0
+	},
+	"hunt/w3f-07-abs-margins-left-top": {
+		"pixels": 0
+	},
+	"hunt/w3f-08-abs-margins-stretch": {
+		"pixels": 0
+	},
+	"hunt/w3f-09-abs-margin-negative": {
+		"pixels": 0
+	},
+	"hunt/w3f-10-inset-1val": {
+		"pixels": 0
+	},
+	"hunt/w3f-11-inset-2val": {
+		"pixels": 0
+	},
+	"hunt/w3f-12-inset-3val": {
+		"pixels": 0
+	},
+	"hunt/w3f-13-inset-4val": {
+		"pixels": 0
+	},
+	"hunt/w3f-14-inset-auto-mix": {
+		"pixels": 0
+	},
+	"hunt/w3f-15-inset-negative": {
+		"pixels": 0
+	},
+	"hunt/w3f-16-inset-overrides-longhand": {
+		"pixels": 0
+	},
+	"hunt/w3f-17-opposite-insets-min-width": {
+		"pixels": 0
+	},
+	"hunt/w3f-18-opposite-insets-min-height": {
+		"pixels": 0
+	},
+	"hunt/w3f-19-abs-hug-content": {
+		"pixels": 0
+	},
+	"hunt/w3f-20-abs-hug-grid": {
+		"pixels": 0
+	},
+	"hunt/w3f-21-abs-hug-right-only": {
+		"pixels": 0
+	},
+	"hunt/w3f-22-abs-in-hidden": {
+		"pixels": 0
+	},
+	"hunt/w3f-23-abs-in-hidden-static": {
+		"pixels": 0
+	},
+	"hunt/w3f-24-nested-border-ancestors": {
+		"pixels": 0
+	},
+	"hunt/w3f-25-border-stretch-inset0": {
+		"pixels": 0
+	},
+	"hunt/w3f-26-border-percent-pos": {
+		"pixels": 0
+	},
+	"hunt/w3f-27-hug-parent-ignores-abs": {
+		"pixels": 0
+	},
+	"hunt/w3f-28-hug-block-parent-abs": {
+		"pixels": 0
+	},
+	"hunt/w3f-29-hug-only-abs-child": {
+		"pixels": 0
+	},
+	"hunt/w3f-30-auto-left-only": {
+		"pixels": 0
+	},
+	"hunt/w3f-31-auto-right-fill-width": {
+		"pixels": 0
+	},
+	"hunt/w3f-32-abs-static-pos-block": {
+		"pixels": 0
+	},
+	"hunt/w3f-33-abs-fill-percent-width": {
+		"pixels": 0
+	},
+	"hunt/w3f-34-rel-nested-chain": {
+		"pixels": 0
+	},
+	"hunt/w3f-35-rel-wrap-no-reflow": {
+		"pixels": 0
+	},
+	"hunt/w3f-36-rel-align-center": {
+		"pixels": 0
+	},
+	"hunt/w3f-37-rel-column-gap": {
+		"pixels": 0
+	},
+	"hunt/w3f-38-rel-flex-grow": {
+		"pixels": 0
+	},
+	"hunt/w3f-39-abs-in-stretched-flex-item": {
+		"pixels": 0
+	},
+	"hunt/w3f-40-abs-in-grow-item": {
+		"pixels": 0
+	},
+	"hunt/w3f-41-abs-in-grid-item": {
+		"pixels": 0
+	},
+	"hunt/w3f-42-abs-grid-container": {
+		"pixels": 0
+	},
+	"hunt/w3f-43-abs-calc-insets": {
+		"pixels": 0
+	},
+	"hunt/w3f-44-abs-hug-text": {
+		"pixels": 836
+	},
+	"hunt/w3f-45-abs-hug-text-wrap": {
+		"pixels": 2248
+	},
+	"hunt/w3f-46-abs-hug-min-width-fixed": {
+		"pixels": 0
+	},
+	"hunt/w3f-47-abs-hug-flex-grow-child": {
+		"pixels": 0
+	},
+	"hunt/w3f-48-abs-stretched-flex-grow": {
+		"pixels": 0
+	},
+	"hunt/w3f-49-abs-aspect-ratio": {
+		"pixels": 0
+	},
+	"hunt/w3f-50-abs-padding-border-stretch": {
+		"pixels": 0
+	},
+	"hunt/w3f-51-abs-overconstrained-margins": {
+		"pixels": 0
+	},
+	"hunt/w3f-52-abs-margin-auto-one-inset": {
+		"pixels": 0
+	},
+	"hunt/w3f-53-abs-pos-in-abs-hug": {
+		"pixels": 0
+	},
+	"hunt/w3f-54-abs-pct-in-hug-parent": {
+		"pixels": 0
+	},
+	"hunt/w3f-55-abs-in-hidden-border": {
+		"pixels": 0
+	},
+	"hunt/w3f-56-abs-in-hidden-hug": {
+		"pixels": 0
+	},
+	"hunt/w3f-57-abs-both-insets-hug-content": {
+		"pixels": 0
+	},
+	"hunt/w3f-58-abs-inset0-margin-auto-nosize": {
+		"pixels": 0
+	},
+	"hunt/w3f-59-rel-abs-nested-offsets": {
+		"pixels": 0
+	},
+	"hunt/w3f-60-abs-in-rel-flex-item-centered": {
+		"pixels": 0
+	},
+	"hunt/w3f-61-static-ignores-offsets": {
+		"pixels": 0,
+		"warnings": [
+			"<div data-name=\"a\"> top/left/right/bottom — offsets only move positioned nodes; add position: relative or absolute, or use padding and gap (also on 2 more elements)"
+		]
+	},
+	"hunt/w3f-62-static-offsets-block": {
+		"pixels": 0,
+		"warnings": [
+			"<div data-name=\"a\"> top/left/right/bottom — offsets only move positioned nodes; add position: relative or absolute, or use padding and gap (also on 1 more element)"
+		]
+	},
+	"hunt/w3f-63-static-offsets-grid": {
+		"pixels": 0,
+		"warnings": [
+			"<div data-name=\"a\"> top/left/right/bottom — offsets only move positioned nodes; add position: relative or absolute, or use padding and gap (also on 1 more element)"
+		]
+	},
+	"hunt/w3f-64-rel-inset-shorthand": {
+		"pixels": 0
+	},
+	"hunt/w3f-65-rel-auto-and-px": {
+		"pixels": 0
+	},
+	"hunt/w3f-66-rel-text-child": {
+		"pixels": 525
+	},
+	"hunt/w3f-67-abs-right-shrink-to-fit-min": {
+		"pixels": 0
+	},
+	"hunt/w3f-68-abs-min-content-text": {
+		"pixels": 1090
+	},
+	"hunt/w3f-69-abs-insets-exceed-parent": {
+		"pixels": 0
+	},
+	"hunt/w3f-70-abs-width-100pct-offset": {
+		"pixels": 0
+	},
+	"hunt/w3f-71-abs-min-max-percent": {
+		"pixels": 0
+	},
+	"hunt/w3f-72-abs-hug-column-center": {
+		"pixels": 0
+	},
+	"hunt/w3f-73-abs-in-flex-wrap-hug": {
+		"pixels": 0
+	},
+	"hunt/w3f-74-abs-grid-auto-hug": {
+		"pixels": 0
+	},
+	"hunt/w3f-75-abs-in-column-hug-no-height": {
+		"pixels": 0
+	},
+	"hunt/w3f-76-abs-child-of-abs-percent-h": {
+		"pixels": 0
+	},
+	"hunt/w3f-77-abs-bottom-text": {
+		"pixels": 895
+	},
+	"hunt/w3f-78-abs-stretch-aspect": {
+		"pixels": 0
+	},
+	"hunt/w3f-79-rel-in-hidden-overflow": {
+		"pixels": 0
+	},
+	"hunt/w3f-80-abs-zero-inset-border-box-hug": {
+		"pixels": 0
+	},
+	"hunt/w3f-81-abs-h100-hug-parent": {
+		"pixels": 0
+	},
+	"hunt/w3f-82-abs-h100-top-offset": {
+		"pixels": 0
+	},
+	"hunt/w3f-83-abs-pct-both-insets-ignored-w": {
+		"pixels": 0
+	},
+	"hunt/w3f-84-rel-percent-inset-flex": {
+		"pixels": 0
+	},
+	"hunt/w3f-85-abs-inset-percent-shorthand": {
+		"pixels": 0
+	},
+	"hunt/w3f-86-abs-in-padded-hidden": {
+		"pixels": 0
+	},
+	"hunt/w3f-87-abs-column-hug-pct-w": {
+		"pixels": 0
+	},
+	"hunt/w3g-01-shell-sidebar-header-scroll": {
+		"pixels": 2751,
+		"boxes": {
+			"title": 0.7
+		}
+	},
+	"hunt/w3g-02-shell-main-no-minheight": {
+		"pixels": 585
+	},
+	"hunt/w3g-03-dashboard-stat-cards-text": {
+		"pixels": 7518
+	},
+	"hunt/w3g-04-chat-bubbles-max-width": {
+		"pixels": 7424
+	},
+	"hunt/w3g-05-chat-messages-scroll-flex1": {
+		"pixels": 528
+	},
+	"hunt/w3g-06-settings-label-field-rows": {
+		"pixels": 4749
+	},
+	"hunt/w3g-07-settings-grid-label-field": {
+		"pixels": 2957
+	},
+	"hunt/w3g-08-table-grid-columns-text": {
+		"pixels": 5478
+	},
+	"hunt/w3g-09-table-auto-rows-wrapping-cell": {
+		"pixels": 4082
+	},
+	"hunt/w3g-10-toolbar-buttons-overflow-hidden": {
+		"pixels": 2181
+	},
+	"hunt/w3g-11-toolbar-shrinking-buttons-text": {
+		"pixels": 3101
+	},
+	"hunt/w3g-12-modal-centred-over-content": {
+		"pixels": 5985
+	},
+	"hunt/w3g-13-modal-scrim-inset-zero-grid": {
+		"pixels": 1777
+	},
+	"hunt/w3g-14-modal-sheet-bottom-aligned": {
+		"pixels": 3119
+	},
+	"hunt/w3g-15-mobile-screen-header-list-tabbar": {
+		"pixels": 4242
+	},
+	"hunt/w3g-16-mobile-title-long-ellipsis-grid": {
+		"pixels": 5220
+	},
+	"hunt/w3g-17-pricing-three-columns-button-bottom": {
+		"pixels": 9559
+	},
+	"hunt/w3g-18-pricing-grid-equal-height-badge": {
+		"pixels": 5876
+	},
+	"hunt/w3g-19-features-grid-icon-heading-text": {
+		"pixels": 6016
+	},
+	"hunt/w3g-20-avatar-badge-corner-count": {
+		"pixels": 81
+	},
+	"hunt/w3g-21-avatar-row-name-badge-inline": {
+		"pixels": 1593
+	},
+	"hunt/w3g-22-sidebar-nav-badge-margin-auto": {
+		"pixels": 2040
+	},
+	"hunt/w3g-23-notification-ellipsis-flex1": {
+		"pixels": 4387
+	},
+	"hunt/w3g-24-login-card-centred-grid": {
+		"pixels": 4753
+	},
+	"hunt/w3g-25-hero-centered-heading-max-width": {
+		"pixels": 27144
+	},
+	"hunt/w3g-26-progress-rows-percent-fill": {
+		"pixels": 1340
+	},
+	"hunt/w3g-27-toast-stack-absolute-bottom-right": {
+		"pixels": 2675
+	},
+	"hunt/w3g-28-tooltip-abs-hug-nowrap": {
+		"pixels": 1376
+	},
+	"hunt/w3g-29-footer-links-wrap-space-between": {
+		"pixels": 2670
+	},
+	"hunt/w3g-30-button-group-negative-margin": {
+		"pixels": 867
+	},
+	"hunt/w3g-31-card-image-aspect-text-grid": {
+		"pixels": 4480
+	},
+	"hunt/w3g-32-dashboard-sidebar-grid-chart-span": {
+		"pixels": 2358
+	},
+	"hunt/w3g-33-tabs-content-panel-flex1": {
+		"pixels": 1923
+	},
+	"hunt/w3g-34-shell-grid-template-areas": {
+		"pixels": 0
+	},
+	"hunt/w3g-35-logical-properties-card": {
+		"pixels": 526
+	},
+	"hunt/w3g-36-rem-em-units": {
+		"pixels": 0
+	},
+	"hunt/w3g-37-order-property-nav": {
+		"pixels": 0
+	},
+	"hunt/w3g-38-display-none-gap-skip": {
+		"pixels": 0
+	},
+	"hunt/w3g-39-price-baseline-big-small": {
+		"pixels": 2988,
+		"boxes": {
+			"amt": 3.4,
+			"per": 3.4
+		}
+	},
+	"hunt/w3g-40-baseline-button-and-label": {
+		"pixels": 2405,
+		"boxes": {
+			"bt": 1.4,
+			"btn": 1.4,
+			"lab": 1.4,
+			"small": 1.4
+		}
+	},
+	"hunt/w3g-41-inline-span-strong-in-paragraph": {
+		"pixels": 4469
+	},
+	"hunt/w3g-42-text-inherit-from-container": {
+		"pixels": 4099
+	},
+	"hunt/w3g-43-unitless-line-height-nested": {
+		"pixels": 6563
+	},
+	"hunt/w3g-44-button-element-default": {
+		"pixels": 1085
+	},
+	"hunt/w3g-45-input-element-in-row": {
+		"pixels": 873
+	},
+	"hunt/w3g-46-list-ul-li-menu": {
+		"pixels": 2632
+	},
+	"hunt/w3g-47-heading-h1-h2-flow": {
+		"pixels": 7910
+	},
+	"hunt/w3g-48-br-line-breaks-address": {
+		"pixels": 2604
+	},
+	"hunt/w3g-49-grid-justify-self-end-actions": {
+		"pixels": 2077
+	},
+	"hunt/w3g-50-row-gap-column-gap-longhand": {
+		"pixels": 0
+	},
+	"hunt/w3g-51-flex-flow-and-place-content": {
+		"pixels": 0
+	},
+	"hunt/w3g-52-width-fit-content-chip-center": {
+		"pixels": 1874
+	},
+	"hunt/w3g-53-calc-sidebar-main-width": {
+		"pixels": 0
+	},
+	"hunt/w3g-54-chat-avatar-bubble-rows": {
+		"pixels": 3722
+	},
+	"hunt/w3g-55-typing-indicator-dots": {
+		"pixels": 0
+	},
+	"hunt/w3g-56-timeline-vertical-line-dots": {
+		"pixels": 4411
+	},
+	"hunt/w3g-57-alert-callout-icon-text-close": {
+		"pixels": 2604
+	},
+	"hunt/w3g-58-stat-card-sparkline-absolute-bars": {
+		"pixels": 2677
+	},
+	"hunt/w3g-59-chips-wrap-with-text": {
+		"pixels": 3351
+	},
+	"hunt/w3g-60-card-line-clamp-two": {
+		"pixels": 3322
+	},
+	"hunt/w3g-61-long-word-narrow-flex-item": {
+		"pixels": 2252
+	},
+	"hunt/w3g-62-text-align-right-flex1-label": {
+		"pixels": 754
+	},
+	"hunt/w3g-63-column-hug-text-wraps-in-fixed-parent": {
+		"pixels": 3031
+	},
+	"hunt/w3g-64-text-in-percent-columns": {
+		"pixels": 2062
+	},
+	"hunt/w3g-65-grid-auto-columns-text-sum-over": {
+		"pixels": 2301
+	},
+	"hunt/w3g-66-centered-text-block-in-column-padded": {
+		"pixels": 3435,
+		"boxes": {
+			"h": 1.2
+		}
+	},
+	"hunt/w3g-67-text-uppercase-letterspacing-eyebrow": {
+		"pixels": 621
+	},
+	"hunt/w3g-68-two-line-cell-vertical-center-actions": {
+		"pixels": 3625
+	},
+	"hunt/w3g-69-modal-max-height-percent-scroll-body": {
+		"pixels": 1719
+	},
+	"hunt/w3g-70-card-chart-flex1-column-min-height": {
+		"pixels": 2114
+	},
+	"hunt/w3g-71-mobile-sticky-footer-cta-over-content": {
+		"pixels": 9629
+	},
+	"hunt/w3g-72-data-table-min-width-scroll-wrapper": {
+		"pixels": 2239
+	},
+	"hunt/w3g-73-header-nav-collapse-logo-actions": {
+		"pixels": 4754,
+		"boxes": {
+			"logo": 1.6,
+			"n1": 1.6,
+			"n2": 1.6,
+			"n3": 1.6,
+			"n4": 1.6,
+			"nav": 1.6
+		}
+	},
+	"hunt/w3h-01-auto-child-padded-parent": {
+		"pixels": 0
+	},
+	"hunt/w3h-02-max-width-center-100pct": {
+		"pixels": 0
+	},
+	"hunt/w3h-03-auto-margin-wider-than-parent": {
+		"pixels": 0
+	},
+	"hunt/w3h-04-margin-left-auto-right-aligned": {
+		"pixels": 0
+	},
+	"hunt/w3h-05-vertical-auto-margins-block": {
+		"pixels": 0
+	},
+	"hunt/w3h-06-auto-height-padding-border-nested": {
+		"pixels": 0
+	},
+	"hunt/w3h-07-max-height-block-overflow-sibling": {
+		"pixels": 0
+	},
+	"hunt/w3h-08-min-height-block-bigger-than-content": {
+		"pixels": 0
+	},
+	"hunt/w3h-09-min-height-vs-fixed-height": {
+		"pixels": 0
+	},
+	"hunt/w3h-10-block-in-flex1-in-grid-cell": {
+		"pixels": 0
+	},
+	"hunt/w3h-11-grid-in-block-in-flex-item": {
+		"pixels": 0
+	},
+	"hunt/w3h-12-display-none-in-block": {
+		"pixels": 0
+	},
+	"hunt/w3h-13-display-none-flex-gap": {
+		"pixels": 0
+	},
+	"hunt/w3h-14-display-none-grid-placement": {
+		"pixels": 0
+	},
+	"hunt/w3h-15-display-none-only-child-hug": {
+		"pixels": 0
+	},
+	"hunt/w3h-16-empty-elements-sizes": {
+		"pixels": 0
+	},
+	"hunt/w3h-17-empty-block-stretched-in-row": {
+		"pixels": 0
+	},
+	"hunt/w3h-18-overflow-hidden-fixed-height-block": {
+		"pixels": 0
+	},
+	"hunt/w3h-19-overflow-hidden-block-auto-height": {
+		"pixels": 0
+	},
+	"hunt/w3h-20-height-100pct-chain-block": {
+		"pixels": 0
+	},
+	"hunt/w3h-21-height-100pct-frame-chain": {
+		"pixels": 0
+	},
+	"hunt/w3h-22-height-100pct-flex-item-explicit": {
+		"pixels": 0
+	},
+	"hunt/w3h-23-height-100pct-flex-col-block-child": {
+		"pixels": 0
+	},
+	"hunt/w3h-24-auto-width-block-in-hug-row": {
+		"pixels": 0
+	},
+	"hunt/w3h-25-percent-block-in-hug-row": {
+		"pixels": 0
+	},
+	"hunt/w3h-26-margin-auto-block-in-hug-parent": {
+		"pixels": 0
+	},
+	"hunt/w3h-27-max-width-margin-auto-flex-column-item": {
+		"pixels": 0
+	},
+	"hunt/w3h-28-block-width-percent-padding-margin": {
+		"pixels": 0
+	},
+	"hunt/w3h-29-flex-in-block-in-grid-cell-hug": {
+		"pixels": 0
+	},
+	"hunt/w3h-30-grid-item-block-child-percent": {
+		"pixels": 0
+	},
+	"hunt/w3h-31-min-height-percent-child-block": {
+		"pixels": 96000,
+		"boxes": {
+			"k": 50,
+			"k2": 15,
+			"k3": 15
+		}
+	},
+	"hunt/w3h-32-block-negative-margin-auto-width": {
+		"pixels": 0
+	},
+	"hunt/w3h-33-block-min-width-over-parent-auto-margin": {
+		"pixels": 0
+	},
+	"hunt/w3h-34-block-in-column-align-center": {
+		"pixels": 0
+	},
+	"hunt/w3h-35-block-inside-flex-wrap-item": {
+		"pixels": 0
+	},
+	"hunt/w3h-36-block-width-calc-auto-margins": {
+		"pixels": 0
+	},
+	"hunt/w3h-37-block-percent-margins": {
+		"pixels": 0
+	},
+	"hunt/w3h-38-max-width-percent-block-hug": {
+		"pixels": 0
+	},
+	"hunt/w3h-39-flex-item-block-max-content-margins": {
+		"pixels": 0
+	},
+	"hunt/w3h-40-width-fit-content-block": {
+		"pixels": 0
+	},
+	"hunt/w3h-41-block-in-grid-justify-self": {
+		"pixels": 0
+	},
+	"hunt/w3h-42-display-contents-flex-child": {
+		"pixels": 0
+	},
+	"hunt/w3h-43-inline-block-in-block": {
+		"pixels": 0
+	},
+	"hunt/w3h-44-inline-flex-in-column": {
+		"pixels": 0
+	},
+	"hunt/w3h-45-hug-flex-row-block-min-max": {
+		"pixels": 0
+	},
+	"hunt/w3h-46-block-aspect-ratio-auto-width": {
+		"pixels": 0
+	},
+	"hunt/w3h-47-overflow-hidden-flex-item-block-child": {
+		"pixels": 0
+	},
+	"hunt/w3h-48-overflow-hidden-padding-border-block": {
+		"pixels": 0
+	},
+	"hunt/w3h-49-column-block-children-auto-widths-mixed": {
+		"pixels": 0
+	},
+	"hunt/w3h-50-height-100pct-grid-in-block": {
+		"pixels": 0
+	},
+	"hunt/w3h-51-height-100pct-flex-row-in-block": {
+		"pixels": 0
+	},
+	"hunt/w3h-52-percent-height-sibling-sum-block": {
+		"pixels": 0
+	},
+	"hunt/w3h-53-percent-height-min-max-on-child": {
+		"pixels": 0
+	},
+	"hunt/w3h-54-block-in-flex-col-item-stretch-hug": {
+		"pixels": 0
+	},
+	"hunt/w3h-55-grid-in-flex-in-grid-hug": {
+		"pixels": 0
+	},
+	"hunt/w3h-56-zero-size-containers-block": {
+		"pixels": 0
+	},
+	"instances/aspect-ratio": {
+		"pixels": 0
+	},
+	"instances/block-parent": {
+		"pixels": 0
+	},
+	"instances/effects": {
+		"pixels": 5
+	},
+	"instances/flex-grow-basis": {
+		"pixels": 0
+	},
+	"instances/flex-grow-minimum": {
+		"pixels": 0
+	},
+	"instances/flex-shrink": {
+		"pixels": 0
+	},
+	"instances/flex-shrink-column": {
+		"pixels": 0
+	},
+	"instances/limits": {
+		"pixels": 0
+	},
+	"instances/root-flex-row": {
+		"pixels": 636
+	},
+	"instances/text": {
+		"pixels": 3108
+	},
+	"layout/align-items": {
+		"pixels": 1165
 	},
 	"layout/align-normal": {
 		"pixels": 0
@@ -103,7 +4601,7 @@
 		"pixels": 0
 	},
 	"layout/calc-percent": {
-		"pixels": 60
+		"pixels": 0
 	},
 	"layout/display-block-inline": {
 		"pixels": 0
@@ -112,31 +4610,24 @@
 		"pixels": 0
 	},
 	"layout/fit-content": {
-		"pixels": 365
+		"pixels": 361
 	},
 	"layout/flex-basis": {
 		"pixels": 0
 	},
 	"layout/flex-direction": {
-		"pixels": 60032,
-		"boxes": {
-			"cr1": 22,
-			"cr2": 22,
-			"r1": 304,
-			"r2": 192
-		},
-		"warnings": [
-			"<div data-name=\"row-reverse\"> flex-direction: row-reverse — reversed directions are not supported; write the children in the order to show them",
-			"<div data-name=\"column-reverse\"> flex-direction: column-reverse — reversed directions are not supported; write the children in the order to show them"
-		]
+		"pixels": 0
 	},
 	"layout/flex-grow": {
-		"pixels": 160
+		"pixels": 0
 	},
 	"layout/flex-grow-basis": {
 		"pixels": 0
 	},
 	"layout/flex-order-contents": {
+		"pixels": 0
+	},
+	"layout/flex-reverse-sides": {
 		"pixels": 0
 	},
 	"layout/flex-row": {
@@ -149,28 +4640,13 @@
 		"pixels": 0
 	},
 	"layout/flex-wrap": {
-		"pixels": 11520,
-		"boxes": {
-			"w4": 8,
-			"w5": 8,
-			"wrap": 8
-		},
-		"warnings": [
-			"<div data-name=\"wrap\"> gap: 16px 8px — wrapped rows use one gap for both directions; the column gap was used"
-		]
+		"pixels": 0
 	},
 	"layout/flex-wrap-column": {
-		"pixels": 26640,
-		"boxes": {
-			"w3": 151,
-			"w4": 151
-		},
-		"warnings": [
-			"<div data-name=\"wrap\"> flex-wrap: wrap — only rows wrap; use flex-direction: row with flex-wrap: wrap"
-		]
+		"pixels": 0
 	},
 	"layout/grid-align": {
-		"pixels": 120
+		"pixels": 0
 	},
 	"layout/grid-areas-flow": {
 		"pixels": 0
@@ -179,32 +4655,25 @@
 		"pixels": 0
 	},
 	"layout/grid-auto-flow": {
-		"pixels": 57600,
-		"boxes": {
-			"a1": 240,
-			"a2": 240,
-			"a3": 240,
-			"flow": 6
-		},
-		"warnings": [
-			"<div data-name=\"flow\"> grid-auto-flow: column — only grid-auto-flow: row is supported; place items with grid-column and grid-row",
-			"<div data-name=\"flow\"> grid-auto-columns: 60px — grid-auto-columns is not supported; extra columns are auto; list every column in grid-template-columns"
-		]
+		"pixels": 0
 	},
 	"layout/grid-columns": {
-		"pixels": 420
+		"pixels": 0
 	},
 	"layout/grid-content": {
 		"pixels": 0
 	},
 	"layout/grid-placement": {
-		"pixels": 312
+		"pixels": 0
 	},
 	"layout/grid-rows": {
-		"pixels": 240
+		"pixels": 0
+	},
+	"layout/image-natural-size": {
+		"pixels": 192
 	},
 	"layout/inline-block": {
-		"pixels": 6566
+		"pixels": 4962
 	},
 	"layout/isolation": {
 		"pixels": 0
@@ -222,7 +4691,7 @@
 		"pixels": 0
 	},
 	"layout/nested-card": {
-		"pixels": 3224
+		"pixels": 2875
 	},
 	"layout/overflow": {
 		"pixels": 0
@@ -258,46 +4727,52 @@
 		"pixels": 0
 	},
 	"layout/table-caption": {
-		"pixels": 1332
+		"pixels": 1324
 	},
 	"layout/table-collapse": {
-		"pixels": 7097
+		"pixels": 1512
+	},
+	"layout/table-collapse-percentages": {
+		"pixels": 1102
 	},
 	"layout/table-collapse-spans": {
-		"pixels": 7951
+		"pixels": 2578
+	},
+	"layout/table-collapse-widths": {
+		"pixels": 0
 	},
 	"layout/table-cols": {
-		"pixels": 6781
+		"pixels": 3650
 	},
 	"layout/table-default": {
-		"pixels": 2048
+		"pixels": 1794
 	},
 	"layout/table-display": {
-		"pixels": 737
+		"pixels": 621
 	},
 	"layout/table-paint": {
-		"pixels": 3088
+		"pixels": 2956
 	},
 	"layout/table-rows-direct": {
-		"pixels": 1128
+		"pixels": 1065
 	},
 	"layout/table-rows-paint": {
-		"pixels": 3245
+		"pixels": 2510
 	},
 	"layout/table-spacing": {
-		"pixels": 795
+		"pixels": 647
 	},
 	"layout/table-spans": {
-		"pixels": 10278
+		"pixels": 5367
 	},
 	"layout/table-valign": {
-		"pixels": 2936
+		"pixels": 2341
 	},
 	"layout/table-valign-baseline": {
-		"pixels": 4867
+		"pixels": 3499
 	},
 	"layout/table-widths": {
-		"pixels": 12325
+		"pixels": 8026
 	},
 	"layout/transform": {
 		"pixels": 0
@@ -306,13 +4781,13 @@
 		"pixels": 1376
 	},
 	"layout/transform-3d-edges": {
-		"pixels": 1917
+		"pixels": 1920
 	},
 	"layout/transform-properties": {
 		"pixels": 0
 	},
 	"layout/units-font": {
-		"pixels": 5387
+		"pixels": 2212
 	},
 	"layout/z-index": {
 		"pixels": 0
@@ -324,16 +4799,13 @@
 		"pixels": 0
 	},
 	"layout/z-index-stacking": {
-		"pixels": 0,
-		"warnings": [
-			"<div data-name=\"menu\"> position: absolute — its parent has no position, so a browser would place it against another box; give its parent position: relative, or move it"
-		]
+		"pixels": 0
 	},
 	"paint/background-clip": {
-		"pixels": 3385
+		"pixels": 3393
 	},
 	"paint/background-clip-text": {
-		"pixels": 8288
+		"pixels": 1518
 	},
 	"paint/background-color": {
 		"pixels": 0
@@ -342,10 +4814,13 @@
 		"pixels": 2770
 	},
 	"paint/background-layers": {
-		"pixels": 1898
+		"pixels": 2
+	},
+	"paint/background-position-axes": {
+		"pixels": 0
 	},
 	"paint/background-position-lengths": {
-		"pixels": 200
+		"pixels": 8
 	},
 	"paint/background-repeat": {
 		"pixels": 0
@@ -360,6 +4835,9 @@
 		"pixels": 0
 	},
 	"paint/border-radius": {
+		"pixels": 0
+	},
+	"paint/border-radius-axes": {
 		"pixels": 0
 	},
 	"paint/border-radius-ellipse": {
@@ -381,19 +4859,19 @@
 		"pixels": 0
 	},
 	"paint/box-shadow": {
-		"pixels": 961
+		"pixels": 0
 	},
 	"paint/box-shadow-dialog": {
 		"pixels": 0
 	},
 	"paint/box-shadow-inset": {
-		"pixels": 0
+		"pixels": 16
 	},
 	"paint/box-shadow-large": {
 		"pixels": 0
 	},
 	"paint/box-shadow-multiple": {
-		"pixels": 327
+		"pixels": 100
 	},
 	"paint/clip-border-radius": {
 		"pixels": 0
@@ -402,28 +4880,25 @@
 		"pixels": 0
 	},
 	"paint/conic-gradient": {
-		"pixels": 2010
+		"pixels": 13
 	},
 	"paint/gradient-cover": {
 		"pixels": 0
 	},
 	"paint/gradient-tiles": {
-		"pixels": 4126
+		"pixels": 2096
 	},
 	"paint/image-pixels": {
 		"pixels": 0
 	},
 	"paint/image-radius": {
-		"pixels": 796
+		"pixels": 24
 	},
 	"paint/linear-gradient": {
-		"pixels": 1280
+		"pixels": 0
 	},
 	"paint/object-fit": {
-		"pixels": 23400,
-		"warnings": [
-			"<img data-name=\"fill\"> background — images have no background; put the background on a box around the image (also on 3 more elements)"
-		]
+		"pixels": 720
 	},
 	"paint/opacity": {
 		"pixels": 0
@@ -432,35 +4907,31 @@
 		"pixels": 0
 	},
 	"paint/outline": {
-		"pixels": 7992,
-		"warnings": [
-			"<div data-name=\"offset\"> outline-offset: 4px — outline offsets other than 0, -width/2 and -width are not supported",
-			"<div data-name=\"longhands\"> outline-offset: -6px — outline offsets other than 0, -width/2 and -width are not supported"
-		]
+		"pixels": 0
 	},
 	"paint/outline-border": {
-		"pixels": 2685
+		"pixels": 2693
 	},
 	"paint/radial-gradient": {
-		"pixels": 2177
+		"pixels": 88
 	},
 	"paint/radius-clip": {
 		"pixels": 0
 	},
 	"paint/repeating-gradient": {
-		"pixels": 2227
+		"pixels": 1444
 	},
 	"paint/svg": {
 		"pixels": 202
 	},
 	"paint/visibility": {
-		"pixels": 240
+		"pixels": 0
 	},
 	"text/color": {
-		"pixels": 7698
+		"pixels": 2565
 	},
 	"text/ellipsis": {
-		"pixels": 17368,
+		"pixels": 14982,
 		"boxes": {
 			"column": 16,
 			"icon2": 16,
@@ -478,136 +4949,112 @@
 		"pixels": 0
 	},
 	"text/font-family": {
-		"pixels": 27854,
-		"boxes": {
-			"display": 3,
-			"grotesk": 2,
-			"lora": 2,
-			"mono": 2
-		}
+		"pixels": 7855
 	},
 	"text/font-features": {
-		"pixels": 18680,
-		"boxes": {
-			"noliga": 2
-		}
+		"pixels": 6184
 	},
 	"text/font-size": {
-		"pixels": 20581
+		"pixels": 7206
 	},
 	"text/font-style": {
-		"pixels": 10926,
-		"boxes": {
-			"serif-italic": 2
-		}
+		"pixels": 3863
 	},
 	"text/font-weight": {
-		"pixels": 15376
+		"pixels": 6771
 	},
 	"text/headings": {
-		"pixels": 17458
+		"pixels": 6279
 	},
 	"text/initial": {
-		"pixels": 5964
+		"pixels": 2004
 	},
 	"text/inline-spans": {
-		"pixels": 20406,
-		"boxes": {
-			"br": 2,
-			"fonts": 2
-		}
+		"pixels": 6345
 	},
 	"text/justify": {
 		"pixels": 23474
 	},
 	"text/letter-spacing": {
-		"pixels": 13140
+		"pixels": 4062
 	},
 	"text/line-clamp": {
 		"pixels": 5911
 	},
 	"text/line-height": {
-		"pixels": 20148
+		"pixels": 11817
 	},
 	"text/list-markers": {
-		"pixels": 10241
+		"pixels": 7254
 	},
 	"text/list-nested": {
-		"pixels": 7897
+		"pixels": 6818
 	},
 	"text/lists": {
-		"pixels": 5212
+		"pixels": 3664
 	},
 	"text/numeric": {
-		"pixels": 4628,
-		"boxes": {
-			"prop1": 1.7,
-			"prop2": 1.2
-		}
+		"pixels": 3072
 	},
 	"text/overflow-hidden": {
-		"pixels": 8657
+		"pixels": 3854
 	},
 	"text/span-size": {
-		"pixels": 20226
+		"pixels": 10867
 	},
 	"text/span-whole": {
-		"pixels": 14795
+		"pixels": 5966
 	},
 	"text/text-align": {
-		"pixels": 13998,
-		"warnings": [
-			"<p data-name=\"justify\"> text-align: justify — justified text is not supported; it is left aligned"
-		]
+		"pixels": 7162
 	},
 	"text/text-align-last": {
 		"pixels": 15306
 	},
 	"text/text-decoration": {
-		"pixels": 30040
+		"pixels": 7717
 	},
 	"text/text-decoration-color": {
-		"pixels": 16204
+		"pixels": 5025
+	},
+	"text/text-decoration-skip-ink": {
+		"pixels": 6473
 	},
 	"text/text-decoration-style": {
-		"pixels": 28490
+		"pixels": 8307
 	},
 	"text/text-indent": {
-		"pixels": 68806
+		"pixels": 29057
 	},
 	"text/text-transform": {
-		"pixels": 7193
+		"pixels": 4544
 	},
 	"text/text-underline-offset": {
-		"pixels": 21490
+		"pixels": 7803
 	},
 	"text/vertical-align-atoms": {
-		"pixels": 4500
+		"pixels": 2017
 	},
 	"text/vertical-align-keywords": {
-		"pixels": 20575
+		"pixels": 7529
 	},
 	"text/white-space-nowrap": {
-		"pixels": 26246,
+		"pixels": 25615,
 		"boxes": {
 			"box": 20,
 			"box2": 20
 		}
 	},
 	"text/white-space-pre": {
-		"pixels": 11317,
-		"boxes": {
-			"pre": 3,
-			"pre-wrap": 3
-		}
+		"pixels": 3915
 	},
 	"text/word-break": {
-		"pixels": 44475
+		"pixels": 22256
 	},
 	"text/word-spacing": {
-		"pixels": 24425
+		"pixels": 12120
 	},
 	"text/wrapping": {
-		"pixels": 13631
+		"pixels": 6976
 	}
 }

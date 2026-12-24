@@ -35,7 +35,7 @@ paint_record :: proc(layer: ^Fill_Layer, size: [2]f32, border: [4]f32) -> u32 {
 
 	for axis in 0 ..< 2 {
 		offset := gradient.tile_pos[axis]
-		if axis in gradient.tile_pct do offset = (area[axis] - tile[axis]) * offset
+		if axis in gradient.tile_pct do offset = (area[axis] - tile[axis]) * offset + gradient.tile_px[axis]
 		origin[axis] += offset
 	}
 

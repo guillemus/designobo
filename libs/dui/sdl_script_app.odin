@@ -58,6 +58,70 @@ script_app_shows_window :: proc(script: ^Script) -> bool {
 	return false
 }
 
+// Whether a hidden run can do without an OS window. Only on macOS: elsewhere SDL_GPU needs the
+// real video driver for its swapchain.
+script_windowless :: proc(script: ^Script, config: Config) -> bool {
+	when ODIN_OS != .Darwin do return false
+
+	if config.vibrancy do return false
+
+	for step in script.steps {
+		command, _, arg := strings.partition(step, ":")
+		if script_step_native(command, arg) do return false
+		// These work windowless too, but only a real app gets them from AppKit as Finder sends them.
+		if command == "open-file" || command == "open-url" do return false
+	}
+	return true
+}
+
+// Steps that drive or read AppKit, so they need a real window, if a hidden one.
+script_step_native :: proc(command, arg: string) -> bool {
+	switch command {
+	case "at",
+	     "ax-watch",
+	     "expect-ax-attr",
+	     "expect-ax-count",
+	     "expect-ax-notified",
+	     "drag-out",
+	     "drag-over",
+	     "drag-leave",
+	     "expect-drag",
+	     "expect-drag-end",
+	     "expect-drag-image",
+	     "expect-drag-types",
+	     "expect-drop-cursor",
+	     "expect-edited",
+	     "expect-menu-item",
+	     "expect-menubar",
+	     "expect-panel",
+	     "expect-panel-option",
+	     "expect-secure-input",
+	     "menu",
+	     "panel-cancel",
+	     "panel-pick",
+	     "pinch-cancel",
+	     "resizelive",
+	     "system":
+		return true
+	case "app":
+		return arg != "activate"
+	case "dock":
+		return !strings.has_prefix(arg, "drop|")
+	case "expect-attr", "expect-attr-cmp":
+		_, _, comparison := strings.partition(arg, "|")
+		for query in AX_QUERIES {
+			if strings.has_prefix(comparison, query) do return true
+		}
+	case "window":
+		action, _, _ := strings.partition(arg, "|")
+		switch action {
+		case "float", "fullscreen", "increments", "maximize", "minimize", "restore", "windowed":
+			return true
+		}
+	}
+	return false
+}
+
 // Prints the steps left when the app quits by itself, for the runner to check after exit.
 script_app_exit :: proc(script: ^Script) {
 	if script.active && script.at < len(script.steps) {

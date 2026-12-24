@@ -24,15 +24,22 @@ JUSTIFY_NAMES := [Justify]string {
 }
 
 FIT_NAMES := [Fit]string {
-	.Cover   = "cover",
-	.Contain = "contain",
-	.Fill    = "fill",
+	.Cover      = "cover",
+	.Contain    = "contain",
+	.Fill       = "fill",
+	.None       = "none",
+	.Scale_Down = "scale-down",
 }
 
 STROKE_STYLES := [Stroke_Style]string {
 	.Solid  = "solid",
 	.Dashed = "dashed",
 	.Dotted = "dotted",
+	.Double = "double",
+	.Groove = "groove",
+	.Ridge  = "ridge",
+	.Inset  = "inset",
+	.Outset = "outset",
 }
 
 TEXT_ALIGN_LAST_NAMES := [Text_Align_Last]string {

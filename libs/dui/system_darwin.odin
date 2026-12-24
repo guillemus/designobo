@@ -3,6 +3,7 @@ package dui
 
 import "base:intrinsics"
 import "core:strings"
+import CF "core:sys/darwin/CoreFoundation"
 import NS "core:sys/darwin/Foundation"
 import objc "core:sys/darwin/ObjectiveC"
 import sdl "libs/sdl3"
@@ -28,6 +29,8 @@ foreign carbon_input {
 
 // Secure event input keeps other processes from reading keystrokes while a password field is focused.
 system_secure_input :: proc(on: bool) {
+	if windowless do return
+
 	if on {
 		EnableSecureEventInput()
 	} else {
@@ -223,12 +226,25 @@ system_settings_watch :: proc(event_type: u32) {
 }
 
 system_hide_app :: proc(others: bool) {
+	if windowless do return
+
 	app := (^NS.Object)(AK.Application_sharedApplication())
 	if others {
 		send(nil, app, "hideOtherApplications:", app)
 	} else {
 		send(nil, app, "hide:", app)
 	}
+}
+
+// Runs what waits on this thread's run loop and, on the main thread, on the main dispatch queue,
+// for up to wait_ns.
+@(private)
+system_run_loop :: proc(wait_ns: u64) {
+	mode := CF.StringMakeConstantString("kCFRunLoopDefaultMode")
+	seconds := CF.TimeInterval(f64(wait_ns) / NS_PER_SECOND)
+	result := CF.RunLoopRunInMode(mode, seconds, true)
+	// With nothing to wait on it returns at once.
+	if result == .Finished do sdl.DelayNS(wait_ns)
 }
 
 @(private = "file")
@@ -248,6 +264,8 @@ on_reopen :: proc "c" (self: NS.id, cmd: NS.SEL, app: ^NS.Object, visible: bool)
 
 // A Dock click with the window closed or minimized brings it back (applicationShouldHandleReopen).
 system_watch_reopen :: proc(window: ^sdl.Window) {
+	if windowless do return
+
 	reopen_window = window
 	delegate := send(^NS.Object, (^NS.Object)(AK.Application_sharedApplication()), "delegate")
 	if delegate == nil do return

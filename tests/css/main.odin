@@ -13,13 +13,17 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
+import "libs:dui"
 import sdl "libs:dui/libs/sdl3"
 
-// The CSS test: every fixture (layout/, paint/, text/, elements/: HTML as an agent writes it into
+// The CSS test: every fixture (layout/, paint/, text/, elements/, instances/: HTML as an agent writes it into
 // a frame, starting with the frame's size as <!-- 360x160 -->) drawn two ways and compared:
 //   - through the product: create_frame and write_html in the design engine, the JSON the
 //     library keeps, loaded and drawn by the app's renderer on Metal, at 2x;
 //   - by Chrome (chrome.mjs, cached in build/css/chrome), as plain HTML and CSS.
+// A fixture can start with components, <template data-component="Card" style="...">...</template>,
+// which <Card style="..."/> places: the app draws an instance, Chrome the same HTML as a div.
+//
 // It compares the layout box of the frame and of every [data-name] element (within half a px)
 // and the pixels. baseline.json records each fixture's known differences, so a fixture fails when
 // it gets worse than its baseline, or is new; -update records the current results. Images
@@ -31,6 +35,8 @@ HERE :: #directory
 ROOT :: HERE + "/../.."
 CHROME_DIR :: ROOT + "/build/css/chrome/"
 OUT_DIR :: ROOT + "/build/css/out/"
+GENERATED_DIR :: ROOT + "/build/css/generated"
+FONTS_DIR :: ROOT + "/build/css/fonts"
 BASELINE :: HERE + "/baseline.json"
 FONTS :: [4][]u8 {
 	#load("../../assets/fonts/InterVariable.ttf"),
@@ -50,28 +56,60 @@ NOT_DRAWN :: -1.0
 NOT_HIDDEN :: -2.0
 HIT_WRONG :: -3.0 // a probe's click, compare_hits
 
+// Text is never the same pixels as Chrome's, only the same ink: the difference averaged over
+// this many device px around each pixel cancels out antialiasing, and what is left over
+// SHAPE_TOLERANCE is another shape, colour or place.
+SHAPE_REACH :: 3
+SHAPE_TOLERANCE :: 28
+// Layers named like this are cells of a generated fixture, judged one by one.
+CELL_PREFIX :: "c"
+
+// Off counts the pixels that differ, and the ones that differ in shape.
+Off :: struct {
+	pixels: int,
+	shape:  int,
+}
+
 Known :: struct {
-	pixels:   int,
-	boxes:    map[string]f64,
-	warnings: [dynamic]string,
+	using off: Off,
+	cells:     map[string]Off,
+	boxes:     map[string]f64,
+	warnings:  [dynamic]string,
 }
 
 main :: proc() {
 	update := false
 	keep := false
+	results_path := ""
+	shard, shards := 0, 1
 	prefixes := make([dynamic]string)
 	for arg in os.args[1:] {
 		switch arg {
+		// mise passes an empty argument when it is given none.
+		case "":
 		case "-update":
 			update = true
 		case "-keep":
 			keep = true
 		case:
+			if strings.has_prefix(arg, "-shard=") {
+				numbers := strings.split(arg[len("-shard="):], "/")
+				shard, _ = strconv.parse_int(numbers[0])
+				shards, _ = strconv.parse_int(numbers[1])
+				continue
+			}
+			if strings.has_prefix(arg, "-results=") {
+				results_path = arg[len("-results="):]
+				continue
+			}
 			append(&prefixes, arg)
 		}
 	}
 
-	fixtures := list_fixtures(prefixes[:])
+	fixtures := make([dynamic]string)
+	for name, i in list_fixtures(prefixes[:]) {
+		if i % shards == shard do append(&fixtures, name)
+	}
 	if len(fixtures) == 0 {
 		fmt.eprintln("css: no fixture matches")
 		os.exit(1)
@@ -144,6 +182,10 @@ main :: proc() {
 			path := save_sheet(name, images[:])
 			if status == "FAIL" do fmt.printfln("      images: %s", path)
 		}
+		// The canvas is the renderer's own memory.
+		for drawn in images[1:] {
+			if drawn != nil do delete(drawn.pixels)
+		}
 	}
 
 	if update {
@@ -159,6 +201,11 @@ main :: proc() {
 		fmt.printfln("baseline.json updated (%d new or changed)", fresh)
 	}
 
+	if results_path != "" {
+		data, _ := json.marshal(results)
+		_ = os.write_entire_file(results_path, data)
+	}
+
 	elapsed := time.duration_seconds(time.since(start))
 	fmt.printfln("%d fixtures in %.1fs, %d failed", len(fixtures), elapsed, failed)
 
@@ -167,42 +214,50 @@ main :: proc() {
 	os.exit(exit_code)
 }
 
+EVERYDAY_GROUPS :: []string{"layout", "paint", "effects", "text", "elements", "instances"}
+
+// list_fixtures names the fixtures that start with a prefix. Without one, only the everyday groups:
+// hunt/ and what generate.mjs wrote are many more.
 list_fixtures :: proc(prefixes: []string) -> []string {
 	fixtures := make([dynamic]string)
-	hunt_asked := false
-	for prefix in prefixes {
-		if strings.has_prefix(prefix, "hunt") do hunt_asked = true
+	for group in EVERYDAY_GROUPS {
+		add_fixtures(&fixtures, fmt.tprintf("%s/%s", HERE, group), group, prefixes)
+	}
+	if len(prefixes) == 0 {
+		slice.sort(fixtures[:])
+		return fixtures[:]
 	}
 
-	for group in ([]string{"layout", "paint", "effects", "text", "elements", "hunt"}) {
-		// hunt/ holds generated bug-hunt fixtures, drawn only when a prefix asks for them.
-		if group == "hunt" && !hunt_asked do continue
-		group_dir := fmt.tprintf("%s/%s", HERE, group)
-		files := os.read_all_directory_by_path(group_dir, context.allocator) or_continue
-
-		for file in files {
-			if !strings.has_suffix(file.name, ".html") do continue
-
-			file_stem := strings.trim_suffix(file.name, ".html")
-			name := fmt.aprintf("%s/%s", group, file_stem)
-
-			picked := len(prefixes) == 0
-			for prefix in prefixes {
-				if strings.has_prefix(name, prefix) {
-					picked = true
-				}
-			}
-			if picked do append(&fixtures, name)
-		}
+	add_fixtures(&fixtures, HERE + "/hunt", "hunt", prefixes)
+	groups := os.read_all_directory_by_path(GENERATED_DIR, context.allocator) or_else nil
+	for group in groups {
+		add_fixtures(&fixtures, group.fullpath, group.name, prefixes)
 	}
 
 	slice.sort(fixtures[:])
 	return fixtures[:]
 }
 
+add_fixtures :: proc(fixtures: ^[dynamic]string, dir, group: string, prefixes: []string) {
+	files := os.read_all_directory_by_path(dir, context.allocator) or_else nil
+	for file in files {
+		if !strings.has_suffix(file.name, ".html") do continue
+
+		file_stem := strings.trim_suffix(file.name, ".html")
+		name := fmt.aprintf("%s/%s", group, file_stem)
+
+		picked := len(prefixes) == 0
+		for prefix in prefixes {
+			if strings.has_prefix(name, prefix) do picked = true
+		}
+		if picked do append(fixtures, name)
+	}
+}
+
 // --- Drawing with the app's renderer, offscreen.
 
 gpu_init :: proc() {
+	_ = sdl.SetHintWithPriority(sdl.HINT_VIDEO_DRIVER, "dummy", .OVERRIDE)
 	if !sdl.Init({.VIDEO}) {
 		die("SDL_Init")
 	}
@@ -210,6 +265,13 @@ gpu_init :: proc() {
 	fonts := FONTS
 	if !render.host_open(fonts[:]) do die("the GPU device")
 	render.host.font_resolve = render.families_resolve
+	render.family_source = test_family
+	render.host.font_bytes = proc(key: string) -> []u8 {
+		data, err := os.read_entire_file(key, context.allocator)
+		if err != nil do return nil
+
+		return data
+	}
 	render.host.image_source = proc(url: string) -> []u8 {
 		if !strings.has_prefix(url, "/assets/") do return nil
 
@@ -220,12 +282,44 @@ gpu_init :: proc() {
 		return data
 	}
 
+	design.image_natural = proc(src: string) -> (natural: design.Dimensions, ok: bool) {
+		size, _ := dui.image_probe(render.host.image_source(src)) or_return
+		return {f64(size.x), f64(size.y)}, true
+	}
+
 	if !render.renderer_init(64, 64, SCALE) {
 		fmt.eprintln("css: the renderer failed to start")
 		os.exit(1)
 	}
 	render.state.options = {.Hide_Labels, .Hide_Highlights, .Readonly}
 	render.state.background = {255, 255, 255, 255}
+}
+
+// test_family finds the file chrome.mjs downloaded for a family, the nearest weight as the app does.
+test_family :: proc(
+	family: string,
+	weight: i32,
+	italic: bool,
+) -> (
+	key: string,
+	synth: bool,
+	ok: bool,
+	loading: bool,
+) {
+	styles := [2]string{"n", "n"}
+	if italic do styles[0] = "i"
+
+	for style, i in styles {
+		for step in 0 ..= 8 {
+			for sign in ([]int{-1, 1}) {
+				near := (int(weight) + 50) / 100 * 100 + sign * step * 100
+				path := fmt.tprintf("%s/%s-%d-%s.ttf", FONTS_DIR, family, near, style)
+				if os.exists(path) do return path, italic && i == 1, true, false
+			}
+		}
+	}
+
+	return "", false, false, false
 }
 
 die :: proc(what: string) -> ! {
@@ -244,7 +338,91 @@ Canvas_Frame :: struct {
 	warnings: [dynamic]string,
 }
 
+// Components are a fixture's, by the file id they get.
+Components :: struct {
+	using lib: design.Library,
+	frames:    map[i64]design.Component,
+	warnings:  [dynamic]design.Warning,
+}
+
+FIRST_COMPONENT_FILE :: 100
+
+components_make :: proc() -> ^Components {
+	components := new(Components)
+	components.data = components
+	components.component = proc(data: rawptr, file: i64) -> (design.Component, bool) {
+		component, ok := (^Components)(data).frames[file]
+		return component, ok
+	}
+	components.named = proc(data: rawptr, key: string) -> []i64 {
+		files := make([dynamic]i64)
+		for file, component in (^Components)(data).frames {
+			if design.component_key(component.name) == key do append(&files, file)
+		}
+
+		return files[:]
+	}
+	components.names = proc(data: rawptr) -> []string {
+		return nil
+	}
+
+	return components
+}
+
+// take_components reads the components html starts with, and gives the rest of it.
+take_components :: proc(html: string) -> (^Components, string, string) {
+	OPEN :: `<template data-component="`
+	STYLE :: `" style="`
+	CLOSE :: "</template>"
+
+	components := components_make()
+	rest := html
+	for strings.has_prefix(rest, OPEN) {
+		style_start := strings.index(rest, STYLE)
+		tag_end := strings.index(rest, `">`)
+		close := strings.index(rest, CLOSE)
+		if style_start < 0 || tag_end < style_start || close < tag_end {
+			return nil,
+				"",
+				`write a component as <template data-component="Name" style="...">...</template>`
+		}
+
+		name := rest[len(OPEN):style_start]
+		style := rest[style_start + len(STYLE):tag_end]
+		content := rest[tag_end + len(`">`):close]
+		rest = strings.trim_left_space(rest[close + len(CLOSE):])
+
+		// Read from its source, as the app keeps it.
+		file := i64(FIRST_COMPONENT_FILE + len(components.frames))
+		source := fmt.aprintf(`<div id="%d-0" data-name="%s" style="%s"></div>`, file, name, style)
+		doc, root_warnings, err := design.load_source(source, 1, nil)
+		if err != "" do return nil, "", fmt.aprintf("component %s: %s", name, err)
+		append(&components.warnings, ..root_warnings[:])
+
+		into := design.Into {
+			parent_id = doc.root.id,
+		}
+		if strings.trim_space(content) != "" {
+			written: design.Write_Result
+			doc, written, err = design.insert_html(doc, into, content, &components.lib)
+			append(&components.warnings, ..written.warnings[:])
+		}
+		if err != "" do return nil, "", fmt.aprintf("component %s: %s", name, err)
+
+		components.frames[file] = design.Component {
+			file = file,
+			name = name,
+			doc  = doc,
+		}
+	}
+
+	return components, rest, ""
+}
+
 canvas_frame :: proc(html: string, w, h: int) -> (frame: Canvas_Frame, err: string) {
+	components, body, components_err := take_components(html)
+	if components_err != "" do return frame, components_err
+
 	styles := make(design.Styles)
 	styles["width"] = fmt.aprintf("%dpx", w)
 	styles["height"] = fmt.aprintf("%dpx", h)
@@ -257,22 +435,23 @@ canvas_frame :: proc(html: string, w, h: int) -> (frame: Canvas_Frame, err: stri
 	into_root := design.Into {
 		parent_id = doc.root.id,
 	}
-	doc, result, err = design.insert_html(doc, into_root, html, nil)
+	doc, result, err = design.insert_html(doc, into_root, body, &components.lib)
 	if err != "" {
 		return frame, fmt.aprintf("write_html: %s", err)
 	}
 
 	// Through the library's form, as the app draws it.
 	stored: design.Stored_Frame
-	stored, err = design.store_frame(doc, nil)
+	stored, err = design.store_frame(doc, &components.lib)
 	if err != "" do return frame, err
 
-	loaded, load_err := design.load_stored(stored, nil)
+	loaded, load_err := design.load_stored(stored, &components.lib)
 	if load_err != "" do return frame, load_err
 
-	frame.doc = design.expand_frame(loaded, nil)
+	frame.doc = design.expand_frame(loaded, &components.lib)
 	frame.root = loaded.root.id
-	for warning in result.warnings {
+	append(&components.warnings, ..result.warnings[:])
+	for warning in components.warnings {
 		append(&frame.warnings, design.warning_string(warning))
 	}
 
@@ -281,6 +460,14 @@ canvas_frame :: proc(html: string, w, h: int) -> (frame: Canvas_Frame, err: stri
 		if base.id == frame.root || base.name == "" || base.name in frame.ids {
 			continue
 		}
+
+		frame.ids[base.name] = base.id
+	}
+
+	// Layers inside components have an id only once expanded.
+	for visited in design.all_nodes(frame.doc.root) {
+		base := design.base_of(visited.node)
+		if base.id == frame.root || base.name == "" || base.name in frame.ids do continue
 
 		frame.ids[base.name] = base.id
 	}
@@ -306,6 +493,7 @@ draw_fixture :: proc(
 	COMMENT_CLOSE :: "-->"
 
 	fixture_path := fmt.tprintf("%s/%s.html", HERE, name)
+	if !os.exists(fixture_path) do fixture_path = fmt.tprintf("%s/%s.html", GENERATED_DIR, name)
 	source, read_err := os.read_entire_file(fixture_path, context.allocator)
 	if read_err != nil {
 		return result, report, images, 0, fmt.aprintf("can't read the fixture: %v", read_err)
@@ -375,14 +563,17 @@ draw_fixture :: proc(
 		)
 	}
 
-	over, diff_image := diff(canvas, chrome)
+	marks, diff_image := diff(canvas, chrome)
+	defer delete(marks)
 	total = canvas.w * canvas.h
-	result.pixels = over
+	result.off = count_marks(marks, canvas.w, {0, 0, canvas.w, canvas.h})
 	result.warnings = frame.warnings
 	images = {canvas, chrome, diff_image}
 
-	off_percent := 100 * f64(over) / f64(total)
-	append(&report, fmt.aprintf("%d of %d px off (%.2f%%)", over, total, off_percent))
+	append(
+		&report,
+		fmt.aprintf("%d of %d px off, %d in shape", result.pixels, total, result.shape),
+	)
 
 	root_rect, _ := render.node_world_rect(frame.root)
 	expected_fields := expected.(json.Object)
@@ -399,6 +590,14 @@ draw_fixture :: proc(
 	slice.sort(box_names)
 	for box_name in box_names {
 		want, want_ok := box_of(chrome_boxes[box_name])
+
+		if want_ok && is_cell(box_name) {
+			cell: [4]int
+			for side, k in want {
+				cell[k] = int(math.round(side * SCALE))
+			}
+			result.cells[box_name] = count_marks(marks, canvas.w, cell)
+		}
 
 		label := box_name
 		node_id := frame.ids[box_name]
@@ -557,6 +756,8 @@ shoot :: proc(w, h: int) -> (^Image, bool) {
 	render.state.css_w = f32(w)
 	render.state.css_h = f32(h)
 	render.state.pixel_ratio = SCALE
+	// Chrome snaps to whole CSS px where the 2x screen is emulated, as in chrome.mjs.
+	render.state.edge_density = 1
 	render.camera_set_view(0, 0, 1)
 
 	settled := false
@@ -617,37 +818,101 @@ load_png :: proc(path: string) -> (^Image, string) {
 	return result, ""
 }
 
-// diff counts the pixels where a channel differs by more than TOLERANCE, and draws them red on a
-// faded copy of a.
-diff :: proc(a, b: ^Image) -> (int, ^Image) {
-	marked := new(Image)
+// diff finds the pixels where a channel differs by more than TOLERANCE, and those that differ in
+// shape, and draws them on a faded copy of a: red the shapes, orange the rest.
+diff :: proc(a, b: ^Image) -> (marks: []Diff_Mark, marked: ^Image) {
+	marked = new(Image)
 	marked.w = a.w
 	marked.h = a.h
 	marked.pixels = make([]u8, len(a.pixels))
+	marks = make([]Diff_Mark, a.w * a.h)
 
-	over := 0
-	for i := 0; i < len(a.pixels); i += 4 {
-		widest_gap := 0
-		for c in 0 ..< 4 {
-			channel_gap := abs(int(a.pixels[i + c]) - int(b.pixels[i + c]))
-			widest_gap = max(widest_gap, channel_gap)
+	for channel in 0 ..< 3 {
+		mark_shapes(a, b, channel, marks)
+	}
+
+	for &mark, at in marks {
+		i := at * 4
+		for c in 0 ..< 3 {
+			gap := abs(int(a.pixels[i + c]) - int(b.pixels[i + c]))
+			if gap > TOLERANCE do mark += {.Pixel}
+			marked.pixels[i + c] = 128 + a.pixels[i + c] / 2
 		}
+		marked.pixels[i + 3] = 255
 
-		if widest_gap > TOLERANCE {
-			over += 1
+		if .Shape in mark {
 			marked.pixels[i] = 255
 			marked.pixels[i + 1] = 0
 			marked.pixels[i + 2] = 0
-			marked.pixels[i + 3] = 255
-		} else {
-			for c in 0 ..< 3 {
-				marked.pixels[i + c] = 128 + a.pixels[i + c] / 2
-			}
-			marked.pixels[i + 3] = 255
+		} else if .Pixel in mark {
+			marked.pixels[i] = 255
+			marked.pixels[i + 1] = 170
+			marked.pixels[i + 2] = 60
 		}
 	}
 
-	return over, marked
+	return marks, marked
+}
+
+Diff_Mark :: bit_set[enum u8 {
+	Pixel,
+	Shape,
+};u8]
+
+// mark_shapes marks where a channel still differs once averaged over the pixels around.
+mark_shapes :: proc(a, b: ^Image, channel: int, marks: []Diff_Mark) {
+	w := a.w
+	h := a.h
+	stride := w + 1
+	sums := make([]i32, stride * (h + 1))
+	defer delete(sums)
+
+	for y in 0 ..< h {
+		row: i32
+		for x in 0 ..< w {
+			i := (y * w + x) * 4 + channel
+			row += i32(a.pixels[i]) - i32(b.pixels[i])
+			sums[(y + 1) * stride + x + 1] = sums[y * stride + x + 1] + row
+		}
+	}
+
+	for y in 0 ..< h {
+		top := max(y - SHAPE_REACH, 0) * stride
+		bottom := min(y + SHAPE_REACH + 1, h) * stride
+		for x in 0 ..< w {
+			left := max(x - SHAPE_REACH, 0)
+			right := min(x + SHAPE_REACH + 1, w)
+			sum :=
+				sums[bottom + right] - sums[bottom + left] - sums[top + right] + sums[top + left]
+			count := i32((bottom - top) / stride * (right - left))
+			if abs(sum) > SHAPE_TOLERANCE * count do marks[y * w + x] += {.Shape}
+		}
+	}
+}
+
+// count_marks is how much differs inside a box, in device px.
+count_marks :: proc(marks: []Diff_Mark, w: int, box: [4]int) -> Off {
+	off: Off
+	h := len(marks) / w
+	for y in max(box[1], 0) ..< min(box[1] + box[3], h) {
+		for x in max(box[0], 0) ..< min(box[0] + box[2], w) {
+			mark := marks[y * w + x]
+			if .Pixel in mark do off.pixels += 1
+			if .Shape in mark do off.shape += 1
+		}
+	}
+
+	return off
+}
+
+is_cell :: proc(name: string) -> bool {
+	if !strings.has_prefix(name, CELL_PREFIX) || len(name) == len(CELL_PREFIX) do return false
+
+	for letter in name[len(CELL_PREFIX):] {
+		if letter < '0' || letter > '9' do return false
+	}
+
+	return true
 }
 
 // save_sheet writes canvas, chrome and diff side by side to build/css/out/<name>.png.

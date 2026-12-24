@@ -75,7 +75,9 @@ script_app_step :: proc(host: ^Sdl_Host, command, arg: string) -> bool {
 }
 
 script_busy :: proc(host: ^Sdl_Host) -> bool {
-	if host.out.wake_at > 0 || host.out.next_frame || momentum_running() do return true
+	if host.ui.awaited_at > 0 || host.out.next_frame || momentum_running() do return true
+	// The host asks for frames of its own.
+	if host.out.wake_at != host.ui.wake_at do return true
 	if script_hooks.busy != nil do return script_hooks.busy(&host.ui, host.data)
 	return false
 }
@@ -243,8 +245,10 @@ record_stop :: proc(script: ^Script) {
 
 	base := strings.trim_suffix(record.path, ".mp4")
 	sheet := fmt.tprintf("%s-sheet.png", base)
+	// Without -nostdin, ffmpeg sets up the terminal it inherits, and macOS stops it for good when the
+	// app runs in the background there.
 	sheet_command := fmt.ctprintf(
-		"ffmpeg -loglevel error -y -i %s -vf \"select=not(mod(n\\,%d)),scale=480:-2,tile=4x3\" -frames:v 1 -fps_mode vfr %s",
+		"ffmpeg -nostdin -loglevel error -y -i %s -vf \"select=not(mod(n\\,%d)),scale=480:-2,tile=4x3\" -frames:v 1 -fps_mode vfr %s",
 		sh_quote(record.path),
 		max(record.frames / RECORD_SHEET_FRAMES, 1),
 		sh_quote(sheet),

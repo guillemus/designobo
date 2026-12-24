@@ -96,6 +96,8 @@ filter_inline :: proc(node: ^Node, effect: ^Effect) -> bool {
 		node.outline_width <= 0 &&
 		node.shadow_count == 0 &&
 		node.layer_count == 0 &&
+		node.fill_kind == .None &&
+		node.padding == {} &&
 		node.under.a == 0
 	other_effects :=
 		effect.blend != 0 ||
@@ -340,12 +342,7 @@ Node_Space :: struct {
 node_space_of :: proc(transform: Xform, node: ^Node) -> (space: Node_Space) {
 	local, rotation := xform_split(xform_mul(transform, node.xform))
 	inverse, _ := xform_inverse(mat2_xform(rotation))
-	return {
-		xform_rect(local, node.box),
-		rotation,
-		{local.scale, local.scale_y},
-		xform_mat2(inverse),
-	}
+	return {node_rect(local, node), rotation, {local.scale, local.scale_y}, xform_mat2(inverse)}
 }
 
 // The instance fields mapping device px to the node's CSS px (gpu.wgsl layer_composite).
@@ -847,7 +844,7 @@ draw_backdrop :: proc(
 	node := &frame.nodes[node_idx]
 	effect := effect_of(frame, node)
 	geometry := node_space_of(transform, node)
-	box := xform_rect(xform_mul(transform, node.xform), node.box)
+	box := node_rect(xform_mul(transform, node.xform), node)
 
 	space := state.batch.space
 	defer state.batch.space = space
@@ -1027,10 +1024,11 @@ draw_text_clip :: proc(
 		if child.kind != .Text do continue
 
 		child_transform, _ := node_space(transform, child, plain)
-		child_box := xform_rect(child_transform, child.box)
+		child_box := node_rect(child_transform, child)
 		draw_text(frame, child, child_transform, child_box, &plain, 1, area)
 	}
 	state.ink = nil
+	state.ink_span = 0
 	pass_close()
 
 	geometry := node_space_of(transform, node)
@@ -1042,7 +1040,7 @@ draw_text_clip :: proc(
 	instance.clip_radii_y = clip_frame.radii_y
 	if node.fill_kind == .Gradient {
 		border: [4]f32
-		if node.stroke_width > 0 && node.stroke_align == .Inside do border = node.stroke_widths
+		if node.stroke_align == .Inside do border = stroke_inset(node)
 		paint := paint_record(&frame.fills[node.gradient], {node.box.w, node.box.h}, border)
 		at := effect_record(EFFECT_PAINT, 0, paint, 0, MATRIX_IDENTITY)
 		instance.color0 = {u8(at), u8(at >> 8), u8(at >> 16), u8(at >> 24)}
@@ -1076,8 +1074,10 @@ draw_text_shadows :: proc(
 		if sigma < SHADOW_SHARP_SIGMA {
 			shifted := Rect{box.x + shadow.x * scale, box.y + shadow.y * scale, box.w, box.h}
 			state.ink = shadow.color
+			state.ink_span = shadow.span
 			draw_text(frame, node, transform, shifted, clip_frame, opacity, cull)
 			state.ink = nil
+			state.ink_span = 0
 			continue
 		}
 
@@ -1182,8 +1182,10 @@ shadow_passes :: proc(
 	state.batch.space.outer = NO_CLIP
 	shifted := Rect{box.x + shadow.x * scale, box.y + shadow.y * scale, box.w, box.h}
 	state.ink = shadow.color
+	state.ink_span = shadow.span
 	draw_text(frame, node, transform, shifted, &plain, 1, cull)
 	state.ink = nil
+	state.ink_span = 0
 	pass_close()
 
 	state.batch.space = DEVICE_SPACE

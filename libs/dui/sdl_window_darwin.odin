@@ -141,6 +141,8 @@ native_pointer_hide :: proc(hide: bool) {
 // windows without activating, so parallel tests don't take focus.
 @(private)
 native_app_unhide :: proc() {
+	if windowless do return
+
 	app := send(
 		^NS.Object,
 		(^NS.Object)(objc.objc_lookUpClass("NSApplication")),
@@ -161,7 +163,10 @@ attached: [dynamic]^Window
 @(private)
 window_platform_attach :: proc(win: ^Window) {
 	nswindow := cocoa_window(win.window)
-	if nswindow == nil do return
+	if nswindow == nil {
+		window_titlebar_measure(win)
+		return
+	}
 
 	append(&attached, win)
 	win.native_cursors = native_cursors()
@@ -287,6 +292,11 @@ window_titlebar_measure :: proc(win: ^Window) {
 	shell := &win.ui.shell
 	shell.titlebar = {}
 	if !win.custom_titlebar do return
+
+	if windowless {
+		shell.titlebar = WINDOWLESS_TITLEBAR
+		return
+	}
 
 	nswindow := cocoa_window(win.window)
 	if nswindow == nil do return

@@ -13,14 +13,16 @@ import "core:unicode/utf8"
 
 ELLIPSIS :: "…"
 
-// Decoration geometry in em, close to what Chrome draws for Inter and most Google Fonts.
-UNDERLINE_OFFSET :: 0.12
-STRIKE_OFFSET :: 0.29
-DECO_THICKNESS :: 0.09
-// Chrome's proportions for patterned decorations, in thicknesses.
-DOUBLE_GAP :: 0.5
-WAVE_AMPLITUDE :: 0.9
-WAVE_LENGTH :: 5.5
+// Decoration geometry as Chrome's, the thickness in em.
+DECO_THICKNESS :: 0.1
+STRIKE_POSITION :: 2.0 / 3 // of the ascent, from its top
+
+// decoration_wave is Chrome's wave for a line this thick: how long one is, and how far it goes up
+// and down from its middle. Each is a cubic whose control points are both halfway along it.
+decoration_wave :: proc(thickness: f32) -> (length, amplitude: f32) {
+	control := 0.5 + math.floor(3 * max(thickness, 1) + 1)
+	return 1 + 2 * math.floor(2 * max(thickness, 1) + 1), control * math.sqrt(f32(3)) / 6
+}
 
 WIDTH_TOLERANCE :: 0.01
 
@@ -36,6 +38,7 @@ Line_Item :: struct {
 	advance:            f32, // px, letter spacing included
 	offset_x, offset_y: f32, // em
 	size:               f32, // font size, px
+	letter:             f32, // letter spacing, px
 	shift:              f32, // baseline raised, px
 	atom:               i32, // 1 + its index in Text_Scratch.atoms, 0 for a glyph
 }
@@ -56,7 +59,7 @@ Text_Scratch :: struct {
 	runs:     [dynamic]Shape_Run,
 	advances: [dynamic]f32,
 	glyph_x:  [dynamic]f32, // glyph_x[k] = x of glyph k from the paragraph start
-	sizes:    [dynamic]f32, // each glyph's font size when spans set their own (glyph_sizes)
+	metrics:  [dynamic]Glyph_Metrics, // each glyph's when spans set their own (glyph_metrics)
 	items:    [dynamic]Line_Item,
 	order:    [dynamic]int,
 	levels:   [dynamic]u8,
@@ -70,7 +73,7 @@ text_scratch_init :: proc(scratch: ^Text_Scratch, allocator: runtime.Allocator) 
 	scratch.runs = make([dynamic]Shape_Run, 0, 8, allocator)
 	scratch.advances = make([dynamic]f32, 0, 256, allocator)
 	scratch.glyph_x = make([dynamic]f32, 0, 256, allocator)
-	scratch.sizes = make([dynamic]f32, 0, 256, allocator)
+	scratch.metrics = make([dynamic]Glyph_Metrics, 0, 256, allocator)
 	scratch.items = make([dynamic]Line_Item, 0, 256, allocator)
 	scratch.order = make([dynamic]int, 0, 256, allocator)
 	scratch.levels = make([dynamic]u8, 0, 256, allocator)
@@ -160,6 +163,9 @@ shape_node_para :: proc(frame: ^Frame, node: ^Node, from, to: int) -> Shaped {
 	}
 
 	has_letter_spacing := text_info.letter_spacing != 0
+	for span in frame.spans[text_info.span_first:][:text_info.span_count] {
+		has_letter_spacing ||= span.letter != 0
+	}
 	shaped := shape_paragraph(text, runs[:], has_letter_spacing, node.direction)
 	frame.text_pending ||= shaped.pending
 	return shaped
@@ -179,28 +185,50 @@ span_at :: proc(spans: []Span, cursor: ^int, offset: int) -> int {
 	return cursor^
 }
 
-// glyph_sizes is each glyph's font size when spans set sizes of their own, or empty when every
-// glyph has the node's.
-glyph_sizes :: proc(frame: ^Frame, node: ^Node, glyphs: []Shaped_Glyph, para_from: int) -> []f32 {
+// Glyph_Metrics are what a glyph's advance depends on besides the glyph, px.
+Glyph_Metrics :: struct {
+	size, letter, word: f32,
+}
+
+text_metrics :: #force_inline proc(text_info: ^Text_Info) -> Glyph_Metrics {
+	return {text_info.font_size, text_info.letter_spacing, text_info.word_spacing}
+}
+
+span_metrics :: #force_inline proc(span: Span) -> Glyph_Metrics {
+	return {span.size, span.letter, span.word}
+}
+
+// glyph_metrics is each glyph's metrics when spans set some of their own, or empty when every glyph
+// has the node's.
+glyph_metrics :: proc(
+	frame: ^Frame,
+	node: ^Node,
+	glyphs: []Shaped_Glyph,
+	para_from: int,
+) -> []Glyph_Metrics {
 	text_info := text_of(frame, node)
 	spans := frame.spans[text_info.span_first:][:text_info.span_count]
 	varied := false
 	for span in spans {
-		varied ||= span.size != text_info.font_size
+		varied ||= span_metrics(span) != text_metrics(text_info)
 	}
 	if !varied do return nil
 
-	sizes := &text_scratch_here().sizes
-	resize(sizes, len(glyphs))
+	metrics := &text_scratch_here().metrics
+	resize(metrics, len(glyphs))
 	cursor := 0
 	for glyph, i in glyphs {
-		sizes[i] = spans[span_at(spans, &cursor, para_from + int(glyph.cluster))].size
+		metrics[i] = span_metrics(spans[span_at(spans, &cursor, para_from + int(glyph.cluster))])
 	}
-	return sizes[:]
+	return metrics[:]
 }
 
-size_at :: #force_inline proc(sizes: []f32, i: int, size: f32) -> f32 {
-	return sizes[i] if len(sizes) > 0 else size
+metrics_at :: #force_inline proc(
+	metrics: []Glyph_Metrics,
+	i: int,
+	base: Glyph_Metrics,
+) -> Glyph_Metrics {
+	return metrics[i] if len(metrics) > 0 else base
 }
 
 // Advance of glyph glyph_idx in px: letter spacing goes after the last glyph of each character.
@@ -238,14 +266,12 @@ probe_width :: proc(frame: ^Frame, node: ^Node) -> f32 {
 	n := len(glyphs)
 	if n == 0 do return 0
 
-	sizes := glyph_sizes(frame, node, glyphs, 0)
-	font_size := text_info.font_size
-	average := math.round(
-		glyph_adv(glyphs, 0, size_at(sizes, 0, font_size), text_info.letter_spacing, 0),
-	)
-	widest := math.round(
-		glyph_adv(glyphs, n - 1, size_at(sizes, n - 1, font_size), text_info.letter_spacing, 0),
-	)
+	metrics := glyph_metrics(frame, node, glyphs, 0)
+	base := text_metrics(text_info)
+	first := metrics_at(metrics, 0, base)
+	last := metrics_at(metrics, n - 1, base)
+	average := math.round(glyph_adv(glyphs, 0, first.size, first.letter, 0))
+	widest := math.round(glyph_adv(glyphs, n - 1, last.size, last.letter, 0))
 	return f32(n - 1) * average + widest
 }
 
@@ -260,18 +286,13 @@ text_max_content :: proc(frame: ^Frame, node: ^Node) -> f32 {
 	for from, to in next_para(text, &pos) {
 		shaped := shape_node_para(frame, node, from, to)
 		glyphs := shaped_glyphs(shaped)
-		sizes := glyph_sizes(frame, node, glyphs, from)
+		metrics := glyph_metrics(frame, node, glyphs, from)
+		base := text_metrics(text_info)
 		pen_x, ink: f32
 
 		for glyph, glyph_idx in glyphs {
-			size := size_at(sizes, glyph_idx, text_info.font_size)
-			advance := glyph_adv(
-				glyphs,
-				glyph_idx,
-				size,
-				text_info.letter_spacing,
-				text_info.word_spacing,
-			)
+			size := metrics_at(metrics, glyph_idx, base)
+			advance := glyph_adv(glyphs, glyph_idx, size.size, size.letter, size.word)
 			pen_x += object_adv(glyph, from, advance)
 			if .Space not_in glyph.flags do ink = pen_x
 		}
@@ -301,7 +322,8 @@ text_min_content :: proc(frame: ^Frame, node: ^Node) -> f32 {
 	for from, to in next_para(text, &pos) {
 		shaped := shape_node_para(frame, node, from, to)
 		glyphs := shaped_glyphs(shaped)
-		sizes := glyph_sizes(frame, node, glyphs, from)
+		metrics := glyph_metrics(frame, node, glyphs, from)
+		base := text_metrics(text_info)
 		para := text[from:to]
 		pen_x, ink: f32
 
@@ -316,14 +338,8 @@ text_min_content :: proc(frame: ^Frame, node: ^Node) -> f32 {
 				ink = 0
 			}
 
-			size := size_at(sizes, glyph_idx, text_info.font_size)
-			advance := glyph_adv(
-				glyphs,
-				glyph_idx,
-				size,
-				text_info.letter_spacing,
-				text_info.word_spacing,
-			)
+			size := metrics_at(metrics, glyph_idx, base)
+			advance := glyph_adv(glyphs, glyph_idx, size.size, size.letter, size.word)
 			pen_x += object_adv(glyph, from, advance)
 
 			if .Space not_in glyph.flags do ink = pen_x
@@ -407,7 +423,12 @@ atom_extent :: proc(
 span_extent :: proc(text_info: ^Text_Info, span: Span, line_height: f32) -> (above, below: f32) {
 	ascent, descent, gap := font_metrics(int(span.font))
 	span_line_height := line_height
-	if !text_info.line_height_px {
+	if span.line_height_own {
+		span_line_height = span.line_height
+		if !span.line_height_px {
+			span_line_height = math.floor(span.line_height * span.size * 64) / 64
+		}
+	} else if !text_info.line_height_px {
 		span_line_height = line_height * span.size / max(text_info.font_size, 1e-3)
 	}
 	return line_extent(ascent, descent, gap, span.size, span_line_height)
@@ -459,6 +480,7 @@ line_box :: proc(
 		last_span = int(item.span)
 		span := spans[item.span]
 		plain := span.size == text_info.font_size && span.shift == 0 && span.align == .None
+		plain &&= !span.line_height_own
 		if line_height > 0 && plain do continue
 		if span.align == .Top || span.align == .Bottom do continue
 
@@ -594,17 +616,16 @@ layout_para :: proc(
 ) -> bool {
 	text_info := text_of(frame, node)
 	glyphs := shaped_glyphs(shaped)
-	size := text_info.font_size
-	letter_spacing := text_info.letter_spacing
-	word_spacing := text_info.word_spacing
 	scratch := text_scratch_here()
 	base_level := shaped.base_level
 
-	sizes := glyph_sizes(frame, node, glyphs, para_from)
+	metrics := glyph_metrics(frame, node, glyphs, para_from)
+	base := text_metrics(text_info)
 	resize(&scratch.glyph_x, len(glyphs) + 1)
 	scratch.glyph_x[0] = 0
 	for glyph, i in glyphs {
-		advance := glyph_adv(glyphs, i, size_at(sizes, i, size), letter_spacing, word_spacing)
+		own := metrics_at(metrics, i, base)
+		advance := glyph_adv(glyphs, i, own.size, own.letter, own.word)
 		scratch.glyph_x[i + 1] = scratch.glyph_x[i] + object_adv(glyph, para_from, advance)
 	}
 
@@ -713,8 +734,18 @@ wrap_lines :: proc(
 	case .Balance:
 		if lines < 2 || lines > 6 do return
 
+		// No narrower than the longest word: past that it would only overflow.
+		word: f32
+		word_start := 0
+		for i in 1 ..= len(glyphs) {
+			if i < len(glyphs) && !can_break_before(glyphs, para, i, wrap.word_break) do continue
+			word = max(word, line_ink(glyphs, word_start, i))
+			word_start = i
+		}
+		if wrap.overflow_wrap != .Normal do word = 0
+
 		trial := make([dynamic]int, context.temp_allocator)
-		low, high := f32(0), box_w
+		low, high := min(word, box_w), box_w
 		for high - low > 0.5 {
 			mid := (low + high) / 2
 			clear(&trial)
@@ -927,7 +958,8 @@ emit_line :: proc(
 	clear(&scratch.items)
 	end := line_to
 
-	if !ellipsis {
+	// The spaces a line breaks at hang; an ellipsis goes right after its last word.
+	if !ellipsis || line_to < len(glyphs) {
 		for end > line_from && (.Space in glyphs[end - 1].flags) {
 			end -= 1
 		}
@@ -1027,12 +1059,16 @@ emit_line :: proc(
 			offset_x  = glyph.offset_x,
 			offset_y  = glyph.offset_y,
 			size      = size,
+			letter    = letter_spacing,
 		}
+		word := word_spacing
 		if len(spans) > 0 {
+			item.letter = spans[span].letter
+			word = spans[span].word
 			item.size = spans[span].size
 			item.shift = span_shift(text_info, spans[span])
 		}
-		item.advance = glyph_adv(glyphs, glyph_idx, item.size, letter_spacing, word_spacing)
+		item.advance = glyph_adv(glyphs, glyph_idx, item.size, item.letter, word)
 		if .Object in glyph.flags {
 			atom := atom_at(cluster)
 			item.advance = atom >= 0 ? scratch.atoms[atom].w : 0
@@ -1123,7 +1159,7 @@ emit_line :: proc(
 		if !item.decorated {
 			decoration_close(frame, node, &run, ink, baseline)
 		} else {
-			if !item.hidden do ink = pen_x - letter_spacing
+			if !item.hidden do ink = pen_x - item.letter
 			decoration_step(frame, node, spans, &run, int(item.span), item_x, pen_x, baseline, ink)
 		}
 
@@ -1165,11 +1201,12 @@ emit_line :: proc(
 
 	shift_x: f32
 
-	// A truncated line that overflowed is start aligned, as in CSS.
-	overflowed := ellipsis && width > avail + WIDTH_TOLERANCE
-
+	// A line wider than its box is start aligned, as in CSS.
 	align := line_align
-	if overflowed do align = .Left
+	if width > avail + WIDTH_TOLERANCE {
+		align = .Left
+		if base_level & 1 == 1 do align = .Right
+	}
 
 	switch align {
 	case .Left, .Justify:
@@ -1263,6 +1300,7 @@ Decoration_Run :: struct {
 	active:     bool,
 	decoration: Text_Decoration,
 	color:      Color,
+	span:       int,
 	x0:         f32,
 	x1:         f32,
 }
@@ -1285,6 +1323,10 @@ decoration_step :: proc(
 	}
 
 	style_changed := run.decoration != decoration || run.color != color
+	if run.span != span {
+		shadows := frame.shadows[text_of(frame, node).shadow_first:][:text_of(frame, node).shadow_count]
+		style_changed ||= len(shadows) > 0 && shadows[0].span > 0
+	}
 	if run.active && style_changed {
 		decoration_close(frame, node, run, ink, baseline)
 	}
@@ -1298,6 +1340,7 @@ decoration_step :: proc(
 			active     = true,
 			decoration = decoration,
 			color      = color,
+			span       = span,
 			x0         = x0,
 		}
 	}
@@ -1318,50 +1361,97 @@ decoration_close :: proc(frame: ^Frame, node: ^Node, run: ^Decoration_Run, ink, 
 	size := text_info.font_size
 	decoration := run.decoration
 
-	// Chrome rounds the font's thickness to whole px.
-	thickness := max(1, math.round(size * DECO_THICKNESS))
-	if decoration.thickness > 0 do thickness = decoration.thickness
+	// Chrome places a line by its exact thickness and paints it in whole px.
+	exact := decoration.thickness
+	if exact <= 0 {
+		exact = max(1, size * DECO_THICKNESS)
+	} else {
+		exact = max(1, math.round(exact))
+	}
+	thickness := max(1, math.floor(exact))
 
 	color := run.color
 	if decoration.has_color do color = decoration.color
 
-	push_line :: proc(
-		frame: ^Frame,
-		x, y, w, thickness: f32,
-		color: Color,
-		style: Decoration_Style,
-	) {
-		if style == .Double {
-			second_y := y + thickness * DOUBLE_GAP + thickness
-			append(&frame.decorations, Decoration_Rect{x, y, w, thickness, color, .Solid})
-			append(&frame.decorations, Decoration_Rect{x, second_y, w, thickness, color, .Solid})
-		} else {
-			append(&frame.decorations, Decoration_Rect{x, y, w, thickness, color, style})
+	ascent, _, _ := font_metrics(int(text_info.font))
+	ascent_px := math.round(ascent * size)
+
+	line := Decoration_Rect {
+		x     = run.x0,
+		w     = x1 - run.x0,
+		h     = thickness,
+		color = color,
+		style = decoration.style,
+		span  = u16(run.span),
+		line  = u32(len(frame.lines)) - text_info.line_first,
+	}
+	// A wave's middle is a thickness further from the text than a plain line, and its rect is all of it.
+	_, amplitude := decoration_wave(exact)
+	if decoration.style == .Wavy do line.h = exact
+	wave_top := 0.5 - amplitude - exact / 2
+	double := decoration.style == .Double
+	if double do line.style = .Solid
+
+	if .Underline in decoration.lines {
+		line.y = baseline + max(1, math.ceil(exact / 2))
+		if decoration.has_offset do line.y = baseline + math.round(decoration.underline_offset)
+
+		if decoration.style == .Wavy do line.y += exact + 1 + wave_top
+
+		second_y := line.y + exact + 1
+		if !decoration.no_skip {
+			line.skip_y = line.y
+			line.skip_h = decoration_reach(decoration.style, exact, second_y - line.y)
+		}
+		append(&frame.decorations, line)
+		if double {
+			line.y = baseline + math.round(second_y - baseline)
+			append(&frame.decorations, line)
 		}
 	}
 
-	// Like Chrome, a double line goes on below its single position, but is centred on a strike.
-	band := thickness
-	if decoration.style == .Double {
-		band = thickness * (2 + DOUBLE_GAP)
-	}
-
-	width := x1 - run.x0
-
-	if .Underline in decoration.lines {
-		underline_y := baseline + size * UNDERLINE_OFFSET
-		if decoration.has_offset do underline_y = baseline + decoration.underline_offset
-		push_line(frame, run.x0, underline_y, width, thickness, color, decoration.style)
-	}
-
-	if .Line_Through in decoration.lines {
-		strike_y := baseline - size * STRIKE_OFFSET - band * 0.5
-		push_line(frame, run.x0, strike_y, width, thickness, color, decoration.style)
-	}
-
 	if .Overline in decoration.lines {
-		ascent, _, _ := font_metrics(int(text_info.font))
-		overline_y := baseline - ascent * size - band
-		push_line(frame, run.x0, overline_y, width, thickness, color, decoration.style)
+		line.y = baseline - ascent_px - thickness
+		if decoration.style == .Wavy do line.y += wave_top - exact - 1
+
+		second_y := line.y - exact - 1
+		line.skip_h = 0
+		if !decoration.no_skip {
+			line.skip_h = decoration_reach(decoration.style, exact, line.y - second_y)
+			line.skip_y = line.y
+			if double do line.skip_y = second_y
+		}
+		append(&frame.decorations, line)
+		if double {
+			line.y = baseline + math.round(second_y - baseline)
+			append(&frame.decorations, line)
+		}
 	}
+
+	// A line through goes over the text, whole.
+	if .Line_Through in decoration.lines {
+		line.skip_h = 0
+		strike := ascent_px * STRIKE_POSITION - exact / 2 - ascent_px
+		line.y = baseline + math.round(strike)
+		if decoration.style == .Wavy do line.y = baseline + strike + wave_top
+		append(&frame.decorations, line)
+		if double {
+			line.y = baseline + math.round(strike + thickness + 1)
+			append(&frame.decorations, line)
+		}
+	}
+}
+
+// decoration_reach is how tall a decoration is, both lines of a double one spacing apart.
+@(private = "file")
+decoration_reach :: proc(style: Decoration_Style, thickness, spacing: f32) -> f32 {
+	#partial switch style {
+	case .Double:
+		return spacing + thickness
+	case .Wavy:
+		_, amplitude := decoration_wave(thickness)
+		return thickness + 2 * amplitude
+	}
+
+	return thickness
 }

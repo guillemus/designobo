@@ -101,6 +101,17 @@ control_defaults :: proc(
 	accent: Color,
 ) -> [dynamic]Decl {
 	decls: [dynamic]Decl
+	append(
+		&decls,
+		Decl{"font-weight", "400"},
+		Decl{"font-style", "normal"},
+		Decl{"line-height", "normal"},
+		Decl{"letter-spacing", "normal"},
+		Decl{"word-spacing", "normal"},
+		Decl{"text-transform", "none"},
+		Decl{"text-indent", "0"},
+		Decl{"text-shadow", "none"},
+	)
 	switch {
 	case kind == .Button || is_button_input(type):
 		fill, text, edge := "#efefef", "#000", "1px solid #767676"
@@ -236,8 +247,21 @@ parse_control :: proc(
 
 	box := new(Box)
 	box.base = parser_base(parser, el, box_name(el.data))
+	// A control is as wide as its content even as a block.
+	if style.width == nil && parent.flow && !out_of_flow(style.position) {
+		style.width = Size_Spec {
+			size        = SIZE_HUG,
+			fit_content = true,
+		}
+	}
 	apply_box(style, box, parent, scope)
 	box.control = control
+	// A button centers what it holds, unless it lays it out itself.
+	lays_out := style_is_flex(style) || style_is_grid(style)
+	if kind == .Button && !lays_out {
+		box.justify = .Center
+		box.safe_justify = true
+	}
 
 	child := parser_child_context(box, style, parent)
 	control.typography = inherited_typography(child.inherit)

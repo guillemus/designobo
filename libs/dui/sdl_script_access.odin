@@ -124,6 +124,16 @@ script_access_frame :: proc(host: ^Sdl_Host) {
 	access.focus_entry = strings.clone(entry)
 }
 
+// The attributes ax_query reads from the native element, as dui's tree lacks them.
+AX_QUERIES :: []string {
+	"Actions",
+	"LineForIndex",
+	"RangeForLine",
+	"StringForRange",
+	"BoundsForRange",
+	"ComposedRange",
+}
+
 @(private)
 script_access :: proc(host: ^Sdl_Host, command, arg: string) -> bool {
 	step := fmt.tprintf("%s:%s", command, arg)

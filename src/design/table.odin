@@ -8,7 +8,7 @@ import "core:strings"
 // backgrounds and borders; the renderer lays them out as a table.
 
 style_is_table :: proc(style: ^Style) -> bool {
-	return style.display == "table"
+	return style.display == "table" || style.display == "inline-table"
 }
 
 style_is_table_part :: proc(style: ^Style) -> bool {
@@ -27,6 +27,107 @@ style_is_table_part :: proc(style: ^Style) -> bool {
 	return false
 }
 
+// element_display is the display an element's own CSS or tag gives it.
+element_display :: proc(parser: ^Document_Parser, el: ^Html_Node) -> string {
+	if display := display_of(decls_of(parser, el)); display != "" do return display
+
+	return default_display(el.data)
+}
+
+// anonymous_box is the box CSS puts around content that a table, a row or a block can't hold as
+// it is, with a copy of each of its nodes.
+anonymous_box :: proc(display: string, content: []^Html_Node) -> ^Html_Node {
+	box := new(Html_Node)
+	box.type = .Element
+	box.data = "div"
+	style := strings.concatenate({"display: ", display})
+	append(&box.attrs, Html_Attr{key = "style", value = style})
+
+	for node in content {
+		copied := new_clone(node^)
+		copied.next_sibling = nil
+		html_append_child(box, copied)
+	}
+
+	return box
+}
+
+// table_wrapped puts the content of a table that is not a row, or that of a row that is not a
+// cell, in an anonymous one, as CSS does.
+table_wrapped :: proc(
+	parser: ^Document_Parser,
+	nodes: []^Html_Node,
+	display: string,
+) -> [dynamic]^Html_Node {
+	fits :: proc(display, child_display: string) -> bool {
+		if child_display == "none" do return true
+		if display == "table-cell" do return child_display == "table-cell"
+
+		return child_display != "table-cell" && strings.has_prefix(child_display, "table-")
+	}
+
+	out: [dynamic]^Html_Node
+	run: [dynamic]^Html_Node
+	for node in nodes {
+		blank := node.type == .Text && strings.trim_space(node.data) == ""
+		if blank && len(run) == 0 do continue
+		if node.type != .Text && node.type != .Element do continue
+
+		if node.type == .Element {
+			skipped := node.data in SKIPPED_TAGS || META_TAGS[node.data]
+			if skipped || fits(display, element_display(parser, node)) {
+				if len(run) > 0 do append(&out, anonymous_box(display, run[:]))
+				clear(&run)
+				append(&out, node)
+				continue
+			}
+		}
+		append(&run, node)
+	}
+	if len(run) > 0 do append(&out, anonymous_box(display, run[:]))
+
+	return out
+}
+
+// orphan_parts puts the table rows and cells right in a block, next to each other, in an
+// anonymous table, as CSS does.
+orphan_parts :: proc(parser: ^Document_Parser, nodes: []^Html_Node) -> []^Html_Node {
+	is_part :: proc(parser: ^Document_Parser, node: ^Html_Node) -> bool {
+		if node.type != .Element || node == parser.component_root do return false
+		if node.data == INSTANCE_TAG || MARKERLESS_TAGS[node.data] do return false
+
+		style, _ := html_attr(node, "style")
+		if !strings.contains(style, "table-") do return false
+
+		decls := decls_of(parser, node)
+		if out_of_flow(position_of(decls)) do return false
+
+		display := display_of(decls)
+		is_column := strings.has_prefix(display, "table-column")
+		return strings.has_prefix(display, "table-") && !is_column
+	}
+
+	found := false
+	for node in nodes do found ||= is_part(parser, node)
+	if !found do return nodes
+
+	out: [dynamic]^Html_Node
+	run: [dynamic]^Html_Node
+	for node in nodes {
+		blank := node.type == .Text && strings.trim_space(node.data) == ""
+		if is_part(parser, node) || (blank && len(run) > 0) {
+			append(&run, node)
+			continue
+		}
+		if len(run) > 0 do append(&out, anonymous_box("table", run[:]))
+		clear(&run)
+		append(&out, node)
+	}
+	if len(run) > 0 do append(&out, anonymous_box("table", run[:]))
+
+	return out[:]
+}
+
 table_box :: proc(
 	parser: ^Document_Parser,
 	el: ^Html_Node,
@@ -40,6 +141,10 @@ table_box :: proc(
 	apply_box(style, box, parent, scope)
 	box.layout = .Table
 	box.table = .Table
+	// A table is as wide as its cells even as a block.
+	if parent.flow && style.width == nil && box.align_self == nil && !out_of_flow(style.position) {
+		box.align_self = .Start
+	}
 	box.gap = 0
 	box.spacing = style.spacing.? or_else {}
 	if style.collapse {
@@ -69,14 +174,8 @@ table_children :: proc(
 ) -> [dynamic]Node {
 	out: [dynamic]Node
 
-	for child in child_nodes(el) {
+	for child in table_wrapped(parser, child_nodes(el), "table-row") {
 		if parser.err != "" do return nil
-		if child.type == .Text {
-			if strings.trim_space(child.data) != "" {
-				warn(scope, "", "", "text in a table is not shown", "put the text in a <td>")
-			}
-			continue
-		}
 		if child.type != .Element do continue
 
 		child_scope := scope_for(parser, child)
@@ -279,7 +378,7 @@ table_cells :: proc(
 ) -> [dynamic]Node {
 	out: [dynamic]Node
 
-	for child in child_nodes(el) {
+	for child in table_wrapped(parser, child_nodes(el), "table-cell") {
 		if parser.err != "" do return nil
 		if child.type != .Element do continue
 
@@ -316,7 +415,8 @@ table_cell :: proc(
 	apply_box(style, box, parent, scope)
 	box.table = .Cell
 
-	valign := Valign.Middle
+	valign := Valign.Baseline
+	if el.data == "td" || el.data == "th" do valign = .Middle
 	if v, ok := row_valign.?; ok do valign = v
 	if v, ok := style.valign.?; ok do valign = v
 	box.cell = Cell {

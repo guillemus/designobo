@@ -21,6 +21,9 @@ decoration_decls :: proc(decls: ^[dynamic]Decl, decoration: Decoration) {
 	if offset, ok := decoration.underline_offset.?; ok {
 		append(decls, Decl{"text-underline-offset", css_px(offset)})
 	}
+	if skip_ink, ok := decoration.skip_ink.?; ok && !skip_ink {
+		append(decls, Decl{"text-decoration-skip-ink", "none"})
+	}
 }
 
 decoration_css :: proc(decoration: Decoration) -> string {

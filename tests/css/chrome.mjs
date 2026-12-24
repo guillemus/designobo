@@ -18,13 +18,35 @@ const out = path.join(root, 'build/css/chrome')
 const chromePath = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 const tabs = Math.max(4, os.cpus().length)
 
-// Families the fixtures use besides Inter, from Google Fonts with their whole axes.
-const googleAxes = {
-  Lora: 'ital,wght@0,400..700;1,400..700',
-  'JetBrains Mono': 'ital,wght@0,100..800;1,100..800',
-  'Playfair Display': 'ital,wght@0,400..900;1,400..900',
-  'Space Grotesk': 'wght@300..700',
+// Families the fixtures use besides Inter, as Google Fonts has them: the weights, and whether there
+// are italics. Both sides draw the files kept in build/css/fonts, one per weight as the app fetches them.
+const googleFamilies = {
+  Lora: { weights: [400, 500, 600, 700], italics: true },
+  'JetBrains Mono': { weights: [100, 200, 300, 400, 500, 600, 700, 800], italics: true },
+  'Playfair Display': { weights: [400, 500, 600, 700, 800, 900], italics: true },
+  'Space Grotesk': { weights: [300, 400, 500, 600, 700], italics: false },
 }
+const fontsDir = path.join(root, 'build/css/fonts')
+const fontFaces = Object.entries(googleFamilies).flatMap(([family, { weights, italics }]) =>
+  (italics ? ['n', 'i'] : ['n']).flatMap((style) =>
+    weights.map((weight) => ({ family, weight, style, file: `${family}-${weight}-${style}.ttf` })),
+  ),
+)
+fs.mkdirSync(fontsDir, { recursive: true })
+await Promise.all(
+  fontFaces.map(async ({ family, weight, style, file }) => {
+    const at = path.join(fontsDir, file)
+    if (fs.existsSync(at)) return
+    const axis = googleFamilies[family].italics ? `ital,wght@${style === 'i' ? 1 : 0},${weight}` : `wght@${weight}`
+    const query = `https://fonts.googleapis.com/css2?family=${family.replaceAll(' ', '+')}:${axis}`
+    const css = await (await fetch(query, { headers: { 'user-agent': 'curl/8' } })).text()
+    const url = css.match(/url\((https:[^)]+\.ttf)\)/)?.[1]
+    if (!url) throw new Error(`${file}: Google Fonts gave no ttf`)
+    const bytes = Buffer.from(await (await fetch(url)).arrayBuffer())
+    fs.writeFileSync(at + '.part', bytes)
+    fs.renameSync(at + '.part', at)
+  }),
+)
 
 // Lucide icons by name, which <i data-lucide="..."> becomes as the lucide script does it.
 const lucide = Object.fromEntries(
@@ -35,23 +57,62 @@ const lucide = Object.fromEntries(
     .map((line) => line.split('\t')),
 )
 
-const fixtures = []
-// hunt/ holds generated bug-hunt fixtures, drawn only when a prefix asks for them.
-const huntAsked = process.argv.slice(2).some((a) => a.startsWith('hunt'))
-for (const group of ['layout', 'paint', 'effects', 'text', 'elements', 'hunt']) {
-  if (group === 'hunt' && (!huntAsked || !fs.existsSync(path.join(here, group)))) continue
-  for (const f of fs.readdirSync(path.join(here, group)).sort()) {
-    if (f.endsWith('.html')) fixtures.push(`${group}/${f.slice(0, -5)}`)
+// Without a prefix, only the everyday groups: hunt/ and what generate.mjs wrote are many more, and
+// are drawn when named.
+const EVERYDAY = ['layout', 'paint', 'effects', 'text', 'elements', 'instances']
+const generated = path.join(root, 'build/css/generated')
+const fixtureFiles = {}
+for (const [dir, groups] of [
+  [here, [...EVERYDAY, 'hunt']],
+  [generated, fs.existsSync(generated) ? fs.readdirSync(generated).filter((group) => !group.includes('.')) : []],
+]) {
+  for (const group of groups) {
+    for (const f of fs.readdirSync(path.join(dir, group)).sort()) {
+      if (f.endsWith('.html')) fixtureFiles[`${group}/${f.slice(0, -5)}`] = path.join(dir, group, f)
+    }
   }
 }
-const prefixes = process.argv.slice(2).filter((a) => !a.startsWith('-'))
-const picked = fixtures.filter((f) => prefixes.length === 0 || prefixes.some((p) => f.startsWith(p)))
+const fixtures = Object.keys(fixtureFiles)
+const prefixes = process.argv.slice(2).filter((a) => a && !a.startsWith('-'))
+const wanted = prefixes.length > 0 ? prefixes : EVERYDAY.map((group) => `${group}/`)
+const picked = fixtures.filter((f) => wanted.some((p) => f.startsWith(p)))
+
+// The components a fixture starts with, written as divs where they are placed: a component's root is a
+// flex column with its own styles, which the instance's follow. A root that fits its content is left
+// to its parent, which may stretch it.
+function placeComponents(name, html) {
+  const components = {}
+  html = html.replace(
+    /<template data-component="([^"]+)" style="([^"]*)">([\s\S]*?)<\/template>\s*/g,
+    (_, component, style, content) => {
+      components[component] = {
+        style: style.replace(/(^|;)(\s*(?:width|height):\s*)fit-content(?=\s*(;|$))/g, '$1$2auto'),
+        content,
+      }
+      return ''
+    },
+  )
+  for (let changed = true; changed;) {
+    changed = false
+    html = html.replace(/<([A-Z]\w*)((?:\s+[\w-]+="[^"]*")*)\s*\/>/g, (_, component, attrs) => {
+      const { style, content } = components[component] ?? {}
+      if (content === undefined) throw new Error(`${name}: no component ${component}`)
+      changed = true
+      const own = attrs.match(/\sstyle="([^"]*)"/)?.[1] ?? ''
+      const rest = attrs.replace(/\sstyle="[^"]*"/, '')
+      // A root that sets its display starts over from CSS's own defaults, a row for flex.
+      const base = /(^|;)\s*display:/.test(style) ? '' : 'display: flex; flex-direction: column; '
+      return `<div${rest} style="${base}${style}; ${own}">${content}</div>`
+    })
+  }
+  return html
+}
 
 const version = execFileSync(chromePath, ['--version']).toString().trim()
 const self = fs.readFileSync(new URL(import.meta.url))
 const parsed = {}
 const stale = picked.filter((name) => {
-  const src = fs.readFileSync(path.join(here, name + '.html'), 'utf8')
+  const src = fs.readFileSync(fixtureFiles[name], 'utf8')
   const m = src.match(/^<!--\s*(\d+)x(\d+)\s*-->\s*/)
   if (!m) throw new Error(`${name}: start the fixture with its frame size, as <!-- 360x160 -->`)
   const key = createHash('sha1').update(version).update(self).update(src).digest('hex')
@@ -64,6 +125,7 @@ const stale = picked.filter((name) => {
         .map((p) => p.split(',').map(Number))
     : []
   if (probes) html = html.slice(probes[0].length)
+  html = placeComponents(name, html)
   parsed[name] = { w: +m[1], h: +m[2], html, hits, key }
   try {
     const was = JSON.parse(fs.readFileSync(path.join(out, name + '.json'), 'utf8'))
@@ -82,9 +144,10 @@ const server = http.createServer((req, res) => {
     res.end(page(f))
     return
   }
-  const file = url.pathname.startsWith('/fonts/')
-    ? path.join(root, 'assets', url.pathname)
-    : path.join(here, url.pathname)
+  const pathname = decodeURIComponent(url.pathname)
+  let file = path.join(here, pathname)
+  if (pathname.startsWith('/fonts/')) file = path.join(root, 'assets', pathname)
+  if (pathname.startsWith('/google/')) file = path.join(fontsDir, path.basename(pathname))
   fs.readFile(file, (err, data) => {
     res.writeHead(err ? 404 : 200)
     res.end(data)
@@ -93,21 +156,21 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r))
 const origin = `http://127.0.0.1:${server.address().port}`
 
+// Optical sizing is off: Inter as Google Fonts and next/font serve it has no such axis, and the app
+// draws it that way.
 function page(f) {
-  const families = [...f.html.matchAll(/font-family\s*:\s*([^;"]+)/g)]
-    .flatMap((m) => m[1].replaceAll('&quot;', '').split(','))
-    .map((s) => s.trim().replace(/^['"]|['"]$/g, ''))
-    .filter((s) => googleAxes[s])
-  const google = [...new Set(families)]
+  const google = fontFaces
+    .filter(({ family }) => f.html.includes(family))
     .map(
-      (s) =>
-        `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${encodeURIComponent(s)}:${googleAxes[s]}&display=block">`,
+      ({ family, weight, style, file }) =>
+        `@font-face { font-family: '${family}'; font-style: ${style === 'i' ? 'italic' : 'normal'}; font-weight: ${weight}; font-display: block; src: url('/google/${file}'); }`,
     )
-    .join('')
+    .join('\n')
   const icons = Object.fromEntries(
     [...f.html.matchAll(/data-lucide="([^"]+)"/g)].filter((m) => lucide[m[1]]).map((m) => [m[1], lucide[m[1]]]),
   )
-  return `<!doctype html><meta charset="utf-8">${google}<style>
+  return `<!doctype html><meta charset="utf-8"><style>
+${google}
 @font-face { font-family: Inter; font-style: normal; font-weight: 100 900; font-display: block; src: url(/fonts/InterVariable.ttf); }
 @font-face { font-family: Inter; font-style: italic; font-weight: 100 900; font-display: block; src: url(/fonts/InterVariable-Italic.ttf); }
 html, body { margin: 0; background: #fff; overflow: hidden; }
@@ -115,7 +178,9 @@ html, body { margin: 0; background: #fff; overflow: hidden; }
 #frame :not(input):not(textarea):not(select):not(button) { margin: 0; padding: 0; }
 #frame a { color: inherit; text-decoration: none; border: 0; background: none; font: inherit; }
 #frame { width: ${f.w}px; height: ${f.h}px; display: flex; flex-direction: column; overflow: hidden;
-  position: relative; isolation: isolate; background: #fff; font-family: Inter; font-size: 16px; color: #000; }
+  position: relative; isolation: isolate; background: #fff; font-family: Inter; font-size: 16px; color: #000;
+  }
+* { font-optical-sizing: none; }
 </style><body><script>
 window.result = (async () => {
     document.body.innerHTML = '<div id="frame">' + ${JSON.stringify(f.html)} + '</div>'
@@ -224,12 +289,20 @@ const event = (sessionId, method) =>
 
 async function draw(name) {
   const f = parsed[name]
-  const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
+  const { targetId } = await send('Target.createTarget', {
+    url: 'about:blank',
+    newWindow: true,
+    // Outside the default 800x600 a screenshot can come out torn.
+    width: Math.max(f.w * 2, 800),
+    height: Math.max(f.h * 2, 600),
+  })
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
   try {
     await send('Page.enable', {}, sessionId)
     await send(
       'Emulation.setDeviceMetricsOverride',
+      // Emulated, not a real 2x screen: there Chrome rounds line heights to half px, so its layout
+      // depends on the screen, which Designobo's doesn't.
       { width: f.w, height: f.h, deviceScaleFactor: 2, mobile: false },
       sessionId,
     )
@@ -242,11 +315,19 @@ async function draw(name) {
       sessionId,
     )
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text)
-    const shot = await send(
-      'Page.captureScreenshot',
-      { format: 'png', clip: { x: 0, y: 0, width: f.w, height: f.h, scale: 1 } },
-      sessionId,
-    )
+    // Chrome now and then gives a torn screenshot, so one counts once it comes out twice.
+    const capture = () =>
+      send(
+        'Page.captureScreenshot',
+        { format: 'png', clip: { x: 0, y: 0, width: f.w, height: f.h, scale: 1 } },
+        sessionId,
+      )
+    let shot = await capture()
+    for (let tries = 0; tries < 5; tries++) {
+      const again = await capture()
+      if (again.data === shot.data) break
+      shot = again
+    }
     fs.mkdirSync(path.dirname(path.join(out, name)), { recursive: true })
     fs.writeFileSync(path.join(out, name + '.png'), Buffer.from(shot.data, 'base64'))
     fs.writeFileSync(path.join(out, name + '.json'), JSON.stringify({ key: f.key, ...r.result.value }))

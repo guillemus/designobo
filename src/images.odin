@@ -8,6 +8,7 @@ import "app:movie"
 import "app:platform"
 import "app:render"
 import "app:theme"
+import "base:runtime"
 import "core:crypto/hash"
 import "core:encoding/base64"
 import "core:encoding/hex"
@@ -20,6 +21,7 @@ import "core:os"
 import "core:path/filepath"
 import "core:slice"
 import "core:strings"
+import "core:sync"
 import "libs:dui"
 
 IMAGE_MAX_SIDE :: 1600.0
@@ -40,6 +42,45 @@ store_image :: proc(bytes: []u8) -> (url: string, w, h: f64, err: string) {
 	url = strings.concatenate({"image:", sha}, context.temp_allocator)
 	w, h = image_placed_size(f64(pixel_width) / f64(density), f64(pixel_height) / f64(density))
 	return url, w, h, ""
+}
+
+Natural_Cache :: struct {
+	mutex: sync.Mutex,
+	sizes: map[string]design.Dimensions,
+}
+
+natural_cache: Natural_Cache
+
+@(init)
+image_natural_init :: proc "contextless" () {
+	design.image_natural = image_natural
+}
+
+// image_natural is the size in px of the picture at image:<sha>, read once: what a sha names never
+// changes. A video's still isn't one, as a video keeps the size it is given.
+image_natural :: proc(url: string) -> (design.Dimensions, bool) {
+	if !strings.has_prefix(url, db.IMAGE_PREFIX) do return {}, false
+
+	context.allocator = runtime.heap_allocator()
+	{
+		sync.guard(&natural_cache.mutex)
+		if size, cached := natural_cache.sizes[url]; cached do return size, true
+	}
+
+	if db.reader_ready() != nil do return {}, false
+	bytes, err := db.image_bytes(url)
+	if err != nil do return {}, false
+	defer delete(bytes)
+
+	pixels, _, is_image := dui.image_probe(bytes)
+	if !is_image do return {}, false
+
+	size := design.Dimensions{f64(pixels.x), f64(pixels.y)}
+	sync.guard(&natural_cache.mutex)
+	if url not_in natural_cache.sizes {
+		natural_cache.sizes[strings.clone(url)] = size
+	}
+	return size, true
 }
 
 // image_placed_size is the size a new image is given on the canvas, IMAGE_MAX_SIDE at most.

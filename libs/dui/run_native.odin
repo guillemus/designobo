@@ -223,6 +223,7 @@ run_host :: proc(config: Config, app: App_Proc, data: rawptr) -> int {
 				}
 			}
 		}
+		if windowless do system_run_loop(0)
 		got_event: bool
 		if host.holding_up {
 			event = host.held_up
@@ -335,8 +336,37 @@ run_host :: proc(config: Config, app: App_Proc, data: rawptr) -> int {
 host_wait_event :: proc(host: ^Sdl_Host, event: ^sdl.Event, timeout: i32) -> bool {
 	host.wait_context = context
 	host.waiting = true
-	got_event := sdl.WaitEventTimeout(event, timeout)
+	got_event: bool
+	if windowless {
+		got_event = windowless_wait_event(event, timeout)
+	} else {
+		got_event = sdl.WaitEventTimeout(event, timeout)
+	}
 	host.waiting = false
 	host.live_resize = false
 	return got_event
+}
+
+// How often a windowless wait looks for events, as SDL does on a driver that can't wait for them.
+@(private)
+WINDOWLESS_POLL_NS :: 1 * NS_PER_MS
+
+// sdl.WaitEventTimeout, running the OS's run loop meanwhile. SDL's dummy driver doesn't, and
+// video playback and other system frameworks deliver their results there.
+@(private)
+windowless_wait_event :: proc(event: ^sdl.Event, timeout: i32) -> bool {
+	start := sdl.GetTicksNS()
+	for {
+		if sdl.PollEvent(event) do return true
+
+		wait_ns := u64(WINDOWLESS_POLL_NS)
+		if timeout >= 0 {
+			timeout_ns := u64(timeout) * NS_PER_MS
+			elapsed := sdl.GetTicksNS() - start
+			if elapsed >= timeout_ns do return false
+
+			wait_ns = min(wait_ns, timeout_ns - elapsed)
+		}
+		system_run_loop(wait_ns)
+	}
 }

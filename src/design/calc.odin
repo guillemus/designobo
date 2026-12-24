@@ -209,23 +209,62 @@ percent_limits :: proc(decl: Decl, viewport: Dimensions) -> ([dynamic]Decl, bool
 		return out, true
 	}
 
-	size := Decl{axis, percent}
+	if name != "min" || percent != "100%" || axis != "width" do return nil, false
+
+	append(&out, Decl{axis, percent}, limit_decl("max-", axis, min_of(lengths[:])))
+	return out, true
+}
+
+// limited_percent reads min(), max() and clamp() between lengths and one percentage: the
+// percentage, and what they keep it between, 0 for none.
+limited_percent :: proc(
+	value: string,
+	viewport: Dimensions,
+	font: Maybe(Lengths),
+) -> (
+	percent: Calc_Value,
+	lo, hi: f64,
+	ok: bool,
+) {
+	name, args := css_function(strings.trim_space(value)) or_return
+	parts := split_top(args, ',')
+
+	percent_index := -1
+	lengths: [dynamic]f64
+	for part, i in parts {
+		expr := strings.concatenate({"calc(", part, ")"})
+		length := eval_math(expr, viewport, nil, font) or_return
+		if length.percent == 0 {
+			if !length.px && length.value != 0 do return {}, 0, 0, false
+
+			append(&lengths, length.value)
+			continue
+		}
+		if percent_index >= 0 do return {}, 0, 0, false
+
+		percent = length
+		percent_index = i
+	}
+	if percent_index < 0 || len(lengths) == 0 do return {}, 0, 0, false
 
 	switch name {
 	case "min":
-		append(&out, size, limit_decl("max-", axis, min_of(lengths[:])))
-		return out, true
+		return percent, 0, round2(min_of(lengths[:])), true
 	case "max":
-		append(&out, size, limit_decl("min-", axis, max_of(lengths[:])))
-		return out, true
+		return percent, round2(max_of(lengths[:])), 0, true
+	case "clamp":
+		if len(parts) != 3 || percent_index != 1 do return {}, 0, 0, false
+		return percent, round2(lengths[0]), round2(max(lengths[0], lengths[1])), true
 	}
 
-	if percent_index != 1 do return nil, false
+	return {}, 0, 0, false
+}
 
-	lower_limit := limit_decl("min-", axis, lengths[0])
-	upper_limit := limit_decl("max-", axis, lengths[1])
-	append(&out, size, lower_limit, upper_limit)
-	return out, true
+// size_limited keeps a size that was a percentage between its limits.
+size_limited :: proc(size: Size, px: f64) -> f64 {
+	px := px
+	if size.hi > 0 do px = min(px, size.hi)
+	return max(px, size.lo, 0)
 }
 
 // merge_limits adds the min and max sizes append_math made after the element's declarations,

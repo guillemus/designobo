@@ -85,6 +85,7 @@ block_item :: proc(box: ^Box) -> bool {
 	return(
 		box.layout == .Column &&
 		!box.wrap &&
+		!box.reversed &&
 		box.gap == 0 &&
 		box.align == .Stretch &&
 		box.justify == .Start \
@@ -474,6 +475,20 @@ rich_text :: proc(text: ^Text, atoms: []string = nil, link := "") -> string {
 		if font_size, ok := span.font_size.?; ok {
 			append(&decls, Decl{"font-size", css_px(font_size)})
 		}
+		if line_height, ok := span.line_height.?; ok {
+			value := line_height_css(line_height.value)
+			if line_height.px do value = css_px(line_height.value)
+			append(&decls, Decl{"line-height", value})
+		}
+		if letter_spacing, ok := span.letter_spacing.?; ok {
+			append(&decls, Decl{"letter-spacing", css_px(letter_spacing)})
+		}
+		if word_spacing, ok := span.word_spacing.?; ok {
+			append(&decls, Decl{"word-spacing", css_px(word_spacing)})
+		}
+		if shadows, ok := span.shadows.?; ok {
+			append(&decls, Decl{"text-shadow", text_shadows_css(shadows)})
+		}
 		if shift, ok := span.shift.?; ok {
 			append(&decls, Decl{"vertical-align", css_px(shift)})
 		}
@@ -571,7 +586,8 @@ flex_css :: proc(base: Base, grow: f64) -> string {
 	basis_css := "0"
 	if has_basis {
 		basis_css = "auto"
-		if basis.mode != .Hug do basis_css = css_px(basis.px)
+		if base.basis_min do basis_css = "min-content"
+		if basis.mode != .Hug do basis_css = side_css(basis.px, base.percents.basis)
 	}
 
 	return strings.join({css_format_number(grow), css_format_number(shrink), basis_css}, " ")
@@ -597,6 +613,8 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 
 	box, is_box := node.(^Box)
 	switch {
+	case is_box && box.table == .Table && parent.inline:
+		add_decl(&decls, "display", "inline-table")
 	case is_box && box.table != .None:
 	// The tag of a table part carries its display.
 	case is_box && box.marker != nil && block_item(box):
@@ -607,14 +625,12 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 		add_decl(&decls, "display", "inline-grid")
 	case is_box && parent.inline:
 		add_decl(&decls, "display", "inline-flex")
-		if box.layout != .Row do add_decl(&decls, "flex-direction", "column")
-		if box.wrap do add_decl(&decls, "flex-wrap", "wrap")
+		flex_direction_css(&decls, box)
 	case is_box && box.layout == .Grid:
 		add_decl(&decls, "display", "grid")
 	case is_box:
 		add_decl(&decls, "display", "flex")
-		if box.layout != .Row do add_decl(&decls, "flex-direction", "column")
-		if box.wrap do add_decl(&decls, "flex-wrap", "wrap")
+		flex_direction_css(&decls, box)
 	}
 
 	for decl in base_css(node, parent) {
@@ -629,13 +645,10 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 			for decl in grid_css(layer) {
 				append(&decls, decl)
 			}
-		} else if row_gap, ok := layer.grid.row_gap.?; ok && layer.wrap {
-			add_decl(&decls, "gap", strings.concatenate({css_px(row_gap), " ", css_px(layer.gap)}))
-		} else if layer.gap != 0 {
-			add_decl(&decls, "gap", css_px(layer.gap))
 		}
-		if align, ok := layer.grid.align_content.?; ok && layer.wrap && layer.layout == .Row {
-			add_decl(&decls, "align-content", justify_css(align))
+		if layer.table != .Table do gap_css(&decls, layer)
+		if align, ok := layer.grid.align_content.?; ok && layer.wrap {
+			add_decl(&decls, "align-content", safe_css(layer.safe_content, justify_css(align)))
 		}
 
 		border := inside_stroke(layer.paint)
@@ -643,9 +656,7 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 		for i in 0 ..< 4 {
 			padding[i] = max(layer.padding[i] - border[i], 0)
 		}
-		if padding != {} {
-			add_decl(&decls, "padding", box_value(padding))
-		}
+		add_padding(&decls, padding, layer.percents.padding)
 		if layer.table == .Cell {
 			add_decl(&decls, "vertical-align", VALIGN_NAMES[layer.cell.valign])
 		}
@@ -660,7 +671,8 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 		}
 
 		if layer.justify != .Start && layer.table == .None {
-			add_decl(&decls, "justify-content", justify_css(layer.justify))
+			value := safe_css(layer.safe_justify, justify_css(layer.justify))
+			add_decl(&decls, "justify-content", value)
 		}
 		for decl in paint_css(layer.paint) {
 			append(&decls, decl)
@@ -676,7 +688,16 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 			}
 		}
 
-		if layer.clip do add_decl(&decls, "overflow", "clip" if layer.clip_only else "hidden")
+		switch {
+		case layer.clip_x:
+			add_decl(&decls, "overflow-x", "clip")
+		case layer.clip_y:
+			add_decl(&decls, "overflow-y", "clip")
+		case layer.clip_only:
+			add_decl(&decls, "overflow", "clip")
+		case layer.clip:
+			add_decl(&decls, "overflow", "hidden")
+		}
 
 		for decl in text_style_css(layer.text_style, parent.inherit.typo.font_features) {
 			append(&decls, decl)
@@ -729,9 +750,16 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 		if layer.fit != image_default_fit(layer) {
 			add_decl(&decls, "object-fit", FIT_NAMES[layer.fit])
 		}
-		if layer.position != POSITION_CENTER {
-			add_decl(&decls, "object-position", position_css(layer.position))
+		if layer.position != POSITION_CENTER || layer.offset != {} {
+			position := background_position_css(layer.position, layer.offset)
+			add_decl(&decls, "object-position", position)
 		}
+		border := inside_stroke(layer.paint)
+		padding: Sides
+		for i in 0 ..< 4 {
+			padding[i] = max(layer.padding[i] - border[i], 0)
+		}
+		add_padding(&decls, padding, layer.percents.padding)
 		for decl in paint_css(layer.paint) {
 			append(&decls, decl)
 		}
@@ -740,13 +768,25 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 		if layer.color != parent.inherit.typo.color || layer.own_color {
 			add_decl(&decls, "color", color_css(layer.color))
 		}
+		border := inside_stroke(layer.paint)
+		padding: Sides
+		for i in 0 ..< 4 {
+			padding[i] = max(layer.padding[i] - border[i], 0)
+		}
+		add_padding(&decls, padding, layer.percents.padding)
+		for decl in paint_css(layer.paint) {
+			append(&decls, decl)
+		}
 
 	case ^Instance:
-		if layer.sized_w && layer.w.mode == .Hug {
-			add_decl(&decls, "width", "fit-content")
+		// On the axis its parent stretches it, fit-content also aligns it.
+		hugs := "auto"
+		if layer.align_self != nil || layer.justify_self != nil do hugs = "fit-content"
+		if layer.sized_w && layer.w.mode == .Hug && !layer.min_content_w {
+			add_decl(&decls, "width", hugs)
 		}
 		if layer.sized_h && layer.h.mode == .Hug {
-			add_decl(&decls, "height", "fit-content")
+			add_decl(&decls, "height", hugs)
 		}
 
 		for prop in sorted_keys(layer.css) {
@@ -776,6 +816,77 @@ needs_pre_wrap :: proc(text: string) -> bool {
 	)
 }
 
+flex_direction_css :: proc(decls: ^[dynamic]Decl, box: ^Box) {
+	direction := "row" if box.layout == .Row else "column"
+	if box.reversed do direction = strings.concatenate({direction, "-reverse"})
+	if direction != "row" do add_decl(decls, "flex-direction", direction)
+
+	if box.wrap do add_decl(decls, "flex-wrap", "wrap-reverse" if box.wrap_back else "wrap")
+}
+
+gap_css :: proc(decls: ^[dynamic]Decl, box: ^Box) {
+	// A column's gap is the one between its rows.
+	gaps := [2]f64{box.gap, box.gap}
+	if across, ok := box.grid.row_gap.?; ok && (box.wrap || box.layout == .Grid) {
+		gaps[1 if box.layout == .Column else 0] = across
+	}
+	if gaps == {} && box.percents.gap == {} do return
+
+	row := side_css(gaps[0], box.percents.gap[0])
+	column := side_css(gaps[1], box.percents.gap[1])
+	value := row
+	if row != column do value = strings.concatenate({row, " ", column})
+	add_decl(decls, "gap", value)
+}
+
+safe_css :: proc(safe: bool, value: string) -> string {
+	return strings.concatenate({"safe ", value}) if safe else value
+}
+
+CONTENT_SIZE_NAMES := [Content_Size]string {
+	.None        = "auto",
+	.Min_Content = "min-content",
+	.Max_Content = "max-content",
+	.Fit_Content = "fit-content",
+}
+
+// limited_css is a percentage with what min(), max() or clamp() keep it between.
+limited_css :: proc(size: Size, percent: string) -> string {
+	switch {
+	case size.lo > 0 && size.hi > 0:
+		parts := []string{"clamp(", css_px(size.lo), ", ", percent, ", ", css_px(size.hi), ")"}
+		return strings.concatenate(parts)
+	case size.lo > 0:
+		return strings.concatenate({"max(", percent, ", ", css_px(size.lo), ")"})
+	case size.hi > 0:
+		return strings.concatenate({"min(", percent, ", ", css_px(size.hi), ")"})
+	}
+
+	return percent
+}
+
+// side_css is a length of px plus a percentage.
+side_css :: proc(px, percent: f64) -> string {
+	return calc_css({value = px, px = true, percent = percent})
+}
+
+percent_sides_css :: proc(px, percents: Sides) -> [4]string {
+	sides: [4]string
+	for &side, i in sides do side = side_css(px[i], percents[i])
+
+	return sides
+}
+
+add_padding :: proc(decls: ^[dynamic]Decl, padding, percents: Sides) {
+	switch {
+	case percents != {}:
+		sides := percent_sides_css(padding, percents)
+		add_decl(decls, "padding", strings.join(sides[:], " "))
+	case padding != {}:
+		add_decl(decls, "padding", box_value(padding))
+	}
+}
+
 // base_css is placement and size.
 base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 	base := base_of(node)
@@ -788,20 +899,21 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 		if base.positioning == .Absolute do border = parent.border
 
 		Offset :: struct {
-			prop:   string,
-			value:  Maybe(f64),
-			border: f64,
+			prop:  string,
+			value: Maybe(f64),
+			side:  int,
 		}
 
 		offsets := []Offset {
-			{"left", base.x, border[3]},
-			{"top", base.y, border[0]},
-			{"right", base.right, border[1]},
-			{"bottom", base.bottom, border[2]},
+			{"left", base.x, 3},
+			{"top", base.y, 0},
+			{"right", base.right, 1},
+			{"bottom", base.bottom, 2},
 		}
 		for offset in offsets {
 			if value, ok := offset.value.?; ok {
-				add_decl(&decls, offset.prop, css_px(value - offset.border))
+				px := value - border[offset.side]
+				add_decl(&decls, offset.prop, side_css(px, base.percents.inset[offset.side]))
 			}
 		}
 	}
@@ -839,36 +951,51 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 				px      = true,
 				percent = side.size.percent,
 			}
-			add_decl(&decls, side.prop, calc_css(size))
+			add_decl(&decls, side.prop, limited_css(side.size, calc_css(size)))
 
 		case .Hug:
 			if side.prop == "width" && base.min_content_w do add_decl(&decls, "width", "min-content")
 		}
 	}
 
-	if shrink, ok := base.shrink.?; ok && in_flex && base.w.mode != .Fill && base.h.mode != .Fill {
+	limit_props := [4]string{"min-width", "max-width", "min-height", "max-height"}
+	for content, i in base.content_limits {
+		if content != .None do add_decl(&decls, limit_props[i], CONTENT_SIZE_NAMES[content])
+	}
+
+	is_root := parent.layout == .None && !out_of_flow(base.positioning)
+	flexes := in_flex || is_root
+	if shrink, ok := base.shrink.?; ok && flexes && base.w.mode != .Fill && base.h.mode != .Fill {
 		add_decl(&decls, "flex-shrink", css_format_number(shrink))
 	}
 	if basis, ok := base.basis.?; ok && in_flex && base.w.mode != .Fill && base.h.mode != .Fill {
-		add_decl(&decls, "flex-basis", "content" if basis.mode == .Hug else css_px(basis.px))
+		basis_css := side_css(basis.px, base.percents.basis)
+		if basis.mode == .Hug do basis_css = "content"
+		if base.basis_min do basis_css = "min-content"
+		add_decl(&decls, "flex-basis", basis_css)
 	}
 
-	if base.aspect > 0 do add_decl(&decls, "aspect-ratio", css_format_number(round4(base.aspect)))
+	if base.aspect > 0 {
+		ratio := css_format_number(round4(base.aspect))
+		if base.aspect_inner do ratio = strings.concatenate({"auto ", ratio})
+		add_decl(&decls, "aspect-ratio", ratio)
+	}
 
 	Limit :: struct {
-		prop:  string,
-		value: Maybe(f64),
+		prop:    string,
+		value:   Maybe(f64),
+		percent: f64,
 	}
 
 	limits := []Limit {
-		{"min-width", base.min_w},
-		{"max-width", base.max_w},
-		{"min-height", base.min_h},
-		{"max-height", base.max_h},
+		{"min-width", base.min_w, 0},
+		{"max-width", base.max_w, 0},
+		{"min-height", base.min_h, base.percents.min_h},
+		{"max-height", base.max_h, base.percents.max_h},
 	}
 	for limit in limits {
 		if value, ok := limit.value.?; ok {
-			add_decl(&decls, limit.prop, css_px(value))
+			add_decl(&decls, limit.prop, side_css(value, limit.percent))
 		}
 	}
 	if base.min_w_pct > 0 {
@@ -909,7 +1036,13 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 		add_decl(&decls, "opacity", css_format_number(opacity))
 	}
 	effects_css(&decls, base.effects)
-	if base.margin != {} {
+	if base.percents.margin != {} {
+		sides := percent_sides_css(base.margin.px, base.percents.margin)
+		for auto, side in base.margin.auto {
+			if auto do sides[side] = "auto"
+		}
+		add_decl(&decls, "margin", strings.join(sides[:], " "))
+	} else if base.margin != {} {
 		add_decl(&decls, "margin", margin_value(base.margin))
 	}
 	if z_index, ok := base.z.?; ok {
@@ -1098,7 +1231,21 @@ paint_css :: proc(paint: Paint) -> [dynamic]Decl {
 		}
 	}
 
-	if paint.radius != {} {
+	if paint.radius_pct != {} || paint.radius_pct_y != {} {
+		across, down: [4]string
+		for i in 0 ..< 4 {
+			across[i] = side_css(paint.radius[i], paint.radius_pct[i])
+			down[i] = across[i]
+			if paint.radius_y[i] != 0 || paint.radius_pct_y[i] != 0 {
+				down[i] = side_css(paint.radius_y[i], paint.radius_pct_y[i])
+			}
+		}
+		value := strings.join(across[:], " ")
+		if down != across {
+			value = strings.concatenate({value, " / ", strings.join(down[:], " ")})
+		}
+		add_decl(&decls, "border-radius", value)
+	} else if paint.radius != {} {
 		value := radius_value(paint.radius)
 		if paint.radius_y != {} {
 			value = strings.concatenate({value, " / ", radius_value(paint.radius_y)})
@@ -1217,7 +1364,21 @@ fill_layer_css :: proc(
 		size := "auto"
 		if layer.tile.sized do size = size_css(layer.tile.size, layer.tile.size_pct)
 		append(sizes, size)
-		append(positions, at_css(layer.tile.position))
+		position := at_css(layer.tile.position)
+		if layer.tile.offset != {} {
+			fraction: Position
+			offset := layer.tile.offset
+			for axis in 0 ..< 2 {
+				at := layer.tile.position[axis]
+				if at.percent {
+					fraction[axis] = at.value / 100
+				} else {
+					offset[axis] = at.value
+				}
+			}
+			position = background_position_css(fraction, offset)
+		}
+		append(positions, position)
 		append(repeats, repeat_css(layer.tile.repeat))
 		if layer.tile.sized ||
 		   layer.tile.repeat != {true, true} ||

@@ -30,9 +30,9 @@ bug_04_table_with_another_display :: proc(t: ^testing.T) {
 	doc := new_doc(t)
 	table :: `<table style="display: block"><tr><td>x</td></tr></table>`
 
-	_, result, err := insert_html(doc, Into{parent_id = doc.root.id}, table, nil)
+	written, _, err := insert_html(doc, Into{parent_id = doc.root.id}, table, nil)
 	testing.expect_value(t, err, "")
-	testing.expect(t, len(result.warnings) > 0, "nothing said the table can't be shown so")
+	text_with(t, written, "x")
 }
 
 @(test)
@@ -107,8 +107,9 @@ bug_07_rename_an_added_row_group :: proc(t: ^testing.T) {
 bug_07_duplicate_a_table_with_an_added_row_group :: proc(t: ^testing.T) {
 	doc := load_html(t, ADDED_GROUP)
 
-	_, _, err := duplicate_to(doc, doc, "5-1", After_Node{"5-1"})
-	testing.expectf(t, strings.contains(err, "go in a table"), "%s", err)
+	copied, _, err := duplicate_to(doc, doc, "5-1", After_Node{"5-1"})
+	testing.expect_value(t, err, "")
+	testing.expect_value(t, len(copied.root.children), 2)
 }
 
 @(test)
@@ -208,14 +209,14 @@ bug_18_instances_of_a_field_keep_their_own_color :: proc(t: ^testing.T) {
 	lib_frame(t, test_lib, 40, "Field", nil, `<select><option>One</option></select>`)
 	component := test_lib.frames[40].doc
 
-	spacing_before := control_spacing(component)
+	family_before := control_family(component)
 	screen := lib_frame(
 		t,
 		test_lib,
 		41,
 		"Screen",
 		nil,
-		`<div style="letter-spacing: 3px"><Field data-name="wide"/></div><div style="letter-spacing: 9px"><Field data-name="wider"/></div>`,
+		`<div style="font-family: Lora"><Field data-name="lora"/></div><div style="font-family: Inter"><Field data-name="inter"/></div>`,
 	)
 	expanded := expand_lib(screen, test_lib)
 
@@ -227,23 +228,23 @@ bug_18_instances_of_a_field_keep_their_own_color :: proc(t: ^testing.T) {
 	if !testing.expect_value(t, len(controls), 2) do return
 
 	testing.expect(t, controls[0] != controls[1], "both instances draw from one Control")
-	testing.expect_value(t, controls[0].typography.letter_spacing, 3)
-	testing.expect_value(t, controls[1].typography.letter_spacing, 9)
+	testing.expect_value(t, controls[0].typography.font_family, "Lora")
+	testing.expect_value(t, controls[1].typography.font_family, "Inter")
 	testing.expectf(
 		t,
-		control_spacing(component) == spacing_before,
+		control_family(component) == family_before,
 		"expanding a screen changed its component: %s, was %s",
-		control_spacing(component),
-		spacing_before,
+		control_family(component),
+		family_before,
 	)
 }
 
 @(private = "file")
-control_spacing :: proc(doc: Document) -> string {
+control_family :: proc(doc: Document) -> string {
 	for visited in all_nodes(doc.root) {
 		box, is_box := visited.node.(^Box)
 		if is_box && box.control != nil {
-			return fmt.aprintf("letter-spacing %v", box.control.typography.letter_spacing)
+			return box.control.typography.font_family
 		}
 	}
 	return "no control"

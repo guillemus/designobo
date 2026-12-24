@@ -84,6 +84,19 @@ Window_Change :: enum u8 {
 
 Window_Changes :: bit_set[Window_Change;u8]
 
+// Set for a hidden script run that needs no OS window (script_windowless). SDL then runs on its
+// dummy video driver, so nothing connects to the window server, and the frames are painted only
+// into the renderer's own texture. What talks to AppKit about the app or its window is skipped.
+@(private)
+windowless: bool
+
+// What a windowless run has in place of a display: a Retina Mac's scale, and the space its unified
+// title bar takes (where the zoom button ends, and the height).
+@(private)
+WINDOWLESS_SCALE :: 2
+@(private)
+WINDOWLESS_TITLEBAR :: Vec2{79, 52}
+
 window_attach :: proc(win: ^Window, window: ^sdl.Window, ui: ^UI) {
 	win.window = window
 	win.ui = ui

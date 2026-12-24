@@ -519,7 +519,42 @@ test_layout_mapping :: proc(t: ^testing.T) {
 			"radius shorthand and percentages of a fixed box",
 			`<div data-name="F" style="width: 40px; height: 40px; border-radius: 50% 4px"></div>`,
 			proc(box: ^Box) -> bool {
-				return box.radius == (Corners{20, 4, 20, 4})
+				pct := box.radius_pct == (Corners{50, 0, 50, 0})
+				return pct && box.radius == (Corners{0, 4, 0, 4})
+			},
+		},
+		{
+			"a corner with no height is square, and its two radii keep their own percentages",
+			`<div data-name="F" style="border-radius: 10% 10% 8% 5px / 0 5px 20% 10%"></div>`,
+			proc(box: ^Box) -> bool {
+				across := box.radius == (Corners{0, 0, 0, 5})
+				across &&= box.radius_pct == (Corners{0, 10, 8, 0})
+				down := box.radius_y == (Corners{0, 5, 0, 0})
+				down &&= box.radius_pct_y == (Corners{0, 0, 20, 10})
+				return across && down
+			},
+		},
+		{
+			"start is a side of the box, flex-start of a line that runs backwards",
+			`<div data-name="F" style="display: flex; flex-flow: row-reverse wrap-reverse; justify-content: start; align-items: end; align-content: start"><p style="align-self: start">a</p><p style="align-self: flex-start">b</p></div>`,
+			proc(box: ^Box) -> bool {
+				first, _ := base_of(box.children[0]).align_self.?
+				second, _ := base_of(box.children[1]).align_self.?
+				content, _ := box.grid.align_content.?
+				return(
+					box.justify == .End &&
+					box.align == .Start &&
+					content == .End &&
+					first == .End &&
+					second == .Start \
+				)
+			},
+		},
+		{
+			"flex-start follows a line that runs backwards",
+			`<div data-name="F" style="display: flex; flex-direction: column-reverse; justify-content: flex-end; align-items: start"></div>`,
+			proc(box: ^Box) -> bool {
+				return box.justify == .End && box.align == .Start
 			},
 		},
 		{
@@ -677,7 +712,7 @@ test_sizes :: proc(t: ^testing.T) {
 		"Half"  = {{mode = .Percent, percent = 50}, fixed(10)},
 		"Tall"  = {SIZE_HUG, {mode = .Percent, percent = 100}},
 		"Cover" = {fixed(800), fixed(450)},
-		"Icon"  = {fixed(16), fixed(8)},
+		"Icon"  = {SIZE_HUG, fixed(8)},
 	}
 
 	for name, want in sizes {
@@ -771,10 +806,6 @@ test_warnings :: proc(t: ^testing.T) {
 			`<div style="transform: translate(-50%, -50%) matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)">x</div>`,
 			{"matrix3d() is not supported"},
 		},
-		{
-			`<div style="transform: matrix(1, 0, 0, 1, 4, 0)">x</div>`,
-			{"matrix() is not supported"},
-		},
 		{`<div style="foo-bar: 1">x</div>`, {"foo-bar: 1 — property is not supported"}},
 		{
 			`<div style="position: relative; top: min(10px, 5%)">x</div>`,
@@ -786,10 +817,6 @@ test_warnings :: proc(t: ^testing.T) {
 			{"Comic Sans MS is not a Google Font"},
 		},
 		{`<p style="font-family: Inter; font-weight: 950">x</p>`, {"Inter has no weight 950"}},
-		{
-			`<p>Price <span style="letter-spacing: 2px">$5</span></p>`,
-			{"parts of a text can only differ"},
-		},
 		{
 			`<p>Status: <span style="background: #fee; padding: 2px 6px">late</span></p>`,
 			{"placed on their own line", "sits beside elements"},
@@ -806,20 +833,12 @@ test_warnings :: proc(t: ^testing.T) {
 		{`<input type="range"><div>x</div>`, {"this input type is not supported"}},
 		{`<div style="top: 10px">x</div>`, {"offsets only move positioned nodes"}},
 		{
-			`<div style="display: flex; align-self: flex-start"><svg viewBox="0 0 10 10" style="width: 50%"><path d="M0 0h1"/></svg></div>`,
-			{"percentages on images and svgs need a parent with a fixed size"},
-		},
-		{
 			`<p style="padding: 0; gap: 4px">x</p>`,
 			{"gap: 4px — text nodes have no box to paint or lay out"},
 		},
 		{
 			`<div style="background: linear-gradient(in hsl, red, blue)">x</div>`,
 			{"gradients mix colours in srgb, srgb-linear, oklab or oklch"},
-		},
-		{
-			`<div style="border: 1px double #ccc">x</div>`,
-			{"only solid, dashed and dotted borders are supported"},
 		},
 	}
 

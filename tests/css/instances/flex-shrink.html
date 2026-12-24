@@ -1,0 +1,28 @@
+<!-- 300x330 -->
+<template data-component="Item" style="width: 100px; height: 40px; background: #3b82f6"><div style="width: 20px; height: 10px; background: #ef4444"></div></template>
+<template data-component="Fixed" style="width: 100px; height: 40px; flex-shrink: 0; background: #10b981"><div style="width: 20px; height: 10px; background: #ef4444"></div></template>
+<div data-name="row a" style="display: flex; width: 240px; height: 50px; margin-bottom: 10px; background: #e2e8f0">
+  <Item data-name="a1"/>
+  <Item data-name="a2"/>
+  <Item data-name="a3"/>
+</div>
+<div data-name="row b" style="display: flex; width: 240px; height: 50px; margin-bottom: 10px; background: #e2e8f0">
+  <Item data-name="b1" style="flex-shrink: 0"/>
+  <Item data-name="b2"/>
+  <Item data-name="b3"/>
+</div>
+<div data-name="row c" style="display: flex; width: 240px; height: 50px; margin-bottom: 10px; background: #e2e8f0">
+  <Item data-name="c1" style="flex: none"/>
+  <Item data-name="c2"/>
+  <Item data-name="c3"/>
+</div>
+<div data-name="row d" style="display: flex; width: 240px; height: 50px; margin-bottom: 10px; background: #e2e8f0">
+  <Fixed data-name="d1"/>
+  <Item data-name="d2"/>
+  <Item data-name="d3"/>
+</div>
+<div data-name="row e" style="display: flex; width: 240px; height: 50px; margin-bottom: 10px; background: #e2e8f0">
+  <Fixed data-name="e1" style="flex-shrink: 1"/>
+  <Item data-name="e2"/>
+  <Item data-name="e3"/>
+</div>

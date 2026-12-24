@@ -255,6 +255,7 @@ html_open :: proc(screen: ^Screen, path, source: string) {
 // --- The renderer, offscreen, with its scheduler off: nothing is put off to a later frame.
 
 gpu_open :: proc() {
+	_ = sdl.SetHintWithPriority(sdl.HINT_VIDEO_DRIVER, "dummy", .OVERRIDE)
 	if !sdl.Init({.VIDEO}) do fail("SDL: %s", sdl.GetError())
 
 	fonts := FONTS

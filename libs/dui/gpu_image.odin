@@ -25,6 +25,11 @@ gpu_image_info :: proc(renderer: ^Renderer, src: string) -> Image_Info {
 @(private = "file")
 window_px :: proc(renderer: ^Renderer) -> f32 {
 	width, height: i32
+	if renderer.scale > 0 {
+		_ = sdl.GetWindowSize(renderer.window, &width, &height)
+		return f32(max(width, height)) / window_units(renderer.window) * renderer.scale
+	}
+
 	_ = sdl.GetWindowSizeInPixels(renderer.window, &width, &height)
 	return f32(max(width, height))
 }

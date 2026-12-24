@@ -69,6 +69,24 @@ Node :: union {
 	^Instance,
 }
 
+// Percents are the percentages of a node's style whose base only the layout knows, each added to
+// the px of the field it is named after. Sides go top, right, bottom, left.
+Percents :: struct {
+	inset, padding, margin: Sides,
+	min_h, max_h, basis:    f64,
+	// gap is a box's own row and column gaps, of its own content box.
+	gap:                    [2]f64,
+	// inner is box-sizing: content-box, whose sizes grow by the padding.
+	inner:                  bool,
+}
+
+Content_Size :: enum u8 {
+	None,
+	Min_Content,
+	Max_Content,
+	Fit_Content,
+}
+
 // Base holds what every node kind has: identity, size and placement in its parent.
 Base :: struct {
 	id:                 string,
@@ -91,13 +109,21 @@ Base :: struct {
 	max_w_offset:       f64,
 	min_h:              Maybe(f64),
 	max_h:              Maybe(f64),
+	percents:           Percents,
+	// content_limits are min-width, max-width, min-height and max-height set to content sizes.
+	content_limits:     [4]Content_Size,
+	// basis_min is flex-basis: min-content.
+	basis_min:          bool,
 	// grow weighs a node that fills its parent's main axis against its siblings, as flex-grow;
 	// 0 counts as 1.
 	grow:               f64,
 	basis:              Maybe(Size),
-	// aspect is an aspect-ratio (width over height) the layout applies to a hugging height, when
-	// the width is only known then; 0 for none.
+	// aspect is an aspect-ratio (width over height), which the layout applies to the side that
+	// hugs; 0 for none.
 	aspect:             f64,
+	// aspect_inner makes the ratio that of the content box: box-sizing: content-box, or auto beside
+	// the ratio.
+	aspect_inner:       bool,
 	// min_content_w is width: min-content on a hugging width.
 	min_content_w:      bool,
 	shrink:             Maybe(f64),
@@ -176,20 +202,24 @@ OBJECT_STRING :: "\uFFFC"
 
 // Paint is the paint of a box-shaped node.
 Paint :: struct {
-	fill:      Fill,
-	stroke:    Maybe(Stroke),
-	radius:    Corners,
-	radius_y:  Corners,
-	under:     Color,
+	fill:         Fill,
+	stroke:       Maybe(Stroke),
+	radius:       Corners,
+	radius_y:     Corners,
+	// radius_pct are the corners set as percentages of a box whose size the layout finds.
+	radius_pct:   Corners,
+	// radius_pct_y are their vertical radii when they differ, with radius_y.
+	radius_pct_y: Corners,
+	under:        Color,
 	// layers are the background layers under fill, the top one first, as CSS lists them.
-	layers:    [dynamic]Fill,
-	shadows:   [dynamic]Shadow,
+	layers:       [dynamic]Fill,
+	shadows:      [dynamic]Shadow,
 	// text_clip is background-clip: text, the background shown only through the text inside.
-	text_clip: bool,
+	text_clip:    bool,
 	// bg_clip is background-clip: the box the background is drawn inside.
-	bg_clip:   Background_Clip,
+	bg_clip:      Background_Clip,
 	// outline is a CSS outline the stroke can't hold: one beside a border, or at another offset.
-	outline:   Maybe(Outline),
+	outline:      Maybe(Outline),
 }
 
 Background_Clip :: enum u8 {
@@ -214,10 +244,19 @@ Box :: struct {
 	align:        Align,
 	justify:      Justify,
 	wrap:         bool,
+	// reversed is flex-direction: row-reverse or column-reverse, and wrap_back wrap-reverse.
+	reversed:     bool,
+	wrap_back:    bool,
+	// safe_justify and safe_content are the safe of justify-content and align-content.
+	safe_justify: bool,
+	safe_content: bool,
 	clip:         bool,
 	// clip_only is overflow: clip, which clips but, not being a scroll container, keeps a flex
 	// item's automatic minimum size.
 	clip_only:    bool,
+	// clip_x and clip_y are the axes of overflow: clip when it clips just one.
+	clip_x:       bool,
+	clip_y:       bool,
 	// text_style is what the box declares for the text inside it, as CSS inheritance would pass
 	// it down. It is not painted.
 	text_style:   Text_Style,
@@ -241,6 +280,9 @@ Box :: struct {
 	// inline_block is display: inline-block on a box in a text: its baseline is its last line's,
 	// or its bottom margin edge when it has none or scrolls.
 	inline_block: bool,
+	// flow marks a block container (display: block, not flex or grid), which paints the boxes in it
+	// before their text.
+	flow:         bool,
 }
 
 // Control_Kind is the form element a control box is: it is written back as that element.
@@ -288,6 +330,8 @@ Grid :: struct {
 	auto_columns:  Track,
 	// flow_column is grid-auto-flow: column, which fills each column before the next.
 	flow_column:   bool,
+	// dense fills the holes earlier items left.
+	dense:         bool,
 	row_gap:       Maybe(f64),
 	justify_items: Align,
 	align_content: Maybe(Justify),
@@ -375,14 +419,29 @@ Image :: struct {
 	video:       string,
 	fit:         Fit,
 	position:    Position,
+	// offset is px added to the position, as in Image_Fill.
+	offset:      [2]f64,
+	// natural is the size of the image itself in px, which its width and height follow where the
+	// style leaves them; 0 when unknown.
+	natural:     Dimensions,
+	// padding includes the border, as a box's.
+	padding:     Sides,
 }
+
+// image_natural finds the size of the image at a src, as image:<sha>. The app sets it.
+image_natural: proc(src: string) -> (Dimensions, bool)
 
 // SVG keeps the sanitised markup; color is its currentColor.
 SVG :: struct {
-	using base: Base,
-	markup:     string,
-	color:      Color,
-	own_color:  bool,
+	using base:  Base,
+	using paint: Paint,
+	markup:      string,
+	// padding includes the border, as a box's.
+	padding:     Sides,
+	// natural is its size where the style leaves it: its width and height, else its viewBox's.
+	natural:     Dimensions,
+	color:       Color,
+	own_color:   bool,
 }
 
 // Instance draws another frame of the project, its component, with its props and what goes in
@@ -396,7 +455,19 @@ Instance :: struct {
 	css:        map[string]string,
 	sized_w:    bool,
 	sized_h:    bool,
+	// placed is where the tag was read, for reading its component there.
+	placed:     ^Placement,
 	children:   [dynamic]Node,
+}
+
+// Placement is an instance's place as its frame's source gives it: the parent it sits in, what its
+// tag's style writes, and the margins it had before collapsing with its neighbours'.
+Placement :: struct {
+	parent: Parent_Context,
+	decls:  []Decl,
+	margin: Margin,
+	// atom is whether it sits on a line of text.
+	atom:   bool,
 }
 
 Size_Mode :: enum {
@@ -412,6 +483,9 @@ Size :: struct {
 	percent: f64,
 	// offset is the px calc() adds to a percentage.
 	offset:  f64,
+	// lo and hi are what max(), min() and clamp() keep a percentage between, 0 for none. They
+	// apply only where the percentage does.
+	lo, hi:  f64,
 }
 
 fixed :: proc(px: f64) -> Size {
@@ -512,6 +586,8 @@ Fit :: enum {
 	Cover,
 	Contain,
 	Fill,
+	None,
+	Scale_Down,
 }
 
 Stroke_Align :: enum {
@@ -524,6 +600,11 @@ Stroke_Style :: enum {
 	Solid,
 	Dashed,
 	Dotted,
+	Double,
+	Groove,
+	Ridge,
+	Inset,
+	Outset,
 }
 
 Text_Align :: enum {
@@ -549,6 +630,9 @@ Decoration :: struct {
 	thickness:        f64,
 	// underline_offset is text-underline-offset in px; nil is auto.
 	underline_offset: Maybe(f64),
+	// skip_ink is false for text-decoration-skip-ink: none, a line through the descenders; nil is
+	// auto.
+	skip_ink:         Maybe(bool),
 }
 
 Decoration_Line :: enum u8 {
@@ -671,6 +755,8 @@ Tile :: struct {
 	size:     [2]f64,
 	size_pct: [2]bool,
 	repeat:   [2]bool,
+	// offset is px added to a position that is a percentage.
+	offset:   [2]f64,
 }
 
 Image_Fill :: struct {
@@ -870,21 +956,25 @@ Line_Height :: struct {
 
 // Span is a run of rich text; absent fields use the text node's style.
 Span :: struct {
-	text:          string,
-	font_family:   Maybe(string),
-	font_weight:   Maybe(int),
-	italic:        Maybe(bool),
-	color:         Maybe(Color),
-	decoration:    Maybe(Decoration),
-	font_features: Maybe(Font_Features),
-	font_size:     Maybe(f64),
+	text:           string,
+	font_family:    Maybe(string),
+	font_weight:    Maybe(int),
+	italic:         Maybe(bool),
+	color:          Maybe(Color),
+	decoration:     Maybe(Decoration),
+	font_features:  Maybe(Font_Features),
+	font_size:      Maybe(f64),
+	line_height:    Maybe(Line_Height),
+	letter_spacing: Maybe(f64),
+	word_spacing:   Maybe(f64),
+	shadows:        Maybe(Text_Shadows),
 	// shift raises the span's baseline in px (vertical-align: super, sub or a length).
-	shift:         Maybe(f64),
+	shift:          Maybe(f64),
 	// align places the span by the font metrics of the text or the line (vertical-align: middle,
 	// text-top, text-bottom, top, bottom).
-	align:         Maybe(Inline_Align),
+	align:          Maybe(Inline_Align),
 	// link is where the run's <a href> goes, "" for none. The run's look is its own style.
-	link:          string,
+	link:           string,
 }
 
 Inline_Align :: enum u8 {

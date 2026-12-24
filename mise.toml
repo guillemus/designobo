@@ -181,6 +181,7 @@ run = [
   ''',
   "odin check src $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
   "odin check tests/css $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
+  "odin check tests/instances $COLLECTIONS -no-entry-point -vet-unused -vet-using-stmt -strict-style",
   "odin check tests/bench $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
   "odin check tools/motion $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
   "nu --no-config-file -c 'for f in (glob **/*.nu --exclude [**/target/** build/** tmp/**]) { nu-check --debug $f | ignore }'",
@@ -210,6 +211,13 @@ run = [
     "$LINK"
   ''',
   "./build/render-test",
+  '''
+  odin build tests/instances $COLLECTIONS -build-mode:test -out:build/instances-test \
+    -define:ODIN_TEST_THREADS=1 \
+    -define:ODIN_TEST_TRACK_MEMORY=false \
+    "$LINK"
+  ''',
+  "./build/instances-test",
 ]
 
 # The CSS test: every fixture in tests/css drawn by the app's renderer and by Chrome, compared
@@ -222,6 +230,17 @@ run = [
   "odin build tests/css $COLLECTIONS -out:build/css-test \"$LINK\"",
   "node tests/css/chrome.mjs {{arg(name='args', var=true, default='')}}",
   "./build/css-test {{arg(name='args', var=true, default='')}}",
+]
+
+# The same on about 97,000 generated cases: every property with every kind of value, in every kind of
+# parent, on every kind of element and as a component. Fails on a difference that isn't in
+# tests/css/generated-known.json. -update records the current ones.
+[tasks."test:css-generated"]
+description = "Compare the renderer with Chrome on generated cases of every CSS property"
+depends = ["build:sqlite", "libs:dui"]
+run = [
+  "odin build tests/css $COLLECTIONS -o:speed -out:build/css-test \"$LINK\"",
+  "node tests/css/generated.mjs {{arg(name='args', var=true, default='')}}",
 ]
 
 # Render times per kind of design against tests/bench/baseline.json; exits with 1 when worse.

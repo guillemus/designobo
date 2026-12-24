@@ -11,6 +11,8 @@ send :: intrinsics.objc_send
 
 // Opens the Substitutions panel (smart quotes, dashes and text replacements).
 system_substitutions_panel :: proc() {
+	if windowless do return
+
 	pool := NS.AutoreleasePool.alloc()->init()
 	defer pool->drain()
 

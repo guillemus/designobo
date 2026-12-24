@@ -6,7 +6,7 @@ There's no CI. Nothing gets tested unless you run it.
 
 - **While working:** `check`, `test`, and the headless tests for your change.
 - **Before merging into main:** `check`, `test`, and all the headless tests, once.
-- **Before a release:** everything above, plus `test:css`, `test:board`, `test:e2e` and `test:e2e-asan`.
+- **Before a release:** everything above, plus `test:css`, `test:css-generated`, `test:board`, `test:e2e` and `test:e2e-asan`.
 
 The full headless suite is slow. Don't run it after every edit.
 
@@ -16,6 +16,7 @@ The full headless suite is slow. Don't run it after every edit.
 | `mise run test` | Design engine, database and renderer, without opening the app | |
 | `mise run test:headless` | The real app, hidden: UI, CLI, undo, notes, video. Also that the shipped app links | |
 | `mise run test:css` | Our renderer against Chrome | The renderer or CSS |
+| `mise run test:css-generated` | The same on 97,000 generated cases of every CSS property | The renderer or CSS |
 | `mise run test:board` | Board commands: flows, notes, pointers | The board |
 | `mise run test:e2e` | A long scripted run, then reopens the app to check what was saved | |
 | `mise run test:e2e-asan` | The same run, looking for memory bugs. Needs Homebrew's `llvm@22` | |
@@ -58,3 +59,35 @@ mise run test:css -update   # save the current results as the new baseline
 
 Needs Google Chrome. A fixture fails if it's new or does worse than in `tests/css/baseline.json`. Before you run
 `-update`, check the images in `build/css/out`: ours, Chrome's and the difference.
+
+`tests/css/hunt` holds 1,413 more, found while hunting for bugs. They take a few minutes, so they only run when you ask
+for them, with `mise run test:css hunt`. Do it before a release and after layout changes.
+
+A fixture in `tests/css/instances` starts with its components and places them, which Chrome draws as plain divs:
+
+```html
+<!-- 300x100 -->
+<template data-component="Item" style="width: 100px; height: 40px"><p>Text</p></template>
+<Item data-name="a" style="flex-shrink: 0"/>
+```
+
+### Generated cases
+
+`mise run test:css-generated` tries every CSS property we support with every kind of value, in every kind of parent, on
+every kind of element, and on components, styled in their root and where they're placed. Then it adds random mixes.
+
+```sh
+mise run test:css-generated               # all of them: about a minute, 5 when Chrome has to redraw them
+mise run test:css-generated matrix-flex/  # one group
+mise run test:css-generated -update       # save the cases that differ now as known
+```
+
+It fails when a case that isn't in `tests/css/generated-known.json` differs from Chrome, and prints which. To see one, run
+`./build/css-test <sheet> -keep` and look in `build/css/out`.
+
+When you support a new property or value, add it to the tables in `tests/css/generate.mjs`.
+
+## Instance tests
+
+`tests/instances`, part of `mise run test`, draws every CSS property on a component instance, on the same div and on the
+instance once detached, and fails when they differ. A new property needs a case in `PROP_CASES`, or a reason in `NO_CASE`.

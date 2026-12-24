@@ -222,7 +222,7 @@ remeasure_end :: proc(ui: ^UI) {
 			remeasure.wait = min(remeasure.wait * 2, REMEASURE_WAIT_MAX)
 		}
 	}
-	if remeasure.at > 0 && len(ui.cull_items) > 0 do wake(ui, remeasure.at)
+	if remeasure.at > 0 && len(ui.cull_items) > 0 do wake_unawaited(ui, remeasure.at)
 }
 
 // Inlined, as most boxes are turned away by its first check.

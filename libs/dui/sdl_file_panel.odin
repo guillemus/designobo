@@ -51,6 +51,11 @@ file_panel_show :: proc(user: rawptr, panel: File_Panel) {
 			file_panel_done(nil, nil, -1)
 			return
 		}
+		if windowless {
+			_ = sdl.SetError("a windowless run shows no file panels")
+			file_panel_done(nil, nil, -1)
+			return
+		}
 	}
 	kind: sdl.FileDialogType
 	switch panel.kind {

@@ -96,6 +96,42 @@ fixed_track :: proc(column_track: Track, available: f32) -> f32 {
 	return min_px
 }
 
+// grid_known_h is the height of an item's cells when their rows have one before their content.
+grid_known_h :: proc(frame: ^Frame, grid_idx: int, item: ^Node) -> (h: f32, known: bool) {
+	grid_node := &frame.nodes[grid_idx]
+	first_row, span := cell_range(grid_of(frame, item).cell, false)
+	if span == 0 do return 0, false
+
+	for row in first_row ..< first_row + span {
+		row_track := grid_row_def(frame, grid_node, row)
+		if row_track.min.unit != .Px || row_track.max.unit != .Px do return 0, false
+
+		h += max(row_track.min.value, row_track.max.value)
+	}
+
+	return h + f32(span - 1) * grid_of(frame, grid_node).row_gap, true
+}
+
+// grid_ratio_widths gives the items with a ratio the widths their known heights make, once they
+// have their cells.
+@(private = "file")
+grid_ratio_widths :: proc(frame: ^Frame, grid_idx: int) {
+	end := int(frame.nodes[grid_idx].end)
+	for child_idx := grid_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
+		child := &frame.nodes[child_idx]
+		if !in_flow(&frame.nodes[grid_idx], child) || ratio_of(child) <= 0 do continue
+		if _, known := known_h(frame, child_idx); !known do continue
+
+		if child.natural.x == 0 {
+			ratio_measure_w(frame, child_idx)
+		} else if child.w_mode == .Hug && child.percent_w == 0 {
+			child.content_w = natural_w(frame, child_idx)
+			child.min_content = child.content_w
+			if compressible(frame, child) do child.min_content = padding_main(child, true)
+		}
+	}
+}
+
 // How many times the auto-repeat track repeats in a content box `available` wide: as many as
 // fit, at least one, and one when the width is not known yet.
 grid_reps :: proc(frame: ^Frame, grid_node: ^Node, available: f32, definite: bool) -> int {
@@ -181,9 +217,9 @@ grid_place_items :: proc(frame: ^Frame, grid_idx: int, repetitions: int) {
 	explicit_cols := grid_explicit_cols(frame, grid_node, repetitions)
 	explicit_rows := int(grid_info.rows.count)
 
-	if grid_info.flow_column && grid_flow_columns(frame, grid_idx, explicit_cols, explicit_rows) {
-		return
-	}
+	// Filling columns is filling rows with the axes swapped.
+	flow_column := grid_info.flow_column
+	if flow_column do explicit_cols, explicit_rows = explicit_rows, explicit_cols
 
 	column_count := max(explicit_cols, 1)
 	for child_idx := grid_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
@@ -191,7 +227,8 @@ grid_place_items :: proc(frame: ^Frame, grid_idx: int, repetitions: int) {
 		if !in_flow(grid_node, child) do continue
 
 		child_grid := grid_of(frame, child)
-		start, span, definite := line_range(child_grid.grid_column, explicit_cols)
+		across := child_grid.grid_row if flow_column else child_grid.grid_column
+		start, span, definite := line_range(across, explicit_cols)
 		needed := span
 		if definite do needed = start + span
 
@@ -246,11 +283,20 @@ grid_place_items :: proc(frame: ^Frame, grid_idx: int, repetitions: int) {
 			if !in_flow(grid_node, child) do continue
 
 			child_grid := grid_of(frame, child)
-			column, column_span, column_set := line_range(child_grid.grid_column, explicit_cols)
-			row, row_span, row_set := line_range(child_grid.grid_row, explicit_rows)
+			across := child_grid.grid_column
+			along := child_grid.grid_row
+			if flow_column do across, along = along, across
+
+			column, column_span, column_set := line_range(across, explicit_cols)
+			row, row_span, row_set := line_range(along, explicit_rows)
 			column_span = min(column_span, column_count)
 			column = min(column, column_count - column_span)
 			row_span = min(row_span, MAX_GRID_TRACKS)
+
+			if grid_info.dense {
+				cursor_row = 0
+				cursor_column = 0
+			}
 
 			switch {
 			case pass == 0 && row_set && column_set:
@@ -321,39 +367,14 @@ grid_place_items :: proc(frame: ^Frame, grid_idx: int, repetitions: int) {
 
 	grid_info.grid_columns = u16(column_count)
 	grid_info.grid_rows = u16(max(row_count, explicit_rows))
-}
+	if !flow_column do return
 
-// Places the items of a grid-auto-flow: column grid down each column, when none is placed by
-// hand; false leaves them to row placement.
-grid_flow_columns :: proc(frame: ^Frame, grid_idx, explicit_cols, explicit_rows: int) -> bool {
-	grid_node := &frame.nodes[grid_idx]
-	end := int(grid_node.end)
-	rows := max(explicit_rows, 1)
-	count := 0
-
+	grid_info.grid_columns, grid_info.grid_rows = grid_info.grid_rows, grid_info.grid_columns
+	grid_info.grid_columns = max(grid_info.grid_columns, 1)
 	for child_idx := grid_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
 		child := &frame.nodes[child_idx]
-		if !in_flow(grid_node, child) do continue
-
-		child_grid := grid_of(frame, child)
-		if child_grid.grid_column != {} || child_grid.grid_row != {} do return false
-		count += 1
+		if in_flow(grid_node, child) do grid_of(frame, child).cell = grid_of(frame, child).cell.yxwz
 	}
-
-	columns := min(max(explicit_cols, (count + rows - 1) / rows, 1), MAX_GRID_TRACKS)
-	index := 0
-	for child_idx := grid_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
-		child := &frame.nodes[child_idx]
-		if !in_flow(grid_node, child) do continue
-
-		grid_of(frame, child).cell = {u16(min(index / rows, columns - 1)), u16(index % rows), 1, 1}
-		index += 1
-	}
-
-	grid_info := grid_of(frame, grid_node)
-	grid_info.grid_columns = u16(columns)
-	grid_info.grid_rows = u16(rows)
-	return true
 }
 
 // Places the items for a content width, with auto-fit dropping the repetitions no item is in.
@@ -407,7 +428,7 @@ contributions :: proc(
 		row_minimum := height
 		switch {
 		case item.h_mode == .Fixed:
-			row_minimum = item.h
+			row_minimum = set_h(item)
 		case item.min_h_set:
 			row_minimum = item.min_h
 		case item.scroller || (item.kind == .Text && item.max_lines > 0):
@@ -641,11 +662,7 @@ grid_size_tracks :: proc(
 			intrinsic_mins := 0
 			intrinsic_maxes := 0
 			for track_sizing in spanned {
-				// An unset limit, or one an item left below the base, counts as the base.
-				track_limit := max(track_sizing.limit, track_sizing.base)
-
 				bases += track_sizing.base
-				limits += track_limit
 				if track_sizing.max.unit == .Fr {
 					flex += track_sizing.max.value
 				}
@@ -682,6 +699,12 @@ grid_size_tracks :: proc(
 
 			if base_missing > 0 && intrinsic_mins > 0 {
 				grow_bases(spanned, base_missing)
+			}
+
+			// An unset limit counts as the base, which the item may have just grown.
+			limits = 0
+			for track_sizing, i in spanned {
+				limits += old_limits[i] if old_limits[i] >= 0 else track_sizing.base
 			}
 
 			limit_missing := max_content_size - limits - gaps
@@ -856,7 +879,7 @@ grid_size_tracks :: proc(
 		if free_space > 0 && auto_count > 0 {
 			for &track_sizing in sizing {
 				if track_sizing.max.unit == .Auto {
-					track_sizing.base += free_space / f32(auto_count)
+					track_sizing.base += layout_px(free_space / f32(auto_count))
 				}
 			}
 		}
@@ -887,6 +910,7 @@ grid_measure_w :: proc(frame: ^Frame, grid_idx: int) -> (max_content, min_conten
 	available := max(width_limit - padding_x, 0)
 
 	repetitions := grid_arrange(frame, grid_idx, available, width_known)
+	grid_ratio_widths(frame, grid_idx)
 	grid_node = &frame.nodes[grid_idx]
 	column_count := int(grid_of(frame, grid_node).grid_columns)
 	resize(&widths, column_count)
@@ -906,6 +930,7 @@ grid_resolve_w :: proc(frame: ^Frame, grid_idx: int, w: f32) {
 	grid_info := grid_of(frame, grid_node)
 	inner_w := max(w - grid_node.padding[1] - grid_node.padding[3], 0)
 	repetitions := grid_arrange(frame, grid_idx, inner_w, true)
+	grid_ratio_widths(frame, grid_idx)
 
 	grid_node = &frame.nodes[grid_idx]
 	column_count := int(grid_info.grid_columns)
@@ -921,14 +946,15 @@ grid_resolve_w :: proc(frame: ^Frame, grid_idx: int, w: f32) {
 	for child_idx := grid_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
 		child := &frame.nodes[child_idx]
 		if !in_flow(grid_node, child) {
-			resolve_w(frame, child_idx, absolute_w(child, w))
+			resolve_w(frame, child_idx, absolute_w(frame, grid_node, child, w))
 			grid_node = &frame.nodes[grid_idx]
 			continue
 		}
 
 		_, area_w := grid_area(frame, grid_node, true, child)
+		percents_resolve_w(frame, child_idx, area_w)
 		if child.percent_w > 0 {
-			child.w = max(child.percent_w * area_w + child.offset_w, 0)
+			child.w = percent_size(frame, child, true, area_w)
 			child.w_mode = .Fixed
 		}
 		if child.percent_max_w > 0 {
@@ -947,6 +973,11 @@ grid_resolve_w :: proc(frame: ^Frame, grid_idx: int, w: f32) {
 			child_w = child.w
 		case grid_justify(grid_node, child) == .Stretch && auto_margins_x(child) == 0:
 			child_w = max(area_w - margin_x(child), 0)
+			child_w = ratio_stretched_w(frame, grid_node, child_idx, child_w)
+		case grid_pending_ratio(frame, grid_node, child_idx):
+			child_w = max(area_w - margin_x(child), 0)
+		case child.natural.x > 0:
+			child_w = child.content_w
 		case:
 			child_w = min(child.content_w, max(child.min_content, area_w - margin_x(child)))
 		}
@@ -954,6 +985,20 @@ grid_resolve_w :: proc(frame: ^Frame, grid_idx: int, w: f32) {
 		resolve_w(frame, child_idx, child_w)
 		grid_node = &frame.nodes[grid_idx]
 	}
+}
+
+// grid_pending_ratio is whether an item takes its width from a percentage height that waits for its
+// rows: until then it stretches as one without a height does.
+@(private = "file")
+grid_pending_ratio :: proc(frame: ^Frame, grid_node: ^Node, child_idx: int) -> bool {
+	child := &frame.nodes[child_idx]
+	stretched := grid_node.justify_items == .Stretch && child.justify_self == .Start
+	if child.aspect <= 0 || child.natural.x > 0 || child.percent_h == 0 || !stretched {
+		return false
+	}
+
+	_, known := known_h(frame, child_idx)
+	return !known
 }
 
 // The content height of a grid, padding excluded, from its items' heights.
@@ -986,13 +1031,31 @@ grid_place :: proc(frame: ^Frame, grid_idx: int, content_x, content_y, inner_w, 
 		area_x, area_w := grid_area(frame, grid_node, true, child)
 		area_y, area_h := grid_area(frame, grid_node, false, child)
 
+		percents_resolve_h(frame, child_idx, area_h, true)
 		if child.percent_h > 0 {
-			child.h = max(child.percent_h * area_h + child.offset_h, 0)
+			child.h = percent_size(frame, child, false, area_h)
 			child.h_mode = .Fixed
 		}
 
 		align := self_align(grid_node, child)
 		child_h := cross_h(child, align, area_h)
+
+		// A width that follows from the height by a ratio waited for the rows.
+		is_image := child.natural.x > 0
+		sizes_w := child.percent_h > 0 || (is_image && child.percents != 0)
+		if sizes_w && child.w_mode == .Hug && ratio_of(child) > 0 {
+			ratio_size := ratio_w(child, child_h)
+			if !is_image && !child.min_w_set && !child.scroller {
+				ratio_size = max(ratio_size, child.min_content)
+			}
+			child_w := clamp_w(child, ratio_size)
+			if abs(child_w - child.box.w) > 0.01 {
+				resolve_w(frame, child_idx, child_w)
+				measure_h(frame, child_idx)
+				grid_node = &frame.nodes[grid_idx]
+				child = &frame.nodes[child_idx]
+			}
+		}
 		justify := grid_justify(grid_node, child)
 		child_x := content_x + area_x + align_in(child, true, justify, area_w, child.box.w)
 		child_y := content_y + area_y + align_in(child, false, align, area_h, child_h)
@@ -1076,10 +1139,14 @@ grid_offsets :: proc(frame: ^Frame, grid_idx: int, horizontal: bool, available: 
 	}
 
 	content_align := grid_node.align_content
-	if horizontal do content_align = grid_node.justify
+	safe := grid_node.safe_lines
+	if horizontal {
+		content_align = grid_node.justify
+		safe = grid_node.safe_main
+	}
 
 	free_space := available - grid_total(sizes, gap)
-	start, spacing := main_start(content_align, free_space, len(sizes), gap)
+	start, spacing := main_start(content_align, safe, free_space, len(sizes), gap)
 
 	offset := start
 	for size, i in sizes {

@@ -292,6 +292,10 @@ transform_fns :: proc(computer: ^Computer, decl: Decl) -> ([dynamic]Transform_Fn
 		case "skew", "skewx", "skewy":
 			function, ok = skew_fn(values, name)
 
+		case "matrix":
+			ok = matrix_fns(values, &functions)
+			if ok do continue
+
 		case "perspective":
 			if strings.trim_space(args) == "none" do continue
 
@@ -329,6 +333,51 @@ transform_fns :: proc(computer: ^Computer, decl: Decl) -> ([dynamic]Transform_Fn
 	}
 
 	return functions, true
+}
+
+// matrix_fns writes matrix() as the translation, turn, skew and scale it is made of.
+matrix_fns :: proc(values: []string, functions: ^[dynamic]Transform_Fn) -> bool {
+	if len(values) != 6 do return false
+
+	m: [6]f64
+	for value, i in values {
+		m[i] = css_number(strings.trim_space(value)) or_return
+	}
+
+	scale_x := math.sqrt(m[0] * m[0] + m[1] * m[1])
+	if scale_x < 1e-6 do return false
+
+	scale_y := (m[0] * m[3] - m[1] * m[2]) / scale_x
+	if abs(scale_y) < 1e-6 do return false
+
+	turn := math.to_degrees(math.atan2(m[1], m[0]))
+	skew := math.to_degrees(math.atan((m[0] * m[2] + m[1] * m[3]) / (scale_x * scale_y)))
+	if abs(skew) > 89 do return false
+
+	if m[4] != 0 || m[5] != 0 {
+		shift := Transform_Fn {
+			kind = .Translate,
+			x = Length{value = round2(m[4])},
+			y = Length{value = round2(m[5])},
+		}
+		append(functions, shift)
+	}
+	if abs(turn) > 1e-4 {
+		append(functions, Transform_Fn{kind = .Rotate, x = Length{value = round4(turn)}})
+	}
+	if abs(skew) > 1e-4 {
+		append(functions, Transform_Fn{kind = .Skew, x = Length{value = round4(skew)}})
+	}
+	if abs(scale_x - 1) > 1e-6 || abs(scale_y - 1) > 1e-6 {
+		scale := Transform_Fn {
+			kind = .Scale,
+			x = Length{value = round4(scale_x)},
+			y = Length{value = round4(scale_y)},
+		}
+		append(functions, scale)
+	}
+
+	return true
 }
 
 // identity_fn reports a 3D rotation or a matrix of zeros, which agents write to reset a
@@ -388,7 +437,7 @@ translate_length :: proc(computer: ^Computer, value: string) -> (Length, bool) {
 }
 
 // scale_fn reads up to arity factors, numbers or percentages, x, y and then depth (z); one
-// scales both axes. Negative factors (mirroring) are not supported.
+// scales both axes. Negative factors mirror.
 scale_fn :: proc(values: []string, arity: int) -> (scale: Transform_Fn, depth: f64, ok: bool) {
 	MAX_SCALE_FACTOR :: 1000
 
@@ -404,7 +453,7 @@ scale_fn :: proc(values: []string, arity: int) -> (scale: Transform_Fn, depth: f
 			is_number = true
 		}
 
-		out_of_range := factor < 0 || factor > MAX_SCALE_FACTOR
+		out_of_range := abs(factor) > MAX_SCALE_FACTOR
 		if !is_number || out_of_range do return {}, 1, false
 
 		factors[i] = round4(factor)

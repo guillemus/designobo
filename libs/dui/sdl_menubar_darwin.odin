@@ -142,6 +142,8 @@ action_tag :: proc(action: Bar_Action) -> NS.Integer {
 
 // The standard macOS menu bar: SDL's App menu, then File, Edit, View, Window and Help.
 menubar_install :: proc(win: ^Window) {
+	if windowless do return
+
 	bar.win = win
 	bar.first = win
 	bar_context = context

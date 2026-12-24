@@ -11,6 +11,11 @@ system_substitutions_panel :: proc() {}
 
 system_hide_app :: proc(others: bool) {}
 
+@(private)
+system_run_loop :: proc(wait_ns: u64) {
+	sdl.DelayNS(wait_ns)
+}
+
 system_watch_reopen :: proc(window: ^sdl.Window) {}
 
 system_watch_pinch :: proc(window: ^sdl.Window) {}

@@ -1,6 +1,7 @@
 #+test
 package design
 
+import "core:strings"
 import "core:testing"
 
 // A later px row-gap wins over an earlier percentage one, as in CSS.
@@ -12,7 +13,26 @@ test_later_px_gap_wins :: proc(t: ^testing.T) {
 	testing.expectf(t, col.gap == 10, "the gap is %v, want the later 10px", col.gap)
 }
 
-// A control in a component is set in the font its place passes down, like the component's text.
+// The width an item starts from is written back as it was given.
+@(test)
+test_min_content_basis_round_trips :: proc(t: ^testing.T) {
+	src := `<div data-name="row" style="display: flex; width: 400px"><p style="flex-basis: min-content">a</p><p style="flex: 1 1 min-content">b</p><p style="flex-basis: content">c</p></div>`
+	doc, _ := write_into(t, new_doc(t), "5-0", src)
+	row := box_named(t, doc, "row")
+	want := []string {
+		"flex-basis: min-content; ",
+		"flex: 1 1 min-content; ",
+		"flex-basis: content; ",
+	}
+	for child, i in row.children {
+		decls := css_of(child, box_context(row, {}))
+		written := style_attr(decls[:])
+		testing.expectf(t, strings.has_prefix(written, want[i]), "%q became %q", want[i], written)
+	}
+}
+
+// A control in a component is set in the family its place passes down, like the component's text,
+// but in its own weight, which browsers reset in controls.
 @(test)
 test_control_in_component_inherits_from_its_place :: proc(t: ^testing.T) {
 	test_lib := new_lib()
@@ -46,8 +66,8 @@ test_control_in_component_inherits_from_its_place :: proc(t: ^testing.T) {
 	typography := pick.control.typography
 	testing.expectf(
 		t,
-		typography.font_family == "Lora" && typography.font_weight == 700,
-		"the component's select is %v %v, want what its place passes down: Lora 700",
+		typography.font_family == "Lora" && typography.font_weight == 400,
+		"the component's select is %v %v, want its place's family in its own weight: Lora 400",
 		typography.font_family,
 		typography.font_weight,
 	)

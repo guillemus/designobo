@@ -81,9 +81,11 @@ load_source :: proc(
 		update := Style_Update{normalize_prop(decl.prop), strings.trim_space(decl.value)}
 		append(&updates, update)
 	}
+	root_style: Style
 	if len(updates) > 0 {
-		root_warnings := style_root(&doc, updates[:])
+		root_warnings, styled := style_root(&doc, updates[:])
 		append(&warnings, ..root_warnings[:])
+		root_style = styled
 	}
 	doc.root.at = root_el.at
 
@@ -101,10 +103,18 @@ load_source :: proc(
 
 	child_context := tree_child_context(tree, doc.root, root_located)
 	child_context.positioned = true
+	if len(updates) > 0 {
+		// What a box doesn't keep, its children only read from its style.
+		child_context.inherit.white_space = root_style.inherit.white_space
+		child_context.inherit.nowrap = root_style.inherit.nowrap
+		child_context.inherit.list_style = root_style.inherit.list_style
+		if style_is_grid(&root_style) do child_context.areas = root_style.areas
+	}
 	html_scope := Scope {
 		warnings = parser.warnings,
 		element  = "html",
 	}
+	drop_layout_space(root_el)
 	nodes := parse_content(parser, child_nodes(root_el), child_context, 1, html_scope)
 	if parser.err != "" do return {}, nil, parser.err
 
@@ -125,7 +135,7 @@ load_source :: proc(
 
 // style_root gives a frame's root the styles its element writes, in that order, by the rules a
 // frame keeps.
-style_root :: proc(doc: ^Document, updates: []Style_Update) -> [dynamic]Warning {
+style_root :: proc(doc: ^Document, updates: []Style_Update) -> ([dynamic]Warning, Style) {
 	old_root := doc.root
 	warnings := new_warnings()
 	scope := node_scope(warnings, old_root)
@@ -165,7 +175,7 @@ style_root :: proc(doc: ^Document, updates: []Style_Update) -> [dynamic]Warning 
 	doc.hug_w, doc.hug_h = root_hug(kept[:], doc.hug_w, doc.hug_h)
 	doc.root, _ = rebuild_root(old_root, root, scope, doc.hug_w, doc.hug_h)
 
-	return warnings_result(warnings)
+	return warnings_result(warnings), style
 }
 
 // reload reads source as doc's frame. Warnings are the ones doc did not have.

@@ -81,7 +81,7 @@ image_drawn_px :: proc(image: ^Image, box_w, box_h: f32, fit: Image_Fit) -> f32 
 	case .Cover:
 		scale := max(box_w / image_w, box_h / image_h)
 		return max(image_w, image_h) * scale
-	case .Contain:
+	case .Contain, .None, .Scale_Down:
 		scale := min(box_w / image_w, box_h / image_h)
 		return max(image_w, image_h) * scale
 	case .Fill:
@@ -186,7 +186,7 @@ fit_uv :: proc(fit: Image_Fit, pos: [2]f32, box_w, box_h: f32, image_w, image_h:
 		v := (1 - shown) * pos.y
 		return {0, v, 1, v + shown}
 
-	case .Contain:
+	case .Contain, .None, .Scale_Down:
 		// covered is the fraction of the box the image covers on the letterboxed axis.
 		if wider {
 			covered := box_aspect / image_aspect
@@ -203,12 +203,12 @@ fit_uv :: proc(fit: Image_Fit, pos: [2]f32, box_w, box_h: f32, image_w, image_h:
 	return {0, 0, 1, 1}
 }
 
-bg_tile :: proc(node: ^Node, image: ^Image) -> [2]f32 {
+bg_tile :: proc(node: ^Node, origin: Rect, image: ^Image) -> [2]f32 {
 	natural := [2]f32{f32(image.size.x), f32(image.size.y)}
 	if natural.x <= 0 || natural.y <= 0 {
 		natural = {f32(image.w), f32(image.h)}
 	}
-	box := [2]f32{node.box.w, node.box.h}
+	box := [2]f32{origin.w, origin.h}
 
 	tile: [2]f32
 	for axis in 0 ..< 2 {
@@ -231,12 +231,25 @@ bg_tile :: proc(node: ^Node, image: ^Image) -> [2]f32 {
 	return {max(tile.x, 0.01), max(tile.y, 0.01)}
 }
 
+// fit_natural is whether an image is drawn at its own size in a box: object-fit: none, or
+// scale-down when it fits.
+fit_natural :: proc(node: ^Node, box: Rect, image: ^Image) -> bool {
+	#partial switch node.fit {
+	case .None:
+		return true
+	case .Scale_Down:
+		return f32(image.size.x) <= box.w && f32(image.size.y) <= box.h
+	}
+
+	return false
+}
+
 // fit_position folds a node's px position offsets into fractions of a cover or contain image's
 // free space.
-fit_position :: proc(node: ^Node, image_w, image_h: i32) -> [2]f32 {
+fit_position :: proc(node: ^Node, origin: Rect, image_w, image_h: i32) -> [2]f32 {
 	if node.image_px == {} || image_w <= 0 || image_h <= 0 do return node.image_pos
 
-	box := [2]f32{node.box.w, node.box.h}
+	box := [2]f32{origin.w, origin.h}
 	size := [2]f32{f32(image_w), f32(image_h)}
 	scale := min(box.x / size.x, box.y / size.y)
 	if node.fit == .Cover do scale = max(box.x / size.x, box.y / size.y)
@@ -249,13 +262,33 @@ fit_position :: proc(node: ^Node, image_w, image_h: i32) -> [2]f32 {
 	return pos
 }
 
-tile_uv :: proc(node: ^Node, tile: [2]f32) -> [4]f32 {
-	offset := ([2]f32{node.box.w, node.box.h} - tile) * node.image_pos + node.image_px
+// fit_shift moves an image by its px offsets, in uv, on the axes where it fills its box exactly:
+// there is no free space there for fit_position to use.
+fit_shift :: proc(node: ^Node, origin: Rect, image_w, image_h: i32) -> [4]f32 {
+	if node.image_px == {} || image_w <= 0 || image_h <= 0 do return {}
+
+	box := [2]f32{origin.w, origin.h}
+	size := [2]f32{f32(image_w), f32(image_h)}
+	scale := min(box.x / size.x, box.y / size.y)
+	if node.fit == .Cover do scale = max(box.x / size.x, box.y / size.y)
+	drawn := size * scale
+	if node.fit == .Fill do drawn = box
+
+	shift: [2]f32
+	for axis in 0 ..< 2 {
+		full := abs(box[axis] - drawn[axis]) <= 0.01
+		if full && drawn[axis] > 0 do shift[axis] = -node.image_px[axis] / drawn[axis]
+	}
+	return {shift.x, shift.y, shift.x, shift.y}
+}
+
+tile_uv :: proc(node: ^Node, origin: Rect, tile: [2]f32) -> [4]f32 {
+	offset := ([2]f32{origin.w, origin.h} - tile) * node.image_pos + node.image_px
 	return {
 		-offset.x / tile.x,
 		-offset.y / tile.y,
-		(node.box.w - offset.x) / tile.x,
-		(node.box.h - offset.y) / tile.y,
+		(origin.w - offset.x) / tile.x,
+		(origin.h - offset.y) / tile.y,
 	}
 }
 
