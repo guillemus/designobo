@@ -464,10 +464,6 @@ global_keys :: proc() {
 			app_quit()
 		}
 	}
-
-	if app.screen == .Editor && take_shortcut(.All_Projects) {
-		open_dashboard()
-	}
 }
 
 draw_toast :: proc() {

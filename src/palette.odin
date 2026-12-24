@@ -207,12 +207,7 @@ palette_load :: proc(allocator := context.allocator) {
 
 	actions := [?]Palette_Item {
 		{label = "New project", action = .New_Project},
-		{
-			label = "All projects",
-			detail = "dashboard",
-			command = .All_Projects,
-			action = .Dashboard,
-		},
+		{label = "All projects", detail = "dashboard", action = .Dashboard},
 		{
 			label = "Search frames",
 			detail = "find",

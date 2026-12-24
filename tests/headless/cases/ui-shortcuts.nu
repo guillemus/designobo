@@ -19,7 +19,7 @@ steps key:h wait:100 | ignore
 let found = steps key:cmd+/ wait:200 "type:cmd+p" wait:100 snapshot
 expect $found "the shortcut of Duplicate" "typing keys finds what they run"
 expect $found "Reset to ⌘D" "saved from before"
-expect-not $found "All projects" "and nothing else"
+expect-not $found "Search frames" "and nothing else"
 steps "click:@Close" wait:200 | ignore
 
 # It saves on its own, and the old keys stop working.
