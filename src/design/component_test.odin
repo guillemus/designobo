@@ -612,3 +612,29 @@ test_detach_keeps_absolute_layers_in_place :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(box_named(t, screen, "Body").children), 1)
 	testing.expect_value(t, box_named(t, screen, "Body").positioning, Positioning.Relative)
 }
+
+@(test)
+test_detach_keeps_icons :: proc(t: ^testing.T) {
+	test_lib := new_lib()
+	lib_frame(
+		t,
+		test_lib,
+		83,
+		"Next",
+		nil,
+		`<div data-name="holder"><i data-lucide="arrow-right"></i></div><p>after</p>`,
+	)
+	screen := lib_frame(t, test_lib, 84, "Screen", nil, `<Next data-name="next"/>`)
+
+	detached, err := detach(screen, id_named(t, screen, "next"), &test_lib.lib)
+	ok_or_fail(t, err)
+
+	source := detached.doc.source
+	testing.expectf(
+		t,
+		strings.contains(source, `data-lucide="arrow-right"></i></div>`),
+		"%s",
+		source,
+	)
+	testing.expectf(t, strings.contains(source, `after</p>`), "%s", source)
+}

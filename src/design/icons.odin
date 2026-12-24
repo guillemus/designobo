@@ -86,7 +86,17 @@ expand_icon :: proc(el: ^Html_Node) {
 		next := child.next_sibling
 		child.prev_sibling = nil
 		child.next_sibling = nil
+		at_clear(child)
 		html_append_child(el, child)
 		child = next
+	}
+}
+
+// at_clear forgets where an icon's elements are: that's in the icon's own markup, not in the source.
+@(private = "file")
+at_clear :: proc(el: ^Html_Node) {
+	el.at = {}
+	for child := el.first_child; child != nil; child = child.next_sibling {
+		at_clear(child)
 	}
 }
