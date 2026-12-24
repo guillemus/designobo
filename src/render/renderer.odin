@@ -802,6 +802,12 @@ sweep_mark :: proc(frame: ^Frame) {
 			state.svgs[node.svg].used = true
 		}
 	}
+
+	for &layer in frame.fills {
+		if layer.image >= 0 {
+			state.image_used[layer.image] = true
+		}
+	}
 }
 
 @(private = "file")
