@@ -103,7 +103,8 @@ Text_Edit :: struct {
 	compose_from:  int, // -1 when not composing
 	compose_to:    int,
 	caret_on:      bool,
-	// Where the last pointer press started and at what granularity a drag extends.
+	// Where the last pointer press started and at what granularity a drag extends: 0 once the text
+	// changed under it, which ends the drag.
 	press_from:    int,
 	press_to:      int,
 	press_unit:    int,
@@ -932,6 +933,7 @@ moved :: proc() -> i32 {
 changed :: proc() -> i32 {
 	state.text_edit.caret_on = true
 	state.text_edit.version += 1
+	state.text_edit.press_unit = 0
 	return TE_TEXT | TE_VIEW
 }
 
@@ -1252,6 +1254,7 @@ text_edit_pointer :: proc "c" (css_x, css_y: f32, clicks: i32, extend: b32) -> i
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 
 	edit := &state.text_edit
+	if clicks == 0 && edit.press_unit == 0 do return 0
 	if !prepare_geometry() do return 0
 
 	x, y, _ := local_point(f64(css_x), f64(css_y))
