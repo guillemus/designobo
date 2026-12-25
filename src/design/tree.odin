@@ -369,6 +369,8 @@ clone_node :: proc(node: Node) -> Node {
 		clone.base = clone_base(source.base)
 		clone.grid.columns = slice.clone_to_dynamic(source.grid.columns[:])
 		clone.grid.rows = slice.clone_to_dynamic(source.grid.rows[:])
+		clone.grid.auto_rows = slice.clone_to_dynamic(source.grid.auto_rows[:])
+		clone.grid.auto_columns = slice.clone_to_dynamic(source.grid.auto_columns[:])
 		if source.control != nil do clone.control = new_clone(source.control^)
 		clone.children = make([dynamic]Node, len(source.children))
 		for child, i in source.children {
@@ -388,6 +390,8 @@ clone_node :: proc(node: Node) -> Node {
 		clone^ = source^
 		clone.base = clone_base(source.base)
 		clone.spans = slice.clone_to_dynamic(source.spans[:])
+		clone.boxes = slice.clone_to_dynamic(source.boxes[:])
+		for &span_box in clone.boxes do span_box.paint = clone_paint(span_box.paint)
 		clone.children = make([dynamic]Node, len(source.children))
 		for child, i in source.children {
 			clone.children[i] = clone_node(child)

@@ -288,9 +288,17 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 	if width, ok := style.width.?; ok {
 		base.w = width.size
 		base.min_content_w = width.min_content
+		base.max_content_w = width.max_content
 	}
 	if height, ok := style.height.?; ok {
 		base.h = height.size
+	}
+	for trimmed, side in style.text_trim {
+		base.text_trim[side] = .None
+		if !trimmed do continue
+
+		base.text_trim[side] = .Text
+		if style.text_edges[side] != .None do base.text_trim[side] = style.text_edges[side]
 	}
 	// stretch fills the parent with the margins.
 	if width, ok := style.width.?; ok && width.stretch {
@@ -318,10 +326,15 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 	}
 
 	in_grid := parent.layout == .Grid && !absolute
+	if absolute && parent.layout == .Grid {
+		base.grid_column = style.grid_column
+		base.grid_row = style.grid_row
+	}
 	if in_grid {
 		base.grid_column = style.grid_column
 		base.grid_row = style.grid_row
 		base.justify_self = style.justify_self
+		base.safe_justify_self = style.safe_justify_self
 		for length, side in style.percent_margin {
 			if length.percent == 0 do continue
 			if px, ok := percent_px(length, grid_cell_width(base^, parent)); ok {
@@ -329,7 +342,7 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 				base.percents.margin[side] = 0
 			}
 		}
-	} else if style.grid_column != {} || style.grid_row != {} {
+	} else if parent.layout != .Grid && (style.grid_column != {} || style.grid_row != {}) {
 		warn(
 			scope,
 			"grid-column/grid-row",
@@ -398,6 +411,14 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 	}
 
 	base.align_self = style.align_self
+	base.safe_align_self = style.safe_align_self
+	// In a row, height: stretch is as tall as the line, whose height may come from the others.
+	if height, ok := style.height.?; ok && height.stretch && in_flex && !parent.flow {
+		if parent.layout == .Row && !parent.wrap {
+			base.h = SIZE_HUG
+			base.align_self = Align.Stretch
+		}
+	}
 	if align, ok := style.align_self.?; ok && parent.wrap_back && style.self_physical {
 		base.align_self = align_opposite(align)
 	}
@@ -580,6 +601,11 @@ apply_paint :: proc(style: ^Style, paint: ^Paint, size: Maybe(Dimensions), scope
 	current := style.inherit.typo.color
 
 	fills: [dynamic]Fill
+	paint.fill_clips = {}
+	paint.fill_origins = {}
+	clips := split_top(style.bg_clip, ',')
+	origins := split_top(style.bg_origin, ',')
+	color_layer := 0
 	if image := strings.trim_space(style.bg_image); image != "" {
 		images := split_top(image, ',')
 		sizes := split_top(style.bg_size, ',')
@@ -612,17 +638,22 @@ apply_paint :: proc(style: ^Style, paint: ^Paint, size: Maybe(Dimensions), scope
 				y        = cycled(positions_y[:], i),
 			}
 			if fill := image_fill(style, trimmed, layer_style, scope); fill != nil {
+				paint.fill_clips[len(fills)] = background_clip(cycled(clips[:], i))
+				paint.fill_origins[len(fills)] = background_origin(cycled(origins[:], i))
 				append(&fills, fill)
 			}
 		}
+		color_layer = len(images) - 1
 	}
 
+	paint.bg_clip = background_clip(cycled(clips[:], color_layer))
 	paint.under = {}
 	bg_color, has_bg_color := style.bg_color.?
 	if has_bg_color && bg_color.a > 0 {
 		if len(fills) > 0 {
 			paint.under = bg_color
 		} else {
+			paint.fill_clips[0] = paint.bg_clip
 			append(&fills, Solid{bg_color})
 		}
 	}
@@ -651,8 +682,29 @@ apply_paint :: proc(style: ^Style, paint: ^Paint, size: Maybe(Dimensions), scope
 	paint.radius_pct = corners_pct
 	paint.radius_pct_y = corners_pct_y
 	paint.shadows = style.shadows
-	paint.text_clip = style.text_clip
-	paint.bg_clip = style.bg_clip
+	paint.text_clip = strings.contains(style.bg_clip, "text")
+}
+
+background_clip :: proc(value: string) -> Background_Clip {
+	switch value {
+	case "padding-box":
+		return .Padding_Box
+	case "content-box":
+		return .Content_Box
+	}
+
+	return .Border_Box
+}
+
+background_origin :: proc(value: string) -> Background_Origin {
+	switch value {
+	case "border-box":
+		return .Border_Box
+	case "content-box":
+		return .Content_Box
+	}
+
+	return .Padding_Box
 }
 
 // Background_Layer is what background-size, -position and -repeat give one layer.
@@ -839,17 +891,6 @@ background_repeat :: proc(value: string, scope: Scope) -> [2]bool {
 
 check_image_url :: proc(src, prop: string, scope: Scope) {
 	lower_src := lower(src)
-	path, _, _ := strings.partition(lower_src, "?")
-	if strings.has_prefix(lower_src, "data:image/svg") || strings.has_suffix(path, ".svg") {
-		warn(
-			scope,
-			prop,
-			src,
-			"svg images are not supported",
-			"write the svg inline, or use a png",
-		)
-		return
-	}
 	for prefix in ([]string{"https://", "http://", "data:image/", "image:", "/"}) {
 		if strings.has_prefix(lower_src, prefix) do return
 	}
@@ -1160,6 +1201,7 @@ apply_box :: proc(style: ^Style, box: ^Box, parent: Parent_Context, scope: Scope
 	box.reversed = style.reversed && flex
 	box.safe_justify = style.safe_justify
 	box.safe_content = style.safe_content
+	box.safe_align = style.safe_align
 
 	row_gap := style.row_gap.? or_else 0
 	column_gap := style.column_gap.? or_else 0

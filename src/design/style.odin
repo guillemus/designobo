@@ -178,6 +178,8 @@ LONGHANDS := map[string][]string {
 		"background-size",
 		"background-position",
 		"background-repeat",
+		"background-origin",
+		"background-clip",
 	},
 	"font"                      = {
 		"font-style",
@@ -197,6 +199,9 @@ LONGHANDS := map[string][]string {
 		"text-decoration-color",
 		"text-decoration-thickness",
 	},
+	"-webkit-text-stroke"       = {"-webkit-text-stroke-width", "-webkit-text-stroke-color"},
+	"font-variant"              = {"font-variant-numeric"},
+	"text-box"                  = {"text-box-trim", "text-box-edge"},
 	"outline"                   = {"outline-width", "outline-style", "outline-color"},
 	"place-items"               = {"align-items", "justify-items"},
 	"place-content"             = {"align-content", "justify-content"},
@@ -430,6 +435,48 @@ expand_one :: proc(out: ^[dynamic]Decl, decl: Decl, scope: Scope) -> (keep: bool
 		}
 		set_decls(out, longhands_of(decl.prop), values[:])
 		return false
+	case "-webkit-text-stroke":
+		width, _, color, ok := border_parts(value)
+		if !ok do return warn_invalid(decl, scope, "write it as width colour, such as 1px red")
+
+		set_decls(out, longhands_of(decl.prop), []string{width, color})
+		return false
+
+	case "font-variant":
+		numeric := lower(value)
+		if numeric == "none" do numeric = "normal"
+		if numeric != "normal" {
+			for word in strings.fields(numeric) {
+				if _, ok := numeric_tag(word); ok do continue
+
+				return warn_invalid(
+					decl,
+					scope,
+					"use normal or numeric values, such as tabular-nums",
+				)
+			}
+		}
+		append(out, Decl{"font-variant-numeric", numeric})
+		return false
+
+	case "text-box":
+		trim := "none"
+		edges: [dynamic]string
+		if lower(value) != "normal" {
+			trim = "trim-both"
+			for word in strings.fields(lower(value)) {
+				if word == "none" || strings.has_prefix(word, "trim-") {
+					trim = word
+				} else {
+					append(&edges, word)
+				}
+			}
+		}
+		edge := "auto"
+		if len(edges) > 0 do edge = strings.join(edges[:], " ")
+		append(out, Decl{"text-box-trim", trim}, Decl{"text-box-edge", edge})
+		return false
+
 	case "background":
 		append(out, ..expand_background(decl, scope)[:])
 		return false
@@ -647,12 +694,13 @@ flex_parts :: proc(value: string) -> (grow, shrink, basis: string, ok: bool) {
 	return grow, shrink, basis, true
 }
 
+// expand_background reads the layers of the background shorthand, or of mask, which takes the same.
 expand_background :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 	layers := split_top(decl.value, ',')
 	if len(layers) == 0 do return nil
 
 	color := "transparent"
-	images, sizes, positions, repeats: [dynamic]string
+	images, sizes, positions, repeats, origins, clips: [dynamic]string
 
 	for layer, i in layers {
 		is_last := i == len(layers) - 1
@@ -660,11 +708,29 @@ expand_background :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 		size := "auto"
 		position := "0% 0%"
 		repeat_ := "repeat"
+		origin := "padding-box"
+		clip := "border-box"
+		boxes := 0
 
 		before, after, has_size := cut_top(layer, '/')
 		position_words: [dynamic]string
+		words := split_top(before, ' ')
+		size_words: [dynamic]string
+		if has_size {
+			for word in split_top(after, ' ') {
+				lowered := lower(word)
+				sized := len(size_words) < 2 && (is_length(lowered) || lowered == "auto")
+				cover := len(size_words) == 0 && (lowered == "cover" || lowered == "contain")
+				if sized || cover {
+					append(&size_words, word)
+				} else {
+					append(&words, word)
+				}
+			}
+			size = strings.join(size_words[:], " ")
+		}
 
-		for part in split_top(before, ' ') {
+		for part in words {
 			lowered := lower(part)
 			switch {
 			case strings.has_prefix(lowered, "url(") || strings.contains(lowered, "gradient("):
@@ -673,6 +739,16 @@ expand_background :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 
 			case strings.contains(lowered, "repeat") || lowered == "space" || lowered == "round":
 				repeat_ = lowered
+
+			case strings.has_suffix(lowered, "-box"):
+				if boxes == 0 do origin = lowered
+				clip = lowered
+				boxes += 1
+
+			case lowered == "text":
+				clip = lowered
+
+			case lowered == "scroll" || lowered == "local":
 
 			case lowered == "center" ||
 			     lowered == "left" ||
@@ -699,18 +775,6 @@ expand_background :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 			}
 		}
 
-		if has_size {
-			size_words: [dynamic]string
-			for word in split_top(after, ' ') {
-				if strings.contains(lower(word), "repeat") {
-					repeat_ = lower(word)
-					continue
-				}
-				append(&size_words, word)
-			}
-			size = strings.join(size_words[:], " ")
-		}
-
 		if len(position_words) > 0 {
 			position = strings.join(position_words[:], " ")
 		}
@@ -719,6 +783,8 @@ expand_background :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 		append(&sizes, size)
 		append(&positions, position)
 		append(&repeats, repeat_)
+		append(&origins, origin)
+		append(&clips, clip)
 	}
 
 	out: [dynamic]Decl
@@ -729,6 +795,8 @@ expand_background :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 		Decl{"background-size", strings.join(sizes[:], ", ")},
 		Decl{"background-position", strings.join(positions[:], ", ")},
 		Decl{"background-repeat", strings.join(repeats[:], ", ")},
+		Decl{"background-origin", strings.join(origins[:], ", ")},
+		Decl{"background-clip", strings.join(clips[:], ", ")},
 	)
 	return out
 }

@@ -126,6 +126,10 @@ Base :: struct {
 	aspect_inner:       bool,
 	// min_content_w is width: min-content on a hugging width.
 	min_content_w:      bool,
+	// max_content_w is width: max-content, likewise.
+	max_content_w:      bool,
+	// text_trim is text-box: what the first line's top and the last line's bottom are cut to.
+	text_trim:          [2]Text_Edge,
 	shrink:             Maybe(f64),
 	align_self:         Maybe(Align),
 	opacity:            Maybe(f64),
@@ -151,6 +155,9 @@ Base :: struct {
 	grid_column:        Grid_Place,
 	grid_row:           Grid_Place,
 	justify_self:       Maybe(Align),
+	// safe_align_self and safe_justify_self keep an item bigger than its space at its start.
+	safe_align_self:    bool,
+	safe_justify_self:  bool,
 	// marker is what a list item draws before itself.
 	marker:             ^Marker,
 	// part marks a node a control draws from its state (control_children); it is drawn, but it is
@@ -178,8 +185,10 @@ Valign :: enum u8 {
 
 // Col is a table column element's span and px width, 0 when the column is auto.
 Col :: struct {
-	span:  int,
-	width: f64,
+	span:    int,
+	width:   f64,
+	// percent is a percentage of the table's width.
+	percent: f64,
 }
 
 // Cell is a table cell's spans and vertical alignment; header marks a th.
@@ -216,8 +225,12 @@ Paint :: struct {
 	shadows:      [dynamic]Shadow,
 	// text_clip is background-clip: text, the background shown only through the text inside.
 	text_clip:    bool,
-	// bg_clip is background-clip: the box the background is drawn inside.
+	// bg_clip is background-clip: the box the background colour is drawn inside.
 	bg_clip:      Background_Clip,
+	// fill_clips and fill_origins are the boxes fill, then each of layers, is drawn inside and
+	// sized and placed in.
+	fill_clips:   [MAX_FILLS]Background_Clip,
+	fill_origins: [MAX_FILLS]Background_Origin,
 	// outline is a CSS outline the stroke can't hold: one beside a border, or at another offset.
 	outline:      Maybe(Outline),
 }
@@ -225,6 +238,12 @@ Paint :: struct {
 Background_Clip :: enum u8 {
 	Border_Box,
 	Padding_Box,
+	Content_Box,
+}
+
+Background_Origin :: enum u8 {
+	Padding_Box,
+	Border_Box,
 	Content_Box,
 }
 
@@ -250,6 +269,8 @@ Box :: struct {
 	// safe_justify and safe_content are the safe of justify-content and align-content.
 	safe_justify: bool,
 	safe_content: bool,
+	// safe_align is that of align-items.
+	safe_align:   bool,
 	clip:         bool,
 	// clip_only is overflow: clip, which clips but, not being a scroll container, keeps a flex
 	// item's automatic minimum size.
@@ -283,6 +304,8 @@ Box :: struct {
 	// flow marks a block container (display: block, not flex or grid), which paints the boxes in it
 	// before their text.
 	flow:         bool,
+	// flow_text marks a block container of just the text in it.
+	flow_text:    bool,
 }
 
 // Control_Kind is the form element a control box is: it is written back as that element.
@@ -326,14 +349,19 @@ Control :: struct {
 Grid :: struct {
 	columns:       [dynamic]Track,
 	rows:          [dynamic]Track,
-	auto_rows:     Track,
-	auto_columns:  Track,
+	// auto_rows and auto_columns size the tracks past those, in turns.
+	auto_rows:     [dynamic]Track,
+	auto_columns:  [dynamic]Track,
+	// sub_columns and sub_rows are subgrid: the tracks of the grid this one is an item of.
+	sub_columns:   bool,
+	sub_rows:      bool,
 	// flow_column is grid-auto-flow: column, which fills each column before the next.
 	flow_column:   bool,
 	// dense fills the holes earlier items left.
 	dense:         bool,
 	row_gap:       Maybe(f64),
 	justify_items: Align,
+	safe_items:    bool,
 	align_content: Maybe(Justify),
 }
 
@@ -401,6 +429,22 @@ Text :: struct {
 	folded:           ^Folded_Format,
 	// lists hangs the lines a list item of the text wraps to under its words (data-lists).
 	lists:            bool,
+	// boxes are the inline boxes around parts of the text, each after the one that holds it.
+	boxes:            [dynamic]Span_Box,
+}
+
+// Span_Box is an inline element with a box of its own: a background, border, padding or margin
+// that flows with the text and is cut where its line breaks.
+Span_Box :: struct {
+	using paint:  Paint,
+	// parent is 1 + the box around this one in Text.boxes, 0 for none.
+	parent:       int,
+	// format is the element's own format, whose font gives the box its height.
+	format:       Span,
+	// padding includes the border, as a Box's does.
+	padding:      Sides,
+	margin_left:  f64,
+	margin_right: f64,
 }
 
 // Folded_Format is a format inside a text's element that its whole text shares: base is the
@@ -744,6 +788,7 @@ Stop :: struct {
 	color: Color,
 	pos:   Maybe(f64),
 	px:    bool,
+	hint:  bool, // no colour of its own: where the ones around it are mixed evenly
 }
 
 // Tile is where a background layer sits in its box (a percentage of the room left, or px) and
@@ -824,6 +869,33 @@ Typography :: struct {
 	font_features:   Font_Features,
 	wrap:            Text_Wrap,
 	shadows:         Text_Shadows,
+	stroke:          Text_Stroke,
+	// weight_axis is font-variation-settings' "wght", drawn whatever font_weight is; 0 for none.
+	weight_axis:     int,
+}
+
+// Text_Stroke is -webkit-text-stroke, centred on the outline of the glyphs; no colour is the text's.
+Text_Stroke :: struct {
+	width: f64,
+	color: Maybe(Color),
+}
+
+// Text_Edge is where text-box-trim cuts a side of a text to: the font's ascent or descent, the top
+// of its capitals or of its x, or the baseline.
+Text_Edge :: enum u8 {
+	None,
+	Text,
+	Cap,
+	Ex,
+	Alphabetic,
+}
+
+TEXT_EDGE_NAMES := [Text_Edge]string {
+	.None       = "auto",
+	.Text       = "text",
+	.Cap        = "cap",
+	.Ex         = "ex",
+	.Alphabetic = "alphabetic",
 }
 
 DEFAULT_TYPOGRAPHY :: Typography {
@@ -851,6 +923,8 @@ Text_Style :: struct {
 	font_features:   Maybe(Font_Features),
 	wrap:            Maybe(Text_Wrap),
 	shadows:         Maybe(Text_Shadows),
+	stroke:          Maybe(Text_Stroke),
+	weight_axis:     Maybe(int),
 }
 
 Text_Prop :: enum u16 {
@@ -870,8 +944,10 @@ Text_Prop :: enum u16 {
 	Font_Features,
 	Wrap,
 	Shadows,
+	Stroke,
+	Weight_Axis,
 }
-Text_Props :: bit_set[Text_Prop;u16]
+Text_Props :: bit_set[Text_Prop;u32]
 
 // The stored names of Text_Props, in bit order.
 TEXT_PROP_NAMES := [Text_Prop]string {
@@ -891,6 +967,8 @@ TEXT_PROP_NAMES := [Text_Prop]string {
 	.Font_Features   = "fontFeatures",
 	.Wrap            = "textWrap",
 	.Shadows         = "textShadow",
+	.Stroke          = "textStroke",
+	.Weight_Axis     = "weightAxis",
 }
 
 // own_props are the properties a style sets.
@@ -944,6 +1022,12 @@ own_props :: proc(text_style: Text_Style) -> Text_Props {
 	if text_style.shadows != nil {
 		own += {.Shadows}
 	}
+	if text_style.stroke != nil {
+		own += {.Stroke}
+	}
+	if text_style.weight_axis != nil {
+		own += {.Weight_Axis}
+	}
 
 	return own
 }
@@ -968,6 +1052,8 @@ Span :: struct {
 	letter_spacing: Maybe(f64),
 	word_spacing:   Maybe(f64),
 	shadows:        Maybe(Text_Shadows),
+	stroke:         Maybe(Text_Stroke),
+	weight_axis:    Maybe(int),
 	// shift raises the span's baseline in px (vertical-align: super, sub or a length).
 	shift:          Maybe(f64),
 	// align places the span by the font metrics of the text or the line (vertical-align: middle,
@@ -975,6 +1061,8 @@ Span :: struct {
 	align:          Maybe(Inline_Align),
 	// link is where the run's <a href> goes, "" for none. The run's look is its own style.
 	link:           string,
+	// box is 1 + the innermost of Text.boxes the run is in, 0 for none.
+	box:            int,
 }
 
 Inline_Align :: enum u8 {

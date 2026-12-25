@@ -286,7 +286,9 @@ gpu_init :: proc() {
 	}
 
 	design.image_natural = proc(src: string) -> (natural: design.Dimensions, ok: bool) {
-		size, _ := dui.image_probe(render.host.image_source(src)) or_return
+		bytes := render.host.image_source(src)
+		if markup, _, is_svg := design.svg_file_markup(bytes); is_svg do bytes = transmute([]u8)markup
+		size, _ := dui.image_probe(bytes) or_return
 		return {f64(size.x), f64(size.y)}, true
 	}
 

@@ -173,10 +173,8 @@ push_rings :: proc(
 			outer := ring
 			outer.stroke_widths = inset
 			outer.stroke_width = max(inset[0], inset[1], inset[2], inset[3])
-			ring_box, ring_radii = padding_box(&outer, box, radii, scale)
-			if node.radius_y != {} {
-				ring.radius_y = inset_radii_y(node.radius_y * scale, inset * scale) / scale
-			}
+			ring_box, ring_radii, ring.radius_y = padding_box(&outer, box, radii, scale)
+			ring.radius_y /= scale
 		}
 		ring.stroke_width = max(widths[0], widths[1], widths[2], widths[3])
 		push_box(frame, &ring, ring_box, ring_radii, clip_frame, opacity, scale, .Stroke)

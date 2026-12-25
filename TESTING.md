@@ -18,7 +18,7 @@ Builds are skipped when nothing they read changed (`tools/build.nu`). `BUILD_FOR
 | `mise run test` | Design engine, database and renderer, without opening the app | |
 | `mise run test:headless` | The real app, hidden: UI, CLI, undo, notes, video. Also that the shipped app links | |
 | `mise run test:css` | Our renderer against Chrome | The renderer or CSS |
-| `mise run test:css-generated` | The same on 97,000 generated cases of every CSS property | The renderer or CSS |
+| `mise run test:css-generated` | The same on 94,000 generated cases of every CSS property | The renderer or CSS |
 | `mise run test:board` | Board commands: flows, notes, pointers | The board |
 | `mise run test:e2e` | A long scripted run, then reopens the app to check what was saved | |
 | `mise run test:e2e-asan` | The same run, looking for memory bugs. Needs Homebrew's `llvm@22` | |

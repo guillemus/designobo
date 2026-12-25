@@ -818,7 +818,7 @@ test_warnings :: proc(t: ^testing.T) {
 		},
 		{`<p style="font-family: Inter; font-weight: 950">x</p>`, {"Inter has no weight 950"}},
 		{
-			`<p>Status: <span style="background: #fee; padding: 2px 6px">late</span></p>`,
+			`<p>Status: <span style="background: #fee; padding: 5%">late</span></p>`,
 			{"placed on their own line", "sits beside elements"},
 		},
 		{`<img alt="x"><div>x</div>`, {"<img> needs a src"}},
@@ -846,6 +846,48 @@ test_warnings :: proc(t: ^testing.T) {
 		_, result := write_into(t, new_doc(t), "5-0", test_case.html)
 		expect_warnings(t, result.warnings[:], test_case.want)
 	}
+}
+
+@(test)
+test_inline_boxes :: proc(t: ^testing.T) {
+	src := `<p data-name="P" style="font-size: 16px">Run <code style="font-size: 13px; padding: 2px 6px; background: #eee; border-radius: 4px">npm <b>install</b></code>, then <a href="https://a.com" style="margin: 0 4px; border-bottom: 1px solid #00f">read <span style="background: #ff0; font-size: 16px">this</span></a></p>`
+	doc, result := write_into(t, new_doc(t), "5-0", src)
+	expect_warnings(t, result.warnings[:], nil)
+
+	check :: proc(t: ^testing.T, text: ^Text) {
+		testing.expect_value(t, plain_text(text), "Run npm install, then read this")
+		testing.expect_value(t, len(text.boxes), 3)
+		if len(text.boxes) != 3 || len(text.spans) != 6 do testing.fail_now(t, "wrong runs")
+
+		testing.expect_value(t, text.boxes[0].padding, Sides{2, 6, 2, 6})
+		testing.expect_value(t, text.boxes[0].radius, Corners{4, 4, 4, 4})
+		testing.expect_value(t, text.boxes[1].padding, Sides{0, 0, 1, 0})
+		testing.expect_value(t, text.boxes[1].margin_left, 4)
+		testing.expect_value(t, text.boxes[2].parent, 2)
+		boxes: [6]int
+		for span, i in text.spans do boxes[i] = span.box
+		testing.expect_value(t, boxes, [6]int{0, 1, 1, 0, 2, 3})
+		testing.expect_value(t, text.spans[2].font_weight.? or_else 0, 700)
+		testing.expect_value(t, text.spans[5].font_size.? or_else 16, 16)
+		testing.expect_value(t, text.spans[5].link, "https://a.com")
+	}
+	text := text_named(t, doc, "P")
+	check(t, text)
+
+	written := strings.concatenate(
+		{`<p data-name="Q" style="font-size: 16px">`, rich_text(text), "</p>"},
+	)
+	again, _ := write_into(t, new_doc(t), "5-0", written)
+	check(t, text_named(t, again, "Q"))
+
+	// Alone, an element with a box is a layer.
+	lone, _ := write_into(
+		t,
+		new_doc(t),
+		"5-0",
+		`<p><span data-name="Lone" style="padding: 4px">x</span></p>`,
+	)
+	testing.expect_value(t, box_named(t, lone, "Lone").padding, Sides{4, 4, 4, 4})
 }
 
 @(test)
@@ -2100,4 +2142,80 @@ test_inline_atoms :: proc(t: ^testing.T) {
 	holder := box_named(t, lone, "D")
 	_, on_line := holder.children[0].(^Text)
 	testing.expect(t, on_line)
+}
+
+// What newer CSS says survives being written back without its source, and reads without a warning.
+@(test)
+test_modern_css_round_trip :: proc(t: ^testing.T) {
+	STYLES :: []string {
+		`background: linear-gradient(#fff, #fff) padding-box, linear-gradient(135deg, #7c3aed, #f97316) border-box; border: 4px solid transparent`,
+		`background: linear-gradient(90deg, #1d4ed8, 25%, #f472b6)`,
+		`background-image: linear-gradient(90deg, #ef4444, #facc15); background-origin: content-box; padding: 8px`,
+		`clip-path: path("M0 0H90V90H0Z M20 20h50v50h-50z")`,
+		`clip-path: rect(10px 80px 70px 5px round 10px)`,
+		`clip-path: xywh(10% 20px 60px 50% round 8px)`,
+		`mask: linear-gradient(#000, #000) center / 50px 40px no-repeat`,
+		`display: block; text-box: trim-both cap alphabetic`,
+		`-webkit-text-stroke: 2px #ef4444`,
+		`font-variation-settings: "wght" 650`,
+		`font-variant: tabular-nums`,
+	}
+	for style in STYLES {
+		quoted, _ := strings.replace_all(style, `"`, "'")
+		markup := fmt.tprintf(
+			`<div data-name="D" style="width: 120px; height: 90px; %s"><p>Some</p><p>words</p></div>`,
+			quoted,
+		)
+		doc, result := write_into(t, new_doc(t), "5-0", markup)
+		testing.expectf(t, len(result.warnings) == 0, "%s warns: %v", style, result.warnings)
+
+		unsourced := doc
+		unsourced.source = ""
+		html := must_html(t, unsourced, box_named(t, doc, "D").id)
+		again, again_result := write_into(t, new_doc(t), "5-0", html)
+		testing.expectf(
+			t,
+			len(again_result.warnings) == 0,
+			"%s warns: %v",
+			html,
+			again_result.warnings,
+		)
+
+		again.source = ""
+		html_again := must_html(t, again, box_named(t, again, "D").id)
+		testing.expectf(t, html == html_again, "%s became\n%s", html, html_again)
+
+		plain_doc, _ := write_into(
+			t,
+			new_doc(t),
+			"5-0",
+			`<div data-name="D" style="width: 120px; height: 90px"><p>Some</p><p>words</p></div>`,
+		)
+		plain_doc.source = ""
+		plain := must_html(t, plain_doc, box_named(t, plain_doc, "D").id)
+		testing.expectf(t, html != plain, "%s isn't written", style)
+	}
+}
+
+@(test)
+test_svg_file :: proc(t: ^testing.T) {
+	FILE :: `<?xml version="1.0"?>
+<!-- <svg> made by an app -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="urn:x" viewBox="0 0 48 24" x:version="1">
+<x:view/><script>alert(1)</script><style>.a { fill: red }</style>
+<image href="file:///etc/passwd"/><path id="p" class="a" d="M0 0h9v9z"/><use x:href="#p" href="http://a.com/#p"/></svg>`
+
+	markup, size, ok := svg_file_markup(transmute([]u8)string(FILE))
+	testing.expect(t, ok)
+	testing.expectf(t, size == {48, 24}, "size %v", size)
+	testing.expectf(t, strings.has_prefix(markup, "<svg "), "starts with %q", markup)
+	for kept in ([]string{`width="48"`, `height="24"`, `class="a"`, ".a { fill: red }"}) {
+		testing.expectf(t, strings.contains(markup, kept), "lost %s: %s", kept, markup)
+	}
+	for dropped in ([]string{"script", "<image", "x:", "a.com"}) {
+		testing.expectf(t, !strings.contains(markup, dropped), "kept %s: %s", dropped, markup)
+	}
+
+	_, _, is_svg := svg_file_markup(transmute([]u8)string("<html><svg></svg></html>"))
+	testing.expect(t, !is_svg)
 }

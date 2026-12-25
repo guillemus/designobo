@@ -458,12 +458,14 @@ drop_inline_size :: proc(style: ^Style) {
 	style.margin.px[2] = 0
 }
 
-// is_inline_content reports an element that flows as part of a text: inline, without a box,
-// holding only text and other inline content.
+// is_inline_content reports an element that flows as part of a text: inline, holding only text and
+// other inline content. One with a box does where it shares its line, or an element around it
+// does (joined); alone it is a layer of its own.
 is_inline_content :: proc(
 	parser: ^Document_Parser,
 	el: ^Html_Node,
 	parent: Parent_Context,
+	joined := false,
 ) -> bool {
 	if el.data == "br" do return true
 
@@ -478,21 +480,69 @@ is_inline_content :: proc(
 
 	// An absolutely positioned element leaves the text: CSS makes it a block. One with
 	// display: contents has no box, so only what it holds counts.
+	joined := joined
 	if style.display != "contents" {
-		boxed := style_has_box(&style) || out_of_flow(style.position)
-		if style.display != "inline" || boxed do return false
+		if style.display != "inline" || out_of_flow(style.position) do return false
+
+		if style_has_box(&style) {
+			joined ||= shares_line(parser, el, parent)
+			if !joined || style.percent_padding != {} || !has_line_content(parser, el, parent) {
+				return false
+			}
+		}
 	}
 
 	child_context := parent
 	child_context.inherit = style.inherit
 
 	for child := el.first_child; child != nil; child = child.next_sibling {
-		if child.type == .Element && !is_inline_content(parser, child, child_context) {
-			return false
-		}
+		if child.type != .Element do continue
+
+		joined ||= shares_line(parser, el, parent)
+		if !is_inline_content(parser, child, child_context, joined) do return false
 	}
 
 	return true
+}
+
+// has_line_content reports text or an atomic inline in el, or el being one.
+has_line_content :: proc(
+	parser: ^Document_Parser,
+	el: ^Html_Node,
+	parent: Parent_Context,
+) -> bool {
+	if strings.trim(text_content(el), CSS_SPACE) != "" do return true
+
+	return is_atomic_inline(parser, el, parent) || has_atom(parser, el, parent)
+}
+
+// shares_line reports an inline element with other inline content on its line: text or inline
+// elements beside it, up to a block or a line break.
+shares_line :: proc(parser: ^Document_Parser, el: ^Html_Node, parent: Parent_Context) -> bool {
+	for forward in ([2]bool{false, true}) {
+		sibling := el
+		for {
+			if forward {
+				sibling = sibling.next_sibling
+			} else {
+				sibling = sibling.prev_sibling
+			}
+			if sibling == nil do break
+
+			if sibling.type == .Text {
+				if strings.trim(sibling.data, CSS_SPACE) != "" do return true
+				continue
+			}
+			if sibling.type != .Element do continue
+
+			skipped := sibling.data in SKIPPED_TAGS || META_TAGS[sibling.data]
+			if sibling.data == "br" || skipped do break
+			if !is_inline_box(parser, sibling, parent) do break
+			if has_line_content(parser, sibling, parent) do return true
+		}
+	}
+
+	return false
 }
 
 // is_atomic_inline reports an element that sits on a line of text as one piece: an
@@ -1418,6 +1468,7 @@ text_element :: proc(
 	box.base = parser_base(parser, el, "")
 	apply_box(style, box, parent, scope)
 	child_context := parser_child_context(box, style, parent)
+	box.flow_text = child_context.flow
 
 	if parser.depth + depth + 1 > MAX_DEPTH {
 		too_deep(parser)
@@ -1499,10 +1550,13 @@ Run :: struct {
 	hard:      bool,
 	// atom is an atomic inline, which the text holds as a child.
 	atom:      Node,
+	// box is 1 + the inline box of the text it is in, 0 for none.
+	box:       int,
 }
 
 collect_runs :: proc(
 	parser: ^Document_Parser,
+	text: ^Text,
 	nodes: []^Html_Node,
 	parent: Parent_Context,
 	scope: Scope,
@@ -1512,7 +1566,7 @@ collect_runs :: proc(
 	for node in nodes {
 		#partial switch node.type {
 		case .Text:
-			append(runs, Run{text = node.data, inherited = parent.inherit})
+			append(runs, Run{text = node.data, inherited = parent.inherit, box = parent.span_box})
 
 		case .Element:
 			if node.data == "br" {
@@ -1520,6 +1574,7 @@ collect_runs :: proc(
 					text      = "\n",
 					inherited = parent.inherit,
 					hard      = true,
+					box       = parent.span_box,
 				}
 				append(runs, line_break)
 				continue
@@ -1527,10 +1582,13 @@ collect_runs :: proc(
 
 			if is_atomic_inline(parser, node, parent) {
 				if atom := parse_atom(parser, node, parent, depth); atom != nil {
-					append(
-						runs,
-						Run{text = OBJECT_STRING, inherited = parent.inherit, atom = atom},
-					)
+					atom_run := Run {
+						text      = OBJECT_STRING,
+						inherited = parent.inherit,
+						atom      = atom,
+						box       = parent.span_box,
+					}
+					append(runs, atom_run)
 				}
 				continue
 			}
@@ -1549,8 +1607,12 @@ collect_runs :: proc(
 			set_props := make(map[string]bool, context.temp_allocator)
 			style := computed(parser, node, parent, element_scope, &set_props)
 
+			boxed := style_has_box(&style) || style.margin.px[1] != 0 || style.margin.px[3] != 0
+			boxed &&= style.display != "contents" && style.display != "none"
+
 			for prop in sorted_keys(set_props) {
 				if style.display == "contents" do break
+				if boxed && is_span_box_prop(prop) do continue
 				if !TEXT_PROPS[prop] && prop != "display" && prop != "vertical-align" {
 					warn(
 						element_scope,
@@ -1567,9 +1629,55 @@ collect_runs :: proc(
 			child_context := parent
 			child_context.inherit = style.inherit
 			if href, is_link := link_href(node); is_link do child_context.inherit.link = href
-			collect_runs(parser, child_nodes(node), child_context, scope, runs, depth)
+			if boxed {
+				append(&text.boxes, span_box_for(text, &style, child_context, element_scope))
+				child_context.span_box = len(text.boxes)
+			}
+			collect_runs(parser, text, child_nodes(node), child_context, scope, runs, depth)
 		}
 	}
+}
+
+// is_span_box_prop reports a property an inline box of a text takes.
+is_span_box_prop :: proc(prop: string) -> bool {
+	switch prop {
+	case "box-shadow":
+		return true
+	}
+
+	// Vertical margins do nothing here in CSS either.
+	for prefix in ([]string{"background", "-webkit-background", "border", "padding", "margin", "outline"}) {
+		if strings.has_prefix(prop, prefix) do return true
+	}
+
+	return false
+}
+
+// span_box_for is the inline box of an element of text styled as style, whose content inherits
+// inner.
+@(private = "file")
+span_box_for :: proc(text: ^Text, style: ^Style, inner: Parent_Context, scope: Scope) -> Span_Box {
+	span_box := Span_Box {
+		parent       = inner.span_box,
+		format       = run_span(text, inner.inherit),
+		margin_left  = style.margin.px[3],
+		margin_right = style.margin.px[1],
+	}
+	apply_paint(style, &span_box.paint, nil, scope)
+	span_box.padding = style.padding + inside_stroke(span_box.paint)
+
+	return span_box
+}
+
+// run_span is the format of a run of text inheriting inherited.
+@(private = "file")
+run_span :: proc(text: ^Text, inherited: Inherited) -> Span {
+	span := span_for("", inherited_typography(inherited), text.typography)
+	if inherited.shift != 0 do span.shift = round2(inherited.shift)
+	span.align = inherited.align
+	if inherited.link != text.link do span.link = inherited.link
+
+	return span
 }
 
 // parse_atom reads an atomic inline of a text whose content resolves against parent: a box,
@@ -1587,6 +1695,7 @@ parse_atom :: proc(
 	atom_context.grid = nil
 	atom_context.areas = nil
 	atom_context.inner_h = nil
+	atom_context.span_box = 0
 
 	if parser.depth + depth + 1 > MAX_DEPTH {
 		too_deep(parser)
@@ -1648,7 +1757,8 @@ fill_text :: proc(
 	}
 
 	text.link = parent.inherit.link
-	collect_runs(parser, nodes, parent, scope, &runs, depth)
+	text.boxes = nil
+	collect_runs(parser, text, nodes, parent, scope, &runs, depth)
 	set_runs(text, runs[:], scope)
 	if text.max_lines == 0 do text.no_wrap = runs_nowrap(runs[:])
 }
@@ -1745,11 +1855,8 @@ set_runs :: proc(text: ^Text, runs: []Run, scope: Scope) {
 
 		if len(content) == start do continue
 
-		run_typography := inherited_typography(run.inherited)
-		span := span_for("", run_typography, text.typography)
-		if run.inherited.shift != 0 do span.shift = round2(run.inherited.shift)
-		span.align = run.inherited.align
-		if run.inherited.link != text.link do span.link = run.inherited.link
+		span := run_span(text, run.inherited)
+		span.box = run.box
 
 		span_count := len(spans)
 		if span_count > 0 && same_format(spans[span_count - 1], span) {
@@ -1790,6 +1897,7 @@ set_runs :: proc(text: ^Text, runs: []Run, scope: Scope) {
 	// line's strut.
 	shared := spans[0]
 	keep_spans := shared.align != nil || shared.font_size != nil || shared.line_height != nil
+	keep_spans ||= shared.box != 0
 	for span in spans[1:] {
 		keep_spans ||= !same_format(shared, span)
 	}
@@ -1884,6 +1992,16 @@ apply_span_format :: proc(text: ^Text, span: Span) {
 		text.shadows = value
 		text.own += {.Shadows}
 	}
+
+	if value, ok := span.stroke.?; ok {
+		text.stroke = value
+		text.own += {.Stroke}
+	}
+
+	if value, ok := span.weight_axis.?; ok {
+		text.weight_axis = value
+		text.own += {.Weight_Axis}
+	}
 }
 
 // span_for is text styled as typography inside a text styled as base.
@@ -1922,6 +2040,12 @@ span_for :: proc(text: string, typography, base: Typography) -> Span {
 	if typography.shadows != base.shadows {
 		span.shadows = typography.shadows
 	}
+	if typography.stroke != base.stroke {
+		span.stroke = typography.stroke
+	}
+	if typography.weight_axis != base.weight_axis {
+		span.weight_axis = typography.weight_axis
+	}
 	line_height := line_height_of(typography)
 	if line_height != line_height_of(base) {
 		span.line_height = line_height
@@ -1953,9 +2077,12 @@ same_format :: proc(a, b: Span) -> bool {
 		a.letter_spacing == b.letter_spacing &&
 		a.word_spacing == b.word_spacing &&
 		a.shadows == b.shadows &&
+		a.stroke == b.stroke &&
+		a.weight_axis == b.weight_axis &&
 		a.shift == b.shift &&
 		a.align == b.align &&
-		a.link == b.link \
+		a.link == b.link &&
+		a.box == b.box \
 	)
 }
 
@@ -2152,6 +2279,30 @@ attr_length :: proc(el: ^Html_Node, name: string) -> Maybe(f64) {
 
 SVG_FALLBACK_SIZE :: 24
 
+// svg_natural is the size an svg asks for: its attributes', or its viewBox's.
+svg_natural :: proc(el: ^Html_Node) -> Dimensions {
+	intrinsic := [2]Maybe(f64){attr_length(el, "width"), attr_length(el, "height")}
+	if view, ok := view_box(el); ok {
+		width, has_width := intrinsic[0].?
+		height, has_height := intrinsic[1].?
+
+		switch {
+		case !has_width && !has_height:
+			intrinsic = {view.w, view.h}
+		case has_width && !has_height && view.w > 0:
+			intrinsic[1] = round2(width * view.h / view.w)
+		case has_height && !has_width && view.h > 0:
+			intrinsic[0] = round2(height * view.w / view.h)
+		}
+	}
+
+	natural := Dimensions{SVG_FALLBACK_SIZE, SVG_FALLBACK_SIZE}
+	natural.w = intrinsic[0].? or_else natural.w
+	natural.h = intrinsic[1].? or_else natural.h
+
+	return natural
+}
+
 parse_svg :: proc(
 	parser: ^Document_Parser,
 	el: ^Html_Node,
@@ -2174,24 +2325,7 @@ parse_svg :: proc(
 		}
 	}
 
-	intrinsic := [2]Maybe(f64){attr_length(el, "width"), attr_length(el, "height")}
-	if view, ok := view_box(el); ok {
-		width, has_width := intrinsic[0].?
-		height, has_height := intrinsic[1].?
-
-		switch {
-		case !has_width && !has_height:
-			intrinsic = {view.w, view.h}
-		case has_width && !has_height && view.w > 0:
-			intrinsic[1] = round2(width * view.h / view.w)
-		case has_height && !has_width && view.h > 0:
-			intrinsic[0] = round2(height * view.w / view.h)
-		}
-	}
-
-	natural := Dimensions{SVG_FALLBACK_SIZE, SVG_FALLBACK_SIZE}
-	natural.w = intrinsic[0].? or_else natural.w
-	natural.h = intrinsic[1].? or_else natural.h
+	natural := svg_natural(el)
 	svg_node.natural = natural
 	image_natural_base(style, &svg_node.base, parent, size_hints(el), scope)
 	apply_paint(style, &svg_node.paint, fixed_size(svg_node.base), scope)

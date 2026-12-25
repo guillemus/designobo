@@ -275,6 +275,17 @@ image_urls :: proc(doc: Document) -> [dynamic]string {
 		}
 	}
 
+	add_paint_urls :: proc(urls: ^[dynamic]string, paint: Paint) {
+		if image, ok := paint.fill.(Image_Fill); ok {
+			add_url(urls, image.src)
+		}
+		for layer in paint.layers {
+			if image, ok := layer.(Image_Fill); ok {
+				add_url(urls, image.src)
+			}
+		}
+	}
+
 	for visited in all_nodes(doc.root) {
 		paint: ^Paint
 		#partial switch node in visited.node {
@@ -284,18 +295,11 @@ image_urls :: proc(doc: Document) -> [dynamic]string {
 			paint = &node.paint
 		case ^Rect:
 			paint = &node.paint
+		case ^Text:
+			for span_box in node.boxes do add_paint_urls(&urls, span_box.paint)
 		}
 
-		if paint == nil do continue
-
-		if image, ok := paint.fill.(Image_Fill); ok {
-			add_url(&urls, image.src)
-		}
-		for layer in paint.layers {
-			if image, ok := layer.(Image_Fill); ok {
-				add_url(&urls, image.src)
-			}
-		}
+		if paint != nil do add_paint_urls(&urls, paint^)
 	}
 
 	return urls

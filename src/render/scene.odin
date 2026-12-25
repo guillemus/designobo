@@ -78,7 +78,7 @@ Track_Unit :: enum u8 {
 	Fit_Content,
 }
 
-// repeat(auto-fill, track) or repeat(auto-fit, track): as many as fit the grid's width.
+// Tracks of repeat(auto-fill, tracks) or repeat(auto-fit, tracks): as many as fit the grid.
 Track_Repeat :: enum u8 {
 	None,
 	Fill,
@@ -137,6 +137,7 @@ Decoration_Style :: enum u8 {
 	Dotted,
 	Dashed,
 	Wavy,
+	Box, // not a line: a line's part of an inline box
 }
 
 // A CSS text-decoration: no color is the text's, zero thickness the font's, no offset the font's
@@ -282,6 +283,7 @@ Node :: struct {
 	holds_fixed:          bool, // a transform, perspective or filter: the containing block of fixed nodes inside
 	clip:                 bool,
 	flow:                 bool, // a block container: its boxes paint before their text
+	flow_text:            bool, // a block of just a text
 	scroller:             bool, // clips as a scroll container (not overflow: clip): no automatic minimum size
 	fill_kind:            Fill_Kind,
 	stroke_align:         Stroke_Align,
@@ -289,7 +291,10 @@ Node :: struct {
 	stroke_multi:         bool, // stroke_colors or stroke_styles differ per side; implies stroke_sides
 	stroke_style:         Stroke_Style,
 	outline_style:        Stroke_Style,
-	bg_clip:              Bg_Clip,
+	bg_clip:              Bg_Clip, // the background color's
+	fill_clip:            Bg_Clip,
+	fill_origin:          Bg_Clip, // the box the fill is sized and placed in
+	fills_clipped:        bool, // some background is drawn inside less than the border box
 	text_align:           Text_Align,
 	fit:                  Image_Fit,
 	align_self:           Align_Self,
@@ -304,6 +309,14 @@ Node :: struct {
 	reversed:             bool, // CSS row-reverse or column-reverse
 	wrap_back:            bool, // CSS wrap-reverse
 	part:                 bool, // drawn from a control's state, not a document node: no layer, no hit
+	max_content_w:        bool, // likewise, width: max-content
+	text_trim:            [2]design.Text_Edge, // text-box-trim: what the first and last lines are cut to
+	// Whether align-items, justify-items, align-self and justify-self are safe: an item bigger than
+	// its space stays at its start.
+	safe_items:           bool,
+	safe_justify_items:   bool,
+	safe_self:            bool,
+	safe_justify_self:    bool,
 	min_content_w:        bool, // a hugging width takes the min-content width, as CSS width: min-content
 	min_w_set:            bool, // minW was given, which replaces CSS's automatic minimum of flex items
 	min_h_set:            bool, // likewise minH
@@ -394,6 +407,12 @@ Node :: struct {
 	valign_shift:         f32, // px its baseline is raised
 	inline_block:         bool,
 	cut:                  bool, // layout output: an atomic inline an ellipsis or line clamp left out, not drawn
+	// An inline box of a text is a child after its atomic inlines, always cut: draw_inline_boxes
+	// draws its paint around its parts of the lines (decorations of style Box). inline_box is 1 + its
+	// parent box, or 1 for none; its font, size, inline_align and valign_shift place it.
+	inline_box:           u16,
+	box_font:             u16,
+	box_size:             f32,
 
 	// Layout output, relative to the frame origin.
 	box:                  Rect,
@@ -430,8 +449,12 @@ Text_Info :: struct {
 	decoration:       Text_Decoration,
 	font:             u16,
 	features:         u16, // OpenType feature set (feature_intern), 0 for the font's defaults
+	stroke_width:     f32, // -webkit-text-stroke, px
+	stroke:           Color,
 	wrap:             design.Text_Wrap,
 	lists:            bool, // the lines a list item wraps to hang under its words
+	box_first:        u32, // its inline boxes' nodes, from its own
+	box_count:        u16,
 	// text-shadow in fr.shadows, the first on top.
 	shadow_first:     u32,
 	shadow_count:     u32,
@@ -448,8 +471,10 @@ Grid_Info :: struct {
 	// A grid's tracks and its gap between rows (gap is between columns); a grid item's CSS
 	// grid-column and grid-row as start line, end line and span, 0 for auto.
 	columns, rows: Track_Range,
-	auto_row:      Track,
-	auto_column:   Track,
+	auto_rows:     Track_Range,
+	auto_columns:  Track_Range,
+	sub_columns:   bool, // grid-template-columns: subgrid
+	sub_rows:      bool,
 	flow_column:   bool,
 	dense:         bool, // grid-auto-flow: dense
 	row_gap:       f32,
@@ -461,7 +486,14 @@ Grid_Info :: struct {
 	grid_first:    u32,
 	grid_columns:  u16,
 	grid_rows:     u16,
+	// How often a grid's auto-repeat columns and rows repeat, and those auto-fit left out.
+	repeats:       [2]u16,
+	dropped:       [2]Dropped_Tracks,
 }
+
+DROPPABLE_TRACKS :: 128
+
+Dropped_Tracks :: bit_set[0 ..< DROPPABLE_TRACKS;u128]
 
 @(rodata)
 NO_TEXT := Text_Info{}
@@ -533,6 +565,7 @@ Gradient_Stop :: struct {
 	color: Color,
 	set:   bool, // pos was given
 	px:    bool,
+	hint:  bool, // no color: where the stops around it are mixed evenly
 }
 
 // A background layer under a node's own fill (Node.layer_first): the node's fill fields, for
@@ -548,6 +581,8 @@ Fill_Layer :: struct {
 	bg_size_pct: bit_set[0 ..< 2;u8],
 	bg_repeat:   bit_set[0 ..< 2;u8],
 	bg_sized:    bool,
+	clip:        Bg_Clip,
+	origin:      Bg_Clip,
 	gradient:    Gradient,
 }
 
@@ -593,10 +628,14 @@ Span :: struct {
 	line_height_own: bool, // set on the span, not the text's
 	shift:           f32, // baseline raised by vertical-align, px
 	align:           Inline_Align,
+	stroke_width:    f32, // -webkit-text-stroke, px
+	stroke:          Color,
+	box:             u16, // 1 + the innermost inline box it is in, 0 for none
 }
 
 // One decoration line, laid out with the text (relative to the node box). h is its thickness; a
-// double line is two, and a wavy one h thick starts at the top of its wave.
+// double line is two, and a wavy one h thick starts at the top of its wave. For style Box it is
+// the border box of an inline box's part on a line, and span is the box's index.
 Decoration_Rect :: struct {
 	x, y, w, h:     f32,
 	color:          Color,
@@ -606,6 +645,15 @@ Decoration_Rect :: struct {
 	skip_y, skip_h: f32,
 	line:           u32,
 	span:           u16,
+	ends:           Box_Ends,
+}
+
+// Box_Ends are the ends of an inline box a line has, which its side borders, padding and corners
+// go to.
+Box_Ends :: bit_set[Box_End;u8]
+Box_End :: enum u8 {
+	Left,
+	Right,
 }
 
 Text_Line :: struct {
@@ -664,6 +712,7 @@ Frame :: struct {
 	texts:        [dynamic]Text_Info,
 	grids:        [dynamic]Grid_Info,
 	effects:      [dynamic]Effect,
+	clip_points:  [dynamic][2]Len, // by Effect.point_first
 	glyphs:       [dynamic]Glyph, // layout output
 	lines:        [dynamic]Text_Line, // layout output
 	decorations:  [dynamic]Decoration_Rect, // layout output
@@ -742,6 +791,7 @@ frame_make :: proc(small := false) -> Frame {
 		texts = make([dynamic]Text_Info, 0, 0, allocator),
 		grids = make([dynamic]Grid_Info, 0, 0, allocator),
 		effects = make([dynamic]Effect, 0, 0, allocator),
+		clip_points = make([dynamic][2]Len, 0, 0, allocator),
 		glyphs = make([dynamic]Glyph, 0, 256 * big, allocator),
 		lines = make([dynamic]Text_Line, 0, 32 * big, allocator),
 		decorations = make([dynamic]Decoration_Rect, 0, 0, allocator),
@@ -1131,6 +1181,8 @@ compact_frame :: proc(frame: ^Frame) {
 			grid_info := frame.grids[node.grid_index - 1]
 			grid_info.columns = move_tracks(&tracks, frame, grid_info.columns)
 			grid_info.rows = move_tracks(&tracks, frame, grid_info.rows)
+			grid_info.auto_rows = move_tracks(&tracks, frame, grid_info.auto_rows)
+			grid_info.auto_columns = move_tracks(&tracks, frame, grid_info.auto_columns)
 			append(&grids, grid_info)
 			node.grid_index = u32(len(grids))
 		}
@@ -1155,6 +1207,7 @@ compact_frame :: proc(frame: ^Frame) {
 	moved.warps = copy_into(frame.warps, allocator)
 	moved.corners = copy_into(frame.corners, allocator)
 	moved.percents = copy_into(frame.percents, allocator)
+	moved.clip_points = copy_into(frame.clip_points, allocator)
 	moved.paint = copy_into(frame.paint, allocator)
 	moved.paint_pos = copy_into(frame.paint_pos, allocator)
 	moved.grid = copy_into(frame.grid, allocator)

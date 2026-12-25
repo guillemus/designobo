@@ -664,7 +664,7 @@ parse_gradient :: proc(
 		parts = parts[1:]
 	}
 
-	for part in parts {
+	for part, part_idx in parts {
 		tokens := split_top(part, ' ')
 		color_at := -1
 		stop_color: Color
@@ -677,7 +677,13 @@ parse_gradient :: proc(
 		}
 
 		if color_at < 0 {
-			note = "colour hints between stops are not supported and were skipped"
+			hint, hint_ok := gradient_stop_position(gradient.kind, part, lengths)
+			before_hint := len(gradient.stops) - 1
+			between := before_hint >= 0 && part_idx < len(parts) - 1
+			if !hint_ok || !between || gradient.stops[before_hint].hint do return {}, "", false
+
+			hint.hint = true
+			append(&gradient.stops, hint)
 			continue
 		}
 

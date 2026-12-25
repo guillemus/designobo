@@ -153,7 +153,8 @@ const server = http.createServer((req, res) => {
   if (pathname.startsWith('/fonts/')) file = path.join(root, 'assets', pathname)
   if (pathname.startsWith('/google/')) file = path.join(fontsDir, path.basename(pathname))
   fs.readFile(file, (err, data) => {
-    res.writeHead(err ? 404 : 200)
+    const type = file.endsWith('.svg') ? { 'content-type': 'image/svg+xml' } : {}
+    res.writeHead(err ? 404 : 200, type)
     res.end(data)
   })
 })

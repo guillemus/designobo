@@ -36,6 +36,8 @@ paint_record :: proc(layer: ^Fill_Layer, size: [2]f32, border: [4]f32) -> u32 {
 	for axis in 0 ..< 2 {
 		offset := gradient.tile_pos[axis]
 		if axis in gradient.tile_pct do offset = (area[axis] - tile[axis]) * offset + gradient.tile_px[axis]
+		// Chrome puts a tile that doesn't repeat on whole px.
+		if axis not_in layer.bg_repeat do offset = math.round(offset)
 		origin[axis] += offset
 	}
 
@@ -263,6 +265,9 @@ resolved_stops :: proc(gradient: ^Gradient, tile: [2]f32) -> ([]Resolved_Stop, u
 		i = run_end
 	}
 
+	stops = stops_hints_mixed(gradient, stops)
+	count = len(stops)
+
 	extend: u32
 	if gradient.repeating && count > 1 && stops[count - 1].pos > stops[0].pos {
 		extend = 1
@@ -284,6 +289,68 @@ resolved_stops :: proc(gradient: ^Gradient, tile: [2]f32) -> ([]Resolved_Stop, u
 	return mixed[:], extend
 }
 
+// The stops with a color hint's place taken by nine stops along its curve, as Chrome draws it.
+stops_hints_mixed :: proc(gradient: ^Gradient, stops: []Resolved_Stop) -> []Resolved_Stop {
+	HINT_STOPS :: 9
+	hints := 0
+	for stop in gradient.stops[:len(stops)] {
+		if stop.hint do hints += 1
+	}
+	if hints == 0 do return stops
+
+	mixed := make(
+		[dynamic]Resolved_Stop,
+		0,
+		len(stops) + hints * HINT_STOPS,
+		context.temp_allocator,
+	)
+	for stop, i in stops {
+		if !gradient.stops[i].hint {
+			append(&mixed, stop)
+			continue
+		}
+
+		left := stops[i - 1]
+		right := stops[i + 1]
+		before := stop.pos - left.pos
+		after := right.pos - stop.pos
+		if before <= 0 {
+			append(&mixed, Resolved_Stop{stop.pos, right.color})
+			continue
+		}
+		if after <= 0 {
+			append(&mixed, Resolved_Stop{stop.pos, left.color})
+			continue
+		}
+
+		positions: [HINT_STOPS]f32
+		if before > after {
+			for k in 0 ..< 7 {
+				positions[k] = left.pos + before * f32(7 + k) / 13
+			}
+			positions[7] = stop.pos + after / 3
+			positions[8] = stop.pos + after * 2 / 3
+		} else {
+			positions[0] = left.pos + before / 3
+			positions[1] = left.pos + before * 2 / 3
+			for k in 0 ..< 7 {
+				positions[2 + k] = stop.pos + after * f32(k) / 13
+			}
+		}
+
+		exponent := math.ln(f32(0.5)) / math.ln(before / (before + after))
+		for position in positions {
+			t := math.pow((position - left.pos) / (before + after), exponent)
+			append(
+				&mixed,
+				Resolved_Stop{position, mix_in_space(left.color, right.color, t, gradient.space)},
+			)
+		}
+	}
+
+	return mixed[:]
+}
+
 // The CSS angle of a gradient toward corner across a w*h box (design.corner_angle).
 corner_angle :: proc(corner: [2]i8, w, h: f32) -> f32 {
 	toward: f32 = 45
@@ -302,12 +369,18 @@ corner_angle :: proc(corner: [2]i8, w, h: f32) -> f32 {
 }
 
 // Mixes two sRGB colours at t in a colour space (design.Color_Space: 1 linear sRGB, 2 Oklab, 3
-// Oklch), premultiplied as CSS mixes them.
+// Oklch, 0 sRGB as it is), premultiplied as CSS mixes them.
 mix_in_space :: proc(a, b: Color, t: f32, space: u8) -> Color {
 	alpha_a := f32(a.a) / 255
 	alpha_b := f32(b.a) / 255
 	alpha := math.lerp(alpha_a, alpha_b, t)
 	if alpha <= 0 do return {}
+
+	if space == 0 {
+		mixed := math.lerp(premultiplied(a), premultiplied(b), t) / alpha
+		channels := mixed * 255 + 0.5
+		return {u8(channels.r), u8(channels.g), u8(channels.b), u8(alpha * 255 + 0.5)}
+	}
 
 	ca := color_in_space(a, space)
 	cb := color_in_space(b, space)

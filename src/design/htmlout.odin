@@ -187,6 +187,11 @@ writer_node :: proc(
 			for col in layer.cols {
 				width := ""
 				if col.width > 0 do width = strings.concatenate({` style="width: `, css_px(col.width), `"`})
+				if col.percent > 0 {
+					width = strings.concatenate(
+						{` style="width: `, css_format_number(col.percent), `%"`},
+					)
+				}
 				col_tag := fmt.aprintf(
 					`%s<col span="%d"%s>`,
 					strings.repeat("  ", indent + 1),
@@ -448,56 +453,21 @@ rich_text :: proc(text: ^Text, atoms: []string = nil, link := "") -> string {
 	}
 
 	builder := strings.builder_make()
+	open := 0
 	for span in text.spans {
-		decls: [dynamic]Decl
-		if font_family, ok := span.font_family.?; ok {
-			append(&decls, Decl{"font-family", quote_family(font_family)})
-		}
-		if font_weight, ok := span.font_weight.?; ok {
-			append(&decls, Decl{"font-weight", fmt.aprintf("%d", font_weight)})
-		}
-		if italic, ok := span.italic.?; ok {
-			font_style := "normal"
-			if italic do font_style = "italic"
-			append(&decls, Decl{"font-style", font_style})
-		}
-		if color, ok := span.color.?; ok {
-			append(&decls, Decl{"color", color_css(color)})
-		}
-		if decoration, ok := span.decoration.?; ok {
-			decoration_decls(&decls, decoration)
-		}
-		if font_features, ok := span.font_features.?; ok {
-			for decl in features_css(font_features, text.font_features) {
-				append(&decls, decl)
-			}
-		}
-		if font_size, ok := span.font_size.?; ok {
-			append(&decls, Decl{"font-size", css_px(font_size)})
-		}
-		if line_height, ok := span.line_height.?; ok {
-			value := line_height_css(line_height.value)
-			if line_height.px do value = css_px(line_height.value)
-			append(&decls, Decl{"line-height", value})
-		}
-		if letter_spacing, ok := span.letter_spacing.?; ok {
-			append(&decls, Decl{"letter-spacing", css_px(letter_spacing)})
-		}
-		if word_spacing, ok := span.word_spacing.?; ok {
-			append(&decls, Decl{"word-spacing", css_px(word_spacing)})
-		}
-		if shadows, ok := span.shadows.?; ok {
-			append(&decls, Decl{"text-shadow", text_shadows_css(shadows)})
-		}
-		if shift, ok := span.shift.?; ok {
-			append(&decls, Decl{"vertical-align", css_px(shift)})
-		}
-		if align, ok := span.align.?; ok {
-			append(&decls, Decl{"vertical-align", INLINE_ALIGN_NAMES[align]})
-		}
+		boxes_change(&builder, text, open, span.box, link)
+		open = span.box
 
-		span_link := span.link
-		if span_link == "" do span_link = link
+		format := span
+		inner_link := link
+		if span.box != 0 {
+			format = span_inside(text, span)
+			inner_link = ""
+		}
+		decls := span_decls(format, text_base(text))
+
+		span_link := format.link
+		if span_link == "" do span_link = inner_link
 
 		content := atom_text(span.text, atoms, &next)
 		if len(decls) == 0 && span_link == "" {
@@ -505,23 +475,185 @@ rich_text :: proc(text: ^Text, atoms: []string = nil, link := "") -> string {
 			continue
 		}
 
-		tag := "span"
-		href := ""
-		if span_link != "" {
-			tag = "a"
-			href = strings.concatenate({` href="`, escape_attr(span_link), `"`})
-		}
-
-		style := ""
-		if len(decls) > 0 {
-			style = strings.concatenate({` style="`, escape_attr(style_attr(decls[:])), `"`})
-		}
-
-		span_html := strings.concatenate({"<", tag, href, style, ">", content, "</", tag, ">"})
-		strings.write_string(&builder, span_html)
+		tag := span_tag_write(&builder, decls[:], span_link)
+		strings.write_string(&builder, strings.concatenate({content, "</", tag, ">"}))
 	}
+	boxes_change(&builder, text, open, 0, link)
 
 	return strings.to_string(builder)
+}
+
+// span_tag_write opens the element of a run or an inline box, and is its tag.
+@(private = "file")
+span_tag_write :: proc(builder: ^strings.Builder, decls: []Decl, link: string) -> string {
+	tag := "span"
+	href := ""
+	if link != "" {
+		tag = "a"
+		href = strings.concatenate({` href="`, escape_attr(link), `"`})
+	}
+
+	style := ""
+	if len(decls) > 0 {
+		style = strings.concatenate({` style="`, escape_attr(style_attr(decls)), `"`})
+	}
+	strings.write_string(builder, strings.concatenate({"<", tag, href, style, ">"}))
+
+	return tag
+}
+
+// boxes_change closes the inline boxes around a run in the box from that the next one, in the box
+// to, isn't in, and opens those only the next one is in. link is for all of the text.
+@(private = "file")
+boxes_change :: proc(builder: ^strings.Builder, text: ^Text, from, to: int, link: string) {
+	box := from
+	for box != 0 && !box_holds(text, box, to) {
+		tag := "span"
+		if box_link(text, box, link) != "" do tag = "a"
+		strings.write_string(builder, strings.concatenate({"</", tag, ">"}))
+		box = text.boxes[box - 1].parent
+	}
+
+	opened: [dynamic]int
+	for inner := to; inner != box; inner = text.boxes[inner - 1].parent {
+		append(&opened, inner)
+	}
+	#reverse for inner in opened {
+		span_box := text.boxes[inner - 1]
+		format := span_box.format
+		if span_box.parent != 0 {
+			format.box = span_box.parent
+			format = span_inside(text, format)
+		}
+
+		decls := span_decls(format, text_base(text))
+		append(&decls, ..paint_css(span_box.paint)[:])
+		padding := span_box.padding - inside_stroke(span_box.paint)
+		add_padding(&decls, padding, {})
+		if span_box.margin_left != 0 {
+			append(&decls, Decl{"margin-left", css_px(span_box.margin_left)})
+		}
+		if span_box.margin_right != 0 {
+			append(&decls, Decl{"margin-right", css_px(span_box.margin_right)})
+		}
+		span_tag_write(builder, decls[:], box_link(text, inner, link))
+	}
+}
+
+// box_link is the link an inline box of text is written with: its own when the box around it has
+// another, link being for all of the text.
+@(private = "file")
+box_link :: proc(text: ^Text, box: int, link: string) -> string {
+	span_box := text.boxes[box - 1]
+	if span_box.parent == 0 {
+		if span_box.format.link == "" do return link
+
+		return span_box.format.link
+	}
+
+	if span_box.format.link == text.boxes[span_box.parent - 1].format.link do return ""
+
+	return span_box.format.link
+}
+
+// box_holds reports the inline box outer of text being inner or around it.
+@(private = "file")
+box_holds :: proc(text: ^Text, outer, inner: int) -> bool {
+	for box := inner; box != 0; box = text.boxes[box - 1].parent {
+		if box == outer do return true
+	}
+
+	return false
+}
+
+// span_inside is the format of a run in an inline box as written inside the box's element, which
+// passes its own format down.
+@(private = "file")
+span_inside :: proc(text: ^Text, span: Span) -> Span {
+	outer := text.boxes[span.box - 1].format
+	base := text_base(text)
+	inside := span_for("", span_typography(base, span), span_typography(base, outer))
+	inside.line_height = nil
+	if span.line_height != outer.line_height {
+		inside.line_height = span.line_height.? or_else line_height_of(base)
+	}
+	shift := span.shift.? or_else 0
+	outer_shift := outer.shift.? or_else 0
+	if shift != outer_shift do inside.shift = round2(shift - outer_shift)
+	if span.align != outer.align do inside.align = span.align
+	if span.link != outer.link do inside.link = span.link
+
+	return inside
+}
+
+// span_typography is base with a span's format on it.
+@(private = "file")
+span_typography :: proc(base: Typography, span: Span) -> Typography {
+	formatted := Text {
+		typography = base,
+	}
+	apply_span_format(&formatted, span)
+
+	return formatted.typography
+}
+
+// span_decls is the style that gives a run its format inside an element styled as base.
+@(private = "file")
+span_decls :: proc(span: Span, base: Typography) -> [dynamic]Decl {
+	decls: [dynamic]Decl
+	if font_family, ok := span.font_family.?; ok {
+		append(&decls, Decl{"font-family", quote_family(font_family)})
+	}
+	if font_weight, ok := span.font_weight.?; ok {
+		append(&decls, Decl{"font-weight", fmt.aprintf("%d", font_weight)})
+	}
+	if italic, ok := span.italic.?; ok {
+		font_style := "normal"
+		if italic do font_style = "italic"
+		append(&decls, Decl{"font-style", font_style})
+	}
+	if color, ok := span.color.?; ok {
+		append(&decls, Decl{"color", color_css(color)})
+	}
+	if decoration, ok := span.decoration.?; ok {
+		decoration_decls(&decls, decoration)
+	}
+	if font_features, ok := span.font_features.?; ok {
+		for decl in features_css(font_features, base.font_features) {
+			append(&decls, decl)
+		}
+	}
+	if font_size, ok := span.font_size.?; ok {
+		append(&decls, Decl{"font-size", css_px(font_size)})
+	}
+	if line_height, ok := span.line_height.?; ok {
+		value := line_height_css(line_height.value)
+		if line_height.px do value = css_px(line_height.value)
+		append(&decls, Decl{"line-height", value})
+	}
+	if letter_spacing, ok := span.letter_spacing.?; ok {
+		append(&decls, Decl{"letter-spacing", css_px(letter_spacing)})
+	}
+	if word_spacing, ok := span.word_spacing.?; ok {
+		append(&decls, Decl{"word-spacing", css_px(word_spacing)})
+	}
+	if shadows, ok := span.shadows.?; ok {
+		append(&decls, Decl{"text-shadow", text_shadows_css(shadows)})
+	}
+	if stroke, ok := span.stroke.?; ok {
+		append(&decls, Decl{"-webkit-text-stroke", text_stroke_css(stroke)})
+	}
+	if weight_axis, ok := span.weight_axis.?; ok {
+		append(&decls, Decl{"font-variation-settings", weight_axis_css(weight_axis)})
+	}
+	if shift, ok := span.shift.?; ok {
+		append(&decls, Decl{"vertical-align", css_px(shift)})
+	}
+	if align, ok := span.align.?; ok {
+		append(&decls, Decl{"vertical-align", INLINE_ALIGN_NAMES[align]})
+	}
+
+	return decls
 }
 
 escape_attr :: proc(value: string) -> string {
@@ -665,9 +797,11 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 		case layer.table != .None:
 		case layer.align == .Stretch:
 		case layer.layout == .Grid:
-			add_decl(&decls, "align-items", grid_align_css(layer.align))
+			value := safe_css(layer.safe_align, grid_align_css(layer.align))
+			add_decl(&decls, "align-items", value)
 		case:
-			add_decl(&decls, "align-items", align_css(layer.align))
+			value := safe_css(layer.safe_align, align_css(layer.align))
+			add_decl(&decls, "align-items", value)
 		}
 
 		if layer.justify != .Start && layer.table == .None {
@@ -782,7 +916,7 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 		// On the axis its parent stretches it, fit-content also aligns it.
 		hugs := "auto"
 		if layer.align_self != nil || layer.justify_self != nil do hugs = "fit-content"
-		if layer.sized_w && layer.w.mode == .Hug && !layer.min_content_w {
+		if layer.sized_w && layer.w.mode == .Hug && !layer.min_content_w && !layer.max_content_w {
 			add_decl(&decls, "width", hugs)
 		}
 		if layer.sized_h && layer.h.mode == .Hug {
@@ -955,7 +1089,17 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 
 		case .Hug:
 			if side.prop == "width" && base.min_content_w do add_decl(&decls, "width", "min-content")
+			if side.prop == "width" && base.max_content_w do add_decl(&decls, "width", "max-content")
 		}
+	}
+
+	if base.text_trim != {} {
+		trim := "trim-both"
+		if base.text_trim[1] == .None do trim = "trim-start"
+		if base.text_trim[0] == .None do trim = "trim-end"
+		above := TEXT_EDGE_NAMES[max(base.text_trim[0], Text_Edge.Text)]
+		below := TEXT_EDGE_NAMES[max(base.text_trim[1], Text_Edge.Text)]
+		add_decl(&decls, "text-box", strings.concatenate({trim, " ", above, " ", below}))
 	}
 
 	limit_props := [4]string{"min-width", "max-width", "min-height", "max-height"}
@@ -1023,7 +1167,7 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 			align_self = align_css(align)
 		}
 
-		add_decl(&decls, "align-self", align_self)
+		add_decl(&decls, "align-self", safe_css(base.safe_align_self, align_self))
 	}
 
 	if align, ok := base.valign.align.?; ok {
@@ -1083,7 +1227,8 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 			add_decl(&decls, "grid-row", row)
 		}
 		if align, ok := base.justify_self.?; ok {
-			add_decl(&decls, "justify-self", grid_align_css(align))
+			value := safe_css(base.safe_justify_self, grid_align_css(align))
+			add_decl(&decls, "justify-self", value)
 		}
 	}
 
@@ -1186,6 +1331,14 @@ paint_css :: proc(paint: Paint) -> [dynamic]Decl {
 		for fill in paint.layers {
 			fill_layer_css(fill, &images, &sizes, &positions, &repeats, &tiled)
 		}
+		// The colour is drawn inside the last layer's box, which can be one with no image.
+		last_clip := paint.fill_clips[min(len(paint.layers), MAX_FILLS - 1)]
+		if paint.under.a > 0 && last_clip != paint.bg_clip {
+			append(&images, "none")
+			append(&sizes, "auto")
+			append(&positions, "0% 0%")
+			append(&repeats, "repeat")
+		}
 
 		add_decl(&decls, "background-image", strings.join(images[:], ", "))
 		if tiled {
@@ -1252,15 +1405,47 @@ paint_css :: proc(paint: Paint) -> [dynamic]Decl {
 		}
 		add_decl(&decls, "border-radius", value)
 	}
-	if paint.text_clip {
-		add_decl(&decls, "background-clip", "text")
+	CLIPS :: [Background_Clip]string {
+		.Border_Box  = "border-box",
+		.Padding_Box = "padding-box",
+		.Content_Box = "content-box",
 	}
-	switch paint.bg_clip {
-	case .Border_Box:
-	case .Padding_Box:
-		add_decl(&decls, "background-clip", "padding-box")
-	case .Content_Box:
-		add_decl(&decls, "background-clip", "content-box")
+	ORIGINS :: [Background_Origin]string {
+		.Border_Box  = "border-box",
+		.Padding_Box = "padding-box",
+		.Content_Box = "content-box",
+	}
+	clip_names := CLIPS
+	origin_names := ORIGINS
+	fill_count := 1 + min(len(paint.layers), MAX_FILLS - 1)
+	color_alone := false
+	if _, is_solid := paint.fill.(Solid); is_solid || paint.fill == nil do color_alone = true
+	clips, origins: [dynamic]string
+	same_clips := true
+	same_origins := true
+	for i in 0 ..< fill_count {
+		append(&clips, clip_names[paint.fill_clips[i]])
+		append(&origins, origin_names[paint.fill_origins[i]])
+		if paint.fill_clips[i] != paint.bg_clip do same_clips = false
+		if paint.fill_origins[i] != paint.fill_origins[0] do same_origins = false
+	}
+	switch {
+	case paint.text_clip:
+		add_decl(&decls, "background-clip", "text")
+	case !color_alone && !same_clips:
+		if paint.under.a > 0 && paint.fill_clips[fill_count - 1] != paint.bg_clip {
+			append(&clips, clip_names[paint.bg_clip])
+		}
+		add_decl(&decls, "background-clip", strings.join(clips[:], ", "))
+	case paint.bg_clip != .Border_Box:
+		add_decl(&decls, "background-clip", clip_names[paint.bg_clip])
+	}
+	if !color_alone {
+		if !same_origins {
+			add_decl(&decls, "background-origin", strings.join(origins[:], ", "))
+		} else if paint.fill_origins[0] != .Padding_Box {
+			add_decl(&decls, "background-origin", origins[0])
+		}
 	}
 	if outline, ok := paint.outline.?; ok {
 		value := strings.concatenate(
@@ -1473,6 +1658,7 @@ gradient_css :: proc(gradient: Gradient) -> string {
 				at = css_percent(position * 100, context.temp_allocator)
 			}
 			part = strings.concatenate({part, " ", at})
+			if stop.hint do part = at
 		}
 
 		append(&parts, part)
@@ -1552,6 +1738,12 @@ text_style_css :: proc(text_style: Text_Style, parent_features: Font_Features) -
 	if shadows, ok := text_style.shadows.?; ok {
 		add_decl(&decls, "text-shadow", text_shadows_css(shadows))
 	}
+	if stroke, ok := text_style.stroke.?; ok {
+		add_decl(&decls, "-webkit-text-stroke", text_stroke_css(stroke))
+	}
+	if weight_axis, ok := text_style.weight_axis.?; ok {
+		add_decl(&decls, "font-variation-settings", weight_axis_css(weight_axis))
+	}
 
 	if font_features, ok := text_style.font_features.?; ok {
 		features := features_css(font_features, parent_features)
@@ -1563,6 +1755,19 @@ text_style_css :: proc(text_style: Text_Style, parent_features: Font_Features) -
 	}
 
 	return decls
+}
+
+text_stroke_css :: proc(stroke: Text_Stroke) -> string {
+	color := "currentcolor"
+	if own, ok := stroke.color.?; ok do color = color_css(own)
+
+	return strings.concatenate({css_px(stroke.width), " ", color})
+}
+
+weight_axis_css :: proc(weight: int) -> string {
+	if weight == 0 do return "normal"
+
+	return fmt.aprintf("'wght' %d", weight)
 }
 
 indent_css :: proc(indent: Text_Indent) -> string {
@@ -1639,6 +1844,12 @@ typography_css :: proc(
 	wrap_css(&decls, typography.wrap, parent.wrap, .Wrap in own)
 	if typography.shadows != parent.shadows || .Shadows in own {
 		add_decl(&decls, "text-shadow", text_shadows_css(typography.shadows))
+	}
+	if typography.stroke != parent.stroke || .Stroke in own {
+		add_decl(&decls, "-webkit-text-stroke", text_stroke_css(typography.stroke))
+	}
+	if typography.weight_axis != parent.weight_axis || .Weight_Axis in own {
+		add_decl(&decls, "font-variation-settings", weight_axis_css(typography.weight_axis))
 	}
 
 	features := features_css(typography.font_features, parent.font_features)

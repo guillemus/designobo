@@ -99,6 +99,12 @@ inherited_with :: proc(inherited: Inherited, text_style: Text_Style) -> Inherite
 	if shadows, ok := text_style.shadows.?; ok {
 		inherited.typo.shadows = shadows
 	}
+	if stroke, ok := text_style.stroke.?; ok {
+		inherited.typo.stroke = stroke
+	}
+	if weight_axis, ok := text_style.weight_axis.?; ok {
+		inherited.typo.weight_axis = weight_axis
+	}
 
 	return inherited
 }
@@ -179,12 +185,15 @@ Parent_Context :: struct {
 	// inline marks an inline-level box in a block container: CSS sizes it to its content and
 	// places it by the parent's text-align instead of stretching it.
 	inline:        bool,
+	wrap:          bool,
 	// wrap_back marks a wrap-reverse parent, whose lines end where they start in others.
 	wrap_back:     bool,
 	// positioned marks a parent that is the containing block of its absolute children.
 	positioned:    bool,
 	// areas are the named areas of a grid parent.
 	areas:         map[string][4]int,
+	// span_box is 1 + the inline box of a text its inline content is in, 0 for none.
+	span_box:      int,
 }
 
 // box_context is what the children of f resolve against, given f's own parent context.
@@ -194,6 +203,7 @@ box_context :: proc(box: ^Box, parent: Parent_Context) -> Parent_Context {
 		layout    = box.layout,
 		align     = box.align,
 		viewport  = parent.viewport,
+		wrap      = box.wrap,
 		wrap_back = box.wrap_back,
 	}
 	child_context.inherit.invisible = box.invisible
@@ -308,6 +318,8 @@ Size_Spec :: struct {
 	fit_content: bool,
 	// min_content is width: min-content, the narrowest the content gets.
 	min_content: bool,
+	// max_content is width: max-content, which doesn't wrap to fit.
+	max_content: bool,
 	// stretch is width: stretch, 100% less the margins.
 	stretch:     bool,
 }
@@ -334,6 +346,10 @@ Style :: struct {
 	self_physical:      bool,
 	content_physical:   bool,
 	safe_justify:       bool,
+	safe_align:         bool,
+	safe_align_self:    bool,
+	safe_justify_items: bool,
+	safe_justify_self:  bool,
 	safe_content:       bool,
 	wrap:               bool,
 	row_gap:            Maybe(f64),
@@ -388,8 +404,10 @@ Style :: struct {
 	mask_size:          string,
 	mask_position:      string,
 	mask_repeat:        string,
-	text_clip:          bool,
-	bg_clip:            Background_Clip,
+	bg_clip:            string,
+	bg_origin:          string,
+	text_trim:          [2]bool,
+	text_edges:         [2]Text_Edge,
 	transform:          [dynamic]Transform_Fn,
 	translate:          [dynamic]Transform_Fn,
 	scale:              [dynamic]Transform_Fn,
@@ -400,8 +418,10 @@ Style :: struct {
 	backface_hidden:    bool,
 	columns:            [dynamic]Track,
 	rows:               [dynamic]Track,
-	auto_rows:          Track,
-	auto_columns:       Track,
+	auto_rows:          [dynamic]Track,
+	auto_columns:       [dynamic]Track,
+	sub_columns:        bool,
+	sub_rows:           bool,
 	flow_column:        bool,
 	flow_dense:         bool,
 	// areas are grid-template-areas: the row start, column start, row end and column end lines
@@ -485,6 +505,8 @@ user_agent_decls :: proc(tag: string) -> []Decl {
 		return decls({"vertical-align", "super"}, {"font-size", "smaller"})
 	case "sub":
 		return decls({"vertical-align", "sub"}, {"font-size", "smaller"})
+	case "mark":
+		return decls({"background-color", "yellow"}, {"color", "black"})
 	case "code", "kbd", "samp", "tt":
 		return decls({"font-family", "monospace"})
 	case "pre":
@@ -789,6 +811,17 @@ work_out_style :: proc(
 	}
 	resize(&all_decls, kept)
 	if text_fill != "" && lower(text_fill) != "currentcolor" && !is_global(lower(text_fill)) {
+		// A stroke with no colour of its own takes the text's, not the fill's.
+		color := color_css(parent.inherit.typo.color)
+		stroke_color := ""
+		if own, ok := parent.inherit.typo.stroke.color.?; ok do stroke_color = color_css(own)
+		for decl in all_decls {
+			if decl.prop == "color" do color = decl.value
+			if decl.prop == "-webkit-text-stroke-color" do stroke_color = decl.value
+		}
+		if stroke_color == "" || lower(stroke_color) == "currentcolor" {
+			append(&all_decls, Decl{"-webkit-text-stroke-color", color})
+		}
 		append(&all_decls, Decl{"color", text_fill})
 	}
 
@@ -861,6 +894,20 @@ work_out_style :: proc(
 	if position_of(all_decls[:]) == .Fixed {
 		computer.parent.inner_w = parent.viewport.w
 		computer.parent.inner_h = parent.viewport.h
+	}
+	// In a grid, an absolute element's are of the cells it names, which the layout finds.
+	if parent.layout == .Grid && position_of(all_decls[:]) == .Absolute {
+		for decl in all_decls {
+			if !strings.has_prefix(decl.prop, "grid-column-") &&
+			   !strings.has_prefix(decl.prop, "grid-row-") {
+				continue
+			}
+
+			computer.parent.inner_w = nil
+			computer.parent.inner_h = nil
+			computer.parent.outer_w = nil
+			computer.parent.outer_h = nil
+		}
 	}
 
 	for decl in all_decls {
@@ -1104,6 +1151,9 @@ TEXT_PROPS := map[string]bool {
 	"text-wrap-style"           = true,
 	"font-variant-numeric"      = true,
 	"font-feature-settings"     = true,
+	"font-variation-settings"   = true,
+	"-webkit-text-stroke-width" = true,
+	"-webkit-text-stroke-color" = true,
 }
 
 // computer_decoration sets one longhand of the box's own decoration; the others keep what the
@@ -1365,6 +1415,53 @@ text_decl :: proc(computer: ^Computer, decl: Decl) -> bool {
 
 		text.font_features = features
 
+	case "font-variation-settings":
+		weight, ok := weight_axis(value)
+		if !ok {
+			warn_unsupported(computer, decl, "use the weight axis, such as \"wght\" 650")
+			return true
+		}
+
+		text.weight_axis = weight
+
+	case "-webkit-text-stroke-width":
+		stroke := text.stroke.? or_else parent.typo.stroke
+		switch value {
+		case "thin":
+			stroke.width = 1
+		case "medium":
+			stroke.width = 3
+		case "thick":
+			stroke.width = 5
+		case:
+			width, ok := lengths_px(computer.font, value)
+			if !ok || width < 0 {
+				warn_unsupported(computer, decl, "use px or em, such as 1px")
+				return true
+			}
+
+			stroke.width = width
+		}
+		text.stroke = stroke
+
+	case "-webkit-text-stroke-color":
+		stroke := text.stroke.? or_else parent.typo.stroke
+		stroke.color = nil
+		if value != "currentcolor" {
+			color, ok := parse_color(value)
+			if !ok {
+				warn_unsupported(
+					computer,
+					decl,
+					"use a hex, rgb(), hsl(), oklch() or color-mix() colour",
+				)
+				return true
+			}
+
+			stroke.color = color
+		}
+		text.stroke = stroke
+
 	case "white-space":
 		switch value {
 		case "normal", "pre", "pre-wrap", "pre-line", "break-spaces":
@@ -1402,6 +1499,51 @@ text_decl :: proc(computer: ^Computer, decl: Decl) -> bool {
 	}
 
 	return true
+}
+
+// text_edges reads text-box-edge: the edge above and the one below, both the same when one.
+text_edges :: proc(value: string) -> ([2]Text_Edge, bool) {
+	if value == "auto" do return {.Text, .Text}, true
+
+	words := strings.fields(value)
+	if len(words) == 0 || len(words) > 2 do return {}, false
+
+	edges: [2]Text_Edge
+	for &edge, side in edges {
+		word := words[min(side, len(words) - 1)]
+		switch word {
+		case "text":
+			edge = .Text
+		case "cap":
+			edge = .Cap
+		case "ex":
+			edge = .Ex
+		case "alphabetic":
+			edge = .Alphabetic
+		case:
+			return {}, false
+		}
+	}
+
+	above_ok := edges[0] != .Alphabetic
+	below_ok := edges[1] == .Text || edges[1] == .Alphabetic
+	return edges, above_ok && below_ok
+}
+
+// weight_axis reads font-variation-settings, whose only axis is the weight; 0 is normal.
+weight_axis :: proc(value: string) -> (int, bool) {
+	if value == "normal" do return 0, true
+
+	parts := split_top(value, ',')
+	if len(parts) != 1 do return 0, false
+
+	words := strings.fields(parts[0])
+	if len(words) != 2 || strings.trim(words[0], `"'`) != "wght" do return 0, false
+
+	weight, ok := css_number(words[1])
+	if !ok do return 0, false
+
+	return clamp(int(math.round(weight)), 1, 1000), true
 }
 
 // computer_indent reads a text-indent: a length, a percentage, or a calc() of both.
@@ -1519,6 +1661,10 @@ text_initial :: proc(computer: ^Computer, prop: string) {
 		computer.style.nowrap_set = true
 	case "text-shadow":
 		text.shadows = Text_Shadows{}
+	case "font-variation-settings":
+		text.weight_axis = 0
+	case "-webkit-text-stroke-width", "-webkit-text-stroke-color":
+		text.stroke = Text_Stroke{}
 	case "word-break",
 	     "overflow-wrap",
 	     "word-wrap",
@@ -1670,8 +1816,10 @@ computer_size :: proc(
 		return nil, true
 	case "stretch", "-webkit-fill-available", "-moz-available":
 		return Size_Spec{size = Size{mode = .Percent, percent = 100}, stretch = true}, true
-	case "fit-content", "max-content", "-webkit-fit-content", "-moz-fit-content":
+	case "fit-content", "-webkit-fit-content", "-moz-fit-content":
 		return Size_Spec{size = SIZE_HUG, fit_content = true}, true
+	case "max-content":
+		return Size_Spec{size = SIZE_HUG, fit_content = true, max_content = true}, true
 	case "min-content":
 		return Size_Spec{size = SIZE_HUG, fit_content = true, min_content = true}, true
 	}
@@ -1882,19 +2030,6 @@ justify_opposite :: proc(justify: Justify) -> Justify {
 	return justify
 }
 
-// warn_safe says that safe alignment is taken as the plain one.
-warn_safe :: proc(computer: ^Computer, decl: Decl) {
-	if !strings.has_prefix(keyword(decl), "safe ") do return
-
-	warn(
-		computer.scope,
-		decl.prop,
-		decl.value,
-		"safe is ignored, so an item bigger than its space spills over both sides",
-		"",
-	)
-}
-
 // box_decl applies a non-inherited property; it reports whether prop is supported.
 box_decl :: proc(computer: ^Computer, decl: Decl) -> bool {
 	style := computer.style
@@ -1999,6 +2134,9 @@ BOX_PROPS :: []string {
 	"background-position-y",
 	"background-repeat",
 	"background-clip",
+	"background-origin",
+	"text-box-trim",
+	"text-box-edge",
 	"-webkit-background-clip",
 	"box-shadow",
 	"opacity",
@@ -2107,6 +2245,9 @@ Box_Prop :: enum u8 {
 	Background_Position_Y,
 	Background_Repeat,
 	Background_Clip,
+	Background_Origin,
+	Text_Box_Trim,
+	Text_Box_Edge,
 	Webkit_Background_Clip,
 	Box_Shadow,
 	Opacity,
@@ -2213,6 +2354,9 @@ BOX_PROP_NAMES := [Box_Prop]string {
 	.Background_Position_Y  = "background-position-y",
 	.Background_Repeat      = "background-repeat",
 	.Background_Clip        = "background-clip",
+	.Background_Origin      = "background-origin",
+	.Text_Box_Trim          = "text-box-trim",
+	.Text_Box_Edge          = "text-box-edge",
 	.Webkit_Background_Clip = "-webkit-background-clip",
 	.Box_Shadow             = "box-shadow",
 	.Opacity                = "opacity",
@@ -2413,12 +2557,13 @@ box_prop :: proc(
 			return false, known
 		}
 
-		warn_safe(computer, decl)
 		if decl.prop == "align-items" {
 			style.align = align
+			style.safe_align = strings.has_prefix(value, "safe ")
 			style.align_physical = names_side(value)
 		} else {
 			style.align_self = align
+			style.safe_align_self = strings.has_prefix(value, "safe ")
 			style.self_physical = names_side(value)
 		}
 		return true, known
@@ -2438,52 +2583,39 @@ box_prop :: proc(
 
 	case .Grid_Template_Columns, .Grid_Template_Rows:
 		is_columns := decl.prop == "grid-template-columns"
-		tracks, ok := track_list(computer, decl, is_columns)
-		if !ok do return false, known
+		subgrid := value == "subgrid" || strings.has_prefix(value, "subgrid ")
+		tracks: [dynamic]Track
+		if !subgrid {
+			ok: bool
+			tracks, ok = track_list(computer, decl)
+			if !ok do return false, known
+		}
 
 		if is_columns {
 			style.columns = tracks
+			style.sub_columns = subgrid
 		} else {
 			style.rows = tracks
+			style.sub_rows = subgrid
 		}
 		return true, known
 
 	case .Grid_Auto_Rows:
-		tracks, ok := track_list(computer, decl, false)
+		tracks, ok := track_list(computer, decl)
 		if !ok || len(tracks) == 0 {
 			return false, known
 		}
 
-		if len(tracks) > 1 {
-			warn(
-				computer.scope,
-				decl.prop,
-				decl.value,
-				"grid-auto-rows takes one size here; the first was used",
-				"",
-			)
-		}
-
-		style.auto_rows = tracks[0]
+		style.auto_rows = tracks
 		return true, known
 
 	case .Grid_Auto_Columns:
-		tracks, ok := track_list(computer, decl, false)
+		tracks, ok := track_list(computer, decl)
 		if !ok || len(tracks) == 0 {
 			return false, known
 		}
 
-		if len(tracks) > 1 {
-			warn(
-				computer.scope,
-				decl.prop,
-				decl.value,
-				"grid-auto-columns takes one size here; the first was used",
-				"",
-			)
-		}
-
-		style.auto_columns = tracks[0]
+		style.auto_columns = tracks
 		return true, known
 
 	case .Grid_Template_Areas:
@@ -2549,12 +2681,13 @@ box_prop :: proc(
 		}
 		// Along the row there are no baselines to share.
 		if align == .Baseline do align = .Start
-		warn_safe(computer, decl)
 
 		if decl.prop == "justify-items" {
 			style.justify_items = align
+			style.safe_justify_items = strings.has_prefix(value, "safe ")
 		} else {
 			style.justify_self = align
+			style.safe_justify_self = strings.has_prefix(value, "safe ")
 		}
 		return true, known
 
@@ -3014,19 +3147,61 @@ box_prop :: proc(
 		return true, known
 
 	case .Background_Clip, .Webkit_Background_Clip:
+		for clip in split_top(value, ',') {
+			switch strings.trim_space(clip) {
+			case "text", "border-box", "padding-box", "content-box":
+			case:
+				warn_unsupported(
+					computer,
+					decl,
+					"use border-box, padding-box, content-box or text",
+				)
+				return false, known
+			}
+		}
+		style.bg_clip = value
+		return true, known
+
+	case .Text_Box_Trim:
 		switch value {
-		case "text":
-			style.text_clip = true
-		case "border-box":
-			style.bg_clip = .Border_Box
-		case "padding-box":
-			style.bg_clip = .Padding_Box
-		case "content-box":
-			style.bg_clip = .Content_Box
+		case "none":
+			style.text_trim = {}
+		case "trim-start":
+			style.text_trim = {true, false}
+		case "trim-end":
+			style.text_trim = {false, true}
+		case "trim-both":
+			style.text_trim = {true, true}
 		case:
-			warn_unsupported(computer, decl, "use border-box, padding-box, content-box or text")
+			warn_unsupported(computer, decl, "use trim-both, trim-start, trim-end or none")
 			return false, known
 		}
+		return true, known
+
+	case .Text_Box_Edge:
+		edges, ok := text_edges(value)
+		if !ok {
+			warn_unsupported(
+				computer,
+				decl,
+				"use auto, text, or an edge each, such as cap alphabetic",
+			)
+			return false, known
+		}
+
+		style.text_edges = edges
+		return true, known
+
+	case .Background_Origin:
+		for origin in split_top(value, ',') {
+			switch strings.trim_space(origin) {
+			case "border-box", "padding-box", "content-box":
+			case:
+				warn_unsupported(computer, decl, "use border-box, padding-box or content-box")
+				return false, known
+			}
+		}
+		style.bg_origin = value
 		return true, known
 
 	case .Filter, .Backdrop_Filter, .Webkit_Backdrop_Filter:
@@ -3094,14 +3269,29 @@ box_prop :: proc(
 			warn_unsupported(
 				computer,
 				decl,
-				"use inset(), circle(), ellipse() or polygon(), such as circle(50% at 50% 50%)",
+				"use inset(), circle(), ellipse(), polygon(), path(), rect() or xywh(), such as circle(50% at 50% 50%)",
 			)
 			return false, known
 		}
 		style.effects.clip = clip
 		return true, known
 
-	case .Mask, .Webkit_Mask, .Mask_Image, .Webkit_Mask_Image:
+	case .Mask, .Webkit_Mask:
+		for longhand in expand_background(decl, computer.scope) {
+			switch longhand.prop {
+			case "background-image":
+				style.mask_image = longhand.value
+			case "background-size":
+				style.mask_size = longhand.value
+			case "background-position":
+				style.mask_position = longhand.value
+			case "background-repeat":
+				style.mask_repeat = longhand.value
+			}
+		}
+		return true, known
+
+	case .Mask_Image, .Webkit_Mask_Image:
 		style.mask_image = strings.trim_space(decl.value)
 		return true, known
 

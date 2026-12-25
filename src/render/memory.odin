@@ -174,6 +174,7 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 		fields[15] += len(frame.texts)
 		fields[10] += cap(frame.grids) * size_of(Grid_Info)
 		fields[10] += cap(frame.effects) * size_of(Effect)
+		fields[10] += cap(frame.clip_points) * size_of([2]Len)
 		if frame.arena != nil {
 			arena_used += int(frame.arena.total_used)
 			arena_committed_bytes += arena_committed(frame.arena)

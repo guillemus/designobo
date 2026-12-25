@@ -109,6 +109,8 @@ draw_broken_runs :: proc() {
 
 				// The space after a run has no glyph, but the run's underline ends before it.
 				for underline in frame.decorations[text_info.decoration_first:][:text_info.decoration_count] {
+					if underline.style == .Box do continue
+
 					on_line := underline.y >= line.y && underline.y < line.y + line.h
 					if on_line && underline.x >= from - 1 && underline.x < to {
 						to = min(to, underline.x + underline.w)

@@ -3,6 +3,7 @@ package renderer
 import design "app:design"
 import "base:runtime"
 import "core:math"
+import "core:mem"
 import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
@@ -41,6 +42,8 @@ Line_Item :: struct {
 	letter:             f32, // letter spacing, px
 	shift:              f32, // baseline raised, px
 	atom:               i32, // 1 + its index in Text_Scratch.atoms, 0 for a glyph
+	left, right:        f32, // px of the advance the edges of inline boxes take at its sides
+	x:                  f32, // where it starts on the line
 }
 
 // An atomic inline of the text being laid out (an inline-block, image or svg child), where the
@@ -188,14 +191,94 @@ span_at :: proc(spans: []Span, cursor: ^int, offset: int) -> int {
 // Glyph_Metrics are what a glyph's advance depends on besides the glyph, px.
 Glyph_Metrics :: struct {
 	size, letter, word: f32,
+	edges:              Box_Edges,
+}
+
+// Box_Edges are the inline boxes that start before a glyph and end after it: the innermost boxes of
+// the glyphs around it and its own, and the px their edges take.
+Box_Edges :: struct {
+	before, after: f32,
+	previous, box: u16,
+	next:          u16,
 }
 
 text_metrics :: #force_inline proc(text_info: ^Text_Info) -> Glyph_Metrics {
-	return {text_info.font_size, text_info.letter_spacing, text_info.word_spacing}
+	return {text_info.font_size, text_info.letter_spacing, text_info.word_spacing, {}}
 }
 
 span_metrics :: #force_inline proc(span: Span) -> Glyph_Metrics {
-	return {span.size, span.letter, span.word}
+	return {span.size, span.letter, span.word, {}}
+}
+
+// inline_box_node is the node of a text's inline box, 1 + its index.
+inline_box_node :: proc(frame: ^Frame, node: ^Node, box: u16) -> ^Node {
+	text_info := text_of(frame, node)
+	return mem.ptr_offset(node, int(text_info.box_first) + int(box) - 1)
+}
+
+// inline_box_holds reports the inline box outer of a text being inner or around it.
+inline_box_holds :: proc(frame: ^Frame, node: ^Node, outer, inner: u16) -> bool {
+	for box := inner; box != 0; box = inline_box_node(frame, node, box).inline_box - 1 {
+		if box == outer do return true
+	}
+
+	return false
+}
+
+// inline_box_edge is the px the edges of box and the boxes around it take on a side (1 right, 3
+// left), up to the one that also holds the text beyond that side, which is in beyond.
+inline_box_edge :: proc(frame: ^Frame, node: ^Node, box, beyond: u16, side: int) -> f32 {
+	edge: f32
+	for held := box; held != 0; {
+		if inline_box_holds(frame, node, held, beyond) do break
+
+		box_node := inline_box_node(frame, node, held)
+		edge += box_node.margin[side] + box_node.padding[side]
+		held = box_node.inline_box - 1
+	}
+
+	return edge
+}
+
+// box_edges_set gives each glyph of a paragraph the edges of the inline boxes around it.
+@(private = "file")
+box_edges_set :: proc(
+	frame: ^Frame,
+	node: ^Node,
+	spans: []Span,
+	glyphs: []Shaped_Glyph,
+	para_from, para_to: int,
+	metrics: []Glyph_Metrics,
+) {
+	cursor := 0
+	for glyph, i in glyphs {
+		span_idx := span_at(spans, &cursor, para_from + int(glyph.cluster))
+		span := spans[span_idx]
+		edges := Box_Edges {
+			previous = span.box,
+			box      = span.box,
+			next     = span.box,
+		}
+		if i > 0 {
+			edges.previous = metrics[i - 1].edges.box
+			metrics[i - 1].edges.next = span.box
+		} else if para_from <= int(span.start) {
+			edges.previous = 0
+			if span_idx > 0 do edges.previous = spans[span_idx - 1].box
+		}
+
+		if i == len(glyphs) - 1 && para_to >= int(span.end) {
+			edges.next = 0
+			if span_idx + 1 < len(spans) do edges.next = spans[span_idx + 1].box
+		}
+		metrics[i].edges = edges
+	}
+
+	for &metric in metrics {
+		edges := &metric.edges
+		edges.before = inline_box_edge(frame, node, edges.box, edges.previous, 3)
+		edges.after = inline_box_edge(frame, node, edges.box, edges.next, 1)
+	}
 }
 
 // glyph_metrics is each glyph's metrics when spans set some of their own, or empty when every glyph
@@ -204,13 +287,13 @@ glyph_metrics :: proc(
 	frame: ^Frame,
 	node: ^Node,
 	glyphs: []Shaped_Glyph,
-	para_from: int,
+	para_from, para_to: int,
 ) -> []Glyph_Metrics {
 	text_info := text_of(frame, node)
 	spans := frame.spans[text_info.span_first:][:text_info.span_count]
 	varied := false
 	for span in spans {
-		varied ||= span_metrics(span) != text_metrics(text_info)
+		varied ||= span.box != 0 || span_metrics(span) != text_metrics(text_info)
 	}
 	if !varied do return nil
 
@@ -219,6 +302,9 @@ glyph_metrics :: proc(
 	cursor := 0
 	for glyph, i in glyphs {
 		metrics[i] = span_metrics(spans[span_at(spans, &cursor, para_from + int(glyph.cluster))])
+	}
+	if text_info.box_count > 0 {
+		box_edges_set(frame, node, spans, glyphs, para_from, para_to, metrics[:])
 	}
 	return metrics[:]
 }
@@ -266,7 +352,7 @@ probe_width :: proc(frame: ^Frame, node: ^Node) -> f32 {
 	n := len(glyphs)
 	if n == 0 do return 0
 
-	metrics := glyph_metrics(frame, node, glyphs, 0)
+	metrics := glyph_metrics(frame, node, glyphs, 0, len(first_line))
 	base := text_metrics(text_info)
 	first := metrics_at(metrics, 0, base)
 	last := metrics_at(metrics, n - 1, base)
@@ -286,14 +372,14 @@ text_max_content :: proc(frame: ^Frame, node: ^Node) -> f32 {
 	for from, to in next_para(text, &pos) {
 		shaped := shape_node_para(frame, node, from, to)
 		glyphs := shaped_glyphs(shaped)
-		metrics := glyph_metrics(frame, node, glyphs, from)
+		metrics := glyph_metrics(frame, node, glyphs, from, to)
 		base := text_metrics(text_info)
 		pen_x, ink: f32
 
 		for glyph, glyph_idx in glyphs {
 			size := metrics_at(metrics, glyph_idx, base)
 			advance := glyph_adv(glyphs, glyph_idx, size.size, size.letter, size.word)
-			pen_x += object_adv(glyph, from, advance)
+			pen_x += object_adv(glyph, from, advance) + size.edges.before + size.edges.after
 			if .Space not_in glyph.flags do ink = pen_x
 		}
 
@@ -322,7 +408,7 @@ text_min_content :: proc(frame: ^Frame, node: ^Node) -> f32 {
 	for from, to in next_para(text, &pos) {
 		shaped := shape_node_para(frame, node, from, to)
 		glyphs := shaped_glyphs(shaped)
-		metrics := glyph_metrics(frame, node, glyphs, from)
+		metrics := glyph_metrics(frame, node, glyphs, from, to)
 		base := text_metrics(text_info)
 		para := text[from:to]
 		pen_x, ink: f32
@@ -340,7 +426,7 @@ text_min_content :: proc(frame: ^Frame, node: ^Node) -> f32 {
 
 			size := metrics_at(metrics, glyph_idx, base)
 			advance := glyph_adv(glyphs, glyph_idx, size.size, size.letter, size.word)
-			pen_x += object_adv(glyph, from, advance)
+			pen_x += object_adv(glyph, from, advance) + size.edges.before + size.edges.after
 
 			if .Space not_in glyph.flags do ink = pen_x
 		}
@@ -573,8 +659,55 @@ layout_text :: proc(frame: ^Frame, node: ^Node, box_w: f32, wrap: bool) -> f32 {
 
 	if text_info.line_count == 0 do return 0
 
+	if node.text_trim != {} do text_lines_trim(frame, node)
+
 	last_line := frame.lines[len(frame.lines) - 1]
 	return last_line.y + last_line.h
+}
+
+// text_lines_trim cuts the top of a text's first line and the bottom of its last to the edges
+// text-box-trim asks for, in the text's own font.
+text_lines_trim :: proc(frame: ^Frame, node: ^Node) {
+	text_info := text_of(frame, node)
+	lines := frame.lines[text_info.line_first:]
+	font := int(text_info.font)
+	ascent, descent, _ := font_metrics(font)
+
+	edge_height :: proc(edge: design.Text_Edge, font: int, size, text: f32) -> f32 {
+		switch edge {
+		case .None, .Text:
+			return math.round(text * size)
+		case .Cap:
+			return cap_height(font) * size
+		case .Ex:
+			return x_height(font) * size
+		case .Alphabetic:
+		}
+
+		return 0
+	}
+
+	if node.text_trim[1] != .None {
+		last := &lines[len(lines) - 1]
+		below := edge_height(node.text_trim[1], font, text_info.font_size, descent)
+		last.h = last.baseline - last.y + below
+	}
+
+	if node.text_trim[0] != .None {
+		above := edge_height(node.text_trim[0], font, text_info.font_size, ascent)
+		cut := lines[0].baseline - lines[0].y - above
+		lines[0].h -= cut
+		for &line, i in lines {
+			line.baseline -= cut
+			if i > 0 do line.y -= cut
+		}
+		for &glyph in frame.glyphs[text_info.glyph_first:] do glyph.y -= cut
+		for &decoration in frame.decorations[text_info.decoration_first:] {
+			decoration.y -= cut
+			decoration.skip_y -= cut
+		}
+		for atom in text_scratch_here().atoms do frame.nodes[atom.node].line_y -= cut
+	}
 }
 
 Ellipsis :: struct {
@@ -619,14 +752,15 @@ layout_para :: proc(
 	scratch := text_scratch_here()
 	base_level := shaped.base_level
 
-	metrics := glyph_metrics(frame, node, glyphs, para_from)
+	metrics := glyph_metrics(frame, node, glyphs, para_from, para_to)
 	base := text_metrics(text_info)
 	resize(&scratch.glyph_x, len(glyphs) + 1)
 	scratch.glyph_x[0] = 0
 	for glyph, i in glyphs {
 		own := metrics_at(metrics, i, base)
 		advance := glyph_adv(glyphs, i, own.size, own.letter, own.word)
-		scratch.glyph_x[i + 1] = scratch.glyph_x[i] + object_adv(glyph, para_from, advance)
+		advance = object_adv(glyph, para_from, advance) + own.edges.before + own.edges.after
+		scratch.glyph_x[i + 1] = scratch.glyph_x[i] + advance
 	}
 
 	para := str_get(frame, text_info.text)[para_from:para_to]
@@ -645,6 +779,7 @@ layout_para :: proc(
 			frame,
 			node,
 			glyphs,
+			metrics,
 			para_from,
 			para_to,
 			base_level,
@@ -674,6 +809,7 @@ layout_para :: proc(
 			frame,
 			node,
 			glyphs,
+			metrics,
 			para_from,
 			para_to,
 			base_level,
@@ -693,6 +829,7 @@ layout_para :: proc(
 		frame,
 		node,
 		glyphs,
+		metrics,
 		para_from,
 		para_to,
 		base_level,
@@ -932,6 +1069,7 @@ emit_line :: proc(
 	frame: ^Frame,
 	node: ^Node,
 	glyphs: []Shaped_Glyph,
+	metrics: []Glyph_Metrics,
 	para_from, para_to: int,
 	base_level: u8,
 	line_from, line_to: int,
@@ -1076,6 +1214,13 @@ emit_line :: proc(
 			item.decorated = false
 		}
 		if .Word_Sep in glyph.flags do item.advance += justify_extra
+		if text_info.box_count > 0 {
+			edges := metrics[glyph_idx].edges
+			item.left = edges.before
+			item.right = edges.after
+			if item.level & 1 == 1 do item.left, item.right = item.right, item.left
+			item.advance += edges.before + edges.after
+		}
 		append(&scratch.items, item)
 	}
 
@@ -1153,15 +1298,29 @@ emit_line :: proc(
 
 	for item_idx in scratch.order {
 		item := scratch.items[item_idx]
-		item_x := pen_x
+		scratch.items[item_idx].x = pen_x
 		pen_x += item.advance
+		item_x := pen_x - item.advance + item.left
+		item_end := pen_x - item.right
 
+		if item.left != 0 do decoration_close(frame, node, &run, ink, baseline)
 		if !item.decorated {
 			decoration_close(frame, node, &run, ink, baseline)
 		} else {
-			if !item.hidden do ink = pen_x - item.letter
-			decoration_step(frame, node, spans, &run, int(item.span), item_x, pen_x, baseline, ink)
+			if !item.hidden do ink = item_end - item.letter
+			decoration_step(
+				frame,
+				node,
+				spans,
+				&run,
+				int(item.span),
+				item_x,
+				item_end,
+				baseline,
+				ink,
+			)
 		}
+		if item.right != 0 do decoration_close(frame, node, &run, ink, baseline)
 
 		if item.atom > 0 {
 			atom := scratch.atoms[item.atom - 1]
@@ -1195,6 +1354,13 @@ emit_line :: proc(
 	// Like Chrome: the ellipsis follows whatever was kept (a trailing space included) and is not
 	// decorated.
 	decoration_close(frame, node, &run, ink, baseline)
+
+	if text_info.box_count > 0 {
+		// An ellipsis covers a box that goes on past it, which its text clips.
+		cut_right: f32
+		if ellipsis do cut_right = box_w
+		inline_boxes_place(frame, node, metrics, line_from, baseline, cut_right)
+	}
 
 	line_w := width
 	if ellipsis || justify_extra > 0 do line_w = pen_x
@@ -1281,6 +1447,90 @@ emit_line :: proc(
 		rtl         = is_rtl,
 	}
 	append(&frame.lines, text_line)
+}
+
+// inline_boxes_place adds the parts of a text's inline boxes on the line of the items in
+// Text_Scratch, which starts at glyph line_from, the outer boxes first. A box
+// that goes on past an ellipsis reaches cut_right, 0 without one.
+@(private = "file")
+inline_boxes_place :: proc(
+	frame: ^Frame,
+	node: ^Node,
+	metrics: []Glyph_Metrics,
+	line_from: int,
+	baseline, cut_right: f32,
+) {
+	text_info := text_of(frame, node)
+	items := text_scratch_here().items[:]
+
+	for box in 1 ..= text_info.box_count {
+		left := max(f32)
+		right := min(f32)
+		ends: Box_Ends
+		for item, i in items {
+			if item.cluster < 0 do continue
+
+			edges := metrics[line_from + i].edges
+			if !inline_box_holds(frame, node, box, edges.box) do continue
+
+			box_node := inline_box_node(frame, node, box)
+			outer := box_node.inline_box - 1
+			starts, stops: f32
+			item_ends: Box_Ends
+			if !inline_box_holds(frame, node, box, edges.previous) {
+				starts =
+					box_node.margin[3] + inline_box_edge(frame, node, outer, edges.previous, 3)
+				item_ends += {.Left}
+			}
+			if !inline_box_holds(frame, node, box, edges.next) {
+				stops = box_node.margin[1] + inline_box_edge(frame, node, outer, edges.next, 1)
+				item_ends += {.Right}
+			}
+			if item.level & 1 == 1 {
+				starts, stops = stops, starts
+				if card(item_ends) == 1 do item_ends = ~item_ends
+			}
+
+			left = min(left, item.x + starts)
+			right = max(right, item.x + item.advance - stops)
+			ends += item_ends
+		}
+		if right <= left do continue
+
+		if .Right not_in ends && right_most(items, right) do right = max(right, cut_right)
+
+		box_node := inline_box_node(frame, node, box)
+		placing := Span {
+			font  = box_node.box_font,
+			size  = box_node.box_size,
+			shift = box_node.valign_shift,
+			align = box_node.inline_align,
+		}
+		ascent, descent, _ := font_metrics(int(box_node.box_font))
+		above := math.round(ascent * box_node.box_size) + box_node.padding[0]
+		below := math.round(descent * box_node.box_size) + box_node.padding[2]
+		part := Decoration_Rect {
+			x     = left,
+			y     = baseline - span_shift(text_info, placing) - above,
+			w     = right - left,
+			h     = above + below,
+			style = .Box,
+			span  = box - 1,
+			line  = u32(len(frame.lines)) - text_info.line_first,
+			ends  = ends,
+		}
+		append(&frame.decorations, part)
+	}
+}
+
+// right_most reports x as the end of the line's items before its ellipsis.
+@(private = "file")
+right_most :: proc(items: []Line_Item, x: f32) -> bool {
+	for item in items {
+		if item.cluster >= 0 && item.x + item.advance > x do return false
+	}
+
+	return true
 }
 
 ellipsis_glyph :: proc(ellipses: []Ellipsis, font: int) -> Shaped_Glyph {

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A stylesheet, a gradient and a ring, as drawing apps export them. -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="80" height="40" viewBox="0 0 160 80">
+  <title>Logo</title>
+  <style>.mark { fill: #7c3aed } .mark > circle { fill: #facc15 }</style>
+  <defs>
+    <linearGradient id="sky" x2="1"><stop stop-color="#0ea5e9"/><stop offset="1" stop-color="#22c55e"/></linearGradient>
+    <rect id="bar" width="60" height="12" rx="6"/>
+  </defs>
+  <g class="mark"><rect x="8" y="8" width="64" height="64" rx="12"/><circle cx="40" cy="40" r="16"/></g>
+  <use xlink:href="#bar" x="88" y="16" fill="url(#sky)"/>
+  <use xlink:href="#bar" x="88" y="34"/>
+  <path d="M88 60h60" stroke="#ef4444" stroke-width="8" fill="none" stroke-dasharray="12 6"/>
+</svg>

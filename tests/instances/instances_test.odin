@@ -225,6 +225,12 @@ PROP_CASES := map[string]Case {
 		SIZED,
 		DOT,
 	},
+	"background-origin"         = {
+		"border: 5px solid rgba(0, 0, 0, 0.2); background-image: linear-gradient(90deg, #ef4444, #3b82f6); background-origin: border-box",
+		ROW,
+		SIZED,
+		DOT,
+	},
 	"-webkit-background-clip"   = {
 		"color: transparent; -webkit-background-clip: text",
 		ROW,
@@ -392,6 +398,31 @@ PROP_CASES := map[string]Case {
 		ROW,
 		WIDE,
 		"<p>1000 0101</p>",
+	},
+	"font-variation-settings"   = {"font-variation-settings: 'wght' 800", ROW, SIZED, WORDS},
+	"-webkit-text-stroke-width" = {
+		"-webkit-text-stroke-width: 2px; -webkit-text-stroke-color: #ef4444",
+		ROW,
+		SIZED,
+		WORDS,
+	},
+	"-webkit-text-stroke-color" = {
+		"-webkit-text-stroke: 2px #ef4444; -webkit-text-stroke-color: #3b82f6",
+		ROW,
+		SIZED,
+		WORDS,
+	},
+	"text-box-trim"             = {
+		"display: block; line-height: 2; text-box-trim: trim-both",
+		BLOCK,
+		SIZED,
+		WORDS,
+	},
+	"text-box-edge"             = {
+		"display: block; text-box-trim: trim-both; text-box-edge: cap alphabetic",
+		BLOCK,
+		SIZED,
+		WORDS,
 	},
 }
 

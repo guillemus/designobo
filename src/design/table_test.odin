@@ -94,17 +94,12 @@ test_table_row_group_fill :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_table_cell_unsupported_sizes_warn :: proc(t: ^testing.T) {
+test_table_cell_sizes :: proc(t: ^testing.T) {
 	src := `<div data-name="Page" style="display: flex; flex-direction: column"><table data-name="Sizes"><tr><td data-name="Wide" style="width: 50%">1</td><td data-name="Min" style="min-width: 40px; vertical-align: baseline">2</td></tr></table></div>`
 	doc, result := write_into(t, new_doc(t), "5-0", src)
-	expect_warnings(
-		t,
-		result.warnings[:],
-		{
-			"percentage widths on cells are not supported yet, so the cell sizes to its content",
-			"min-width and max-width on cells are not supported yet, so they were ignored",
-		},
-	)
+	expect_warnings(t, result.warnings[:], nil)
+	testing.expect_value(t, box_named(t, doc, "Wide").w.percent, 50)
+	testing.expect_value(t, box_named(t, doc, "Min").min_w.? or_else 0, 40)
 	testing.expect_value(t, box_named(t, doc, "Min").cell.valign, Valign.Baseline)
 }
 
@@ -112,11 +107,8 @@ test_table_cell_unsupported_sizes_warn :: proc(t: ^testing.T) {
 test_table_columns_round_trip :: proc(t: ^testing.T) {
 	src := `<div data-name="Page" style="display: flex; flex-direction: column"><table data-name="Cols"><colgroup style="width: 40px"><col span="2"><col style="width: 90px"></colgroup><tr><td data-name="A">1</td></tr></table><table data-name="Pct"><col style="width: 50%"><tr><td>2</td></tr></table></div>`
 	doc, result := write_into(t, new_doc(t), "5-0", src)
-	expect_warnings(
-		t,
-		result.warnings[:],
-		{"percentage widths on columns are not supported yet, so the column sizes to its content"},
-	)
+	expect_warnings(t, result.warnings[:], nil)
+	testing.expect_value(t, box_named(t, doc, "Pct").cols[0], Col{span = 1, percent = 50})
 
 	cols := box_named(t, doc, "Cols").cols
 	testing.expect_value(t, len(cols), 2)

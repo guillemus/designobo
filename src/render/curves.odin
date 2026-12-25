@@ -4,6 +4,7 @@ import "app:prof"
 import "base:runtime"
 import "core:c"
 import "core:math"
+import "core:math/linalg"
 import "core:mem"
 import "core:slice"
 import "libs:dui"
@@ -37,12 +38,19 @@ Glyph_Store :: struct {
 	curves:      [dynamic][4]f32,
 	bands:       [dynamic]u32,
 	glyphs:      map[u64]Vector_Glyph,
+	strokes:     map[Stroke_Key]Vector_Glyph, // outlines of -webkit-text-stroke
 	colors:      map[u64]Vector_Glyph, // color glyph programs (colr.odin): base is in `bands`
 	paints:      map[u64]u32, // CSS gradient paint records (paint.odin) in `bands`, by their words' hash
 	curves_sent: int, // prefix of each array already on the GPU
 	bands_sent:  int,
 	curves_cap:  int, // GPU buffer sizes in elements, 0 = not created
 	bands_cap:   int,
+}
+
+Stroke_Key :: struct {
+	font:  u32,
+	glyph: u32,
+	width: f32, // em
 }
 
 STORE_CURVES :: 0
@@ -62,17 +70,20 @@ Band_Entry :: struct {
 
 @(private = "file")
 scratch: struct {
-	curves: [dynamic]Curve,
-	band:   [dynamic]Band_Entry,
+	curves:  [dynamic]Curve,
+	outline: [dynamic]Curve, // the glyph's own, while its stroke is built into curves
+	band:    [dynamic]Band_Entry,
 }
 
 glyph_store_init :: proc(store: ^Glyph_Store, allocator: mem.Allocator) {
 	store.curves = make([dynamic][4]f32, 0, 1 << 14, allocator)
 	store.bands = make([dynamic]u32, 0, 1 << 15, allocator)
 	store.glyphs = make(map[u64]Vector_Glyph, 1024, allocator)
+	store.strokes = make(map[Stroke_Key]Vector_Glyph, 64, allocator)
 	store.colors = make(map[u64]Vector_Glyph, 64, allocator)
 	store.paints = make(map[u64]u32, 64, allocator)
 	scratch.curves = make([dynamic]Curve, 0, 256, allocator)
+	scratch.outline = make([dynamic]Curve, 0, 256, allocator)
 	scratch.band = make([dynamic]Band_Entry, 0, 256, allocator)
 }
 
@@ -81,6 +92,7 @@ glyph_store_begin_frame :: proc(store: ^Glyph_Store) {
 		clear(&store.curves)
 		clear(&store.bands)
 		clear(&store.glyphs)
+		clear(&store.strokes)
 		clear(&store.colors)
 		clear(&store.paints)
 		store.curves_sent = 0
@@ -179,6 +191,183 @@ vector_glyph_build :: proc(store: ^Glyph_Store, font: int, glyph: u32) -> Vector
 	store.glyphs[key] = vector
 
 	return vector
+}
+
+// stroke_glyph is vector_glyph for the outline of a glyph stroked `width` em wide, centred on it.
+stroke_glyph :: proc(
+	store: ^Glyph_Store,
+	font: int,
+	glyph: u32,
+	width: f32,
+) -> (
+	vector: Vector_Glyph,
+	ok, pending: bool,
+) {
+	key := Stroke_Key{u32(font), glyph, width}
+	if cached, found := store.strokes[key]; found {
+		return cached, cached.base != NO_VECTOR, false
+	}
+
+	glyph_font := &state.fonts[font]
+	if glyph_font.state != .Ready do return {}, false, false
+	if raster_budget_spent(dui.UNIT_GLYPH) do return {}, false, true
+
+	start_time := host_now()
+	defer state.stats.raster_us += u32((host_now() - start_time) * 1000)
+	dui.sched_unit_begin(sched, dui.UNIT_GLYPH)
+	defer dui.sched_unit_end(sched)
+
+	vector.base = NO_VECTOR
+	if outline, has_outline := glyph_outline(glyph_font, glyph); has_outline {
+		curves_start := len(store.curves)
+		if outline_curves(store, outline, glyph_font.em_per_unit) {
+			resize(&store.curves, curves_start)
+			clear(&scratch.outline)
+			append(&scratch.outline, ..scratch.curves[:])
+			clear(&scratch.curves)
+			stroke_curves(store, scratch.outline[:], width / 2)
+			vector = vector_from_curves(store, curves_start)
+		}
+	}
+	store.strokes[key] = vector
+
+	return vector, vector.base != NO_VECTOR, false
+}
+
+// stroke_curves emits the stroke of a glyph's curves as closed pieces that all wind the same way, so
+// that where they overlap they are filled once: one for each part of a curve and one for each join.
+@(private = "file")
+stroke_curves :: proc(store: ^Glyph_Store, outline: []Curve, reach: f32) {
+	MITER_LIMIT :: 4
+	SMOOTH_JOIN :: 1e-3 // sine of the turn under which there is no corner to fill
+	MAX_TURN :: math.PI / 6 // of a part of a curve, whose offsets are quadratics too
+
+	contour_start := 0
+	for curve, i in outline {
+		start_tangent := linalg.normalize0(curve.p2 - curve.p1)
+		end_tangent := linalg.normalize0(curve.p3 - curve.p2)
+		turn := math.acos(clamp(linalg.dot(start_tangent, end_tangent), -1, 1))
+		part_count := max(int(math.ceil(turn / MAX_TURN)), 1)
+		for part in 0 ..< part_count {
+			from := f32(part) / f32(part_count)
+			to := f32(part + 1) / f32(part_count)
+			stroke_part(store, curve, from, to, reach)
+		}
+
+		next := i + 1
+		if next == len(outline) || outline[next].p1 != curve.p3 {
+			next = contour_start
+			contour_start = i + 1
+		}
+		next_tangent := linalg.normalize0(outline[next].p2 - outline[next].p1)
+		cross := linalg.cross(end_tangent, next_tangent)
+		facing := linalg.dot(end_tangent, next_tangent)
+		if abs(cross) < SMOOTH_JOIN && facing > 0 do continue
+
+		// The corner is filled on its outer side, right of a left turn.
+		side := reach
+		if cross > 0 do side = -reach
+		corner := curve.p3
+		before := corner + side * curve_normal(end_tangent)
+		after := corner + side * curve_normal(next_tangent)
+		miter := 1 / math.sqrt(max((1 + facing) / 2, 1e-6))
+		if miter > MITER_LIMIT {
+			stroke_polygon(store, {corner, before, after})
+			continue
+		}
+
+		middle := (before + after) / 2 - corner
+		tip := corner + middle * miter * miter
+		stroke_polygon(store, {corner, before, tip, after})
+	}
+}
+
+@(private = "file")
+curve_normal :: proc(tangent: [2]f32) -> [2]f32 {
+	return {-tangent.y, tangent.x}
+}
+
+// stroke_part emits the stroke of a curve between two of its parameters.
+@(private = "file")
+stroke_part :: proc(store: ^Glyph_Store, curve: Curve, from, to, reach: f32) {
+	curve_at :: proc(curve: Curve, t: f32) -> (point, normal: [2]f32) {
+		point = (1 - t) * (1 - t) * curve.p1 + 2 * t * (1 - t) * curve.p2 + t * t * curve.p3
+		tangent := linalg.lerp(curve.p2 - curve.p1, curve.p3 - curve.p2, t)
+		return point, curve_normal(linalg.normalize0(tangent))
+	}
+
+	start, start_normal := curve_at(curve, from)
+	end, end_normal := curve_at(curve, to)
+	control := start + (to - from) * linalg.lerp(curve.p2 - curve.p1, curve.p3 - curve.p2, from)
+	// The offset of the control point is where the tangents of the offset ends meet.
+	between := (start_normal + end_normal) / 2
+	control_offset := reach * between / max(linalg.dot(between, between), 1e-6)
+
+	left_start := start + reach * start_normal
+	left_end := end + reach * end_normal
+	left_control := control + control_offset
+	right_start := start - reach * start_normal
+	right_end := end - reach * end_normal
+	right_control := control - control_offset
+
+	along := end - start
+	left_turned := linalg.dot(left_end - left_start, along) <= 0
+	right_turned := linalg.dot(right_end - right_start, along) <= 0
+	if !left_turned && !right_turned {
+		emit(store, right_start, right_control, right_end)
+		emit(store, right_end, left_end, left_end)
+		emit(store, left_end, left_control, left_start)
+		emit(store, left_start, right_start, right_start)
+		contour_end := [4]f32{right_start.x, right_start.y, 0, 0}
+		append(&store.curves, contour_end)
+		return
+	}
+
+	// Where the curve bends tighter than the stroke reaches, that side's ends cross: it is two
+	// triangles, before the crossing and after.
+	turned_start := left_start
+	turned_end := left_end
+	if left_turned {
+		emit(store, start, right_start, right_start)
+		emit(store, right_start, right_control, right_end)
+		emit(store, right_end, end, end)
+		emit(store, end, control, start)
+	} else {
+		turned_start = right_start
+		turned_end = right_end
+		emit(store, start, control, end)
+		emit(store, end, left_end, left_end)
+		emit(store, left_end, left_control, left_start)
+		emit(store, left_start, start, start)
+	}
+	contour_end := [4]f32{start.x, start.y, 0, 0}
+	append(&store.curves, contour_end)
+
+	start_ray := turned_start - start
+	end_ray := turned_end - end
+	parallel := linalg.cross(start_ray, end_ray)
+	if abs(parallel) < 1e-9 do return
+
+	crossing := start + start_ray * linalg.cross(along, end_ray) / parallel
+	stroke_polygon(store, {start, end, crossing})
+	stroke_polygon(store, {crossing, turned_start, turned_end})
+}
+
+// stroke_polygon emits a closed polygon counterclockwise.
+@(private = "file")
+stroke_polygon :: proc(store: ^Glyph_Store, points: [][2]f32) {
+	area: f32
+	for point, i in points {
+		area += linalg.cross(point, points[(i + 1) % len(points)])
+	}
+	if area < 0 do slice.reverse(points)
+
+	for point, i in points {
+		next := points[(i + 1) % len(points)]
+		emit(store, point, next, next)
+	}
+	contour_end := [4]f32{points[0].x, points[0].y, 0, 0}
+	append(&store.curves, contour_end)
 }
 
 // vector_span is how far left and right a glyph's outline reaches between two heights, em, y up;
@@ -304,10 +493,18 @@ OUTLINE_FUNCS := ft.FT_Outline_Funcs {
 
 @(private = "file")
 build_vector :: proc(store: ^Glyph_Store, outline: Outline, scale: f32) -> Vector_Glyph {
+	curves_start := len(store.curves)
+	if !outline_curves(store, outline, scale) do return {base = NO_VECTOR}
+
+	return vector_from_curves(store, curves_start)
+}
+
+// outline_curves emits a glyph's outline, in em; false without one.
+@(private = "file")
+outline_curves :: proc(store: ^Glyph_Store, outline: Outline, scale: f32) -> bool {
 	freetype_only()
 
-	curves := &scratch.curves
-	clear(curves)
+	clear(&scratch.curves)
 	curves_start := len(store.curves)
 
 	// FreeType closes every contour with an explicit segment back to its start.
@@ -319,16 +516,23 @@ build_vector :: proc(store: ^Glyph_Store, outline: Outline, scale: f32) -> Vecto
 
 	if ft.FT_Outline_Decompose(outline.outline, &OUTLINE_FUNCS, &decompose) != 0 {
 		resize(&store.curves, curves_start)
-		return {base = NO_VECTOR}
+		return false
 	}
 
 	if decompose.open do close_contour(&decompose)
 
-	if len(curves) == 0 {
+	if len(scratch.curves) == 0 {
 		resize(&store.curves, curves_start)
-		return {base = NO_VECTOR}
+		return false
 	}
 
+	return true
+}
+
+// vector_from_curves is the glyph of the curves emitted since curves_start, with its bands.
+@(private = "file")
+vector_from_curves :: proc(store: ^Glyph_Store, curves_start: int) -> Vector_Glyph {
+	curves := &scratch.curves
 	bbox_min := [2]f32{max(f32), max(f32)}
 	bbox_max := [2]f32{min(f32), min(f32)}
 

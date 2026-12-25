@@ -187,7 +187,12 @@ text_edit_capture_line :: proc(
 		item := items[item_idx]
 		if item.cluster >= 0 {
 			item_rtl := item.level & 1 == 1
-			stop := Edit_Stop{item.cluster, x + shift_x, x + item.advance + shift_x, item_rtl}
+			stop := Edit_Stop {
+				item.cluster,
+				x + item.left + shift_x,
+				x + item.advance - item.right + shift_x,
+				item_rtl,
+			}
 			append(&edit.stops, stop)
 		}
 
@@ -394,7 +399,7 @@ commit :: proc() {
 // span_folds says whether a format all of a text has can be the node's own, as set_runs folds it.
 @(private = "file")
 span_folds :: proc(style: design.Span) -> bool {
-	return style.font_size == nil && style.shift == nil && style.align == nil
+	return style.font_size == nil && style.shift == nil && style.align == nil && style.box == 0
 }
 
 @(private = "file")

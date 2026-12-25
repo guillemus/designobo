@@ -245,7 +245,7 @@ gradient_of :: proc(fill: design.Gradient) -> Gradient {
 	for i in 0 ..< int(gradient.count) {
 		stop := fill.stops[i]
 		position, set := stop.pos.?
-		gradient.stops[i] = {f32(position), rgba(stop.color), set, stop.px}
+		gradient.stops[i] = {f32(position), rgba(stop.color), set, stop.px, stop.hint}
 	}
 
 	return gradient
@@ -271,6 +271,19 @@ gradient_tile :: proc(layer: ^Fill_Layer, fill: design.Fill) {
 }
 
 @(private = "file")
+fill_origin :: proc(origin: design.Background_Origin) -> Bg_Clip {
+	switch origin {
+	case .Padding_Box:
+	case .Border_Box:
+		return .Border
+	case .Content_Box:
+		return .Content
+	}
+
+	return .Padding
+}
+
+@(private = "file")
 paint :: proc(frame: ^Frame, node: ^Node, design_paint: design.Paint) {
 	top := fill_layer(design_paint.fill)
 	gradient_tile(&top, design_paint.fill)
@@ -293,10 +306,20 @@ paint :: proc(frame: ^Frame, node: ^Node, design_paint: design.Paint) {
 		node.bg_repeat = top.bg_repeat
 	}
 
+	node.bg_clip = Bg_Clip(design_paint.bg_clip)
+	node.fill_clip = Bg_Clip(design_paint.fill_clips[0])
+	node.fill_origin = fill_origin(design_paint.fill_origins[0])
+	node.fills_clipped = node.bg_clip != .Border || node.fill_clip != .Border
 	node.layer_first = u32(len(frame.fills))
-	for fill in design_paint.layers {
+	for fill, i in design_paint.layers {
 		layer := fill_layer(fill)
 		if layer.kind == .None do continue
+
+		if i + 1 < design.MAX_FILLS {
+			layer.clip = Bg_Clip(design_paint.fill_clips[i + 1])
+			layer.origin = fill_origin(design_paint.fill_origins[i + 1])
+		}
+		if layer.clip != .Border do node.fills_clipped = true
 
 		gradient_tile(&layer, fill)
 		append(&frame.fills, layer)
@@ -330,7 +353,6 @@ paint :: proc(frame: ^Frame, node: ^Node, design_paint: design.Paint) {
 		node.stroke_style = Stroke_Style(stroke.style)
 	}
 
-	node.bg_clip = Bg_Clip(design_paint.bg_clip)
 	outline, has_outline := design_paint.outline.?
 	if stroke, ok := design_paint.stroke.?; ok && stroke.align != .Inside && !has_outline {
 		// Drawn as any outline is, whose corners are square around a square box.
@@ -429,9 +451,10 @@ effect_from_design :: proc(frame: ^Frame, node: ^Node, effects: design.Effects, 
 		effect.round = round_quad(clip.round)
 		effect.radius = {len_of(clip.radius[0]), len_of(clip.radius[1])}
 		effect.at = {len_of(clip.at[0]), len_of(clip.at[1])}
-		for point, i in clip.points[:min(len(clip.points), MAX_POLYGON)] {
-			effect.points[i] = {len_of(point[0]), len_of(point[1])}
-			effect.point_count += 1
+		effect.point_first = u32(len(frame.clip_points))
+		effect.point_count = u32(min(len(clip.points), design.MAX_CLIP_POINTS))
+		for point in clip.points[:effect.point_count] {
+			append(&frame.clip_points, [2]Len{len_of(point[0]), len_of(point[1])})
 		}
 	}
 
@@ -518,6 +541,10 @@ table_columns :: proc(frame: ^Frame, cols: []design.Col) -> Track_Range {
 			unit  = .Px,
 			value = round2_f32(col.width),
 		}
+		if col.percent > 0 do size = {
+			unit  = .Percent,
+			value = f32(col.percent) / 100,
+		}
 		for _ in 0 ..< col.span do append(&frame.tracks, Track{min = size, max = size})
 	}
 
@@ -543,6 +570,39 @@ table_from_design :: proc(frame: ^Frame, node: ^Node, box: ^design.Box) {
 		info.cell[2] = u16(box.cell.col_span)
 		info.cell[3] = u16(box.cell.row_span)
 		node.valign = Valign(box.cell.valign)
+	}
+}
+
+// text_trim_down passes a block's text-box-trim to its first and last children, whose lines are its
+// own first and last, unless a padding or border comes between.
+@(private = "file")
+text_trim_down :: proc(frame: ^Frame, node_idx: int) {
+	node := frame.nodes[node_idx]
+	if node.text_trim == {} do return
+
+	first := -1
+	last := -1
+	for child_idx := node_idx + 1; child_idx < int(node.end); {
+		child := frame.nodes[child_idx]
+		if !child.absolute {
+			if first < 0 do first = child_idx
+			last = child_idx
+		}
+		child_idx = int(child.end)
+	}
+
+	for child_idx, side in ([2]int{first, last}) {
+		if child_idx < 0 || node.text_trim[side] == .None do continue
+
+		child := &frame.nodes[child_idx]
+		holder := child.flow || child.flow_text
+		if child.kind != .Text && !holder do continue
+
+		edge := side * 2
+		if child.padding[edge] + stroke_inset(child)[edge] > 0 do continue
+
+		if child.text_trim[side] == .None do child.text_trim[side] = node.text_trim[side]
+		if holder do text_trim_down(frame, child_idx)
 	}
 }
 
@@ -612,6 +672,10 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 	node.aspect = f32(base.aspect)
 	node.aspect_inner = base.aspect_inner
 	node.min_content_w = base.min_content_w
+	node.max_content_w = base.max_content_w
+	node.text_trim = base.text_trim
+	node.safe_self = base.safe_align_self
+	node.safe_justify_self = base.safe_justify_self
 	if basis, ok := base.basis.?; ok {
 		node.basis = round2_f32(basis.px)
 		node.basis_content = basis.mode == .Hug
@@ -705,6 +769,8 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 		node.reversed = variant.reversed
 		node.safe_main = variant.safe_justify
 		node.safe_lines = variant.safe_content
+		node.safe_items = variant.safe_align
+		node.safe_justify_items = variant.grid.safe_items
 		node.wrap_back = variant.wrap_back
 		node.clip = variant.clip
 		if variant.clip_x do node.clip_axis = .X
@@ -712,6 +778,7 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 		node.scroller = variant.clip && !variant.clip_only
 		node.inline_block = variant.inline_block
 		node.flow = variant.flow
+		node.flow_text = variant.flow_text
 		node.row_gap = node.gap
 		if row_gap, ok := variant.grid.row_gap.?; ok do node.row_gap = round2_f32(row_gap)
 		table_from_design(frame, node, variant)
@@ -719,8 +786,10 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 			grid_info := grid_add(frame, node)
 			grid_info.columns = tracks(frame, variant.grid.columns[:])
 			grid_info.rows = tracks(frame, variant.grid.rows[:])
-			grid_info.auto_row = track(variant.grid.auto_rows)
-			grid_info.auto_column = track(variant.grid.auto_columns)
+			grid_info.auto_rows = tracks(frame, variant.grid.auto_rows[:])
+			grid_info.auto_columns = tracks(frame, variant.grid.auto_columns[:])
+			grid_info.sub_columns = variant.grid.sub_columns
+			grid_info.sub_rows = variant.grid.sub_rows
 			grid_info.flow_column = variant.grid.flow_column
 			grid_info.dense = variant.grid.dense
 			grid_info.row_gap = node.gap
@@ -809,9 +878,53 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 		node_from_design(frame, child, false, children_in_grid)
 	}
 
+	if text, is_text := design_node.(^design.Text); is_text && len(text.spans) > 0 {
+		inline_boxes_from_design(frame, node_idx, text)
+	}
+
 	frame.nodes[node_idx].end = u32(len(frame.nodes))
+	if box, is_box := design_node.(^design.Box); is_box {
+		if box.control != nil || box.flow || box.flow_text do text_trim_down(frame, node_idx)
+	}
 	if frame.nodes[node_idx].table == .Table && frame.nodes[node_idx].collapse {
 		table_collapse(frame, node_idx)
+	}
+}
+
+// inline_boxes_from_design adds the nodes of a text's inline boxes, after its atomic inlines.
+@(private = "file")
+inline_boxes_from_design :: proc(frame: ^Frame, text_idx: int, text: ^design.Text) {
+	if len(text.boxes) == 0 do return
+
+	text_info := text_of(frame, &frame.nodes[text_idx])
+	text_info.box_first = u32(len(frame.nodes) - text_idx)
+	text_info.box_count = u16(len(text.boxes))
+	for span_box in text.boxes {
+		node_idx := len(frame.nodes)
+		append(&frame.nodes, NEW_NODE)
+
+		node := &frame.nodes[node_idx]
+		node.end = u32(node_idx + 1)
+		node.part = true
+		node.cut = true
+		node.absolute = true
+		node.w_mode = .Fixed
+		node.h_mode = .Fixed
+		node.inline_box = u16(span_box.parent + 1)
+		node.padding = round_quad(span_box.padding)
+		node.margin = {
+			1 = round2_f32(span_box.margin_right),
+			3 = round2_f32(span_box.margin_left),
+		}
+
+		format := span_from_design(text.typography, span_box.format)
+		node.box_font = format.font
+		node.box_size = format.size
+		node.inline_align = format.align
+		node.valign_shift = format.shift
+
+		paint(frame, node, span_box.paint)
+		effect_from_design(frame, node, {}, span_box.text_clip)
 	}
 }
 
@@ -831,6 +944,8 @@ span_from_design :: proc(typography: design.Typography, design_span: design.Span
 
 	span_family := design_span.font_family.? or_else family
 	span_weight := design_span.font_weight.? or_else weight
+	span_axis := design_span.weight_axis.? or_else typography.weight_axis
+	if span_axis > 0 do span_weight = span_axis
 	span_italic := design_span.italic.? or_else typography.italic
 	span_size := design_span.font_size.? or_else typography.font_size
 	span_color := design_span.color.? or_else typography.color
@@ -844,7 +959,12 @@ span_from_design :: proc(typography: design.Typography, design_span: design.Span
 		letter   = round2_f32(design_span.letter_spacing.? or_else typography.letter_spacing),
 		word     = round2_f32(design_span.word_spacing.? or_else typography.word_spacing),
 		shift    = round2_f32(design_span.shift.? or_else 0),
+		box      = u16(design_span.box),
 	}
+	stroke := design_span.stroke.? or_else typography.stroke
+	stroke_color := stroke.color.? or_else span_color
+	span.stroke_width = round2_f32(stroke.width)
+	span.stroke = rgba(stroke_color)
 	if line_height, ok := design_span.line_height.?; ok {
 		span.line_height = f32(line_height.value)
 		span.line_height_px = line_height.px
@@ -899,6 +1019,7 @@ text_from_design :: proc(frame: ^Frame, node: ^Node, text: ^design.Text) {
 
 	weight: i32 = 400
 	if typography.font_weight != 0 do weight = i32(typography.font_weight)
+	if typography.weight_axis > 0 do weight = i32(typography.weight_axis)
 
 	text_info := text_add(frame, node)
 	text_info.font = font_ref(family, weight, typography.italic)
@@ -920,6 +1041,9 @@ text_from_design :: proc(frame: ^Frame, node: ^Node, text: ^design.Text) {
 	node.text_align = Text_Align(typography.text_align)
 	text_info.decoration = text_decoration_of(typography.decoration)
 	text_info.features = feature_ref(string(typography.font_features))
+	stroke_color := typography.stroke.color.? or_else typography.color
+	text_info.stroke_width = round2_f32(typography.stroke.width)
+	text_info.stroke = rgba(stroke_color)
 	text_info.wrap = typography.wrap
 	text_info.lists = text.lists
 	text_info.shadow_first = u32(len(frame.shadows))

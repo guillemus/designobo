@@ -129,10 +129,14 @@ node_hash :: proc(frame: ^Frame, node: ^Node) -> u64 {
 	own_grid := grid_info^
 	own_grid.columns.first = 0
 	own_grid.rows.first = 0
+	own_grid.auto_rows.first = 0
+	own_grid.auto_columns.first = 0
 	own_grid.cell = {}
 	own_grid.grid_first = 0
 	own_grid.grid_columns = 0
 	own_grid.grid_rows = 0
+	own_grid.repeats = {}
+	own_grid.dropped = {}
 	mix(&hash, mem.ptr_to_bytes(&own_grid))
 
 	if node.fill_kind == .Gradient {
@@ -160,7 +164,12 @@ node_hash :: proc(frame: ^Frame, node: ^Node) -> u64 {
 		mix(&hash, mem.ptr_to_bytes(&span))
 	}
 
-	track_ranges := [2]Track_Range{grid_info.columns, grid_info.rows}
+	track_ranges := [4]Track_Range {
+		grid_info.columns,
+		grid_info.rows,
+		grid_info.auto_rows,
+		grid_info.auto_columns,
+	}
 	for track_range in track_ranges {
 		for track in frame.tracks[track_range.first:][:track_range.count] {
 			track := track

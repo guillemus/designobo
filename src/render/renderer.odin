@@ -61,6 +61,7 @@ State :: struct {
 	// Text drawn in one color instead of its own: shadows and background-clip: text masks.
 	ink:                       Maybe(Color),
 	ink_span:                  u16, // 1 + the only span of the text it draws, 0 for all of them
+	ink_box:                   u16, // 1 + the inline box of the text it draws, 0 for all of it
 	// The first layer depth free for effect passes while drawing a node.
 	free_depth:                i32,
 	alone:                     Frame, // the picture being drawn (picture.odin)

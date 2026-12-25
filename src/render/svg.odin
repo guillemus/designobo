@@ -491,12 +491,29 @@ svg_cache_begin_frame :: proc() {
 draw_svg :: proc(node: ^Node, box: Rect, clip_frame: ^Clip_Frame, opacity: f32) {
 	if node.svg < 0 do return
 
-	padding := node.padding
+	// It is laid out in the box's exact size, then stretched to that size in whole px from the
+	// box's corner, as Chrome does: the box itself can end a px off.
 	content := box
-	if padding != {} && node.box.w > 0 do content = inset_rect(box, padding * box.w / node.box.w)
+	fit := [2]f32{box.w, box.h}
+	drawn_w := edge_snapped(node.box.x + node.box.w) - edge_snapped(node.box.x)
+	drawn_h := edge_snapped(node.box.y + node.box.h) - edge_snapped(node.box.y)
+	if drawn_w > 0 && drawn_h > 0 {
+		inner := inset_rect(node.box, node.padding)
+		scale := [2]f32 {
+			box.w / drawn_w * edge_snapped(node.box.w) / node.box.w,
+			box.h / drawn_h * edge_snapped(node.box.h) / node.box.h,
+		}
+		content = {
+			box.x + node.padding[3] * scale.x,
+			box.y + node.padding[0] * scale.y,
+			inner.w * scale.x,
+			inner.h * scale.y,
+		}
+		fit = {inner.w, inner.h}
+	}
 	if content.w <= 0 || content.h <= 0 do return
 
-	draw_svg_id(int(node.svg), content, clip_frame, opacity)
+	draw_svg_id(int(node.svg), content, clip_frame, opacity, fit)
 	draw_svg_text(int(node.svg), content, clip_frame, opacity)
 }
 
@@ -535,7 +552,8 @@ svg_sizeless :: proc(markup: string) -> (string, [2]f32) {
 	return sizeless, {f32(view.w), f32(view.h)}
 }
 
-draw_svg_id :: proc(id: int, box: Rect, clip_frame: ^Clip_Frame, opacity: f32) {
+// draw_svg_id draws an svg into box, which stretches one of the size `fit` it is laid out in.
+draw_svg_id :: proc(id: int, box: Rect, clip_frame: ^Clip_Frame, opacity: f32, fit: [2]f32 = {}) {
 	svg := &state.svgs[id]
 
 	if svg.doc == nil && !svg.failed {
@@ -549,11 +567,18 @@ draw_svg_id :: proc(id: int, box: Rect, clip_frame: ^Clip_Frame, opacity: f32) {
 		return
 	}
 
+	whole :: proc(value: f32) -> bool {
+		return abs(value - math.round(value)) < 0.05
+	}
+
+	in_whole_box := whole(box.x) && whole(box.y) && whole(box.w) && whole(box.h)
 	box := box
 	if svg.view.x > 0 && svg.view.y > 0 {
-		scale := min(box.w / svg.view.x, box.h / svg.view.y)
-		w := svg.view.x * scale
-		h := svg.view.y * scale
+		fit := fit
+		if fit == {} do fit = {box.w, box.h}
+		scale := min(fit.x / svg.view.x, fit.y / svg.view.y)
+		w := svg.view.x * scale * box.w / fit.x
+		h := svg.view.y * scale * box.h / fit.y
 		box = {box.x + (box.w - w) / 2, box.y + (box.h - h) / 2, w, h}
 	}
 
@@ -567,9 +592,23 @@ draw_svg_id :: proc(id: int, box: Rect, clip_frame: ^Clip_Frame, opacity: f32) {
 		magnification := f32(raster_w) / f32(raster.w)
 		state.cell_magnification = max(state.cell_magnification, magnification)
 	}
-	if exact && raster.w == raster_w && raster.h == raster_h {
+	// A drawing that ends between px in a box that doesn't is left there, as an edge is.
+	between_px := in_whole_box && !(whole(box.x) && whole(box.y) && whole(box.w) && whole(box.h))
+	same_size := exact && raster.w == raster_w && raster.h == raster_h
+	if same_size && !between_px {
 		// Same size as the screen: snap to device pixels so the raster is not resampled.
 		draw_rect = {math.round(box.x), math.round(box.y), f32(raster_w), f32(raster_h)}
+	} else if same_size {
+		// Only moved, by whole steps of the sampler's weights: it draws the same from anywhere on
+		// its page.
+		w := f32(raster.w)
+		h := f32(raster.h)
+		draw_rect = {
+			math.round((box.x + (box.w - w) / 2) * 64) / 64,
+			math.round((box.y + (box.h - h) / 2) * 64) / 64,
+			w,
+			h,
+		}
 	}
 
 	texture_w := f32(SVG_PAGE_SIZE)

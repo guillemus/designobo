@@ -260,15 +260,11 @@ table_cols :: proc(
 		style := computed(parser, child, parent, child_scope)
 		switch style.display {
 		case "table-column":
-			append(
-				&out,
-				Col {
-					span = span_attr(child, "span", 1000, child_scope),
-					width = col_width(parent, &style, child_scope),
-				},
-			)
+			col := col_width(parent, &style, child_scope)
+			col.span = span_attr(child, "span", 1000, child_scope)
+			append(&out, col)
 		case "table-column-group":
-			group_width := col_width(parent, &style, child_scope)
+			group_col := col_width(parent, &style, child_scope)
 			has_columns := false
 			for grandchild in child_nodes(child) {
 				if grandchild.type != .Element do continue
@@ -278,18 +274,14 @@ table_cols :: proc(
 				if grand_style.display != "table-column" do continue
 
 				has_columns = true
-				width := col_width(parent, &grand_style, grand_scope)
-				if width == 0 do width = group_width
-				append(
-					&out,
-					Col{span = span_attr(grandchild, "span", 1000, grand_scope), width = width},
-				)
+				col := col_width(parent, &grand_style, grand_scope)
+				if col == {} do col = group_col
+				col.span = span_attr(grandchild, "span", 1000, grand_scope)
+				append(&out, col)
 			}
 			if !has_columns {
-				append(
-					&out,
-					Col{span = span_attr(child, "span", 1000, child_scope), width = group_width},
-				)
+				group_col.span = span_attr(child, "span", 1000, child_scope)
+				append(&out, group_col)
 			}
 		}
 	}
@@ -297,22 +289,17 @@ table_cols :: proc(
 	return out
 }
 
-// col_width is a column element's px width, 0 when it has none. A percentage is not supported
-// and sizes the column to its content, as an auto one does.
-col_width :: proc(parent: Parent_Context, style: ^Style, scope: Scope) -> f64 {
+// col_width is a column with the width its element sets, if any.
+col_width :: proc(parent: Parent_Context, style: ^Style, scope: Scope) -> Col {
 	box: Box
 	apply_box(style, &box, parent, scope)
-	if box.w.mode == .Fixed do return box.w.px
-	if box.w.mode == .Percent {
-		warn(
-			scope,
-			"width",
-			"",
-			"percentage widths on columns are not supported yet, so the column sizes to its content",
-			"use a px width on the column",
-		)
+	#partial switch box.w.mode {
+	case .Fixed:
+		return {width = box.w.px}
+	case .Percent:
+		return {percent = box.w.percent}
 	}
-	return 0
+	return {}
 }
 
 // table_caption is a table's caption, a block drawn above the table's grid.
@@ -425,25 +412,6 @@ table_cell :: proc(
 		valign   = valign,
 		header   = el.data == "th",
 	}
-	if box.w.mode == .Percent {
-		warn(
-			scope,
-			"width",
-			"",
-			"percentage widths on cells are not supported yet, so the cell sizes to its content",
-			"use a px width on the cell or on the table",
-		)
-	}
-	if box.min_w != nil || box.max_w != nil || box.min_w_pct > 0 || box.max_w_pct > 0 {
-		warn(
-			scope,
-			"min-width",
-			"",
-			"min-width and max-width on cells are not supported yet, so they were ignored",
-			"set width on the cell",
-		)
-	}
-
 	child_context := parser_child_context(box, style, parent)
 	outer_holder := parser.holder
 	parser.holder = box.id

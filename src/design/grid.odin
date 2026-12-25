@@ -31,16 +31,16 @@ style_is_grid :: proc(style: ^Style) -> bool {
 }
 
 // track_list reads grid-template-columns or grid-template-rows.
-track_list :: proc(computer: ^Computer, decl: Decl, columns: bool) -> ([dynamic]Track, bool) {
+track_list :: proc(computer: ^Computer, decl: Decl) -> ([dynamic]Track, bool) {
 	switch keyword(decl) {
 	case "none":
 		return nil, true
-	case "subgrid", "masonry":
+	case "masonry":
 		warn(
 			computer.scope,
 			decl.prop,
 			decl.value,
-			strings.concatenate({keyword(decl), " is not supported"}),
+			"masonry is not supported",
 			"write the tracks, such as repeat(3, 1fr)",
 		)
 		return nil, false
@@ -91,72 +91,27 @@ track_list :: proc(computer: ^Computer, decl: Decl, columns: bool) -> ([dynamic]
 
 		count = trim_lower(count)
 		if count == "auto-fill" || count == "auto-fit" {
-			repeat_once := false
-			switch {
-			case !columns:
-				warn(
-					computer.scope,
-					decl.prop,
-					decl.value,
-					strings.concatenate(
-						{"repeat(", count, ") only repeats columns; the rows were written once"},
-					),
-					"write the rows, or use grid-auto-rows",
-				)
-
-			case auto_repeat:
-				warn(
-					computer.scope,
-					decl.prop,
-					decl.value,
-					strings.concatenate(
-						{
-							"only one repeat(",
-							count,
-							") is supported; the others were written once",
-						},
-					),
-					"",
-				)
-
-			case:
-				if len(repeated) > 1 {
-					warn(
-						computer.scope,
-						decl.prop,
-						decl.value,
-						strings.concatenate(
-							{"repeat(", count, ") repeats one track here; the first was used"},
-						),
-						strings.concatenate({"write repeat(", count, ", minmax(200px, 1fr))"}),
-					)
-					resize(&repeated, 1)
-				}
-
-				repeat_once = true
+			if auto_repeat {
+				warn_unsupported(computer, decl, "only one repeat() can be auto-fill or auto-fit")
+				return nil, false
 			}
 
-			if repeat_once {
-				track := repeated[0]
+			repeat := Auto_Repeat.Fill
+			if count == "auto-fit" do repeat = .Fit
+			for &track in repeated {
 				if !definite_track(track) {
 					warn_unsupported(
 						computer,
 						decl,
-						"the repeated track needs a size in px, such as minmax(200px, 1fr)",
+						"the repeated tracks need a size in px, such as minmax(200px, 1fr)",
 					)
 					return nil, false
 				}
 
-				track.repeat = .Fill
-				if count == "auto-fit" {
-					track.repeat = .Fit
-				}
-
-				auto_repeat = true
-				append(&tracks, track)
-				continue
+				track.repeat = repeat
 			}
 
+			auto_repeat = true
 			append(&tracks, ..repeated[:])
 			continue
 		}
@@ -604,7 +559,7 @@ cells_of :: proc(box: ^Box, inner_w: Maybe(f64)) -> Maybe(Grid_Cells) {
 
 	column := box.grid.columns[0]
 	for other in box.grid.columns[1:] {
-		if other != column do return nil
+		if other != column || column.repeat != .None do return nil
 	}
 
 	column_count := len(box.grid.columns)
@@ -676,19 +631,26 @@ apply_grid :: proc(style: ^Style, box: ^Box) {
 		rows          = style.rows,
 		auto_rows     = style.auto_rows,
 		auto_columns  = style.auto_columns,
+		sub_columns   = style.sub_columns,
+		sub_rows      = style.sub_rows,
 		flow_column   = style.flow_column,
 		dense         = style.flow_dense,
 		justify_items = style.justify_items.? or_else Align.Stretch,
+		safe_items    = style.safe_justify_items,
 		align_content = style.align_content,
 	}
 
 	// Named areas past the columns written add automatic ones.
 	area_columns := 0
 	for _, area in style.areas do area_columns = max(area_columns, area[3] - 1)
-	if len(box.grid.columns) < area_columns {
+	if len(box.grid.columns) < area_columns && !style.sub_columns {
 		columns := make([dynamic]Track)
 		append(&columns, ..style.columns[:])
-		for len(columns) < area_columns do append(&columns, style.auto_columns)
+		for i := 0; len(columns) < area_columns; i += 1 {
+			track: Track
+			if len(style.auto_columns) > 0 do track = style.auto_columns[i % len(style.auto_columns)]
+			append(&columns, track)
+		}
 		box.grid.columns = columns
 	}
 
@@ -701,17 +663,19 @@ apply_grid :: proc(style: ^Style, box: ^Box) {
 // grid_css is a grid box's declarations besides the flex ones it shares.
 grid_css :: proc(box: ^Box) -> [dynamic]Decl {
 	decls: [dynamic]Decl
+	if box.grid.sub_columns do append(&decls, Decl{"grid-template-columns", "subgrid"})
+	if box.grid.sub_rows do append(&decls, Decl{"grid-template-rows", "subgrid"})
 	if len(box.grid.columns) > 0 {
 		append(&decls, Decl{"grid-template-columns", tracks_css(box.grid.columns[:])})
 	}
 	if len(box.grid.rows) > 0 {
 		append(&decls, Decl{"grid-template-rows", tracks_css(box.grid.rows[:])})
 	}
-	if box.grid.auto_rows != {} {
-		append(&decls, Decl{"grid-auto-rows", track_css(box.grid.auto_rows)})
+	if len(box.grid.auto_rows) > 0 {
+		append(&decls, Decl{"grid-auto-rows", auto_tracks_css(box.grid.auto_rows[:])})
 	}
-	if box.grid.auto_columns != {} {
-		append(&decls, Decl{"grid-auto-columns", track_css(box.grid.auto_columns)})
+	if len(box.grid.auto_columns) > 0 {
+		append(&decls, Decl{"grid-auto-columns", auto_tracks_css(box.grid.auto_columns[:])})
 	}
 	switch {
 	case box.grid.flow_column && box.grid.dense:
@@ -723,7 +687,8 @@ grid_css :: proc(box: ^Box) -> [dynamic]Decl {
 	}
 
 	if box.grid.justify_items != .Stretch {
-		append(&decls, Decl{"justify-items", grid_align_css(box.grid.justify_items)})
+		value := safe_css(box.grid.safe_items, grid_align_css(box.grid.justify_items))
+		append(&decls, Decl{"justify-items", value})
 	}
 	if align, ok := box.grid.align_content.?; ok {
 		value := safe_css(box.safe_content, grid_justify_css(align))
@@ -738,6 +703,18 @@ tracks_css :: proc(tracks: []Track) -> string {
 	parts: [dynamic]string
 
 	for i := 0; i < len(tracks); {
+		if tracks[i].repeat != .None {
+			repeated: [dynamic]string
+			count := "auto-fill"
+			if tracks[i].repeat == .Fit do count = "auto-fit"
+			for ; i < len(tracks) && tracks[i].repeat != .None; i += 1 {
+				append(&repeated, track_css(tracks[i]))
+			}
+			inner := strings.join(repeated[:], " ")
+			append(&parts, strings.concatenate({"repeat(", count, ", ", inner, ")"}))
+			continue
+		}
+
 		run_length := 1
 		for i + run_length < len(tracks) && tracks[i + run_length] == tracks[i] {
 			run_length += 1
@@ -755,20 +732,20 @@ tracks_css :: proc(tracks: []Track) -> string {
 	return strings.join(parts[:], " ")
 }
 
+// auto_tracks_css writes grid-auto-rows or grid-auto-columns, which take no repeat().
+auto_tracks_css :: proc(tracks: []Track) -> string {
+	parts: [dynamic]string
+	for track in tracks do append(&parts, track_css(track))
+
+	return strings.join(parts[:], " ")
+}
+
 track_css :: proc(track: Track) -> string {
 	size := track_size_css(track.max)
 	if track.max.unit == .Fit_Content {
 		size = strings.concatenate({"fit-content(", css_px(track.max.value), ")"})
 	} else if track.min != track.max {
 		size = strings.concatenate({"minmax(", track_size_css(track.min), ", ", size, ")"})
-	}
-
-	switch track.repeat {
-	case .Fill:
-		return strings.concatenate({"repeat(auto-fill, ", size, ")"})
-	case .Fit:
-		return strings.concatenate({"repeat(auto-fit, ", size, ")"})
-	case .None:
 	}
 
 	return size

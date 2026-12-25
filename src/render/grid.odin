@@ -31,46 +31,105 @@ widths: [dynamic]f32
 @(private = "file")
 MAX_GRID_TRACKS :: 1000
 
-// The column track `column` of a grid whose auto-repeat track repeats `repetitions` times; auto
-// past the explicit grid.
-grid_col_def :: proc(frame: ^Frame, grid_node: ^Node, column, repetitions: int) -> Track {
-	grid_info := grid_of(frame, grid_node)
-	remaining := column
-
-	for column_track in frame.tracks[grid_info.columns.first:][:grid_info.columns.count] {
-		span := 1
-		if column_track.repeat != .None do span = repetitions
-
-		if remaining < span do return column_track
-
-		remaining -= span
-	}
-
-	return grid_info.auto_column
+// Collected is what an item asks of the tracks it spans, on the axis being sized.
+@(private = "file")
+Collected :: struct {
+	min_content, max_content, minimum: f32,
+	first, span:                       int,
 }
 
-grid_row_def :: proc(frame: ^Frame, grid_node: ^Node, row: int) -> Track {
-	grid_info := grid_of(frame, grid_node)
-	if row < int(grid_info.rows.count) {
-		return frame.tracks[int(grid_info.rows.first) + row]
-	}
+@(private = "file", thread_local)
+collected: [dynamic]Collected
 
-	return grid_info.auto_row
+// grid_is_sub is whether a grid takes its tracks on an axis from the grid it is an item of.
+grid_is_sub :: proc(frame: ^Frame, grid_idx: int, horizontal: bool) -> bool {
+	grid_node := &frame.nodes[grid_idx]
+	if grid_node.layout != .Grid || grid_idx == 0 do return false
+
+	grid_info := grid_of(frame, grid_node)
+	asked := grid_info.sub_rows
+	if horizontal do asked = grid_info.sub_columns
+	if !asked do return false
+
+	parent := &frame.nodes[grid_node.parent]
+	return parent.layout == .Grid && in_flow(parent, grid_node)
 }
 
-grid_explicit_cols :: proc(frame: ^Frame, grid_node: ^Node, repetitions: int) -> int {
-	grid_info := grid_of(frame, grid_node)
-	count := 0
+@(private = "file")
+axis_index :: #force_inline proc(horizontal: bool) -> int {
+	if horizontal do return 0
 
-	for column_track in frame.tracks[grid_info.columns.first:][:grid_info.columns.count] {
-		if column_track.repeat == .None {
-			count += 1
-		} else {
-			count += repetitions
+	return 1
+}
+
+@(private = "file")
+explicit_tracks :: proc(frame: ^Frame, grid_node: ^Node, horizontal: bool) -> []Track {
+	grid_info := grid_of(frame, grid_node)
+	range := grid_info.rows
+	if horizontal do range = grid_info.columns
+
+	return frame.tracks[range.first:][:range.count]
+}
+
+// auto_group is where the tracks of repeat(auto-fill) or repeat(auto-fit) are in a list.
+@(private = "file")
+auto_group :: proc(tracks: []Track) -> (first, count: int) {
+	first = len(tracks)
+	for track, i in tracks {
+		if track.repeat == .None do continue
+
+		first = min(first, i)
+		count += 1
+	}
+
+	return first, count
+}
+
+// grid_track is the track `index` of a grid on an axis, its auto-repeat written out; one of
+// grid-auto-columns or grid-auto-rows past the explicit grid.
+@(private = "file")
+grid_track :: proc(frame: ^Frame, grid_node: ^Node, horizontal: bool, index: int) -> Track {
+	grid_info := grid_of(frame, grid_node)
+	axis := axis_index(horizontal)
+	tracks := explicit_tracks(frame, grid_node, horizontal)
+	group_first, group_count := auto_group(tracks)
+	index := index
+	if group_count > 0 && index >= group_first {
+		dropped := grid_info.dropped[axis]
+		repeated := group_count * int(grid_info.repeats[axis]) - card(dropped)
+		if index < group_first + repeated {
+			step := index - group_first
+			for i := 0; i <= step && i < DROPPABLE_TRACKS; i += 1 {
+				if i in dropped do step += 1
+			}
+			return tracks[group_first + step % group_count]
 		}
+
+		index -= repeated - group_count
+	}
+	if index < len(tracks) do return tracks[index]
+
+	auto := grid_info.auto_rows
+	if horizontal do auto = grid_info.auto_columns
+	if auto.count == 0 do return {}
+
+	return frame.tracks[int(auto.first) + (index - len(tracks)) % int(auto.count)]
+}
+
+// grid_explicit is how many tracks a grid has on an axis before any it makes for its items.
+@(private = "file")
+grid_explicit :: proc(frame: ^Frame, grid_idx: int, horizontal: bool) -> int {
+	grid_node := &frame.nodes[grid_idx]
+	if grid_is_sub(frame, grid_idx, horizontal) {
+		_, span := cell_range(grid_of(frame, grid_node).cell, horizontal)
+		return max(span, 1)
 	}
 
-	return count
+	tracks := explicit_tracks(frame, grid_node, horizontal)
+	_, group_count := auto_group(tracks)
+	repeats := int(grid_of(frame, grid_node).repeats[axis_index(horizontal)])
+
+	return len(tracks) - group_count + group_count * repeats
 }
 
 // A size auto-fill can count with: the max if it is fixed, else the min.
@@ -103,7 +162,7 @@ grid_known_h :: proc(frame: ^Frame, grid_idx: int, item: ^Node) -> (h: f32, know
 	if span == 0 do return 0, false
 
 	for row in first_row ..< first_row + span {
-		row_track := grid_row_def(frame, grid_node, row)
+		row_track := grid_track(frame, grid_node, false, row)
 		if row_track.min.unit != .Px || row_track.max.unit != .Px do return 0, false
 
 		h += max(row_track.min.value, row_track.max.value)
@@ -132,36 +191,72 @@ grid_ratio_widths :: proc(frame: ^Frame, grid_idx: int) {
 	}
 }
 
-// How many times the auto-repeat track repeats in a content box `available` wide: as many as
-// fit, at least one, and one when the width is not known yet.
-grid_reps :: proc(frame: ^Frame, grid_node: ^Node, available: f32, definite: bool) -> int {
-	grid_info := grid_of(frame, grid_node)
-	repeat_idx := -1
-	others_size: f32
-	others_count := 0
-
-	for column_track, column in frame.tracks[grid_info.columns.first:][:grid_info.columns.count] {
-		if column_track.repeat != .None {
-			repeat_idx = column
-			continue
-		}
-
-		others_size += fixed_track(column_track, available)
-		others_count += 1
-	}
-
-	if repeat_idx < 0 do return 0
-
+// How many times the auto-repeat tracks repeat in a content box `available` long: as many as fit,
+// at least one, and one when the size is not known yet.
+@(private = "file")
+grid_reps :: proc(
+	frame: ^Frame,
+	grid_node: ^Node,
+	horizontal: bool,
+	available: f32,
+	definite: bool,
+) -> int {
+	tracks := explicit_tracks(frame, grid_node, horizontal)
+	_, group_count := auto_group(tracks)
+	if group_count == 0 do return 0
 	if !definite do return 1
 
-	repeat_track := frame.tracks[int(grid_info.columns.first) + repeat_idx]
-	repeat_size := max(fixed_track(repeat_track, available), 1)
-	free_space := available - others_size - f32(others_count) * grid_node.gap
-	if free_space < repeat_size do return 1
+	others_size, group_size: f32
+	for track in tracks {
+		if track.repeat == .None {
+			others_size += fixed_track(track, available)
+		} else {
+			group_size += fixed_track(track, available)
+		}
+	}
+	group_size = max(group_size, 1)
 
-	fitting := 1 + int((free_space - repeat_size) / (repeat_size + grid_node.gap))
+	gap := grid_node.gap
+	if !horizontal do gap = grid_of(frame, grid_node).row_gap
+	others_gaps := f32(len(tracks) - group_count) * gap
+	room := available + gap - others_size - others_gaps + 0.001
+	fitting := int(room / (group_size + f32(group_count) * gap))
 
-	return min(fitting, MAX_GRID_TRACKS)
+	return clamp(fitting, 1, max(MAX_GRID_TRACKS / group_count, 1))
+}
+
+// grid_row_reps is how many times the auto-repeat rows repeat: as many as fit the grid's height,
+// or its max-height, or as few as reach its min-height.
+@(private = "file")
+grid_row_reps :: proc(frame: ^Frame, grid_idx: int) -> int {
+	grid_node := &frame.nodes[grid_idx]
+	_, group_count := auto_group(explicit_tracks(frame, grid_node, false))
+	if group_count == 0 do return 0
+
+	padding_y := padding_main(grid_node, false)
+	h, known := known_h(frame, grid_idx)
+	if !known && grid_node.max_h < max(f32) {
+		h = grid_node.max_h
+		known = true
+	}
+	if known do return grid_reps(frame, grid_node, false, max(h - padding_y, 0), true)
+
+	inner_min := grid_node.min_h - padding_y
+	if inner_min <= 0 do return 1
+
+	repeats := grid_reps(frame, grid_node, false, inner_min, true)
+	length: f32
+	tracks := explicit_tracks(frame, grid_node, false)
+	count := len(tracks) - group_count + group_count * repeats
+	for track in tracks {
+		size := fixed_track(track, inner_min)
+		if track.repeat != .None do size *= f32(repeats)
+		length += size
+	}
+	length += f32(count - 1) * grid_of(frame, grid_node).row_gap
+	if length < inner_min - 0.001 do repeats += 1
+
+	return repeats
 }
 
 // Start track and span of a CSS grid-column or grid-row (start line, end line, span) in a grid
@@ -210,16 +305,21 @@ cell_range :: proc(cell: [4]u16, horizontal: bool) -> (first_track, span: int) {
 
 // Puts the items of grid `grid_idx` in cells, as CSS auto placement does (rows first, sparse),
 // and records the grid's size in tracks.
-grid_place_items :: proc(frame: ^Frame, grid_idx: int, repetitions: int) {
+grid_place_items :: proc(frame: ^Frame, grid_idx: int) {
 	grid_node := &frame.nodes[grid_idx]
 	grid_info := grid_of(frame, grid_node)
 	end := int(grid_node.end)
-	explicit_cols := grid_explicit_cols(frame, grid_node, repetitions)
-	explicit_rows := int(grid_info.rows.count)
+	explicit_cols := grid_explicit(frame, grid_idx, true)
+	explicit_rows := grid_explicit(frame, grid_idx, false)
+	bounded_cols := grid_is_sub(frame, grid_idx, true)
+	bounded_rows := grid_is_sub(frame, grid_idx, false)
 
 	// Filling columns is filling rows with the axes swapped.
 	flow_column := grid_info.flow_column
-	if flow_column do explicit_cols, explicit_rows = explicit_rows, explicit_cols
+	if flow_column {
+		explicit_cols, explicit_rows = explicit_rows, explicit_cols
+		bounded_cols, bounded_rows = bounded_rows, bounded_cols
+	}
 
 	column_count := max(explicit_cols, 1)
 	for child_idx := grid_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
@@ -236,6 +336,8 @@ grid_place_items :: proc(frame: ^Frame, grid_idx: int, repetitions: int) {
 	}
 
 	column_count = min(column_count, MAX_GRID_TRACKS)
+	// A subgrid makes no tracks: what is past its last one goes there.
+	if bounded_cols do column_count = max(explicit_cols, 1)
 	row_count := 0
 	clear(&occupied)
 
@@ -361,6 +463,10 @@ grid_place_items :: proc(frame: ^Frame, grid_idx: int, repetitions: int) {
 				continue
 			}
 
+			if bounded_rows {
+				row_span = min(row_span, explicit_rows)
+				row = min(row, explicit_rows - row_span)
+			}
 			claim_cells(child_grid, column_count, &row_count, row, column, row_span, column_span)
 		}
 	}
@@ -377,52 +483,76 @@ grid_place_items :: proc(frame: ^Frame, grid_idx: int, repetitions: int) {
 	}
 }
 
-// Places the items for a content width, with auto-fit dropping the repetitions no item is in.
-// Returns the repetitions of the auto-repeat track.
-grid_arrange :: proc(frame: ^Frame, grid_idx: int, available: f32, definite: bool) -> int {
+// Places the items for a content width, with auto-fit dropping the repeated tracks no item is in.
+grid_arrange :: proc(frame: ^Frame, grid_idx: int, available: f32, definite: bool) {
 	grid_node := &frame.nodes[grid_idx]
 	grid_info := grid_of(frame, grid_node)
-	repetitions := grid_reps(frame, grid_node, available, definite)
-	grid_place_items(frame, grid_idx, repetitions)
+	grid_info.dropped = {}
+	grid_info.repeats[0] = u16(grid_reps(frame, grid_node, true, available, definite))
+	grid_info.repeats[1] = u16(grid_row_reps(frame, grid_idx))
+	grid_place_items(frame, grid_idx)
+	grid_drop_empty(frame, grid_idx, true)
+	grid_drop_empty(frame, grid_idx, false)
 
-	fit_idx := -1
-	for column_track, column in frame.tracks[grid_info.columns.first:][:grid_info.columns.count] {
-		if column_track.repeat == .Fit do fit_idx = column
+	// The cells of a subgrid's items are of its own cells' tracks.
+	end := int(grid_node.end)
+	for child_idx := grid_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
+		if grid_is_sub(frame, child_idx, true) || grid_is_sub(frame, child_idx, false) {
+			grid_arrange(frame, child_idx, 0, false)
+		}
 	}
+}
 
-	if fit_idx < 0 || repetitions <= 1 {
-		return repetitions
-	}
+// grid_drop_empty collapses the repeated tracks of auto-fit without an item, with their gaps.
+@(private = "file")
+grid_drop_empty :: proc(frame: ^Frame, grid_idx: int, horizontal: bool) {
+	grid_node := &frame.nodes[grid_idx]
+	grid_info := grid_of(frame, grid_node)
+	tracks := explicit_tracks(frame, grid_node, horizontal)
+	group_first, group_count := auto_group(tracks)
+	if group_count == 0 || tracks[group_first].repeat != .Fit do return
+	if grid_is_sub(frame, grid_idx, horizontal) do return
 
-	used := 0
-	for child_idx := grid_idx + 1;
-	    child_idx < int(grid_node.end);
-	    child_idx = int(frame.nodes[child_idx].end) {
+	axis := axis_index(horizontal)
+	repeated := min(group_count * int(grid_info.repeats[axis]), DROPPABLE_TRACKS)
+	dropped: Dropped_Tracks
+	for i in 0 ..< repeated do dropped += {i}
+
+	end := int(grid_node.end)
+	for child_idx := grid_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
 		child := &frame.nodes[child_idx]
 		if !in_flow(grid_node, child) do continue
 
-		child_cell := grid_of(frame, child).cell
-		child_end := int(child_cell[0]) + int(child_cell[2])
-		used = max(used, min(child_end - fit_idx, repetitions))
+		first, span := cell_range(grid_of(frame, child).cell, horizontal)
+		for track in max(first - group_first, 0) ..< min(first + span - group_first, repeated) {
+			dropped -= {track}
+		}
 	}
+	if dropped == {} do return
 
-	if used < repetitions {
-		repetitions = max(used, 1)
-		grid_place_items(frame, grid_idx, repetitions)
+	grid_info.dropped[axis] = dropped
+	for child_idx := grid_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
+		child := &frame.nodes[child_idx]
+		if !in_flow(grid_node, child) do continue
+
+		cell := &grid_of(frame, child).cell[axis]
+		before := 0
+		for track in dropped {
+			if group_first + track < int(cell^) do before += 1
+		}
+		cell^ -= u16(before)
 	}
-
-	return repetitions
+	if horizontal {
+		grid_info.grid_columns = max(grid_info.grid_columns - u16(card(dropped)), 1)
+	} else {
+		grid_info.grid_rows -= u16(card(dropped))
+	}
 }
 
 // What an item asks of its tracks on an axis: its min-content and max-content contributions and
 // its minimum contribution (CSS min-width: auto of a grid item), margins included.
 @(private = "file")
-contributions :: proc(
-	item: ^Node,
-	horizontal: bool,
-) -> (
-	min_content_size, max_content_size, minimum: f32,
-) {
+contributions :: proc(item: ^Node, horizontal: bool) -> Collected {
 	if !horizontal {
 		height := preferred_h(item)
 		row_minimum := height
@@ -436,11 +566,15 @@ contributions :: proc(
 		}
 
 		margins := margin_y(item)
-		return height + margins, height + margins, clamp_h(item, row_minimum) + margins
+		return {
+			min_content = height + margins,
+			max_content = height + margins,
+			minimum = clamp_h(item, row_minimum) + margins,
+		}
 	}
 
 	margins := margin_x(item)
-	minimum = item.min_content
+	minimum := item.min_content
 	switch {
 	case item.w_mode == .Fixed:
 		minimum = item.w
@@ -450,9 +584,69 @@ contributions :: proc(
 		minimum = 0
 	}
 
-	return min_contribution(item) + margins,
-		preferred_w(item) + margins,
-		clamp_w(item, minimum) + margins
+	return {
+		min_content = min_contribution(item) + margins,
+		max_content = preferred_w(item) + margins,
+		minimum = clamp_w(item, minimum) + margins,
+	}
+}
+
+// collect_items lists what the items of a grid ask of its tracks on an axis, those of its subgrids
+// included: each of these asks for its own tracks, with the subgrid's edges where it touches them.
+@(private = "file")
+collect_items :: proc(frame: ^Frame, grid_idx: int, horizontal: bool) {
+	clear(&collected)
+
+	collect :: proc(
+		frame: ^Frame,
+		grid_idx: int,
+		horizontal: bool,
+		first_track, track_count: int,
+		start_edge, end_edge, gap: f32,
+	) {
+		grid_node := &frame.nodes[grid_idx]
+		own_gap := grid_node.gap
+		if !horizontal do own_gap = grid_of(frame, grid_node).row_gap
+
+		end := int(grid_node.end)
+		for child_idx := grid_idx + 1;
+		    child_idx < end;
+		    child_idx = int(frame.nodes[child_idx].end) {
+			child := &frame.nodes[child_idx]
+			if !in_flow(grid_node, child) do continue
+
+			first, span := cell_range(grid_of(frame, child).cell, horizontal)
+			before := (own_gap - gap) / 2
+			after := before
+			if first == 0 do before = start_edge
+			if first + span >= track_count do after = end_edge
+
+			if !grid_is_sub(frame, child_idx, horizontal) {
+				item := contributions(child, horizontal)
+				item.min_content += before + after
+				item.max_content += before + after
+				item.minimum += before + after
+				item.first = first_track + first
+				item.span = span
+				append(&collected, item)
+				continue
+			}
+
+			start_side, end_side := 0, 2
+			if horizontal do start_side, end_side = 3, 1
+			before += child.margin[start_side] + child.padding[start_side]
+			after += child.margin[end_side] + child.padding[end_side]
+			edges := before + after
+			own := Collected{edges, edges, edges, first_track + first, span}
+			append(&collected, own)
+			collect(frame, child_idx, horizontal, first_track + first, span, before, after, gap)
+		}
+	}
+
+	grid_node := &frame.nodes[grid_idx]
+	gap := grid_node.gap
+	if !horizontal do gap = grid_of(frame, grid_node).row_gap
+	collect(frame, grid_idx, horizontal, 0, max(int), 0, 0, gap)
 }
 
 // grow_bases shares `extra` between the base sizes of the spanned tracks sized by content, like
@@ -515,7 +709,6 @@ grid_size_tracks :: proc(
 	frame: ^Frame,
 	grid_idx: int,
 	horizontal: bool,
-	repetitions: int,
 	available: f32,
 	definite, min_content: bool,
 	out: []f32,
@@ -529,15 +722,11 @@ grid_size_tracks :: proc(
 		gap = grid_of(frame, grid_node).row_gap
 	}
 	resize(&sizing, count)
+	collect_items(frame, grid_idx, horizontal)
+	grid_node = &frame.nodes[grid_idx]
 
 	for &track_sizing, track_idx in sizing {
-		track_def: Track
-		if horizontal {
-			track_def = grid_col_def(frame, grid_node, track_idx, repetitions)
-		} else {
-			track_def = grid_row_def(frame, grid_node, track_idx)
-		}
-
+		track_def := grid_track(frame, grid_node, horizontal, track_idx)
 		min_size := track_def.min
 		max_size := track_def.max
 
@@ -600,18 +789,17 @@ grid_size_tracks :: proc(
 	}
 
 	widest_span := 1
-	end := int(grid_node.end)
-	for child_idx := grid_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
-		child := &frame.nodes[child_idx]
-		if !in_flow(grid_node, child) do continue
-
-		first_track, span := cell_range(grid_of(frame, child).cell, horizontal)
+	for item in collected {
+		first_track := item.first
+		span := item.span
 		if span != 1 || first_track >= count {
 			widest_span = max(widest_span, span)
 			continue
 		}
 
-		min_content_size, max_content_size, minimum := contributions(child, horizontal)
+		min_content_size := item.min_content
+		max_content_size := item.max_content
+		minimum := item.minimum
 		if min_content do max_content_size = min_content_size
 
 		track_sizing := &sizing[first_track]
@@ -642,16 +830,13 @@ grid_size_tracks :: proc(
 	// Items spanning several tracks, fewest first: what their tracks lack is shared equally
 	// between the ones sized by content, or by fr weight when they cross fr tracks.
 	for span in 2 ..= widest_span {
-		for child_idx := grid_idx + 1;
-		    child_idx < end;
-		    child_idx = int(frame.nodes[child_idx].end) {
-			child := &frame.nodes[child_idx]
-			first_track, child_span := cell_range(grid_of(frame, child).cell, horizontal)
-			if !in_flow(grid_node, child) || child_span != span || first_track + span > count {
-				continue
-			}
+		for item in collected {
+			first_track := item.first
+			if item.span != span || first_track + span > count do continue
 
-			min_content_size, max_content_size, minimum := contributions(child, horizontal)
+			min_content_size := item.min_content
+			max_content_size := item.max_content
+			minimum := item.minimum
 			if min_content do max_content_size = min_content_size
 
 			wanted := auto_min(min_content_size, max_content_size, minimum, definite, min_content)
@@ -708,9 +893,16 @@ grid_size_tracks :: proc(
 			}
 
 			limit_missing := max_content_size - limits - gaps
+			// Tracks without a limit yet take it all.
+			unlimited := 0
+			for track_sizing, i in spanned {
+				if intrinsic(track_sizing.max.unit) && old_limits[i] < 0 do unlimited += 1
+			}
+			if unlimited > 0 do intrinsic_maxes = unlimited
+
 			if limit_missing > 0 && intrinsic_maxes > 0 {
 				for &track_sizing, i in spanned {
-					if !intrinsic(track_sizing.max.unit) {
+					if !intrinsic(track_sizing.max.unit) || (unlimited > 0 && old_limits[i] >= 0) {
 						continue
 					}
 
@@ -828,20 +1020,12 @@ grid_size_tracks :: proc(
 			fr_size = max(fr_size, share)
 		}
 
-		for child_idx := grid_idx + 1;
-		    child_idx < end;
-		    child_idx = int(frame.nodes[child_idx].end) {
-			child := &frame.nodes[child_idx]
-			first_track, span := cell_range(grid_of(frame, child).cell, horizontal)
-			if !in_flow(grid_node, child) || first_track + span > count {
-				continue
-			}
+		for item in collected {
+			if item.first + item.span > count do continue
 
-			_, max_content_size, _ := contributions(child, horizontal)
-
-			space := max_content_size - f32(span - 1) * gap
+			space := item.max_content - f32(item.span - 1) * gap
 			factors: f32
-			for track_sizing in sizing[first_track:][:span] {
+			for track_sizing in sizing[item.first:][:item.span] {
 				if track_sizing.max.unit == .Fr {
 					factors += track_sizing.max.value
 				} else {
@@ -909,15 +1093,15 @@ grid_measure_w :: proc(frame: ^Frame, grid_idx: int) -> (max_content, min_conten
 	if grid_node.w_mode == .Fixed do width_limit = grid_node.w
 	available := max(width_limit - padding_x, 0)
 
-	repetitions := grid_arrange(frame, grid_idx, available, width_known)
+	grid_arrange(frame, grid_idx, available, width_known)
 	grid_ratio_widths(frame, grid_idx)
 	grid_node = &frame.nodes[grid_idx]
 	column_count := int(grid_of(frame, grid_node).grid_columns)
 	resize(&widths, column_count)
 
-	grid_size_tracks(frame, grid_idx, true, repetitions, 0, false, false, widths[:])
+	grid_size_tracks(frame, grid_idx, true, 0, false, false, widths[:])
 	max_content = grid_total(widths[:], grid_node.gap)
-	grid_size_tracks(frame, grid_idx, true, repetitions, 0, false, true, widths[:])
+	grid_size_tracks(frame, grid_idx, true, 0, false, true, widths[:])
 	min_content = grid_total(widths[:], grid_node.gap)
 
 	return max_content, min_content
@@ -929,7 +1113,7 @@ grid_resolve_w :: proc(frame: ^Frame, grid_idx: int, w: f32) {
 	grid_node := &frame.nodes[grid_idx]
 	grid_info := grid_of(frame, grid_node)
 	inner_w := max(w - grid_node.padding[1] - grid_node.padding[3], 0)
-	repetitions := grid_arrange(frame, grid_idx, inner_w, true)
+	grid_arrange(frame, grid_idx, inner_w, true)
 	grid_ratio_widths(frame, grid_idx)
 
 	grid_node = &frame.nodes[grid_idx]
@@ -939,34 +1123,40 @@ grid_resolve_w :: proc(frame: ^Frame, grid_idx: int, w: f32) {
 	resize(&frame.grid, len(frame.grid) + 2 * (column_count + row_count))
 
 	column_sizes := frame.grid[grid_info.grid_first:][:column_count]
-	grid_size_tracks(frame, grid_idx, true, repetitions, inner_w, true, false, column_sizes)
-	grid_offsets(frame, grid_idx, true, inner_w)
+	if grid_is_sub(frame, grid_idx, true) {
+		grid_sub_tracks(frame, grid_idx, true)
+	} else {
+		grid_size_tracks(frame, grid_idx, true, inner_w, true, false, column_sizes)
+		grid_offsets(frame, grid_idx, true, inner_w)
+	}
+	grid_node = &frame.nodes[grid_idx]
 
 	end := int(grid_node.end)
 	for child_idx := grid_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
 		child := &frame.nodes[child_idx]
 		if !in_flow(grid_node, child) {
+			if grid_places_absolute(frame, grid_node, child) {
+				_, area_w := grid_absolute_area(frame, grid_node, true, child, w)
+				inset := stroke_inset(grid_node)
+				grid_child_percents_w(frame, child_idx, area_w)
+				child = &frame.nodes[child_idx]
+				w := absolute_w(frame, grid_node, child, area_w + inset[1] + inset[3])
+				resolve_w(frame, child_idx, w)
+				grid_node = &frame.nodes[grid_idx]
+				continue
+			}
 			resolve_w(frame, child_idx, absolute_w(frame, grid_node, child, w))
 			grid_node = &frame.nodes[grid_idx]
 			continue
 		}
 
 		_, area_w := grid_area(frame, grid_node, true, child)
-		percents_resolve_w(frame, child_idx, area_w)
-		if child.percent_w > 0 {
-			child.w = percent_size(frame, child, true, area_w)
-			child.w_mode = .Fixed
-		}
-		if child.percent_max_w > 0 {
-			child.max_w = max(child.percent_max_w * area_w + child.offset_max_w, 0)
-		}
-		if child.percent_min_w > 0 {
-			child.min_w = max(child.percent_min_w * area_w + child.offset_min_w, 0)
-			child.min_w_set = true
-		}
+		grid_child_percents_w(frame, child_idx, area_w)
 
 		child_w: f32
 		switch {
+		case grid_is_sub(frame, child_idx, true):
+			child_w = max(area_w - margin_x(child), 0)
 		case child.w_mode == .Fill:
 			child_w = area_w
 		case child.w_mode == .Fixed:
@@ -978,12 +1168,32 @@ grid_resolve_w :: proc(frame: ^Frame, grid_idx: int, w: f32) {
 			child_w = max(area_w - margin_x(child), 0)
 		case child.natural.x > 0:
 			child_w = child.content_w
+		case child.max_content_w:
+			child_w = child.content_w
 		case:
 			child_w = min(child.content_w, max(child.min_content, area_w - margin_x(child)))
 		}
 
 		resolve_w(frame, child_idx, child_w)
 		grid_node = &frame.nodes[grid_idx]
+	}
+}
+
+// grid_child_percents_w resolves an item's percentages of the width of its cells.
+@(private = "file")
+grid_child_percents_w :: proc(frame: ^Frame, child_idx: int, area_w: f32) {
+	child := &frame.nodes[child_idx]
+	percents_resolve_w(frame, child_idx, area_w)
+	if child.percent_w > 0 {
+		child.w = percent_size(frame, child, true, area_w)
+		child.w_mode = .Fixed
+	}
+	if child.percent_max_w > 0 {
+		child.max_w = max(child.percent_max_w * area_w + child.offset_max_w, 0)
+	}
+	if child.percent_min_w > 0 {
+		child.min_w = max(child.percent_min_w * area_w + child.offset_min_w, 0)
+		child.min_w_set = true
 	}
 }
 
@@ -1008,7 +1218,7 @@ grid_content_h :: proc(frame: ^Frame, grid_idx: int) -> f32 {
 	row_count := int(grid_info.grid_rows)
 	rows_start := int(grid_info.grid_first) + int(grid_info.grid_columns)
 	row_sizes := frame.grid[rows_start:][:row_count]
-	grid_size_tracks(frame, grid_idx, false, 0, 0, false, false, row_sizes)
+	grid_size_tracks(frame, grid_idx, false, 0, false, false, row_sizes)
 
 	return grid_total(row_sizes, grid_info.row_gap)
 }
@@ -1020,8 +1230,13 @@ grid_place :: proc(frame: ^Frame, grid_idx: int, content_x, content_y, inner_w, 
 	row_count := int(grid_info.grid_rows)
 	rows_start := int(grid_info.grid_first) + int(grid_info.grid_columns)
 	row_sizes := frame.grid[rows_start:][:row_count]
-	grid_size_tracks(frame, grid_idx, false, 0, inner_h, true, false, row_sizes)
-	grid_offsets(frame, grid_idx, false, inner_h)
+	if grid_is_sub(frame, grid_idx, false) {
+		grid_sub_tracks(frame, grid_idx, false)
+	} else {
+		grid_size_tracks(frame, grid_idx, false, inner_h, true, false, row_sizes)
+		grid_offsets(frame, grid_idx, false, inner_h)
+	}
+	grid_node = &frame.nodes[grid_idx]
 
 	end := int(grid_node.end)
 	for child_idx := grid_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
@@ -1039,6 +1254,7 @@ grid_place :: proc(frame: ^Frame, grid_idx: int, content_x, content_y, inner_w, 
 
 		align := self_align(grid_node, child)
 		child_h := cross_h(child, align, area_h)
+		if grid_is_sub(frame, child_idx, false) do child_h = max(area_h - margin_y(child), 0)
 
 		// A width that follows from the height by a ratio waited for the rows.
 		is_image := child.natural.x > 0
@@ -1057,8 +1273,13 @@ grid_place :: proc(frame: ^Frame, grid_idx: int, content_x, content_y, inner_w, 
 			}
 		}
 		justify := grid_justify(grid_node, child)
-		child_x := content_x + area_x + align_in(child, true, justify, area_w, child.box.w)
-		child_y := content_y + area_y + align_in(child, false, align, area_h, child_h)
+		safe_justify := child.safe_justify_self
+		if child.justify_self == .Auto do safe_justify = grid_node.safe_justify_items
+		safe_align := self_safe(grid_node, child)
+		child_x := content_x + area_x
+		child_x += align_in(child, true, justify, area_w, child.box.w, safe_justify)
+		child_y := content_y + area_y
+		child_y += align_in(child, false, align, area_h, child_h, safe_align)
 
 		place(frame, child_idx, child_x, child_y, child_h)
 		grid_node = &frame.nodes[grid_idx]
@@ -1121,22 +1342,9 @@ grid_justify :: #force_inline proc(parent, child: ^Node) -> Align {
 @(private = "file")
 grid_offsets :: proc(frame: ^Frame, grid_idx: int, horizontal: bool, available: f32) {
 	grid_node := &frame.nodes[grid_idx]
-	grid_info := grid_of(frame, grid_node)
-	column_count := int(grid_info.grid_columns)
-	row_count := int(grid_info.grid_rows)
-	base := int(grid_info.grid_first)
-
-	sizes, offsets: []f32
-	gap: f32
-	if horizontal {
-		sizes = frame.grid[base:][:column_count]
-		offsets = frame.grid[base + column_count + row_count:][:column_count]
-		gap = grid_node.gap
-	} else {
-		sizes = frame.grid[base + column_count:][:row_count]
-		offsets = frame.grid[base + 2 * column_count + row_count:][:row_count]
-		gap = grid_info.row_gap
-	}
+	sizes, offsets := grid_lines(frame, grid_node, horizontal)
+	gap := grid_of(frame, grid_node).row_gap
+	if horizontal do gap = grid_node.gap
 
 	content_align := grid_node.align_content
 	safe := grid_node.safe_lines
@@ -1155,6 +1363,112 @@ grid_offsets :: proc(frame: ^Frame, grid_idx: int, horizontal: bool, available: 
 	}
 }
 
+// grid_sub_tracks gives a subgrid the tracks of its cells: those at its edges lose its margin,
+// border and padding, and a gap of its own is centered on its parent's.
+@(private = "file")
+grid_sub_tracks :: proc(frame: ^Frame, grid_idx: int, horizontal: bool) {
+	grid_node := &frame.nodes[grid_idx]
+	parent := &frame.nodes[grid_node.parent]
+	sizes, offsets := grid_lines(frame, grid_node, horizontal)
+	parent_sizes, parent_offsets := grid_lines(frame, parent, horizontal)
+	first, _ := cell_range(grid_of(frame, grid_node).cell, horizontal)
+
+	start_side, end_side := 0, 2
+	gap := grid_of(frame, grid_node).row_gap
+	parent_gap := grid_of(frame, parent).row_gap
+	if horizontal {
+		start_side, end_side = 3, 1
+		gap = grid_node.gap
+		parent_gap = parent.gap
+	}
+	if first + len(sizes) > len(parent_sizes) do return
+
+	start_edge := grid_node.margin[start_side] + grid_node.padding[start_side]
+	end_edge := grid_node.margin[end_side] + grid_node.padding[end_side]
+	origin := parent_offsets[first] + start_edge
+	for &size, i in sizes {
+		start := parent_offsets[first + i]
+		end := start + parent_sizes[first + i]
+		if i == 0 {
+			start = origin
+		} else {
+			start += (gap - parent_gap) / 2
+		}
+		if i == len(sizes) - 1 {
+			end -= end_edge
+		} else {
+			end -= (gap - parent_gap) / 2
+		}
+		size = max(end - start, 0)
+		offsets[i] = start - origin
+	}
+}
+
+// grid_lines are the sizes and offsets of a grid's tracks on an axis.
+@(private = "file")
+grid_lines :: proc(frame: ^Frame, grid_node: ^Node, horizontal: bool) -> (sizes, offsets: []f32) {
+	grid_info := grid_of(frame, grid_node)
+	column_count := int(grid_info.grid_columns)
+	row_count := int(grid_info.grid_rows)
+	base := int(grid_info.grid_first)
+	if horizontal {
+		return frame.grid[base:][:column_count],
+			frame.grid[base + column_count + row_count:][:column_count]
+	}
+
+	return frame.grid[base + column_count:][:row_count],
+		frame.grid[base + 2 * column_count + row_count:][:row_count]
+}
+
+// grid_places_absolute is whether an absolute child of a grid is placed against the cells its
+// grid-column and grid-row name, instead of against the grid's padding box.
+grid_places_absolute :: proc(frame: ^Frame, parent, child: ^Node) -> bool {
+	if parent.layout != .Grid || child.fixed do return false
+
+	grid_info := grid_of(frame, child)
+	return grid_info.grid_column != {} || grid_info.grid_row != {}
+}
+
+// grid_absolute_area is what an absolute child is placed against on an axis, from the grid's
+// border box `outer` long: its lines, and the grid's padding edge for one that is auto.
+grid_absolute_area :: proc(
+	frame: ^Frame,
+	grid_node: ^Node,
+	horizontal: bool,
+	child: ^Node,
+	outer: f32,
+) -> (
+	start, size: f32,
+) {
+	inset := stroke_inset(grid_node)
+	start_side, end_side := 0, 2
+	placement := grid_of(frame, child).grid_row
+	if horizontal {
+		start_side, end_side = 3, 1
+		placement = grid_of(frame, child).grid_column
+	}
+
+	start = inset[start_side]
+	end := outer - inset[end_side]
+	grid_idx := int(child.parent)
+	explicit := grid_explicit(frame, grid_idx, horizontal)
+	first, span, definite := line_range(placement, explicit)
+	if !definite do return start, max(end - start, 0)
+
+	sizes, offsets := grid_lines(frame, grid_node, horizontal)
+	content := grid_node.padding[start_side]
+	has_start := placement[0] != 0 || (placement[1] != 0 && placement[2] > 0)
+	has_end := placement[1] != 0 || (placement[0] != 0 && placement[2] > 0)
+	if has_start && first < len(sizes) do start = content + offsets[first]
+	if has_start && first > 0 && first == len(sizes) {
+		start = content + offsets[first - 1] + sizes[first - 1]
+	}
+	last := first + span - 1
+	if has_end && last < len(sizes) do end = content + offsets[last] + sizes[last]
+
+	return start, max(end - start, 0)
+}
+
 // Where an item's cells start on an axis, from the content box, and how long they are.
 @(private = "file")
 grid_area :: proc(
@@ -1165,23 +1479,8 @@ grid_area :: proc(
 ) -> (
 	start, size: f32,
 ) {
-	grid_info := grid_of(frame, grid_node)
-	column_count := int(grid_info.grid_columns)
-	row_count := int(grid_info.grid_rows)
-	base := int(grid_info.grid_first)
-
-	count: int
-	sizes, offsets: []f32
-	if horizontal {
-		count = column_count
-		sizes = frame.grid[base:][:column_count]
-		offsets = frame.grid[base + column_count + row_count:][:column_count]
-	} else {
-		count = row_count
-		sizes = frame.grid[base + column_count:][:row_count]
-		offsets = frame.grid[base + 2 * column_count + row_count:][:row_count]
-	}
-
+	sizes, offsets := grid_lines(frame, grid_node, horizontal)
+	count := len(sizes)
 	first_track, span := cell_range(grid_of(frame, child).cell, horizontal)
 	last_track := min(first_track + span, count) - 1
 	if first_track >= count || last_track < first_track {

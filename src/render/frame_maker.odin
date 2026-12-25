@@ -379,6 +379,7 @@ frame_arrays_init :: proc(frame: ^Frame, allocator: runtime.Allocator) {
 	frame.texts = make([dynamic]Text_Info, allocator)
 	frame.grids = make([dynamic]Grid_Info, allocator)
 	frame.effects = make([dynamic]Effect, allocator)
+	frame.clip_points = make([dynamic][2]Len, allocator)
 	frame.tracks = make([dynamic]Track, allocator)
 	frame.glyphs = make([dynamic]Glyph, allocator)
 	frame.lines = make([dynamic]Text_Line, allocator)
@@ -402,6 +403,7 @@ frame_arrays_clear :: proc(frame: ^Frame) {
 	clear(&frame.texts)
 	clear(&frame.grids)
 	clear(&frame.effects)
+	clear(&frame.clip_points)
 	clear(&frame.tracks)
 	frame_layout_clear(frame)
 	frame.garbage = 0
@@ -421,6 +423,7 @@ frame_arrays_append :: proc(to, from: ^Frame) {
 	append(&to.texts, ..from.texts[:])
 	append(&to.grids, ..from.grids[:])
 	append(&to.effects, ..from.effects[:])
+	append(&to.clip_points, ..from.clip_points[:])
 	append(&to.tracks, ..from.tracks[:])
 	to.has_video = from.has_video
 }
@@ -453,6 +456,7 @@ frame_pack :: proc(from: ^Frame) -> Frame {
 		len(from.texts) * size_of(Text_Info) +
 		len(from.grids) * size_of(Grid_Info) +
 		len(from.effects) * size_of(Effect) +
+		len(from.clip_points) * size_of([2]Len) +
 		len(from.tracks) * size_of(Track) +
 		len(from.glyphs) * size_of(Glyph) +
 		len(from.lines) * size_of(Text_Line) +
@@ -478,6 +482,7 @@ frame_pack :: proc(from: ^Frame) -> Frame {
 		texts = array_pack(from.texts[:], allocator),
 		grids = array_pack(from.grids[:], allocator),
 		effects = array_pack(from.effects[:], allocator),
+		clip_points = array_pack(from.clip_points[:], allocator),
 		tracks = array_pack(from.tracks[:], allocator),
 		glyphs = array_pack(from.glyphs[:], allocator),
 		lines = array_pack(from.lines[:], allocator),

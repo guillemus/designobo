@@ -5,20 +5,23 @@ package renderer
 // between columns is the table's gap and between rows its row_gap, and each cell's Grid_Info
 // holds its placement: column, row, column span and row span (the span is cut to the rows left,
 // in table_row_span). frame.grid holds, from grid_first: each column's min and max content widths,
-// its final width, and each row's height.
+// its final width, the part of the table's width it asks for, whether it has a px width, and each
+// row's height.
 //   measure_w: place the cells, then size the columns from their min and max content widths
 //   resolve_w: give the columns their widths, from the table's width, and resolve each cell
 //   measure_h: size the rows from the cells' heights, spanning cells over their rows
 //   place:     give the rows the height the table is given, then place each cell in its rows
-// A column never goes below its min content, and the width past the max content goes to the
-// columns in proportion to their max content, as CSS's auto table layout does.
+// A column never goes below its min content, and what is left goes first to the columns with a
+// percentage, then to those with a px width and then to the others, as CSS's auto table layout does.
 //
 // frame.grid grows while children are laid out (a nested grid or table), so a slice of it is
 // only taken after the children are done: table_sizes is called again wherever a child may run.
 
 @(private = "file")
 Table_Sizes :: struct {
-	min, max, width, height: []f32,
+	min, max, width: []f32,
+	percent, fixed:  []f32, // fixed is 1 for a column with a px width
+	height:          []f32,
 }
 
 @(private = "file")
@@ -26,13 +29,15 @@ table_sizes :: proc(frame: ^Frame, table_idx: int) -> Table_Sizes {
 	info := grid_of(frame, &frame.nodes[table_idx])
 	cols := int(info.grid_columns)
 	rows := int(info.grid_rows)
-	area := frame.grid[info.grid_first:][:3 * cols + rows]
+	area := frame.grid[info.grid_first:][:5 * cols + rows]
 
 	return Table_Sizes {
 		min = area[0:cols],
 		max = area[cols:2 * cols],
 		width = area[2 * cols:3 * cols],
-		height = area[3 * cols:][:rows],
+		percent = area[3 * cols:4 * cols],
+		fixed = area[4 * cols:5 * cols],
+		height = area[5 * cols:][:rows],
 	}
 }
 
@@ -52,6 +57,17 @@ table_col_width :: proc(frame: ^Frame, table_idx, c: int) -> f32 {
 
 	size := frame.tracks[columns.first + u32(c)].min
 	if size.unit != .Px do return 0
+	return size.value
+}
+
+// table_col_percent is column c's percentage width from its column elements, 0 without one.
+@(private = "file")
+table_col_percent :: proc(frame: ^Frame, table_idx, c: int) -> f32 {
+	columns := grid_of(frame, &frame.nodes[table_idx]).columns
+	if c >= int(columns.count) do return 0
+
+	size := frame.tracks[columns.first + u32(c)].min
+	if size.unit != .Percent do return 0
 	return size.value
 }
 
@@ -149,6 +165,31 @@ spread :: proc(sizes, weights: []f32, need: f32) {
 	}
 }
 
+// spread_percent gives the percentage of a spanning cell to the columns it spans without one of
+// their own, in proportion to their max content.
+@(private = "file")
+spread_percent :: proc(sizes: ^Table_Sizes, col, span: int, percent: f32) {
+	if percent <= 0 do return
+
+	left := percent
+	autos := 0
+	total: f32
+	for c in col ..< col + span {
+		left -= sizes.percent[c]
+		if sizes.percent[c] > 0 do continue
+		autos += 1
+		total += sizes.max[c]
+	}
+	if left <= 0 || autos == 0 do return
+
+	for c in col ..< col + span {
+		if sizes.percent[c] > 0 do continue
+		share := left / f32(autos)
+		if total > 0 do share = left * sizes.max[c] / total
+		sizes.percent[c] = share
+	}
+}
+
 // spread_cells sizes the columns from the cells that span span columns: a single one widens its
 // column, a spanning one spreads what it needs past the columns' own sizes.
 @(private = "file")
@@ -168,7 +209,14 @@ spread_cells :: proc(frame: ^Frame, table_idx, span_want: int, spacing: f32) {
 			min_w, max_w := cell_min_max(cell)
 			if span == 1 {
 				sizes.min[col] = max(sizes.min[col], min_w)
-				sizes.max[col] = max(sizes.max[col], max_w)
+				sizes.percent[col] = max(sizes.percent[col], cell.percent_w)
+				// A cell with a px width says how wide the column is at most, whatever is in the others.
+				cell_fixed: f32 = 0
+				if cell.w_mode == .Fixed do cell_fixed = 1
+				if cell_fixed > sizes.fixed[col] do sizes.max[col] = 0
+				if cell_fixed >= sizes.fixed[col] do sizes.max[col] = max(sizes.max[col], max_w)
+				sizes.fixed[col] = max(sizes.fixed[col], cell_fixed)
+				sizes.max[col] = max(sizes.max[col], sizes.min[col])
 				continue
 			}
 
@@ -180,6 +228,7 @@ spread_cells :: proc(frame: ^Frame, table_idx, span_want: int, spacing: f32) {
 			}
 			spread(sizes.min[col:col + span], sizes.max[col:col + span], min_w - gaps - sum_min)
 			spread(sizes.max[col:col + span], sizes.max[col:col + span], max_w - gaps - sum_max)
+			spread_percent(&sizes, col, span, cell.percent_w)
 		}
 	}
 }
@@ -209,10 +258,9 @@ table_measure_w :: proc(frame: ^Frame, table_idx: int) -> (max_content, min_cont
 	cols := int(info.grid_columns)
 	rows := int(info.grid_rows)
 	info.grid_first = u32(len(frame.grid))
-	resize(&frame.grid, len(frame.grid) + 3 * cols + rows)
+	resize(&frame.grid, len(frame.grid) + 5 * cols + rows)
 	spacing := table_spacing(frame, table_idx)
-	for &value in table_sizes(frame, table_idx).min do value = 0
-	for &value in table_sizes(frame, table_idx).max do value = 0
+	for &value in frame.grid[info.grid_first:][:5 * cols] do value = 0
 	for span in 1 ..= max(cols, 1) {
 		spread_cells(frame, table_idx, span, spacing[0])
 	}
@@ -222,15 +270,34 @@ table_measure_w :: proc(frame: ^Frame, table_idx: int) -> (max_content, min_cont
 		sizes := table_sizes(frame, table_idx)
 		sizes.min[c] = max(sizes.min[c], width)
 		sizes.max[c] = max(sizes.max[c], width)
+		if width > 0 do sizes.fixed[c] = 1
+		sizes.percent[c] = max(sizes.percent[c], table_col_percent(frame, table_idx, c))
 	}
 
 	node := &frame.nodes[table_idx]
 	gaps := f32(cols + 1) * spacing[0]
 	sizes := table_sizes(frame, table_idx)
+	percents_left: f32 = 1
+	rest: f32
 	for c in 0 ..< cols {
 		max_content += sizes.max[c]
 		min_content += sizes.min[c]
+		// The columns can't ask for more than the whole table.
+		sizes.percent[c] = min(sizes.percent[c], percents_left)
+		percents_left -= sizes.percent[c]
+		if sizes.percent[c] == 0 do rest += sizes.max[c]
 	}
+
+	// A table wide enough for its columns to have the part they ask for.
+	MAX_TABLE :: 1e6
+	percents_max: f32
+	for c in 0 ..< cols {
+		if sizes.percent[c] > 0 do percents_max = max(percents_max, sizes.max[c] / sizes.percent[c])
+	}
+	if percents_left < 1 && rest > 0 {
+		percents_max = max(percents_max, rest / max(percents_left, 1e-6))
+	}
+	max_content = max(max_content, min(percents_max, MAX_TABLE))
 
 	pad_x := node.padding[1] + node.padding[3]
 	return max(max_content + gaps, caption_max) + pad_x,
@@ -251,6 +318,7 @@ table_resolve_w :: proc(frame: ^Frame, table_idx: int, w: f32) {
 	}
 	avail := max(inner - f32(cols + 1) * spacing[0], 0)
 
+	percent := make([]f32, cols, context.temp_allocator)
 	fixed := make([]bool, cols, context.temp_allocator)
 	cell_width := make([]f32, cols, context.temp_allocator)
 	end := int(frame.nodes[table_idx].end)
@@ -264,6 +332,7 @@ table_resolve_w :: proc(frame: ^Frame, table_idx: int, w: f32) {
 		    cell_idx = int(frame.nodes[cell_idx].end) {
 			cell := &frame.nodes[cell_idx]
 			col, _, span := cell_span(grid_of(frame, cell))
+			if span == 1 do percent[col] = cell.percent_w
 			if span != 1 || cell.w_mode != .Fixed do continue
 
 			// An earlier pass may have resolved the cell's percentages, which its column leaves out.
@@ -274,50 +343,20 @@ table_resolve_w :: proc(frame: ^Frame, table_idx: int, w: f32) {
 		}
 	}
 
-	for c in 0 ..< cols {
-		width := table_col_width(frame, table_idx, c)
-		if width > 0 && !fixed[c] {
-			fixed[c] = true
-			cell_width[c] = max(width, table_sizes(frame, table_idx).min[c])
-		}
-	}
-
 	sizes := table_sizes(frame, table_idx)
 	if node.fixed_layout {
-		used: f32
-		auto_count := 0
 		for c in 0 ..< cols {
-			if fixed[c] {
-				sizes.width[c] = cell_width[c]
-				used += cell_width[c]
-			} else {
-				auto_count += 1
+			if width := table_col_width(frame, table_idx, c); width > 0 {
+				fixed[c] = true
+				cell_width[c] = max(width, sizes.min[c])
+			}
+			if col_percent := table_col_percent(frame, table_idx, c); col_percent > 0 {
+				percent[c] = col_percent
 			}
 		}
-		left := max(avail - used, 0)
-		for c in 0 ..< cols {
-			if !fixed[c] do sizes.width[c] = left / f32(auto_count)
-		}
+		fixed_columns(sizes.width, cell_width, percent, fixed, avail)
 	} else {
-		sum_min, sum_max: f32
-		for c in 0 ..< cols {
-			sum_min += sizes.min[c]
-			sum_max += sizes.max[c]
-		}
-
-		switch {
-		case avail <= sum_min:
-			copy(sizes.width, sizes.min)
-		case avail <= sum_max:
-			for c in 0 ..< cols {
-				share: f32
-				if sum_max > sum_min do share = (avail - sum_min) * (sizes.max[c] - sizes.min[c]) / (sum_max - sum_min)
-				sizes.width[c] = sizes.min[c] + share
-			}
-		case:
-			copy(sizes.width, sizes.max)
-			spread_extra(sizes.width, sizes.max, fixed, avail - sum_max)
-		}
+		auto_columns(sizes, avail)
 	}
 
 	end = int(frame.nodes[table_idx].end)
@@ -338,36 +377,117 @@ table_resolve_w :: proc(frame: ^Frame, table_idx: int, w: f32) {
 			min_w := cell.min_w
 			percents_resolve_w(frame, cell_idx, inner)
 			cell.min_w = min_w
+			// Its max width kept its column from growing with its content; the cell fills the column.
+			max_w := cell.max_w
+			cell.max_w = max(f32)
 			resolve_w(frame, cell_idx, span_w)
+			frame.nodes[cell_idx].max_w = max_w
 		}
 	}
 }
 
-// spread_extra gives the columns past their max content the extra width: the columns without a
-// width of their own share it in proportion to their max content, or all columns do when every
-// column has a width.
+// fixed_columns sizes the columns of table-layout: fixed. The auto ones share what the others
+// leave; without any, the others grow to fill the table.
 @(private = "file")
-spread_extra :: proc(widths, maxes: []f32, fixed: []bool, extra: f32) {
-	if extra <= 0 do return
+fixed_columns :: proc(widths, cell_width, percent: []f32, fixed: []bool, avail: f32) {
+	used, fixed_sum, percent_sum: f32
+	auto_count := 0
+	for &width, c in widths {
+		width = 0
+		switch {
+		case fixed[c]:
+			width = cell_width[c]
+			fixed_sum += width
+		case percent[c] > 0:
+			width = percent[c] * avail
+			percent_sum += width
+		case:
+			auto_count += 1
+		}
+		used += width
+	}
 
-	autos := 0
-	total: f32
-	for c in 0 ..< len(widths) {
-		if !fixed[c] {
-			autos += 1
-			total += maxes[c]
+	left := avail - used
+	if left <= 0 do return
+
+	for &width, c in widths {
+		is_auto := !fixed[c] && percent[c] <= 0
+		switch {
+		case auto_count > 0:
+			if is_auto do width = left / f32(auto_count)
+		case fixed_sum > 0:
+			if fixed[c] do width += left * width / fixed_sum
+		case percent_sum > 0:
+			width += left * width / percent_sum
 		}
 	}
-	if autos == 0 {
-		spread(widths, maxes, extra)
-		return
+}
+
+// auto_columns sizes the columns of an auto table. They go from their min content to their
+// percentage, then to their px width and last to their max content, as far as the width reaches.
+@(private = "file")
+auto_columns :: proc(sizes: Table_Sizes, avail: f32) {
+	cols := len(sizes.width)
+	wanted :: proc(sizes: Table_Sizes, c, step: int, avail: f32) -> f32 {
+		if step == 0 do return sizes.min[c]
+		if sizes.percent[c] > 0 do return max(sizes.percent[c] * avail, sizes.min[c])
+		if step == 3 || step == 2 && sizes.fixed[c] > 0 do return sizes.max[c]
+		return sizes.min[c]
 	}
 
-	for c in 0 ..< len(widths) {
-		if fixed[c] do continue
-		share := extra / f32(autos)
-		if total > 0 do share = extra * maxes[c] / total
-		widths[c] += share
+	below: f32
+	for step in 0 ..= 3 {
+		sum: f32
+		for c in 0 ..< cols do sum += wanted(sizes, c, step, avail)
+		if step > 0 && avail < sum {
+			part := max(avail - below, 0) / (sum - below)
+			for c in 0 ..< cols {
+				from := wanted(sizes, c, step - 1, avail)
+				sizes.width[c] = from + part * (wanted(sizes, c, step, avail) - from)
+			}
+			return
+		}
+
+		for c in 0 ..< cols do sizes.width[c] = wanted(sizes, c, step, avail)
+		if avail <= sum do return
+		below = sum
+	}
+
+	spread_extra(sizes, avail - below)
+}
+
+// spread_extra gives the columns the width past their max content: to the auto ones in proportion
+// to it, else to those with a px width, else to those with a percentage.
+@(private = "file")
+spread_extra :: proc(sizes: Table_Sizes, extra: f32) {
+	kind :: proc(sizes: Table_Sizes, c: int) -> int {
+		if sizes.percent[c] > 0 do return 2
+		return int(sizes.fixed[c])
+	}
+
+	for taker in 0 ..= 2 {
+		count := 0
+		total: f32
+		for c in 0 ..< len(sizes.width) {
+			if kind(sizes, c) != taker do continue
+			count += 1
+			if taker == 2 {
+				total += sizes.percent[c]
+			} else {
+				total += sizes.max[c]
+			}
+		}
+		if count == 0 do continue
+
+		for c in 0 ..< len(sizes.width) {
+			if kind(sizes, c) != taker do continue
+			weight := sizes.max[c]
+			if taker == 2 do weight = sizes.percent[c]
+			share := extra / f32(count)
+			if total > 0 do share = extra * weight / total
+			sizes.width[c] += share
+		}
+		return
 	}
 }
 

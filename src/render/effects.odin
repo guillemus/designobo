@@ -10,7 +10,6 @@ import dui "libs:dui"
 // filters, mask-image, clip-path and mix-blend-mode. Separable blurs, drop shadows and color
 // matrices are passes between the layer textures of the depths above the node's.
 
-MAX_POLYGON :: 32
 
 // Texture slots of a draw (dui TEX_SLOTS).
 LAYER_SLOTS :: 15
@@ -38,13 +37,13 @@ Effect :: struct {
 	clip:           design.Clip_Kind,
 	evenodd:        bool,
 	text_clip:      bool, // background-clip: text
-	point_count:    u8,
 	extent:         [2]design.Clip_Extent,
 	inset:          [4]Len,
 	round:          [4]f32,
 	radius:         [2]Len,
 	at:             [2]Len,
-	points:         [MAX_POLYGON][2]Len,
+	point_first:    u32, // clip-path's, in fr.clip_points
+	point_count:    u32,
 	mask:           i32, // in fr.fills, -1 for none
 }
 
@@ -319,10 +318,10 @@ instance_record :: #force_inline proc(instance: ^Instance, at: u32) {
 	instance.meta[3] |= 2
 }
 
-polygon_record :: proc(effect: ^Effect, size: [2]f32) -> u32 {
+polygon_record :: proc(frame: ^Frame, effect: ^Effect, size: [2]f32) -> u32 {
 	words := make([dynamic]u32, 0, 1 + 2 * int(effect.point_count), context.temp_allocator)
-	append(&words, u32(effect.point_count) | u32(effect.evenodd) << 16)
-	for point in effect.points[:effect.point_count] {
+	append(&words, effect.point_count | u32(effect.evenodd) << 16)
+	for point in frame.clip_points[effect.point_first:][:effect.point_count] {
 		for axis in 0 ..< 2 {
 			value := point[axis].value
 			if point[axis].pct do value *= size[axis]
@@ -734,8 +733,8 @@ filtered_push :: proc(
 		state.batch.space.clip_xform = geometry.inverse
 	}
 	if effect.has_clip {
-		if effect.clip == .Polygon {
-			polygon_at = polygon_record(effect, size)
+		if effect.clip == .Polygon || effect.clip == .Path {
+			polygon_at = polygon_record(frame, effect, size)
 			flags |= EFFECT_POLYGON
 		} else {
 			clip_shape(effect, geometry, &instance)
@@ -783,6 +782,25 @@ clip_shape :: proc(effect: ^Effect, geometry: Node_Space, instance: ^Instance) {
 			box.y + top,
 			max(box.w - left - right, 0),
 			max(box.h - top - bottom, 0),
+		}
+		instance.clip_radii = effect.round * scale
+		return
+	}
+	if effect.clip == .Rect {
+		top := px(effect.inset[0], box.h, scale)
+		right := px(effect.inset[1], box.w, scale)
+		bottom := px(effect.inset[2], box.h, scale)
+		left := px(effect.inset[3], box.w, scale)
+		instance.clip = {box.x + left, box.y + top, max(right - left, 0), max(bottom - top, 0)}
+		instance.clip_radii = effect.round * scale
+		return
+	}
+	if effect.clip == .Xywh {
+		instance.clip = {
+			box.x + px(effect.inset[0], box.w, scale),
+			box.y + px(effect.inset[1], box.h, scale),
+			max(px(effect.inset[2], box.w, scale), 0),
+			max(px(effect.inset[3], box.h, scale), 0),
 		}
 		instance.clip_radii = effect.round * scale
 		return
@@ -991,16 +1009,17 @@ backdrop_clip :: proc(
 	state.batch.space.outer = clip.outer
 }
 
-// background-clip: text: the box's top background through the glyphs of the text inside it.
+// background-clip: text: the box's top background through the glyphs of the text inside it, in the
+// nodes from texts_from to texts_to.
 draw_text_clip :: proc(
 	frame: ^Frame,
-	node_idx: int,
+	node: ^Node,
+	texts_from, texts_to: int,
 	transform: Xform,
 	clip_frame: Clip_Frame,
 	opacity: f32,
 	area: Rect,
 ) {
-	node := &frame.nodes[node_idx]
 	if node.fill_kind == .None do return
 
 	x0 := math.floor(area.x)
@@ -1019,7 +1038,7 @@ draw_text_clip :: proc(
 	plain.outer = NO_CLIP
 	plain.clip_xform = MAT2_IDENTITY
 	state.ink = Color{0, 0, 0, 255}
-	for child_idx in node_idx + 1 ..< int(node.end) {
+	for child_idx in texts_from ..< texts_to {
 		child := &frame.nodes[child_idx]
 		if child.kind != .Text do continue
 
@@ -1039,9 +1058,8 @@ draw_text_clip :: proc(
 	instance.clip_radii = clip_frame.radii
 	instance.clip_radii_y = clip_frame.radii_y
 	if node.fill_kind == .Gradient {
-		border: [4]f32
-		if node.stroke_align == .Inside do border = stroke_inset(node)
-		paint := paint_record(&frame.fills[node.gradient], {node.box.w, node.box.h}, border)
+		inset := bg_inset(node, node.fill_origin)
+		paint := paint_record(&frame.fills[node.gradient], {node.box.w, node.box.h}, inset)
 		at := effect_record(EFFECT_PAINT, 0, paint, 0, MATRIX_IDENTITY)
 		instance.color0 = {u8(at), u8(at >> 8), u8(at >> 16), u8(at >> 24)}
 		instance.meta[3] = 2

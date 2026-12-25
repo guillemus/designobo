@@ -49,6 +49,7 @@ Font :: struct {
 	line_gap:      f32,
 	space_advance: f32, // em; tabs and blanks without a glyph use it
 	x_height:      f32, // em, the top of the 'x' glyph
+	cap_height:    f32, // em, the top of the 'H' glyph
 	colr:          bool, // has COLR v1 color glyphs (colr.odin)
 }
 
@@ -96,6 +97,7 @@ DEFAULT_FAMILY :: "Noto Sans"
 DEFAULT_ASCENT :: 0.9
 DEFAULT_DESCENT :: 0.25
 DEFAULT_X_HEIGHT :: 0.5
+DEFAULT_CAP_HEIGHT :: 0.7
 
 @(private = "file")
 MAX_FONT_FILE_ID :: 1 << 20
@@ -373,6 +375,7 @@ face_intern :: proc(file: int, wght: f32, synth_italic: bool) -> int {
 		ascent       = DEFAULT_ASCENT,
 		descent      = DEFAULT_DESCENT,
 		x_height     = DEFAULT_X_HEIGHT,
+		cap_height   = DEFAULT_CAP_HEIGHT,
 	}
 	append(&state.fonts, new_font)
 	id := len(state.fonts) - 1
@@ -483,15 +486,8 @@ face_open :: proc(id: int) -> bool {
 	font.space_advance =
 		f32(hb.hb_font_get_glyph_h_advance(harfbuzz_font, space_glyph)) * font.em_per_unit
 
-	x_glyph: u32
-	_ = hb.hb_font_get_nominal_glyph(harfbuzz_font, 'x', &x_glyph)
-	if outline, ok := glyph_outline(font, x_glyph); ok {
-		top: f32
-		for point in outline.outline.points[:outline.outline.n_points] {
-			top = max(top, f32(point.y))
-		}
-		font.x_height = top * font.em_per_unit
-	}
+	if top, ok := glyph_top(font, 'x'); ok do font.x_height = top
+	if top, ok := glyph_top(font, 'H'); ok do font.cap_height = top
 
 	font.colr = font_has_colr(font)
 	font.state = .Ready
@@ -673,6 +669,32 @@ font_drawable :: proc(id: int) -> bool {
 	}
 
 	return style.metrics < 0 || state.fonts[style.metrics].state != .Loading
+}
+
+// glyph_top is how high a letter's glyph reaches, em.
+@(private = "file")
+glyph_top :: proc(font: ^Font, letter: rune) -> (f32, bool) {
+	glyph: u32
+	_ = hb.hb_font_get_nominal_glyph(font.harfbuzz_font, letter, &glyph)
+	outline, ok := glyph_outline(font, glyph)
+	if !ok do return 0, false
+
+	top: f32
+	for point in outline.outline.points[:outline.outline.n_points] {
+		top = max(top, f32(point.y))
+	}
+	return top * font.em_per_unit, true
+}
+
+// The cap height in em of the style's metrics face.
+cap_height :: proc(id: int) -> f32 {
+	primary := font_primary(id)
+	style := &state.styles[primary]
+	if style.state == .Ready && style.metrics >= 0 && state.fonts[style.metrics].state == .Ready {
+		return state.fonts[style.metrics].cap_height
+	}
+
+	return DEFAULT_CAP_HEIGHT
 }
 
 // The x-height in em of the style's metrics face.

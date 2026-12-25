@@ -27,7 +27,10 @@ import "libs:dui"
 IMAGE_MAX_SIDE :: 1600.0
 IMAGE_GAP :: 40.0
 
-store_image :: proc(bytes: []u8) -> (url: string, w, h: f64, err: string) {
+store_image :: proc(file: []u8) -> (url: string, w, h: f64, err: string) {
+	bytes := file
+	if markup, _, is_svg := design.svg_file_markup(file); is_svg do bytes = transmute([]u8)markup
+
 	size, density, is_image := dui.image_probe(bytes)
 	if !is_image do return "", 0, 0, "isn't an image"
 	pixel_width := size.x

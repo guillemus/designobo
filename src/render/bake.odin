@@ -562,7 +562,7 @@ base_box :: proc(frame: ^Frame, node: ^Node, whole: Rect) -> (smooth: bool, fill
 		node.stroke_width == 0 &&
 		node.outline_width == 0 &&
 		node.shadow_count == 0 &&
-		node.bg_clip == .Border &&
+		!node.fills_clipped &&
 		!node.fixed &&
 		!node.part &&
 		xform_plain(node.xform)

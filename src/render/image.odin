@@ -1,9 +1,11 @@
 package renderer
 
 import "app:applog"
+import design "app:design"
 import "app:prof"
 import "base:runtime"
 import "core:math"
+import "core:strings"
 import "libs:dui"
 
 Image :: dui.Cached_Image
@@ -43,6 +45,13 @@ image_source :: proc(url: string, allocator: runtime.Allocator) -> ([]u8, bool) 
 
 	context.allocator = allocator
 	bytes := host.image_source(url)
+	if design.is_svg_file(bytes) {
+		context.allocator = context.temp_allocator
+		markup, _, _ := design.svg_file_markup(bytes)
+		context.allocator = allocator
+		delete(bytes)
+		bytes = transmute([]u8)strings.clone(markup)
+	}
 	return bytes, bytes != nil
 }
 
@@ -211,6 +220,17 @@ bg_tile :: proc(node: ^Node, origin: Rect, image: ^Image) -> [2]f32 {
 	box := [2]f32{origin.w, origin.h}
 
 	tile: [2]f32
+	if !node.bg_sized && node.fit == .Contain {
+		scale := min(box.x / natural.x, box.y / natural.y)
+		// The side that follows the other is a whole number of px, as in Chrome.
+		if natural.x * scale < box.x - 0.01 {
+			tile = {max(math.round(natural.x * scale), 1), box.y}
+		} else {
+			tile = {box.x, max(math.round(natural.y * scale), 1)}
+		}
+		return {max(tile.x, 0.01), max(tile.y, 0.01)}
+	}
+
 	for axis in 0 ..< 2 {
 		tile[axis] = node.bg_size[axis]
 		if axis in node.bg_size_pct {

@@ -193,7 +193,7 @@ description = "Compare the renderer with Chrome on the CSS fixtures"
 depends = ["build:sqlite", "libs:dui"]
 run = "tests/css/run.nu {{arg(name='args', var=true, default='')}}"
 
-# The same on about 97,000 generated cases: every property with every kind of value, in every kind of
+# The same on about 94,000 generated cases: every property with every kind of value, in every kind of
 # parent, on every kind of element and as a component. Fails on a difference that isn't in
 # tests/css/generated-known.json. -update records the current ones.
 [tasks."test:css-generated"]

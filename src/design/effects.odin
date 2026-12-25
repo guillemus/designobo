@@ -97,7 +97,13 @@ Clip_Kind :: enum u8 {
 	Circle,
 	Ellipse,
 	Polygon,
+	Path,
+	Rect,
+	Xywh,
 }
+
+// MAX_CLIP_POINTS is how many points a clip-path keeps, its curves' included.
+MAX_CLIP_POINTS :: 512
 
 // Clip_Extent is a circle's or ellipse's radius on an axis: a length, or a keyword.
 Clip_Extent :: enum u8 {
@@ -109,7 +115,8 @@ Clip_Extent :: enum u8 {
 // Clip_Path is a CSS basic shape over the border box.
 Clip_Path :: struct {
 	kind:    Clip_Kind,
-	// inset(): top, right, bottom, left, and its rounded corners in px.
+	// inset() and rect(): top, right, bottom, left, rect()'s from the top left corner; xywh(): its
+	// values in order. round are their corners in px.
 	inset:   [4]Length,
 	round:   Corners,
 	// circle() uses radius[0]; ellipse() both.
@@ -118,6 +125,8 @@ Clip_Path :: struct {
 	at:      [2]Length,
 	points:  [dynamic][2]Length,
 	evenodd: bool,
+	// path is path()'s data, which points are flattened from, with PATH_BREAK between subpaths.
+	path:    string,
 }
 
 effects_any :: proc(effects: Effects) -> bool {
@@ -306,6 +315,7 @@ parse_blend :: proc(value: string) -> (Blend_Mode, bool) {
 parse_clip_path :: proc(value: string, lengths: Lengths) -> (result: Maybe(Clip_Path), ok: bool) {
 	trimmed := lower(strings.trim_space(value))
 	if trimmed == "none" do return nil, true
+	if strings.has_prefix(trimmed, "path(") do return parse_clip_data(value)
 
 	if strings.has_suffix(trimmed, "border-box") {
 		trimmed = strings.trim_space(trimmed[:len(trimmed) - len("border-box")])
@@ -325,11 +335,22 @@ parse_clip_path :: proc(value: string, lengths: Lengths) -> (result: Maybe(Clip_
 		at = {{50, true}, {50, true}},
 	}
 	switch name {
-	case "inset":
+	case "inset", "rect", "xywh":
 		clip.kind = .Inset
 		shape, round, has_round := cut_word(args, "round")
-		words := strings.fields(shape)
+		words := split_top(shape, ' ')
 		if len(words) == 0 || len(words) > 4 do return nil, false
+		if name != "inset" && len(words) != 4 do return nil, false
+		if name == "rect" {
+			clip.kind = .Rect
+			for word, i in words {
+				if word != "auto" do continue
+
+				words[i] = "0%"
+				if i == 1 || i == 2 do words[i] = "100%"
+			}
+		}
+		if name == "xywh" do clip.kind = .Xywh
 
 		sides: [4]string
 		switch len(words) {
@@ -419,6 +440,36 @@ parse_clip_path :: proc(value: string, lengths: Lengths) -> (result: Maybe(Clip_
 	return clip, true
 }
 
+// parse_clip_data reads path(), whose data keeps its case.
+@(private = "file")
+parse_clip_data :: proc(value: string) -> (Maybe(Clip_Path), bool) {
+	name, args, is_function := css_function(value)
+	if !is_function || lower(name) != "path" do return nil, false
+
+	clip := Clip_Path {
+		kind = .Path,
+	}
+	data := strings.trim_space(args)
+	rule, after, has_rule := cut(data, ",")
+	switch lower(strings.trim_space(rule)) {
+	case "evenodd":
+		clip.evenodd = has_rule
+		data = after
+	case "nonzero":
+		data = after
+	}
+	data = strings.trim(strings.trim_space(data), `"'`)
+
+	points, ok := path_points(data)
+	if !ok || len(points) > MAX_CLIP_POINTS do return nil, false
+
+	clip.path = data
+	for point in points {
+		append(&clip.points, [2]Length{{point.x, false}, {point.y, false}})
+	}
+	return clip, true
+}
+
 // cut_word splits value around a whole word.
 @(private = "file")
 cut_word :: proc(value, word: string) -> (before, after: string, found: bool) {
@@ -452,7 +503,10 @@ clip_path_css :: proc(clip: Clip_Path) -> string {
 	}
 
 	switch clip.kind {
-	case .Inset:
+	case .Inset, .Rect, .Xywh:
+		name := "inset"
+		if clip.kind == .Rect do name = "rect"
+		if clip.kind == .Xywh do name = "xywh"
 		sides := fmt.aprintf(
 			"%s %s %s %s",
 			length(clip.inset[0]),
@@ -460,10 +514,11 @@ clip_path_css :: proc(clip: Clip_Path) -> string {
 			length(clip.inset[2]),
 			length(clip.inset[3]),
 		)
-		if clip.round == {} do return fmt.aprintf("inset(%s)", sides)
+		if clip.round == {} do return fmt.aprintf("%s(%s)", name, sides)
 
 		return fmt.aprintf(
-			"inset(%s round %s %s %s %s)",
+			"%s(%s round %s %s %s %s)",
+			name,
 			sides,
 			css_px(clip.round[0]),
 			css_px(clip.round[1]),
@@ -474,6 +529,9 @@ clip_path_css :: proc(clip: Clip_Path) -> string {
 		return fmt.aprintf("circle(%s %s)", extent(clip, 0), at(clip))
 	case .Ellipse:
 		return fmt.aprintf("ellipse(%s %s %s)", extent(clip, 0), extent(clip, 1), at(clip))
+	case .Path:
+		if clip.evenodd do return fmt.aprintf("path(evenodd, %s)", quote_css(clip.path))
+		return fmt.aprintf("path(%s)", quote_css(clip.path))
 	case .Polygon:
 		points: [dynamic]string
 		if clip.evenodd do append(&points, "evenodd")

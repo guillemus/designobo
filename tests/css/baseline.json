@@ -5,6 +5,9 @@
 	"effects/blend": {
 		"pixels": 511
 	},
+	"effects/clip-shapes": {
+		"pixels": 391
+	},
 	"effects/filter": {
 		"pixels": 399
 	},
@@ -73,6 +76,9 @@
 	},
 	"elements/picture": {
 		"pixels": 3771
+	},
+	"elements/svg-image": {
+		"pixels": 17176
 	},
 	"elements/svg-text": {
 		"pixels": 3200
@@ -1141,13 +1147,7 @@
 		"pixels": 0
 	},
 	"hunt/gridplace-25-abs-child-grid-area": {
-		"pixels": 49520,
-		"boxes": {
-			"abs": 90
-		},
-		"warnings": [
-			"<div data-name=\"abs\"> grid-column/grid-row — only children of a grid are placed in its cells; put display: grid on the parent"
-		]
+		"pixels": 0
 	},
 	"hunt/gridsize-01-height-from-rows": {
 		"pixels": 0
@@ -1572,10 +1572,7 @@
 		"pixels": 0
 	},
 	"hunt/min-e-pct-flexitem": {
-		"pixels": 0,
-		"boxes": {
-			"col-child": 15
-		}
+		"pixels": 0
 	},
 	"hunt/min-e-wrap-fit-nomax": {
 		"pixels": 0
@@ -1647,11 +1644,7 @@
 		"pixels": 0
 	},
 	"hunt/min-w3a-auto-fit-interior-empty": {
-		"pixels": 8000,
-		"boxes": {
-			"a": 50,
-			"b": 50
-		}
+		"pixels": 0
 	},
 	"hunt/min-w3a-percent-item-auto-track": {
 		"pixels": 0
@@ -1699,7 +1692,7 @@
 		"pixels": 1122
 	},
 	"hunt/min-w3c-grid-baseline": {
-		"pixels": 1384
+		"pixels": 861
 	},
 	"hunt/min-w3c-grid-row-locked-order": {
 		"pixels": 0
@@ -1714,10 +1707,10 @@
 		"pixels": 0
 	},
 	"hunt/min-w3c-lh-px-inherit-font-size": {
-		"pixels": 3718
+		"pixels": 1577
 	},
 	"hunt/min-w3c-lh-px-inherit-span": {
-		"pixels": 1635
+		"pixels": 819
 	},
 	"hunt/min-w3c-lone-br": {
 		"pixels": 149
@@ -1786,28 +1779,13 @@
 		"pixels": 725
 	},
 	"hunt/min-w3g-opsz": {
-		"pixels": 66721,
-		"boxes": {
-			"col": 40,
-			"s18": 5.1,
-			"s24": 16.9,
-			"s32": 40,
-			"s32-off": 40
-		},
+		"pixels": 17630,
 		"warnings": [
 			"<p data-name=\"s32-off\"> font-optical-sizing: none — property is not supported"
 		]
 	},
 	"hunt/min-w3g-text-widths": {
-		"pixels": 26734,
-		"boxes": {
-			"av-20": 1.5,
-			"n1234-40": 13.4,
-			"n29-40": 3.4,
-			"to-20": 0.8,
-			"total-20": 1.4,
-			"word-20": 8.5
-		}
+		"pixels": 7704
 	},
 	"hunt/min-w3g-ws-inherit": {
 		"pixels": 2635
@@ -1834,17 +1812,10 @@
 		"pixels": 0
 	},
 	"hunt/min-w3h-col-hug-auto-pct": {
-		"pixels": 36000,
-		"boxes": {
-			"k": 15,
-			"k2": 15
-		}
+		"pixels": 0
 	},
 	"hunt/min-w3h-col-minheight-pct": {
-		"pixels": 60000,
-		"boxes": {
-			"k": 50
-		}
+		"pixels": 0
 	},
 	"hunt/min-w3h-grid-fr-rows-pct": {
 		"pixels": 0
@@ -1871,11 +1842,7 @@
 		"pixels": 0
 	},
 	"hunt/min-we-flexitem-pct-h-auto": {
-		"pixels": 32000,
-		"boxes": {
-			"in": 20,
-			"in2": 20
-		}
+		"pixels": 0
 	},
 	"hunt/min-we-flexitem-pct-h-grow": {
 		"pixels": 0
@@ -2037,10 +2004,7 @@
 		"pixels": 0
 	},
 	"hunt/percent-08-height-auto-parent": {
-		"pixels": 0,
-		"boxes": {
-			"child": 15
-		}
+		"pixels": 0
 	},
 	"hunt/percent-09-height-fixed-parent": {
 		"pixels": 0
@@ -2076,10 +2040,7 @@
 		"pixels": 0
 	},
 	"hunt/percent-20-max-height-auto-parent": {
-		"pixels": 48000,
-		"boxes": {
-			"child": 75
-		}
+		"pixels": 0
 	},
 	"hunt/percent-21-flex-basis-grow": {
 		"pixels": 0
@@ -2397,50 +2358,31 @@
 		"pixels": 364
 	},
 	"hunt/uilanding-01-hero-centred-column-overflow": {
-		"pixels": 3705,
-		"boxes": {
-			"title": 1
-		}
+		"pixels": 3318
 	},
 	"hunt/uilanding-02-hero-split-min-content": {
-		"pixels": 8444,
-		"boxes": {
-			"body": 2.2,
-			"copy": 2.2,
-			"image": 2.2,
-			"title": 2.2
-		}
+		"pixels": 3099
 	},
 	"hunt/uilanding-03-feature-grid-fixed-cols": {
-		"pixels": 4089,
-		"boxes": {
-			"body-3": 0.8,
-			"feature-3": 0.8,
-			"icon-3": 0.8,
-			"preview": 0.8
-		}
+		"pixels": 2206
 	},
 	"hunt/uilanding-04-logo-strip-space-evenly": {
 		"pixels": 0
 	},
 	"hunt/uilanding-05-testimonial-avatar-overlap": {
-		"pixels": 2383
+		"pixels": 2309
 	},
 	"hunt/uilanding-06-pricing-three-tiers": {
-		"pixels": 7902
+		"pixels": 7852
 	},
 	"hunt/uilanding-07-footer-four-columns": {
-		"pixels": 5370
+		"pixels": 5187
 	},
 	"hunt/uilanding-08-cta-banner-button-right": {
-		"pixels": 7508,
-		"boxes": {
-			"cta-button": 2,
-			"cta-title": 2
-		}
+		"pixels": 2775
 	},
 	"hunt/uilanding-09-stats-row-dividers": {
-		"pixels": 3239
+		"pixels": 3234
 	},
 	"hunt/uilanding-10-centred-max-width-container": {
 		"pixels": 0
@@ -2452,13 +2394,13 @@
 		"pixels": 953
 	},
 	"hunt/uilanding-13-card-badge-clipped": {
-		"pixels": 854
+		"pixels": 603
 	},
 	"hunt/uilanding-14-avatar-stack-negative-margin": {
 		"pixels": 1162
 	},
 	"hunt/uilanding-15-feature-cards-aspect-ratio": {
-		"pixels": 4957
+		"pixels": 5035
 	},
 	"hunt/uilanding-16-hero-min-max-height-conflict": {
 		"pixels": 0
@@ -2476,25 +2418,19 @@
 		"pixels": 0
 	},
 	"hunt/uilanding-21-split-hero-image-height": {
-		"pixels": 5587
+		"pixels": 3500
 	},
 	"hunt/uilanding-22-testimonial-clipped-row": {
-		"pixels": 2196
+		"pixels": 2127
 	},
 	"hunt/uilanding-23-cta-wrap-centred-buttons": {
-		"pixels": 1883,
-		"boxes": {
-			"title": 0.7
-		}
+		"pixels": 1668
 	},
 	"hunt/uilanding-24-footer-bottom-margin-auto": {
 		"pixels": 761
 	},
 	"hunt/uilanding-25-hero-column-center-overflow-height": {
-		"pixels": 1458,
-		"boxes": {
-			"title": 1
-		}
+		"pixels": 1444
 	},
 	"hunt/uilayouts-01-toolbar-spacer-overflow": {
 		"pixels": 0
@@ -2860,11 +2796,7 @@
 		"pixels": 0
 	},
 	"hunt/w3a-22-auto-fit-explicit-placement": {
-		"pixels": 8000,
-		"boxes": {
-			"a": 50,
-			"b": 50
-		}
+		"pixels": 0
 	},
 	"hunt/w3a-23-auto-fill-padding-border": {
 		"pixels": 0
@@ -2873,16 +2805,7 @@
 		"pixels": 0
 	},
 	"hunt/w3a-25-repeat-auto-fill-two-track-pattern": {
-		"pixels": 9600,
-		"boxes": {
-			"b": 20,
-			"c": 20,
-			"d": 20,
-			"e": 40
-		},
-		"warnings": [
-			"<div data-name=\"grid\"> grid-template-columns: repeat(auto-fill, 40px 60px) — repeat(auto-fill) repeats one track here; the first was used; write repeat(auto-fill, minmax(200px, 1fr))"
-		]
+		"pixels": 0
 	},
 	"hunt/w3a-26-gap-overflow-fr-negative": {
 		"pixels": 0
@@ -2891,11 +2814,7 @@
 		"pixels": 0
 	},
 	"hunt/w3a-28-percent-gap": {
-		"pixels": 8640,
-		"boxes": {
-			"c": 4,
-			"d": 4
-		}
+		"pixels": 0
 	},
 	"hunt/w3a-29-item-max-width-auto-track": {
 		"pixels": 0
@@ -2964,11 +2883,7 @@
 		"pixels": 0
 	},
 	"hunt/w3a-51-auto-fit-interior-gap": {
-		"pixels": 12800,
-		"boxes": {
-			"a": 80,
-			"b": 80
-		}
+		"pixels": 0
 	},
 	"hunt/w3a-52-auto-fit-fixed-px-collapse": {
 		"pixels": 0
@@ -3215,50 +3130,31 @@
 		"pixels": 1073
 	},
 	"hunt/w3c-03-line-height-normal": {
-		"pixels": 8031
+		"pixels": 3114
 	},
 	"hunt/w3c-04-line-height-unitless-fraction": {
-		"pixels": 5354
+		"pixels": 4272
 	},
 	"hunt/w3c-05-line-height-px-smaller-than-font": {
-		"pixels": 4477
+		"pixels": 1901
 	},
 	"hunt/w3c-06-padding-border-wrap-shrink": {
 		"pixels": 2882
 	},
 	"hunt/w3c-07-column-multiline-heights-gap": {
-		"pixels": 7707
+		"pixels": 5333
 	},
 	"hunt/w3c-08-baseline-sizes": {
-		"pixels": 4532,
-		"boxes": {
-			"big": 3.2,
-			"mid": 3.2,
-			"small": 3.7
-		}
+		"pixels": 1096
 	},
 	"hunt/w3c-09-baseline-padding": {
-		"pixels": 3813,
-		"boxes": {
-			"b": 3.5,
-			"c": 3.5
-		}
+		"pixels": 1424
 	},
 	"hunt/w3c-10-baseline-multiline-first-line": {
-		"pixels": 6374,
-		"boxes": {
-			"single": 2.3,
-			"wrap": 2.3,
-			"wrap-text": 2.3
-		}
+		"pixels": 2758
 	},
 	"hunt/w3c-11-baseline-box-no-text": {
-		"pixels": 1702,
-		"boxes": {
-			"blk": 1.2,
-			"t": 1.2,
-			"t2": 1.2
-		}
+		"pixels": 469
 	},
 	"hunt/w3c-12-grid-auto-track-long-word": {
 		"pixels": 2489
@@ -3291,7 +3187,7 @@
 		"pixels": 817
 	},
 	"hunt/w3c-22-inline-span-bigger-font-line-box": {
-		"pixels": 6388
+		"pixels": 3279
 	},
 	"hunt/w3c-23-whitespace-collapse-widths": {
 		"pixels": 2144
@@ -3335,19 +3231,19 @@
 		}
 	},
 	"hunt/w3c-35-heading-body-stack-hug": {
-		"pixels": 15442
+		"pixels": 6387
 	},
 	"hunt/w3c-36-lh-em-inherit-big-child": {
-		"pixels": 3745
+		"pixels": 1558
 	},
 	"hunt/w3c-37-lh-percent-inherit": {
-		"pixels": 3745
+		"pixels": 1558
 	},
 	"hunt/w3c-38-lh-px-nested-span-shrink": {
-		"pixels": 3174
+		"pixels": 999
 	},
 	"hunt/w3c-39-lh-unitless-span": {
-		"pixels": 3524
+		"pixels": 1702
 	},
 	"hunt/w3c-40-min-width-zero-text-collapse": {
 		"pixels": 1768
@@ -3371,22 +3267,13 @@
 		]
 	},
 	"hunt/w3c-45-grid-span-text": {
-		"pixels": 10276,
-		"boxes": {
-			"b": 62.9,
-			"fixed": 62.9
-		}
+		"pixels": 3220
 	},
 	"hunt/w3c-46-grid-auto-overflow-shrink": {
 		"pixels": 2401
 	},
 	"hunt/w3c-47-grid-baseline": {
-		"pixels": 2772,
-		"boxes": {
-			"a": 1.4,
-			"b": 1.4,
-			"c": 0.8
-		}
+		"pixels": 1037
 	},
 	"hunt/w3c-48-letter-spacing-wrap": {
 		"pixels": 2934
@@ -3398,13 +3285,7 @@
 		"pixels": 4149
 	},
 	"hunt/w3c-51-baseline-wrap-lines": {
-		"pixels": 5838,
-		"boxes": {
-			"a": 2.9,
-			"b": 2.9,
-			"c": 2.9,
-			"d": 2.7
-		}
+		"pixels": 1926
 	},
 	"hunt/w3c-52-pre-wrap-trailing-newline": {
 		"pixels": 1338
@@ -3423,7 +3304,7 @@
 		]
 	},
 	"hunt/w3c-56-flex-col-hug-text-in-row": {
-		"pixels": 5504
+		"pixels": 3261
 	},
 	"hunt/w3c-57-text-center-column-wrap-width": {
 		"pixels": 5299
@@ -3474,39 +3355,16 @@
 		"pixels": 0
 	},
 	"hunt/w3d-14-baseline-padding-border": {
-		"pixels": 2090,
-		"boxes": {
-			"b": 1.3,
-			"c": 1.3
-		}
+		"pixels": 801
 	},
 	"hunt/w3d-15-baseline-nested-box": {
-		"pixels": 2991,
-		"boxes": {
-			"a": 1.3,
-			"b": 1.3,
-			"b-t": 1.3,
-			"c": 1.3,
-			"c-s": 1.3,
-			"c-t": 1.3
-		}
+		"pixels": 1068
 	},
 	"hunt/w3d-16-baseline-nested-row-margin": {
-		"pixels": 1727,
-		"boxes": {
-			"b": 0.9,
-			"b-t": 0.9,
-			"c": 0.9,
-			"c-t": 0.9
-		}
+		"pixels": 907
 	},
 	"hunt/w3d-17-baseline-self-mix": {
-		"pixels": 4369,
-		"boxes": {
-			"b": 2.6,
-			"c": 2.6,
-			"d": 2.6
-		}
+		"pixels": 1170
 	},
 	"hunt/w3d-18-nested-row-in-row-grow": {
 		"pixels": 0
@@ -3578,22 +3436,22 @@
 		"pixels": 0
 	},
 	"hunt/w3d-41-baseline-fixed-width-text": {
-		"pixels": 1421
+		"pixels": 849
 	},
 	"hunt/w3d-42-baseline-stretch-self": {
-		"pixels": 1634
+		"pixels": 801
 	},
 	"hunt/w3d-43-baseline-taller-than-container": {
-		"pixels": 746
+		"pixels": 684
 	},
 	"hunt/w3d-44-baseline-nested-row-border": {
-		"pixels": 843
+		"pixels": 779
 	},
 	"hunt/w3d-45-baseline-column-nested": {
-		"pixels": 682
+		"pixels": 649
 	},
 	"hunt/w3d-46-baseline-grow-items": {
-		"pixels": 1584
+		"pixels": 772
 	},
 	"hunt/w3d-47-nested-row-percent-widths": {
 		"pixels": 0
@@ -3617,7 +3475,7 @@
 		"pixels": 0
 	},
 	"hunt/w3d-54-align-self-baseline-margins": {
-		"pixels": 967
+		"pixels": 706
 	},
 	"hunt/w3d-55-basis-zero-text-grow": {
 		"pixels": 0
@@ -3782,11 +3640,7 @@
 		"pixels": 0
 	},
 	"hunt/w3e-47-calc-height-auto-parent": {
-		"pixels": 28000,
-		"boxes": {
-			"a": 20,
-			"b": 35
-		}
+		"pixels": 0
 	},
 	"hunt/w3e-48-flex-wrap-pct-widths": {
 		"pixels": 0
@@ -4137,16 +3991,13 @@
 		"pixels": 0
 	},
 	"hunt/w3g-01-shell-sidebar-header-scroll": {
-		"pixels": 2751,
-		"boxes": {
-			"title": 0.7
-		}
+		"pixels": 2535
 	},
 	"hunt/w3g-02-shell-main-no-minheight": {
-		"pixels": 585
+		"pixels": 513
 	},
 	"hunt/w3g-03-dashboard-stat-cards-text": {
-		"pixels": 7518
+		"pixels": 3203
 	},
 	"hunt/w3g-04-chat-bubbles-max-width": {
 		"pixels": 7424
@@ -4173,28 +4024,28 @@
 		"pixels": 3101
 	},
 	"hunt/w3g-12-modal-centred-over-content": {
-		"pixels": 5985
+		"pixels": 4470
 	},
 	"hunt/w3g-13-modal-scrim-inset-zero-grid": {
-		"pixels": 1777
+		"pixels": 1270
 	},
 	"hunt/w3g-14-modal-sheet-bottom-aligned": {
-		"pixels": 3119
+		"pixels": 3019
 	},
 	"hunt/w3g-15-mobile-screen-header-list-tabbar": {
-		"pixels": 4242
+		"pixels": 4266
 	},
 	"hunt/w3g-16-mobile-title-long-ellipsis-grid": {
-		"pixels": 5220
+		"pixels": 2064
 	},
 	"hunt/w3g-17-pricing-three-columns-button-bottom": {
-		"pixels": 9559
+		"pixels": 8007
 	},
 	"hunt/w3g-18-pricing-grid-equal-height-badge": {
-		"pixels": 5876
+		"pixels": 5537
 	},
 	"hunt/w3g-19-features-grid-icon-heading-text": {
-		"pixels": 6016
+		"pixels": 5955
 	},
 	"hunt/w3g-20-avatar-badge-corner-count": {
 		"pixels": 81
@@ -4209,10 +4060,10 @@
 		"pixels": 4387
 	},
 	"hunt/w3g-24-login-card-centred-grid": {
-		"pixels": 4753
+		"pixels": 2777
 	},
 	"hunt/w3g-25-hero-centered-heading-max-width": {
-		"pixels": 27144
+		"pixels": 7988
 	},
 	"hunt/w3g-26-progress-rows-percent-fill": {
 		"pixels": 1340
@@ -4233,7 +4084,7 @@
 		"pixels": 4480
 	},
 	"hunt/w3g-32-dashboard-sidebar-grid-chart-span": {
-		"pixels": 2358
+		"pixels": 1553
 	},
 	"hunt/w3g-33-tabs-content-panel-flex1": {
 		"pixels": 1923
@@ -4254,20 +4105,10 @@
 		"pixels": 0
 	},
 	"hunt/w3g-39-price-baseline-big-small": {
-		"pixels": 2988,
-		"boxes": {
-			"amt": 3.4,
-			"per": 3.4
-		}
+		"pixels": 1083
 	},
 	"hunt/w3g-40-baseline-button-and-label": {
-		"pixels": 2405,
-		"boxes": {
-			"bt": 1.4,
-			"btn": 1.4,
-			"lab": 1.4,
-			"small": 1.4
-		}
+		"pixels": 761
 	},
 	"hunt/w3g-41-inline-span-strong-in-paragraph": {
 		"pixels": 4469
@@ -4288,7 +4129,7 @@
 		"pixels": 2632
 	},
 	"hunt/w3g-47-heading-h1-h2-flow": {
-		"pixels": 7910
+		"pixels": 4404
 	},
 	"hunt/w3g-48-br-line-breaks-address": {
 		"pixels": 2604
@@ -4321,13 +4162,13 @@
 		"pixels": 2604
 	},
 	"hunt/w3g-58-stat-card-sparkline-absolute-bars": {
-		"pixels": 2677
+		"pixels": 1045
 	},
 	"hunt/w3g-59-chips-wrap-with-text": {
 		"pixels": 3351
 	},
 	"hunt/w3g-60-card-line-clamp-two": {
-		"pixels": 3322
+		"pixels": 3333
 	},
 	"hunt/w3g-61-long-word-narrow-flex-item": {
 		"pixels": 2252
@@ -4345,10 +4186,7 @@
 		"pixels": 2301
 	},
 	"hunt/w3g-66-centered-text-block-in-column-padded": {
-		"pixels": 3435,
-		"boxes": {
-			"h": 1.2
-		}
+		"pixels": 2911
 	},
 	"hunt/w3g-67-text-uppercase-letterspacing-eyebrow": {
 		"pixels": 621
@@ -4357,27 +4195,19 @@
 		"pixels": 3625
 	},
 	"hunt/w3g-69-modal-max-height-percent-scroll-body": {
-		"pixels": 1719
+		"pixels": 926
 	},
 	"hunt/w3g-70-card-chart-flex1-column-min-height": {
 		"pixels": 2114
 	},
 	"hunt/w3g-71-mobile-sticky-footer-cta-over-content": {
-		"pixels": 9629
+		"pixels": 7068
 	},
 	"hunt/w3g-72-data-table-min-width-scroll-wrapper": {
 		"pixels": 2239
 	},
 	"hunt/w3g-73-header-nav-collapse-logo-actions": {
-		"pixels": 4754,
-		"boxes": {
-			"logo": 1.6,
-			"n1": 1.6,
-			"n2": 1.6,
-			"n3": 1.6,
-			"n4": 1.6,
-			"nav": 1.6
-		}
+		"pixels": 2145
 	},
 	"hunt/w3h-01-auto-child-padded-parent": {
 		"pixels": 0
@@ -4470,12 +4300,7 @@
 		"pixels": 0
 	},
 	"hunt/w3h-31-min-height-percent-child-block": {
-		"pixels": 96000,
-		"boxes": {
-			"k": 50,
-			"k2": 15,
-			"k3": 15
-		}
+		"pixels": 0
 	},
 	"hunt/w3h-32-block-negative-margin-auto-width": {
 		"pixels": 0
@@ -4753,6 +4578,9 @@
 	"layout/table-paint": {
 		"pixels": 2956
 	},
+	"layout/table-percent-widths": {
+		"pixels": 11479
+	},
 	"layout/table-rows-direct": {
 		"pixels": 1065
 	},
@@ -4802,7 +4630,7 @@
 		"pixels": 0
 	},
 	"paint/background-clip": {
-		"pixels": 3393
+		"pixels": 598
 	},
 	"paint/background-clip-text": {
 		"pixels": 1518
@@ -4815,6 +4643,9 @@
 	},
 	"paint/background-layers": {
 		"pixels": 2
+	},
+	"paint/background-origin": {
+		"pixels": 82
 	},
 	"paint/background-position-axes": {
 		"pixels": 0
@@ -4844,10 +4675,10 @@
 		"pixels": 16
 	},
 	"paint/border-sides": {
-		"pixels": 97
+		"pixels": 80
 	},
 	"paint/border-styles": {
-		"pixels": 1332
+		"pixels": 2016
 	},
 	"paint/border-styles-mixed": {
 		"pixels": 197
@@ -4886,7 +4717,7 @@
 		"pixels": 0
 	},
 	"paint/gradient-tiles": {
-		"pixels": 2096
+		"pixels": 2016
 	},
 	"paint/image-pixels": {
 		"pixels": 0
@@ -4910,7 +4741,7 @@
 		"pixels": 0
 	},
 	"paint/outline-border": {
-		"pixels": 2693
+		"pixels": 1249
 	},
 	"paint/radial-gradient": {
 		"pixels": 88
@@ -4931,14 +4762,7 @@
 		"pixels": 2565
 	},
 	"text/ellipsis": {
-		"pixels": 14982,
-		"boxes": {
-			"column": 16,
-			"icon2": 16,
-			"row": 16,
-			"row2": 16,
-			"title2": 16
-		},
+		"pixels": 3581,
 		"warnings": [
 			"<span data-name=\"title\"> overflow-x — has no effect on inline text; make it its own element inside a flex row to give it a box or a size",
 			"<span data-name=\"title\"> overflow-y — has no effect on inline text; make it its own element inside a flex row to give it a box or a size",
@@ -4968,6 +4792,9 @@
 	},
 	"text/initial": {
 		"pixels": 2004
+	},
+	"text/inline-boxes": {
+		"pixels": 16478
 	},
 	"text/inline-spans": {
 		"pixels": 6345
@@ -5005,6 +4832,9 @@
 	"text/span-whole": {
 		"pixels": 5966
 	},
+	"text/stroke": {
+		"pixels": 11897
+	},
 	"text/text-align": {
 		"pixels": 7162
 	},
@@ -5032,18 +4862,17 @@
 	"text/text-underline-offset": {
 		"pixels": 7803
 	},
+	"text/variants": {
+		"pixels": 5338
+	},
 	"text/vertical-align-atoms": {
-		"pixels": 2017
+		"pixels": 1984
 	},
 	"text/vertical-align-keywords": {
 		"pixels": 7529
 	},
 	"text/white-space-nowrap": {
-		"pixels": 25615,
-		"boxes": {
-			"box": 20,
-			"box2": 20
-		}
+		"pixels": 2808
 	},
 	"text/white-space-pre": {
 		"pixels": 3915
