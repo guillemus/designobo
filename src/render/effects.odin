@@ -318,6 +318,9 @@ instance_record :: #force_inline proc(instance: ^Instance, at: u32) {
 	instance.meta[3] |= 2
 }
 
+// A clip-path's points go to the shader as they are, breaks included.
+#assert(design.PATH_BREAK == dui.CONTOUR_BREAK)
+
 polygon_record :: proc(frame: ^Frame, effect: ^Effect, size: [2]f32) -> u32 {
 	words := make([dynamic]u32, 0, 1 + 2 * int(effect.point_count), context.temp_allocator)
 	append(&words, effect.point_count | u32(effect.evenodd) << 16)

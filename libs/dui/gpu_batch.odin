@@ -22,6 +22,10 @@ Instance_Fill :: enum u8 {
 	Paint    = 4,
 }
 
+// What both axes of the point between two contours of an effect record's polygon are (gpu.wgsl
+// layer_effects). Each contour closes on its own first point.
+CONTOUR_BREAK :: 1e9
+
 Stroke_Align :: enum u8 {
 	Inside  = 0,
 	Center  = 1,
@@ -349,7 +353,9 @@ batch_flush :: proc(renderer: ^Renderer, target: ^Target) {
 			for command in batch.commands {
 				bound := len(batch.fast_quads) if command.fast else len(batch.instances)
 				invariant(
-					command.first >= 0 && command.count >= 0 && command.first + command.count <= bound,
+					command.first >= 0 &&
+					command.count >= 0 &&
+					command.first + command.count <= bound,
 					"dui: draw command range is outside its buffer",
 				)
 			}
