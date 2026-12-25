@@ -920,7 +920,10 @@ parse_element :: proc(
 		parser.holder = box.id
 		box.children = parse_content(parser, child_nodes(el), child_context, depth + 1, scope)
 		parser.holder = outer_holder
-		if child_context.flow do collapse_margins(box, parent, &style)
+		if child_context.flow {
+			if style.ellipsis && style_max_lines(&style) == 1 do truncate_lines(box)
+			collapse_margins(box, parent, &style)
+		}
 
 		node = box
 	}
@@ -968,6 +971,17 @@ parse_element :: proc(
 	warn_inert(node, decls, scope, false)
 
 	return slice.clone([]Node{node})
+}
+
+// truncate_lines gives the lines of a block container the ellipsis its style asks for.
+truncate_lines :: proc(box: ^Box) {
+	for child in box.children {
+		text := child.(^Text) or_continue
+		if text.at != {} do continue
+
+		text.max_lines = 1
+		text.no_wrap = false
+	}
 }
 
 // clamp_inner_text passes a box's line clamp to the only text in it.
@@ -1636,6 +1650,22 @@ fill_text :: proc(
 	text.link = parent.inherit.link
 	collect_runs(parser, nodes, parent, scope, &runs, depth)
 	set_runs(text, runs[:], scope)
+	if text.max_lines == 0 do text.no_wrap = runs_nowrap(runs[:])
+}
+
+// runs_nowrap reports runs whose text all stays on one line.
+@(private = "file")
+runs_nowrap :: proc(runs: []Run) -> bool {
+	nowrap := false
+	for run in runs {
+		blank := run.atom == nil && strings.trim(run.text, CSS_SPACE) == ""
+		if blank do continue
+		if !run.inherited.nowrap do return false
+
+		nowrap = true
+	}
+
+	return nowrap
 }
 
 @(private = "file", thread_local)

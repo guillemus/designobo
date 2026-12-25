@@ -43,8 +43,10 @@ await Promise.all(
     const url = css.match(/url\((https:[^)]+\.ttf)\)/)?.[1]
     if (!url) throw new Error(`${file}: Google Fonts gave no ttf`)
     const bytes = Buffer.from(await (await fetch(url)).arrayBuffer())
-    fs.writeFileSync(at + '.part', bytes)
-    fs.renameSync(at + '.part', at)
+    // Named by process: several of these fetch the same fonts at once.
+    const part = `${at}.${process.pid}.part`
+    fs.writeFileSync(part, bytes)
+    fs.renameSync(part, at)
   }),
 )
 
@@ -159,7 +161,7 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r))
 const origin = `http://127.0.0.1:${server.address().port}`
 
 // Optical sizing is off: Inter as Google Fonts and next/font serve it has no such axis, and the app
-// draws it that way.
+// draws it that way. !important, as a font: shorthand would turn it back on.
 function page(f) {
   const google = fontFaces
     .filter(({ family }) => f.html.includes(family))
@@ -182,7 +184,7 @@ html, body { margin: 0; background: #fff; overflow: hidden; }
 #frame { width: ${f.w}px; height: ${f.h}px; display: flex; flex-direction: column; overflow: hidden;
   position: relative; isolation: isolate; background: #fff; font-family: Inter; font-size: 16px; color: #000;
   }
-* { font-optical-sizing: none; }
+* { font-optical-sizing: none !important; }
 </style><body><script>
 window.result = (async () => {
     document.body.innerHTML = '<div id="frame">' + ${JSON.stringify(f.html)} + '</div>'
