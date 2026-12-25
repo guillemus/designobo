@@ -1,8 +1,9 @@
 #!/usr/bin/env nu
-use lib.nu [needs-gpu run-case]
-use ../../tools/lib.nu [ensure-built rm-db]
+use lib.nu [case-ports needs-gpu root-id run-case run-locks]
+use ../../tools/lib.nu [ensure-built rm-db checkout-lock take-locks]
 
 const repo = path self ../..
+const script = path self
 
 def stem [file: string] { $file | path parse | get stem }
 
@@ -25,6 +26,9 @@ def main [...prefixes: string] {
     cd $repo
     let dir = $env.HEADLESS_ROOT? | default "build/test/headless" | path expand
     let port = $env.HEADLESS_PORT? | default 47600 | into int
+    # Its results are its own, and so are its apps' ports: on another run's it would drive that one's apps.
+    let ports = run-locks $port (glob tests/headless/cases/*.nu | length)
+    take-locks [(checkout-lock $"headless-(root-id $dir)") ...$ports] $script $prefixes
     # HEADLESS_JOBS is how many cases run at once in all, one per core unless set.
     let jobs = $env.HEADLESS_JOBS? | default (sys cpu | length) | into int | [$in 1] | math max
     mkdir $dir tmp
@@ -63,7 +67,7 @@ def main [...prefixes: string] {
     let runs = $pools | where { $in.cases | is-not-empty } | par-each {|pool|
         $pool.cases | par-each --threads $pool.threads {|case|
             let began = date now
-            let result = run-case $case.item ($port + $case.index) $dir
+            let result = run-case $case.item (case-ports $port $case.index) $dir
             {name: (stem $case.item), result: $result, took: ((date now) - $began)}
         }
     } | flatten | sort-by name

@@ -181,7 +181,7 @@ depends = ["build:sqlite", "libs:dui"]
 run = "tests/check.nu"
 
 [tasks.test]
-description = "Run the design engine's, the database's and the renderer's tests"
+description = "Run the design engine's, the database's, the renderer's and the test scripts' own tests"
 depends = ["build:sqlite", "libs:dui"]
 run = "tests/unit.nu"
 
@@ -199,10 +199,7 @@ run = "tests/css/run.nu {{arg(name='args', var=true, default='')}}"
 [tasks."test:css-generated"]
 description = "Compare the renderer with Chrome on generated cases of every CSS property"
 depends = ["build:sqlite", "libs:dui"]
-run = [
-  "tools/build.nu build/css-test tests/css $COLLECTIONS -o:speed -use-separate-modules \"$LINK\"",
-  "node tests/css/generated.mjs {{arg(name='args', var=true, default='')}}",
-]
+run = "node tests/css/generated.mjs {{arg(name='args', var=true, default='')}}"
 
 # Render times per kind of design against tests/bench/baseline.json; exits with 1 when worse.
 # mise bench --against main compares with another commit instead (tests/bench/README.md).
@@ -228,8 +225,8 @@ description = "Open the metal license button experiment (experiments/metal_licen
 run = "odin run experiments/metal_license -collection:libs={{config_root}}/libs -out:build/metal-license $LINK"
 
 [tasks."libs:dui"]
-description = "Download dui's library from its release, if libs/dui doesn't have one"
-run = "[ -f libs/dui/libdui_darwin_arm64.a ] || tools/dui-lib.nu"
+description = "Download dui's library from its release, if libs/dui doesn't have that one"
+run = "tools/dui-lib.nu"
 
 [tasks."libs:sync"]
 description = "Copy the local dui (built) and dsql checkouts into libs/"
@@ -363,11 +360,17 @@ PATH=/opt/homebrew/opt/llvm@22/bin:$PATH \
 description = "Run the end-to-end session on the sanitizer build; fails on any report"
 depends = ["build:asan"]
 env = { DESIGNOBO_BIN = "./build/designobo-asan", ASAN_OPTIONS = "log_path=build/asan/report", ASAN_SYMBOLIZER_PATH = "/opt/homebrew/opt/llvm@22/bin/llvm-symbolizer" }
-run = [
-  "rm -rf build/asan && mkdir -p build/asan",
-  "timeout 600 tests/e2e.nu",
-  "if ls build/asan/report* >/dev/null 2>&1; then cat build/asan/report*; exit 1; fi",
-]
+# Under e2e.nu's own lock from the start, as a second run would delete the first one's reports. They are
+# shown when the session fails too: a report ends the app, which fails it.
+run = '''
+mkdir -p tmp/locks
+SUITE_LOCK="{{config_root}}/tmp/locks/e2e" lockf -k -t 0 tmp/locks/e2e sh -c '
+  rm -rf build/asan && mkdir -p build/asan || exit 1
+  tested=0
+  timeout 600 tests/e2e.nu || tested=$?
+  if ls build/asan/report* >/dev/null 2>&1; then cat build/asan/report*; exit 1; fi
+  exit $tested'
+'''
 
 # Slow and heavy: for CI, or once by hand after changing what threads share (src/render/threads.odin).
 # Everyday runs already check the thread rules, in `mise run test` and in every DUI_TEST build.

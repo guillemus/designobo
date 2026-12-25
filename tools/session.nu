@@ -39,6 +39,17 @@ def say [text: string] {
     if $text != "" { print $text }
 }
 
+# Stops with a command's exit code when it failed, saying what it said.
+def need [ran: record] {
+    if $ran.exit_code == 0 { return }
+
+    print --no-newline --stderr $ran.stdout $ran.stderr
+    exit $ran.exit_code
+}
+
+# Text for a step that logs it: a script ends its steps at ; and at new lines, with no way to escape them.
+def one-step [text: string] { $text | str replace --all ";" "；" | str replace --all "\n" " " }
+
 def main [] {
     print -e $usage
     exit 2
@@ -58,7 +69,7 @@ def "main start" [name?: string] {
     rm-db $db
     mkdir $session_dir ($db | path dirname)
     $db | save --force $"($session_dir)/db"
-    with-env {DESIGNOBO_DB: $db} { ^(app) seed | ignore }
+    need (with-env {DESIGNOBO_DB: $db} { ^(app) seed | complete })
 
     let vars = {
         DESIGNOBO_DB: $db
@@ -71,9 +82,11 @@ def "main start" [name?: string] {
 
     let video = $env.SESSION_VIDEO? | default "1"
     if $video == "0" {
-        ^(app) ctl idle | ignore
+        need (^(app) ctl idle | complete)
     } else {
-        say (^(app) ctl idle $"record:($session_dir)/video.mp4" | without-done)
+        let ran = ^(app) ctl idle $"record:($session_dir)/video.mp4" | complete
+        need $ran
+        say ($ran.stdout | without-done)
     }
 }
 
@@ -88,7 +101,7 @@ def --wrapped "main do" [...steps: string] {
 def --wrapped "main cli" [...args: string] {
     cd $repo
     let session_dir = dir
-    ^(app) ctl $"note:$ designobo ($args | str join ' ')" | ignore
+    need (^(app) ctl (one-step $"note:$ designobo ($args | str join ' ')") | complete)
 
     let db = open --raw $"($session_dir)/db" | str trim
     let result = with-env {DESIGNOBO_DB: $db} { ^(app) ...$args o+e>| complete }
@@ -96,7 +109,7 @@ def --wrapped "main cli" [...args: string] {
 
     let shown_lines = $result.stdout | lines | first 20 | where { $in != "" }
     for line in $shown_lines {
-        ^(app) ctl $"log:  ($line)" | ignore
+        need (^(app) ctl (one-step $"log:  ($line)") | complete)
     }
     exit $result.exit_code
 }
@@ -108,7 +121,7 @@ def "main shot" [] {
     let next = ($shots | length) + 1
     let png = $"($session_dir)/shot-($next).png"
 
-    ^(app) ctl idle $"shot:($png)" | ignore
+    need (^(app) ctl idle $"shot:($png)" | complete)
     print $png
 }
 
@@ -140,4 +153,5 @@ def stop [--quiet] {
         print $"log    ($log) \(($errors) errors)"
     }
     print $"app    ($session_dir)/app.log"
+    if $stopped.exit_code != 0 { exit $stopped.exit_code }
 }

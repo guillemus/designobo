@@ -15,7 +15,7 @@ Builds are skipped when nothing they read changed (`tools/build.nu`). `BUILD_FOR
 | Command | What it checks | Also run after changing |
 |---|---|---|
 | `mise run check` | Type errors in the app, test tools and Nu scripts | |
-| `mise run test` | Design engine, database and renderer, without opening the app | |
+| `mise run test` | Design engine, database, renderer and the test scripts, without opening the app | |
 | `mise run test:headless` | The real app, hidden: UI, CLI, undo, notes, video. Also that the shipped app links | |
 | `mise run test:css` | Our renderer against Chrome | The renderer or CSS |
 | `mise run test:css-generated` | The same on 94,000 generated cases of every CSS property | The renderer or CSS |
@@ -24,6 +24,17 @@ Builds are skipped when nothing they read changed (`tools/build.nu`). `BUILD_FOR
 | `mise run test:e2e-asan` | The same run, looking for memory bugs. Needs Homebrew's `llvm@22` | |
 | `mise run test:tsan` | Data races in the renderer and headless tests. Takes minutes | What threads share |
 | `mise run test:cursor` | The pointer's shape while hovering and dragging | The cursor |
+
+`test:e2e`, `test:board`, `test:headless` and the CSS tests clear their last results as they start, so each takes a lock
+in the checkout's `tmp/locks` and a second run stops at once with "already locked" (`take-locks` in `tools/lib.nu`).
+`test:css` and `test:css-generated` share one, and so do `test:e2e` and `test:e2e-asan`. `test:headless` has one per
+results folder (`HEADLESS_ROOT`), and also locks its apps' ports in blocks of 200, over every checkout: one per case from
+`HEADLESS_PORT` (47600 unless set), to drive it, and 16 per case from 2600 below that, on which it's told of writes. Two
+runs at once need both a folder and ports of their own: `HEADLESS_PORT=44800` has none in common with the default.
+`test:tsan` runs the headless tests on the default ports.
+
+`tests/harness.nu` and `tests/css/judge.test.mjs`, part of `mise run test`, check that the test scripts fail when they
+should.
 
 `test:cursor` moves your real pointer and `test:tsan` slows the whole Mac. If someone's using it, ask first.
 
@@ -39,7 +50,8 @@ app may hold one of the 5. After 3 minutes without a slot a test fails and says 
   and instances' tests in `test`; each Chrome and `css-test` of `test:css` and `test:css-generated`.
 - **Not covered:** `bench`, `test:cursor`, `tools/`, and `build/css-test` or `build/designobo-fast` run by hand.
 
-To run something else that draws, put `tools/gpu-slot.nu` before it. The numbers are in `src/testing.odin` and
+To run something else that draws, put `tools/gpu-slot.nu` before it, and in Nu use `with-gpu-slot-for`, which ends what
+hangs before it keeps the slot from the others. The numbers are in `src/testing.odin` and
 `tools/lib.nu`. Don't raise them.
 
 ## Headless tests
@@ -108,7 +120,8 @@ mise run test:css-generated matrix-flex/  # one group
 mise run test:css-generated -update       # save the cases that differ now as known
 ```
 
-It fails when a case that isn't in `tests/css/generated-known.json` differs from Chrome, and prints which. To see one, run
+It fails when a case that isn't in `tests/css/generated-known.json` differs from Chrome, and prints which. It also fails
+when a sheet couldn't be measured, and `-update` then records nothing. To see one, run
 `./build/css-test <sheet> -keep` and look in `build/css/out`.
 
 When you support a new property or value, add it to the tables in `tests/css/generate.mjs`.

@@ -2,6 +2,7 @@
 # The board commands on a fresh database. After the set-up the parts run at once, each on a copy of
 # the set-up's database.
 use lib.nu *
+use ../tools/lib.nu [checkout-lock take-locks]
 
 const repo = path self ..
 const script = path self
@@ -351,6 +352,7 @@ def --env "main part" [name: string] {
 }
 
 def main [] {
+    take-locks [(checkout-lock board)] $script
     cd $repo
     rm -rf $out
     mkdir $out tmp
@@ -372,8 +374,8 @@ def main [] {
     }
     for result in $results { print --no-newline $result.stdout }
 
-    # A part that broke off exits with an error too.
-    let failed = (fails) + ($results | get exit_code | math sum)
+    # A part that broke off exits with an error too, a negative one when a signal ended it.
+    let failed = (fails) + ($results | get exit_code | math abs | math sum)
     if $failed > 0 {
         print $"($failed) failed"
         exit 1

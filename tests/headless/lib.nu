@@ -1,4 +1,5 @@
 use ../lib.nu [test-env]
+use ../../tools/lib.nu port-locks
 
 const repo = path self ../..
 
@@ -469,22 +470,46 @@ export def needs-gpu [file: string] {
     $source =~ '\bshot:|\brecord-real:|(?i)eyedrop|button:export|\bvideo'
 }
 
-export def run-case [file: string, port: int, dir: string] {
+# Names a folder of results in what is kept outside it, whichever folder it's in.
+export def root-id [dir: string] {
+    let hash = $dir | path expand | path split | path join | hash sha256 | str substring 0..<12
+    $"($dir | path basename)-($hash)"
+}
+
+# How far below HEADLESS_PORT the ports start on which the apps are told of writes, and how many each may
+# listen on (NOTIFY_PORTS in src/notify.odin).
+const notify_below = 2600
+const notify_ports = 16
+
+# A case's ports: the one its app is driven on, and the first of those it's told of writes on.
+export def case-ports [first: int, index: int] {
+    {control: ($first + $index), notify: ($first - $notify_below + $index * $notify_ports)}
+}
+
+# The locks of every port that a run of so many cases may use.
+export def run-locks [first: int, cases: int] {
+    if $cases * $notify_ports > $notify_below { error make {msg: $"($cases) cases need a larger notify_below"} }
+
+    let notify = $first - $notify_below
+    [...(port-locks $first $cases) ...(port-locks $notify ($cases * $notify_ports))] | uniq
+}
+
+export def run-case [file: string, ports: record<control: int, notify: int>, dir: string] {
     let name = $file | path parse | get stem
     let out = $"($dir)/($name)"
-    let db = $"($repo)/tmp/headless-($dir | path basename)-($name).db"
+    let db = $"($repo)/tmp/headless-(root-id $dir)-($name).db"
     rm -rf $out
     mkdir $out $"($dir)/fixtures"
 
     let vars = {
         HL_CASE: $file
-        HL_PORT: ($port | into string)
+        HL_PORT: ($ports.control | into string)
         HL_ROOT: $dir
         HL_OUT: $out
         HL_DB: $db
         HL_GPU: (if (needs-gpu $file) { "metal" } else { "null" })
         HL_CLOCK: ($env.HEADLESS_CLOCK? | default virtual)
-    } | merge (test-env ($port mod 200))
+    } | merge (test-env 0) | merge {DESIGNOBO_NOTIFY: $ports.notify}
     let script = $"use ($repo)/tests/headless/lib.nu *
 try { source ($file | path expand) } catch {|e| threw $e }
 finish"

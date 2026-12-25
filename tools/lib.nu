@@ -17,19 +17,31 @@ export def rm-db [file: string] {
     rm -f $file $"($file)-wal" $"($file)-shm"
 }
 
-def is-fresh [app: string] {
-    if not ($app | path exists) { return false }
-
-    let built_at = (ls $app).0.modified
-    let changed = ls $"($repo)/src/**/*.odin" | any {|source| $source.modified > $built_at }
-    not $changed
+# Builds build/designobo-fast unless it's up to date, which tools/build.nu knows from everything it reads.
+export def ensure-built [] {
+    cd $repo
+    let built = ^mise run build:fast | complete
+    if $built.exit_code != 0 { error make {msg: $"build:fast failed\n($built.stdout)($built.stderr)"} }
 }
 
-export def ensure-built [app: string = "build/designobo-fast"] {
-    if not (is-fresh $app) {
-        cd $repo
-        ^mise run build:fast | ignore
+# A file for lockf in this checkout, for what only one run at a time may use here.
+export def checkout-lock [name: string] { $repo | path join tmp/locks $name }
+
+# Starts a test script over under locks, unless it already has them: a second run that needs one of them
+# then stops at once ("already locked") instead of deleting what the first one is using. Call it before
+# anything else. lockf lets go of a lock when the script ends, however it does.
+export def --env take-locks [files: list<string>, script: string, args: list<string> = []] {
+    let held = $files | str join ":"
+    if $env.SUITE_LOCK? == $held {
+        # Not for what the script runs, which may be another suite.
+        hide-env SUITE_LOCK
+        return
     }
+
+    for file in $files { mkdir ($file | path dirname) }
+    $env.SUITE_LOCK = $held
+    let locked = $files | each {|file| [lockf -k -t 0 $file] } | flatten
+    exec ...$locked $nu.current-exe --no-config-file $script ...$args
 }
 
 export def --wrapped detach [log: string, ...cmd: string] {
@@ -117,16 +129,29 @@ export def run-together [jobs: list, --quiet]: nothing -> int {
     $results | where exit_code != 0 | length
 }
 
-# The locks that keep how many test processes draw at once, over every checkout and shell of the user,
-# to what the Mac can take. $TMPDIR would do for one shell only: others may have their own.
-export def gpu-slots [] {
+# A folder of locks over every checkout and shell of the user. $TMPDIR would do for one shell only: others
+# may have their own.
+def user-locks [name: string] {
     let folder = if $nu.os-info.name == "macos" {
-        ^getconf DARWIN_USER_TEMP_DIR | str trim | path join designobo-gpu
+        ^getconf DARWIN_USER_TEMP_DIR | str trim | path join $name
     } else {
-        $"/tmp/designobo-gpu-(^id -u | str trim)"
+        $"/tmp/($name)-(^id -u | str trim)"
     }
     mkdir $folder
     $folder
+}
+
+# The locks that keep how many test processes draw at once to what the Mac can take.
+export def gpu-slots [] { user-locks designobo-gpu }
+
+const port_block = 200
+
+# The locks of a range of ports, one for each block of them it touches: two runs with a port in common, from
+# any checkout, have a lock in common.
+export def port-locks [first: int, count: int] {
+    let folder = user-locks designobo-ports
+    let last = $first + ([$count 1] | math max) - 1
+    ($first // $port_block)..($last // $port_block) | each {|block| $"($folder)/($block * $port_block)" }
 }
 
 # As many as src/testing.odin's GPU_APPS and as long as its GPU_SLOT_WAIT: they share the locks.
@@ -150,4 +175,13 @@ export def --wrapped with-gpu-slot [...cmd: string] {
         stdout: ""
         stderr: $"no GPU slot came free in ($gpu_slot_wait): other tests hold every one of ($folder)/app-*"
     }
+}
+
+# with-gpu-slot for a command that may hang: ends it after limit, so that it can't keep the slot. The limit
+# goes inside the slot, and doesn't count the wait for one.
+export def --wrapped with-gpu-slot-for [limit: duration, ...cmd: string] {
+    let ran = with-gpu-slot timeout -k 10 ($limit / 1sec | into string) ...$cmd
+    if $ran.exit_code not-in [124 137] { return $ran }
+
+    $ran | update stderr $"($ran.stderr)\n($cmd | first 2 | str join ' ') was ended after ($limit)"
 }

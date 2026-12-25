@@ -32,6 +32,8 @@ import sdl "libs:dui/libs/sdl3"
 //	mise test:css [prefix...] [-update] [-keep]
 //
 // -shard=i/n draws only every nth fixture, so that several of these can share the work.
+// -results=file is for generated.mjs, which judges by itself: it writes what each fixture measured, and why
+// any couldn't be, without looking at baseline.json. It exits with 1 only when one couldn't.
 
 HERE :: #directory
 ROOT :: HERE + "/../.."
@@ -77,6 +79,12 @@ Known :: struct {
 	cells:     map[string]Off,
 	boxes:     map[string]f64,
 	warnings:  [dynamic]string,
+}
+
+// Results is what -results writes. A fixture is in one of them.
+Results :: struct {
+	results: map[string]Known,
+	errors:  map[string]string,
 }
 
 main :: proc() {
@@ -125,27 +133,32 @@ main :: proc() {
 	failed := 0
 	fresh := 0
 	results := make(map[string]Known)
+	errors := make(map[string]string)
 	for name, i in fixtures {
 		result, report, images, total, err := draw_fixture(name)
 
 		status := "ok"
 		problems := make([dynamic]string)
 		if err != "" {
+			errors[name] = err
 			append(&problems, err)
 		} else {
 			results[name] = result
-			if was, ok := baseline[name]; ok {
-				problems = worse(result, was)
-				improvements := improved(result, was)
-				if len(improvements) > 0 do status = "ok+"
-			} else {
-				append(&problems, "not in baseline.json: run with -update to record it")
+			if results_path == "" {
+				if was, ok := baseline[name]; ok {
+					problems = worse(result, was)
+					improvements := improved(result, was)
+					if len(improvements) > 0 do status = "ok+"
+				} else {
+					append(&problems, "not in baseline.json: run with -update to record it")
+				}
 			}
 		}
 
+		// -update records a difference, but there is nothing to record of a fixture that didn't draw.
 		has_problems := len(problems) > 0
-		if has_problems && update do status = "new"
-		if has_problems && !update do status = "FAIL"
+		if has_problems do status = "FAIL"
+		if has_problems && update && err == "" do status = "new"
 		if status == "FAIL" do failed += 1
 		if status == "new" do fresh += 1
 
@@ -191,7 +204,9 @@ main :: proc() {
 		}
 	}
 
-	if update {
+	if update && len(errors) > 0 {
+		fmt.printfln("baseline.json left as it was: %d fixtures didn't draw", len(errors))
+	} else if update {
 		next := make(map[string]Known)
 		for name, known in baseline {
 			next[name] = known
@@ -205,8 +220,15 @@ main :: proc() {
 	}
 
 	if results_path != "" {
-		data, _ := json.marshal(results)
-		_ = os.write_entire_file(results_path, data)
+		data, marshal_err := json.marshal(Results{results, errors})
+		if marshal_err != nil {
+			fmt.eprintfln("css: can't write the results: %v", marshal_err)
+			os.exit(1)
+		}
+		if write_err := os.write_entire_file(results_path, data); write_err != nil {
+			fmt.eprintfln("css: can't write %s: %v", results_path, write_err)
+			os.exit(1)
+		}
 	}
 
 	elapsed := time.duration_seconds(time.since(start))
@@ -536,7 +558,8 @@ draw_fixture :: proc(
 	}
 	render.put_frame(frame.doc, frame_root)
 	canvas, settled := shoot(w, h)
-	if !settled do append(&report, "the canvas never went idle")
+	// Something was still loading or changing, so what it shows is no measurement.
+	if !settled do return result, report, images, 0, "the canvas never went idle"
 
 	chrome_png_path := fmt.tprintf("%s%s.png", CHROME_DIR, name)
 	chrome, chrome_err := load_png(chrome_png_path)
@@ -1048,7 +1071,11 @@ box_off :: proc(off: f64) -> string {
 read_baseline :: proc() -> map[string]Known {
 	baseline := make(map[string]Known)
 	data, err := os.read_entire_file(BASELINE, context.allocator)
-	if err != nil do return baseline
+	if err == .Not_Exist do return baseline
+	if err != nil {
+		fmt.eprintfln("css: can't read baseline.json: %v", err)
+		os.exit(1)
+	}
 
 	parsed, parse_err := json.parse(data)
 	if parse_err != nil {
@@ -1147,9 +1174,15 @@ write_baseline :: proc(baseline: map[string]Known) {
 	}
 	strings.write_string(&builder, "}\n")
 
+	// Whole or not at all.
+	PART :: BASELINE + ".part"
 	baseline_bytes := transmute([]u8)strings.to_string(builder)
-	if err := os.write_entire_file(BASELINE, baseline_bytes); err != nil {
+	err := os.write_entire_file(PART, baseline_bytes)
+	if err == nil do err = os.rename(PART, BASELINE)
+	if err != nil {
+		_ = os.remove(PART)
 		fmt.eprintfln("css: can't write baseline.json: %v", err)
+		os.exit(1)
 	}
 }
 

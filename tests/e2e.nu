@@ -2,7 +2,7 @@
 # End to end: a hidden app on a fresh database seeded from the fixtures, driven through real input
 # (DESIGNOBO_DO steps), then reopened to check what it saved. Shots land in build/test/e2e. The
 # parts run at once, each on its own database and control port (E2E_PORT and the three after).
-use ../tools/lib.nu [repo rm-db]
+use ../tools/lib.nu [repo rm-db checkout-lock take-locks]
 use lib.nu [is fails test-env]
 
 const script = path self
@@ -21,21 +21,48 @@ def --env expect [file: string, needle: string, what: string] {
     }
 }
 
-def --wrapped to-log [log: string, ...cmd: string] {
+# Runs a command, adds what it says to a log and gives its exit code, which the caller has to look at.
+def --wrapped code-of [log: string, ...cmd: string]: any -> int {
     let result = $in | default "" | ^($cmd.0) ...($cmd | skip 1) o+e>| complete
     $result.stdout | save --append $log
     $result.exit_code
 }
 
-# Only runs that take a picture need the GPU, and they wait for each other to be done with it.
-def drive [log: string, steps: string] {
-    let gpu = if ($steps | str contains "shot:") { "metal" } else { "null" }
-    with-env {DESIGNOBO_DO: $steps, DESIGNOBO_GPU: $gpu} { to-log $log (app) app }
+def --env passed [code: int, log: string, what: string] {
+    if $code != 0 { is false $"($what | str substring 0..<200) exited with ($code), see ($log)" }
 }
 
-def --wrapped session-tool [log: string, ...args: string] { to-log $log tools/session.nu ...$args }
+# Runs a command into a log, and fails the part when the command does.
+def --env --wrapped to-log [log: string, ...cmd: string] {
+    let code = $in | code-of $log ...$cmd
+    passed $code $log ($cmd | str join " ")
+}
 
-def --wrapped cli [log: string, ...args: string] { $in | to-log $log (app) ...$args }
+# For a command that has to fail: fails the part when it doesn't, or when it fails without saying why.
+def --env --wrapped fails-saying [why: string, what: string, log: string, ...cmd: string] {
+    let said_before = try { open --raw $log | str length } catch { 0 }
+    let code = $in | code-of $log ...$cmd
+    let said = open --raw $log | str substring $said_before..
+    # Past 127 it crashed.
+    is ($code in 1..127 and ($said | str contains $why)) $what
+}
+
+# Only runs that take a picture need the GPU, and they wait for each other to be done with it.
+def --env drive [log: string, steps: string] {
+    let gpu = if ($steps | str contains "shot:") { "metal" } else { "null" }
+    let code = with-env {DESIGNOBO_DO: $steps, DESIGNOBO_GPU: $gpu} { code-of $log (app) app }
+    passed $code $log $"the app, with ($steps),"
+}
+
+def --env --wrapped session-tool [log: string, ...args: string] { to-log $log tools/session.nu ...$args }
+
+def --env --wrapped cli [log: string, ...args: string] { $in | to-log $log (app) ...$args }
+
+# Fills a database with the test designs.
+def --env seed [db: string] {
+    let code = with-env {DESIGNOBO_DB: $db} { code-of $"($out)/seed.log" (app) seed }
+    passed $code $"($out)/seed.log" $"seeding ($db)"
+}
 
 def section [log: string, name: string] {
     let rest = open --raw $log | lines | skip until { $in == $"-- ($name)" } | skip 1
@@ -81,7 +108,8 @@ def --env onboarding [] {
     $env.DESIGNOBO_DB = "tmp/e2e-welcome-existing.db"
     let log = $"($out)/welcome-existing.log"
     touch $env.DESIGNOBO_DB
-    is ((cli $log new-project Existing) == 0) "created a project before first setup"
+    cli $log new-project Existing
+    expect $log 'project ' "created a project before first setup"
     drive $log $"($setup);key:esc;idle;status"
     expect $log "at dashboard, 1 projects" "first setup leaves an existing library alone"
 }
@@ -128,6 +156,17 @@ def --env editor [] {
     is ($moved != "" and (open --raw $log | str contains $"103-0 at ($moved)")) "the move was saved"
     expect $log '"Hello from the desktop" (text)' "the text edit was saved"
 
+    # A shot that can't be saved, as its path is a folder.
+    for kind in [png tif] {
+        let log = $"($out)/blocked-($kind).log"
+        let picture = $"($out)/blocked.($kind)"
+        mkdir $picture
+        # With env, as a failure counted inside with-env is lost.
+        let shoot = [env $"DESIGNOBO_DO=idle;shot:($picture)" DESIGNOBO_GPU=metal (app) app]
+        fails-saying $"FAIL shot:($picture): can't save it" $"a ($kind) that can't be saved fails the app" $log ...$shoot
+        is (not (open --raw $log | str contains $"shot ($picture)")) "and isn't said to be saved"
+    }
+
     # An agent's turn through the CLI: add a frame and draw it; the app then shows it.
     let log = $"($out)/cli.log"
     cli $log ls 3
@@ -139,7 +178,10 @@ def --env editor [] {
     expect $log 'frame 103 "Landing"' "the CLI lists frames"
     expect $log '>Hello from the desktop</p>' "the edited text is stored as typed"
     expect $log 'wrote ' "the CLI writes HTML into a new frame"
-    expect $log $"($out)/agent.png" "the CLI draws the frame"
+    # On a line of its own: "can't save PATH" names it too.
+    let picture = $"($out)/agent.png"
+    let drawn = open --raw $log | lines | any { $in in [$picture ($picture | path expand)] }
+    is ($drawn and ($picture | path exists)) "the CLI draws the frame"
     let log = $"($out)/agent.log"
     drive $log "open:Fidelity loop;page:Main;idle;status;frame:Agent card;key:shift+2;idle;layers"
     expect $log '5 frames' "the app shows the agent's frame"
@@ -166,13 +208,7 @@ def --env session [] {
     session-tool $log start e2e
     session-tool $log do snapshot "hover:@Fidelity loop" "click:@Star Fidelity" "click:@project:Fidelity loop#1" idle "click:@tab:Layers" "click:@layer:Landing" status
     session-tool $log cli ls 3
-    let missed_code = session-tool $log do "click:@nothing like this"
-    let missed = if $missed_code == 0 {
-        "missing target passed"
-    } else {
-        "missing target failed the command"
-    }
-    $"($missed)\n" | save --append $log
+    fails-saying "nothing like this" "aiming at nothing fails" $log tools/session.nu do "click:@nothing like this"
     session-tool $log do home idle "hover:@project:Lumen design" "click:@button:Star Lumen design" "hover:@project:Astryx" "click:@button:Star Astryx" idle status
     session-tool $log do "press:@project:Astryx" "glide:500,300" "glide:150,288" "release" wait:300 home idle status
     session-tool $log do key:cmd+k "type:library astryx" wait:100 key:enter idle status
@@ -186,7 +222,6 @@ def --env session [] {
 
     expect $log 'project "Fidelity loop"' "a snapshot names what's on screen"
     expect $log 'selection: 103-0' "clicks aim at layers by name"
-    expect $log 'missing target failed the command' "aiming at nothing fails"
     expect $log 'favorites: Fidelity loop, Lumen design, Astryx' "starring a project adds it to Favorites"
     expect $log 'favorites: Astryx, Fidelity loop, Lumen design' "a favorite dragged onto another takes its place"
     expect $log 'page "Astryx (Meta)"' "⌘K jumps to a page by a word of its project and one of its name"
@@ -207,16 +242,14 @@ def --env live [] {
     session-tool $log cli text 160 160-3 "Live from an agent"
     session-tool $log do wait:150 "frame:Task card" layers status
 
-    [A B C] | par-each {|agent|
-        for i in 1..8 {
-            let result = with-env {DESIGNOBO_DB: $env.SESSION_DB} {
-                ^(app) write 160 $"<i>($agent)($i)</i>" | complete
-            }
-            if $result.exit_code != 0 {
-                $"write ($agent)($i) failed\n" | save --append $log
+    let codes = [A B C] | par-each {|agent|
+        1..8 | each {|i|
+            with-env {DESIGNOBO_DB: $env.SESSION_DB} {
+                code-of $"($out)/live-($agent).log" (app) write 160 $"<i>($agent)($i)</i>"
             }
         }
-    } | ignore
+    } | flatten
+    is ($codes == (1..24 | each { 0 })) "every agent's write succeeds"
     let html = with-env {DESIGNOBO_DB: $env.SESSION_DB} { ^(app) html 160 }
     let writes = ($html | split row '<i id=' | length) - 1
     $"parallel writes: ($writes)\n" | save --append $log
@@ -250,7 +283,7 @@ def --env pages [] {
     session-tool $log cli pages delete 13 -force
     session-tool $log do glide:900,350 wait:100 release
     session-tool $log do wait:100 status
-    session-tool $log cli html 162
+    fails-saying 'no frame 162' "and a drag under way doesn't bring its frame back" $log tools/session.nu cli html 162
     session-tool $"($out)/pages-quick.log" do click:@page:Flows click:@page:Parts wait:100 snapshot
     session-tool $"($out)/pages-dbl.log" do dbl:@page:Flows wait:100 snapshot
     session-tool $"($out)/pages-away.log" do click:@page:Parts wait:100 snapshot
@@ -273,7 +306,6 @@ def --env pages [] {
     expect $log 'page "Screens" (3 pages), 2 frames' "a frame moved away leaves the page and one moved in joins it"
     expect $log '156-0 "Nav item" at 0,1200' "where the CLI put it"
     expect $log 'page "Parts" (2 pages), 7 frames' "deleting the page on screen opens another"
-    expect $log 'no frame 162' "and a drag under way doesn't bring its frame back"
     let opened = open --raw $"($out)/pages-quick.log" | str contains 'page "Parts", tool'
     is ($opened and (do $rows pages-quick) == [Flows Parts]) "a quick click on the next page opens it without renaming it"
     is ((do $rows pages-dbl) == ["Flows (typing)" Parts]) "a double click on a page renames it"
@@ -284,7 +316,7 @@ def --env pages [] {
 
 def --env license [] {
     let base = "tmp/e2e-license.db"
-    with-env {DESIGNOBO_DB: $base} { ^(app) seed | ignore }
+    seed $base
 
     let now = date now | into int | $in // 1_000_000_000
     let days_ago = {|days| $now - $days * $day_s }
@@ -297,16 +329,16 @@ def --env license [] {
         let db = $"tmp/e2e-license-($name).db"
         rm-db $db
         cp $base $db
-        if $sql != "" { ^sqlite3 $db $sql }
+        if $sql != "" { ^sqlite3 -bail $db $sql }
 
         let log = $"($out)/license-($name).log"
         let vars = {DESIGNOBO_DB: $db, DESIGNOBO_FAKE_POLAR: $polar}
         let all_steps = $"wait:200;idle;($steps);status;shot:($out)/license-($name).png"
-        with-env ($vars | insert DESIGNOBO_DO $all_steps | insert DESIGNOBO_GPU metal) { to-log $log (app) app }
+        let app_code = with-env ($vars | insert DESIGNOBO_DO $all_steps | insert DESIGNOBO_GPU metal) { code-of $log (app) app }
 
         "-- saved\n" | save --append $log
-        with-env $vars { to-log $log (app) license }
-        $log
+        let cli_code = with-env $vars { code-of $log (app) license }
+        {name: $name, log: $log, app: $app_code, cli: $cli_code}
     }
     let pref = {|db, key|
         ^sqlite3 $db $"SELECT value FROM prefs WHERE key = '($key)'" | into int
@@ -314,7 +346,7 @@ def --env license [] {
     let open = "click:@Commercial trial;idle"
     let activate = "click:@License key;type:DESIGNOBO-FAKE;click:@Activate;wait:300;idle"
 
-    [
+    let attempts = [
         [name, polar, sql, steps];
         [personal, ok, "", $"see:!@banner:Using Designobo at work?;($open);see:@Free for personal use;see:@30 days left"]
         [trial-over, ok, $"INSERT INTO prefs VALUES \('first_seen', '(do $days_ago 31)')", "see:@Trial expired;see:@banner:Using Designobo at work?;click:@Not now;idle;see:!@banner:Using Designobo at work?"]
@@ -328,7 +360,11 @@ def --env license [] {
         [offline-15, offline, (do $saved (do $days_ago 15)), "see:@License not checked;key:cmd+,;idle;see:@status:Not checked for 14 days"]
         [offline-3, offline, (do $saved (do $days_ago 3)), "see:!@Commercial trial"]
         [remove, ok, (do $saved $now), "key:cmd+,;idle;click:@Remove from this Mac;wait:300;idle;see:@Free for personal use;key:esc;idle;see:@Commercial trial"]
-    ] | par-each {|it| do $attempt $it.name $it.polar $it.sql $it.steps } | ignore
+    ] | par-each --keep-order {|it| do $attempt $it.name $it.polar $it.sql $it.steps }
+    for ran in $attempts {
+        passed $ran.app $ran.log $"the app of license-($ran.name)"
+        passed $ran.cli $ran.log $"designobo license, after license-($ran.name),"
+    }
 
     let log = $"($out)/license-personal.log"
     expect $log 'license Personal' "a new install is personal use"
@@ -392,6 +428,7 @@ def --env "main part" [name: string] {
 }
 
 def main [...parts: string] {
+    take-locks [(checkout-lock e2e)] $script $parts
     cd $repo
     rm -rf $out
     glob tmp/e2e{.db,-}* | each {|file| rm -rf $file } | ignore
@@ -406,7 +443,8 @@ def main [...parts: string] {
     $env.DESIGNOBO_CLOCK = "virtual"
     $env.DESIGNOBO_HZ = "60"
     load-env (test-env 210)
-    ^(app) seed | ignore
+    seed $env.DESIGNOBO_DB
+    if (fails) > 0 { exit 1 }
 
     let parts = if ($parts | is-empty) {
         [onboarding editor session live pages license]
@@ -424,5 +462,6 @@ def main [...parts: string] {
 
     print ($parts | zip $results | each {|it| $"($it.0) ($it.1.took)" } | str join ", ")
     print $"shots in ($out)"
-    exit ($results | get exit_code | math sum)
+    # Counted, not added up: a part that a signal ended has a negative one.
+    exit ($results | where exit_code != 0 | length)
 }

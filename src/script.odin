@@ -220,13 +220,18 @@ step_shot :: proc(ui: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 	pixels := render.host.pixels
 	w := render.host.pixels_w
 	h := render.host.pixels_h
+	saved: bool
 	if strings.has_suffix(script.shot, ".tif") {
-		save_tiff(script.shot, pixels, w, h)
-	} else if !save_png(script.shot, pixels, int(w), int(h)) {
-		say("can't save %s", script.shot)
+		saved = save_tiff(script.shot, pixels, w, h)
+	} else {
+		saved = save_png(script.shot, pixels, int(w), int(h))
 	}
 
-	say("shot %s (%dx%d)", script.shot, w, h)
+	if saved {
+		say("shot %s (%dx%d)", script.shot, w, h)
+	} else {
+		fail("shot:%s: can't save it", script.shot)
+	}
 	script.shot = ""
 	render.host.pixels = nil
 	return .Next
@@ -966,7 +971,7 @@ record_sink :: proc(pixels: []u8, at: u64, mouse: [3]f32) {
 	script.record_sunk += 1
 }
 
-save_tiff :: proc(path: string, pixels: []u8, w, h: u32) {
+save_tiff :: proc(path: string, pixels: []u8, w, h: u32) -> bool {
 	if dir, _ := os.split_path(path); dir != "" {
 		_ = os.make_directory_all(dir)
 	}
@@ -1015,9 +1020,7 @@ save_tiff :: proc(path: string, pixels: []u8, w, h: u32) {
 		file_bytes[alpha_at] = 255
 	}
 
-	if err := os.write_entire_file(path, file_bytes); err != nil {
-		say("can't save %s: %v", path, err)
-	}
+	return os.write_entire_file(path, file_bytes) == nil
 }
 
 record_start :: proc(path: string) {

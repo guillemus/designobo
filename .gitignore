@@ -3,6 +3,7 @@ __pycache__/
 animations/
 tmp/
 libs/dui/*.a
+libs/dui/*.a.tag
 libs/dui/*.lib
 libs/dui/*.spv
 libs/dui/*.dxil
