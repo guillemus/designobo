@@ -2,9 +2,13 @@
 package dui
 
 import "base:runtime"
+import "core:math"
 import "core:os"
+import "core:strconv"
+import "core:strings"
 import "core:sync"
 import "core:thread"
+import resvg "libs/resvg"
 
 // Reads an image's bytes by its source; called on a decode thread.
 Image_Source :: proc(src: string, allocator: runtime.Allocator) -> ([]u8, bool)
@@ -13,6 +17,9 @@ Image_Source :: proc(src: string, allocator: runtime.Allocator) -> ([]u8, bool)
 DECODE_THREADS :: 3
 // Decodes running or waiting to be taken at most; workers wait past this, so memory stays bounded.
 DECODE_MAX_DONE :: 8
+// The longest an svg's side is taken to be, px.
+@(private = "file")
+SVG_FILE_MAX :: 1 << 15
 
 // `src` is copied. `bytes`, if set, is decoded instead of reading `src` and becomes the
 // decoder's: allocate it with runtime.heap_allocator(). Without bytes, `source` reads `src` on
@@ -53,7 +60,7 @@ Decoder :: struct {
 	thread_context: Maybe(runtime.Context),
 }
 
-// Decodes image bytes in any format ImageIO reads, scaled down so the longest side fits
+// Decodes image bytes in any format ImageIO reads, or an svg with its size, scaled down so the longest side fits
 // `max_px` (0 keeps the full size), with a mip chain when `mips` is set.
 image_decode :: proc(
 	bytes: []u8,
@@ -64,6 +71,16 @@ image_decode :: proc(
 	decoded: Decoded,
 	ok: bool,
 ) {
+	if size, is_svg := svg_file_size(bytes); is_svg {
+		decoded = svg_file_decode(bytes, size, max_px, allocator) or_return
+		if mips {
+			w := int(decoded.w)
+			h := int(decoded.h)
+			decoded.pixels, decoded.levels = build_mips(decoded.pixels, w, h, allocator)
+		}
+		return decoded, true
+	}
+
 	full_w, full_h, _, sized := image_size(bytes)
 	if !sized do return {}, false
 
@@ -99,6 +116,8 @@ image_decode_file :: proc(
 
 // An image's full size without decoding it, and its density (2 for @2x) from its DPI.
 image_probe :: proc(bytes: []u8) -> (size: [2]i32, density: int, ok: bool) {
+	if svg_size, is_svg := svg_file_size(bytes); is_svg do return svg_size, 1, true
+
 	w, h, image_density, sized := image_size(bytes)
 	return {i32(w), i32(h)}, image_density, sized
 }
@@ -266,6 +285,57 @@ decode_worker :: proc(decoder: ^Decoder) {
 			decoder.wake(decoder.wake_user)
 		}
 	}
+}
+
+// The width and height on the root of an svg, which has to start the bytes.
+@(private = "file")
+svg_file_size :: proc(bytes: []u8) -> (size: [2]i32, ok: bool) {
+	markup := string(bytes)
+	if !strings.has_prefix(markup, "<svg") do return {}, false
+
+	tag := markup[:max(strings.index_byte(markup, '>'), 0)]
+	for name, axis in ([2]string{` width="`, ` height="`}) {
+		at := strings.index(tag, name)
+		if at < 0 do return {}, false
+
+		value := tag[at + len(name):]
+		length := strconv.parse_f64(value[:max(strings.index_byte(value, '"'), 0)]) or_return
+		if length <= 0 || length > SVG_FILE_MAX do return {}, false
+
+		size[axis] = max(i32(math.round(length)), 1)
+	}
+	return size, true
+}
+
+// Drawn with its longest side at max_px, bigger or smaller than its own size.
+@(private = "file")
+svg_file_decode :: proc(
+	bytes: []u8,
+	size: [2]i32,
+	max_px: int,
+	allocator: runtime.Allocator,
+) -> (
+	Decoded,
+	bool,
+) {
+	BLACK :: 0x000000ff // RGBA
+
+	doc := resvg.parse(raw_data(bytes), uint(len(bytes)), BLACK)
+	if doc == nil do return {}, false
+	defer resvg.free(doc)
+
+	scale := f32(1)
+	if max_px > 0 do scale = f32(max_px) / f32(max(size.x, size.y))
+	w := max(i32(math.round(f32(size.x) * scale)), 1)
+	h := max(i32(math.round(f32(size.y) * scale)), 1)
+
+	pixels := make([]u8, int(w) * int(h) * 4, allocator)
+	if !resvg.render(doc, u32(w), u32(h), 0, u32(h), raw_data(pixels)) {
+		delete(pixels, allocator)
+		return {}, false
+	}
+
+	return {pixels = pixels, w = w, h = h, levels = 1, size = size}, true
 }
 
 @(private)

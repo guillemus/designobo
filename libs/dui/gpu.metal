@@ -96,6 +96,41 @@ float sd_round_box(
     return (metal::min(metal::max(q_1.x, q_1.y), 0.0) + metal::length(metal::max(q_1, metal::float2(0.0)))) - rad_1;
 }
 
+// A box some of whose corners reach past its middle: each corner cuts it wherever it goes. Corners
+// that don't fit a side, as when the box is snapped smaller, all shrink alike.
+float sd_large_corners(
+    metal::float2 p,
+    metal::float2 half_size,
+    metal::float4 rx_in,
+    metal::float4 ry_in
+) {
+    metal::float4 ry_own = metal::select(rx_in, ry_in, ry_in > metal::float4(0.0));
+    float sum_x = metal::max(rx_in.x + rx_in.y, rx_in.w + rx_in.z);
+    float sum_y = metal::max(ry_own.x + ry_own.w, ry_own.y + ry_own.z);
+    float fit = metal::min(1.0, metal::min(2.0 * half_size.x / metal::max(sum_x, 0.001), 2.0 * half_size.y / metal::max(sum_y, 0.001)));
+    metal::float4 rx = rx_in * fit;
+    metal::float4 ry = ry_own * fit;
+    metal::float2 e = metal::abs(p) - half_size;
+    float d = metal::max(e.x, e.y);
+    const metal::float2 signs[4] = {
+        metal::float2(-1.0, -1.0), metal::float2(1.0, -1.0),
+        metal::float2(1.0, 1.0), metal::float2(-1.0, 1.0)
+    };
+    for (uint i = 0u; i < 4u; i++) {
+        metal::float2 rad = metal::float2(rx[i], ry[i]);
+        if (metal::any(rad <= metal::float2(0.0))) {
+            continue;
+        }
+        metal::float2 q = ((p * signs[i]) - half_size) + rad;
+        if (metal::all(q > metal::float2(0.0))) {
+            float k0 = metal::length(q / rad);
+            float k1 = metal::length(q / (rad * rad));
+            d = metal::max(d, (k0 * (k0 - 1.0)) / k1);
+        }
+    }
+    return d;
+}
+
 float sd_ellipse_box(
     metal::float2 p_2,
     metal::float2 half_size_1,
@@ -109,6 +144,9 @@ float sd_ellipse_box(
     if (_e4 <= 0.0) {
         float _e7 = sd_round_box(p_2, half_size_1, r_2);
         return _e7;
+    }
+    if (metal::any(r_2 > metal::float4(half_size_1.x)) || metal::any(ry > metal::float4(half_size_1.y))) {
+        return sd_large_corners(p_2, half_size_1, r_2, ry);
     }
     float _e8 = corner_radius(p_2, r_2);
     rad = metal::float2(metal::min(_e8, half_size_1.x), metal::min(_e4, half_size_1.y));
@@ -1113,7 +1151,7 @@ float dash_pattern(
     float period = {};
     if (style_1 == 2u) {
         float span = closed_1 ? len_1 : (len_1 - w_3);
-        float period_1 = span / metal::max(metal::rint(span / (2.0 * w_3)), 1.0);
+        float period_1 = span / metal::max(metal::floor((span / (2.0 * w_3)) + 0.5), 1.0);
         float at_7 = closed_1 ? t_3 : (t_3 - (w_3 * 0.5));
         float m = at_7 - (metal::floor(at_7 / metal::max(period_1, 0.001)) * period_1);
         float along = (span <= 0.0) ? metal::abs(at_7) : metal::min(m, period_1 - m);
@@ -1145,7 +1183,7 @@ float dash_pattern(
         period = _e78 + _e83;
     }
     float _e86 = dg.x;
-    float at_8 = closed_1 ? (t_3 + (_e86 * 0.5)) : t_3;
+    float at_8 = t_3;
     float _e91 = period;
     float _e94 = period;
     float m_1 = at_8 - (metal::floor(at_8 / _e91) * _e94);
@@ -1224,8 +1262,6 @@ metal::float2 perimeter_pos(
             }
         }
     }
-    float _e206 = pos;
-    pos = _e206 + (q_3.x * 0.5);
     float _e211 = pos;
     float _e212 = pos;
     return metal::float2(_e211 - (metal::floor(_e212 / metal::max(len_2, 0.001)) * len_2), len_2);
@@ -1542,6 +1578,11 @@ float polygon_distance(
             metal::float2 _e39 = word_v2_((at_5 + 1u) + (_e35 * 2u), bands, _buffer_sizes);
             uint _e42 = j;
             metal::float2 _e46 = word_v2_((at_5 + 1u) + (_e42 * 2u), bands, _buffer_sizes);
+            if (metal::max(_e39.x, _e46.x) > 100000000.0) {
+                uint _e200 = i_14;
+                j = _e200;
+                continue;
+            }
             metal::float2 e_2 = _e46 - _e39;
             metal::float2 w_8 = p_18 - _e39;
             metal::float2 b_7 = w_8 - (e_2 * metal::clamp(metal::dot(w_8, e_2) / metal::max(metal::dot(e_2, e_2), 0.000000000001), 0.0, 1.0));
@@ -2123,9 +2164,12 @@ fragment fsOutput fs(
                                     metal::float4 bw = v.uv;
                                     metal::float2 lo_7 = v.rect.xy + metal::float2(v.uv.w, v.uv.x);
                                     metal::float2 hi_5 = (v.rect.xy + v.rect.zw) - metal::float2(v.uv.y, v.uv.z);
-                                    metal::float4 shrink_1 = metal::float4(metal::max(v.uv.x, v.uv.w), metal::max(v.uv.x, v.uv.y), metal::max(v.uv.z, v.uv.y), metal::max(v.uv.z, v.uv.w));
-                                    metal::float4 ir = metal::max(v.radii - shrink_1, metal::float4(0.0));
-                                    metal::float4 _e520 = inner_radii_y(v.radii_y, shrink_1);
+                                    metal::float4 outer_ry = metal::select(v.radii, v.radii_y, v.radii_y > metal::float4(0.0));
+                                    metal::float4 ir = metal::max(v.radii - v.uv.wyyw, metal::float4(0.0));
+                                    metal::float4 iry = metal::max(outer_ry - v.uv.xxzz, metal::float4(0.0));
+                                    metal::bool4 cornered = (ir > metal::float4(0.0)) & (iry > metal::float4(0.0));
+                                    ir = metal::select(metal::float4(0.0), ir, cornered);
+                                    metal::float4 _e520 = metal::select(metal::float4(0.0), iry, cornered);
                                     if (hi_5.x > lo_7.x) {
                                         local_2 = hi_5.y > lo_7.y;
                                     } else {
@@ -2143,7 +2187,8 @@ fragment fsOutput fs(
                                     uint style_3 = v.extra.y & 255u;
                                     if (style_3 != 0u) {
                                         float _e554 = s;
-                                        float _e557 = dash_mask(p_20, half_size_7, v.radii, bw, stroke_width, 0.0, stroke_width, style_3);
+                                        float side_width = bw[border_side(pos_4 - v.rect.xy, v.rect.zw, bw)];
+                                        float _e557 = dash_mask(p_20, half_size_7, v.radii, bw, side_width, 0.0, side_width, style_3);
                                         s = _e554 * _e557;
                                     }
                                     uint sides = (v.extra.y >> 8u) & 15u;
