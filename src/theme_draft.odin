@@ -13,9 +13,18 @@ import "libs:dui"
 // A theme's changes that aren't saved yet, kept until Save writes them or Discard drops them, even
 // while another project is open. The canvas draws the saved theme with them on top.
 
+Theme_Edit :: struct {
+	light, dark: Maybe(string),
+}
+
+theme_overlay :: proc(saved: design.Theme_Var, edit: Theme_Edit) -> design.Theme_Var {
+	return {edit.light.? or_else saved.light, edit.dark.? or_else saved.dark}
+}
+
 Theme_Draft :: struct {
 	arena:             virtual.Arena,
-	changes:           map[string]design.Theme_Var,
+	changes:           map[string]Theme_Edit,
+	guidelines_base:   string,
 	guidelines:        string,
 	guidelines_edited: bool,
 	rev:               i64,
@@ -53,7 +62,7 @@ theme_draft_make :: proc(theme_id: i64) -> ^Theme_Draft {
 	}
 
 	draft := new(Theme_Draft, runtime.heap_allocator())
-	draft.changes = make(map[string]design.Theme_Var, virtual.arena_allocator(&draft.arena))
+	draft.changes = make(map[string]Theme_Edit, virtual.arena_allocator(&draft.arena))
 	theme_drafts[theme_id] = draft
 
 	return draft
@@ -75,8 +84,8 @@ theme_draft_apply :: proc(designs: ^Designs) {
 	for name, value in designs.theme.vars {
 		designs.theme_edited.vars[name] = value
 	}
-	for name, value in draft.changes {
-		designs.theme_edited.vars[name] = value
+	for name, edit in draft.changes {
+		designs.theme_edited.vars[name] = theme_overlay(designs.theme.vars[name], edit)
 	}
 
 	if draft.rev == 0 || draft.saved_rev != designs.theme_saved_rev {
@@ -104,28 +113,24 @@ theme_draft_set :: proc(name, value: string) {
 	saved_value := saved.light
 	if dark do saved_value = saved.dark
 
-	new_value := value
-	if was_saved && same_theme_value(saved_value, value) {
-		new_value = saved_value
-	}
-
 	draft := theme_draft_make(designs.theme_id)
 	draft_allocator := virtual.arena_allocator(&draft.arena)
-	if dark {
-		next.dark = new_value
+	next_edit := draft.changes[name]
+	mode := &next_edit.light
+	if dark do mode = &next_edit.dark
+	if was_saved && same_theme_value(saved_value, value) {
+		mode^ = nil
 	} else {
-		next.light = new_value
+		mode^ = strings.clone(value, draft_allocator)
 	}
-	next.light = strings.clone(next.light, draft_allocator)
-	next.dark = strings.clone(next.dark, draft_allocator)
 
-	if was_saved && next == saved {
+	if next_edit.light == nil && next_edit.dark == nil {
 		delete_key(&draft.changes, name)
 	} else if name in draft.changes {
-		draft.changes[name] = next
+		draft.changes[name] = next_edit
 	} else {
 		name_copy := strings.clone(name, draft_allocator)
-		draft.changes[name_copy] = next
+		draft.changes[name_copy] = next_edit
 	}
 
 	draft.rev = 0
@@ -159,7 +164,11 @@ theme_guidelines :: proc() -> string {
 
 theme_guidelines_set :: proc(text: string) {
 	draft := theme_draft_make(app.designs.theme_id)
-	draft.guidelines = strings.clone(text, virtual.arena_allocator(&draft.arena))
+	allocator := virtual.arena_allocator(&draft.arena)
+	if !draft.guidelines_edited {
+		draft.guidelines_base = strings.clone(app.designs.theme_guidelines, allocator)
+	}
+	draft.guidelines = strings.clone(text, allocator)
 	draft.guidelines_edited =
 		guideline_lines(text) != guideline_lines(app.designs.theme_guidelines)
 }
@@ -205,27 +214,59 @@ theme_change_count :: proc() -> int {
 theme_draft_save :: proc() -> bool {
 	draft := theme_draft_get()
 	if draft == nil do return true
-	if !db_saved(theme_draft_save_tx(draft), "Can't save theme") do return false
+	ok, err := theme_draft_save_tx(draft)
+	if !db_saved(err, "Can't save theme") || !ok do return false
 
 	theme_draft_drop()
 	return true
 }
 
 @(private = "file")
-theme_draft_save_tx :: proc(draft: ^Theme_Draft) -> (err: db.Error) {
+theme_draft_save_tx :: proc(draft: ^Theme_Draft) -> (ok: bool, err: db.Error) {
 	db.begin() or_return
-	defer if err != nil do db.rollback()
+	defer if !ok || err != nil do db.rollback()
 
 	theme_id := app.designs.theme_id
-	for name, value in draft.changes {
-		db.theme_set_var(theme_id, {name, value.light, value.dark}) or_return
-	}
-	if draft.guidelines_edited {
-		db.theme_set_guidelines(theme_id, guideline_lines(draft.guidelines)) or_return
-	}
-
+	saved := theme_write_changes(
+		theme_id,
+		draft.changes,
+		draft.guidelines_edited,
+		draft.guidelines_base,
+		guideline_lines(draft.guidelines),
+	) or_return
+	if !saved do return false, nil
 	db.project_touch(app.project.id) or_return
-	return db.commit()
+	return true, db.commit()
+}
+
+// Both editors call this inside BEGIN IMMEDIATE. Only replace modes the user edited.
+theme_write_changes :: proc(
+	id: i64,
+	changes: map[string]Theme_Edit,
+	edit_guidelines: bool,
+	base, guidelines: string,
+) -> (
+	ok: bool,
+	err: db.Error,
+) {
+	row := db.theme_get(id, tick_alloc()) or_return
+	if edit_guidelines && row.guidelines != base {
+		toast("Guidelines changed elsewhere. Copy your edits before reloading the theme.")
+		return false, nil
+	}
+	if len(changes) > 0 {
+		vars := db.theme_vars(id, tick_alloc()) or_return
+		current := make(map[string]design.Theme_Var, tick_alloc())
+		for value in vars {
+			current[value.name] = {value.light, value.dark}
+		}
+		for name, edit in changes {
+			value := theme_overlay(current[name], edit)
+			db.theme_set_var(id, {name, value.light, value.dark}) or_return
+		}
+	}
+	if edit_guidelines do db.theme_set_guidelines(id, guidelines) or_return
+	return true, nil
 }
 
 // theme_draft_drop goes back to the theme in the database.

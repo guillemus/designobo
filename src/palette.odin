@@ -71,20 +71,21 @@ Palette_Item :: struct {
 }
 
 Palette :: struct {
-	open:       bool,
-	scope:      Palette_Scope,
-	opened_at:  f64,
-	arena:      virtual.Arena,
-	items:      [dynamic]Palette_Item, // everything there is, in the arena
-	shown:      [dynamic]int, // what matches, a section after another, the best first in each
-	selected:   int,
-	last_query: string,
-	mouse:      [2]f32,
-	query:      strings.Builder,
-	reveal:     bool,
-	link:       Link_Pick,
-	notes_read: bool,
-	item_count: int, // of items, without the ones made for the query
+	open:           bool,
+	scope:          Palette_Scope,
+	opened_at:      f64,
+	arena:          virtual.Arena,
+	items:          [dynamic]Palette_Item, // everything there is, in the arena
+	shown:          [dynamic]int, // what matches, a section after another, the best first in each
+	selected:       int,
+	last_query:     string,
+	mouse:          [2]f32,
+	query:          strings.Builder,
+	reveal:         bool,
+	link:           Link_Pick,
+	notes_read:     bool,
+	notes_retry_at: f64,
+	item_count:     int, // of items, without the ones made for the query
 }
 
 palette_state: Palette
@@ -147,13 +148,18 @@ palette_open :: proc(scope := Palette_Scope.Everywhere) {
 	palette_state.shown = make([dynamic]int, allocator)
 
 	if scope != .Link do end_text_edit()
+	err: db.Error
 	switch scope {
 	case .Everywhere:
-		palette_load(allocator)
+		err = palette_load(allocator)
 	case .Frames:
 		palette_load_frames()
 	case .Link:
-		palette_load_linkable(allocator)
+		err = palette_load_linkable(allocator)
+	}
+	if !db_saved(err, "Can't load search results") {
+		palette_close()
+		return
 	}
 	palette_state.item_count = len(palette_state.items)
 	palette_filter("")
@@ -170,10 +176,11 @@ palette_close :: proc() {
 }
 
 @(private = "file")
-palette_load :: proc(allocator := context.allocator) {
-	found_pages, _ := db.page_find(allocator)
+palette_load :: proc(allocator := context.allocator) -> db.Error {
+	found_pages := db.page_find(allocator) or_return
+	projects := db.project_list(allocator = allocator) or_return
 
-	for project in db.project_list(allocator = allocator) or_else nil {
+	for project in projects {
 		project_item := Palette_Item {
 			kind    = .Project,
 			label   = project.name,
@@ -234,6 +241,7 @@ palette_load :: proc(allocator := context.allocator) {
 		action_item.kind = .Action
 		append(&palette_state.items, action_item)
 	}
+	return nil
 }
 
 // The open page's frames, the last changed first. Notes and sections aren't frames to look for, but
@@ -267,13 +275,15 @@ palette_load_frames :: proc() {
 
 // What a note can link to: every frame and note but itself.
 @(private = "file")
-palette_load_linkable :: proc(allocator := context.allocator) {
+palette_load_linkable :: proc(allocator := context.allocator) -> db.Error {
 	linking_frame := frame_of_node(string(render.state.text_edit.id[:]))
-	for found_frame in db.frame_find(allocator) or_else nil {
+	frames := db.frame_find(allocator) or_return
+	for found_frame in frames {
 		if found_frame.frame != linking_frame {
 			append(&palette_state.items, palette_frame_item(found_frame, .Frame, allocator))
 		}
 	}
+	return nil
 }
 
 @(private = "file")
@@ -394,10 +404,19 @@ palette_read_notes :: proc() {
 		return
 	}
 
-	palette_state.notes_read = true
+	if clock.time < palette_state.notes_retry_at do return
+	if !db_saved(palette_load_notes(), "Can't search notes") {
+		palette_state.notes_retry_at = clock.time + 1
+	}
+}
+
+@(private = "file")
+palette_load_notes :: proc() -> db.Error {
+	texts := db.note_list_text(tick_alloc()) or_return
 	allocator := virtual.arena_allocator(&palette_state.arena)
 	if palette_state.scope == .Everywhere {
-		for found_frame in db.frame_find(allocator) or_else nil {
+		frames := db.frame_find(allocator) or_return
+		for found_frame in frames {
 			if found_frame.kind == "note" {
 				append(&palette_state.items, palette_frame_item(found_frame, .Note, allocator))
 			}
@@ -405,12 +424,12 @@ palette_read_notes :: proc() {
 		palette_state.item_count = len(palette_state.items)
 	}
 
-	texts, err := db.note_list_text(allocator)
-	if err != nil do return
+	palette_state.notes_read = true
 
 	for &item in palette_state.items {
-		if item.frame != 0 do item.text = texts[item.frame]
+		if item.frame != 0 do item.text = strings.clone(texts[item.frame], allocator)
 	}
+	return nil
 }
 
 // Points for word's letters found in order in text, more when they run together or start words.

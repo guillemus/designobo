@@ -69,10 +69,15 @@ svg_file_copy :: proc(node: ^Html_Node) -> ^Html_Node {
 	copy.data = node.data
 	copy.namespace = node.namespace
 
+	// SVG2 gives href precedence even when we discard its external URL.
+	_, plain := html_attr(node, "href")
+	written := false
 	for attr in node.attrs {
 		attr := attr
 		if attr.key == "href" || attr.key == "xlink:href" {
+			if written || (plain && (attr.namespace != "" || attr.key != "href")) do continue
 			if !strings.has_prefix(strings.trim_space(attr.value), "#") do continue
+			written = true
 
 			attr.key = "href"
 			attr.namespace = ""

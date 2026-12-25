@@ -80,20 +80,19 @@ Polar_Validated :: struct {
 	customer: Polar_Customer,
 }
 
-license_load :: proc(allocator := context.allocator) -> License {
-	checked_pref := db.pref_get("license_checked", context.temp_allocator) or_else ""
+license_load :: proc(allocator := context.allocator) -> (license: License, err: db.Error) {
+	checked_pref := db.pref_get("license_checked", context.temp_allocator) or_return
 	checked, _ := strconv.parse_i64(checked_pref)
-	ended_pref := db.pref_get("license_ended", context.temp_allocator) or_else ""
+	ended_pref := db.pref_get("license_ended", context.temp_allocator) or_return
 
-	return License {
-		key = db.pref_get("license_key", allocator) or_else "",
-		activation = db.pref_get("license_activation", allocator) or_else "",
-		name = db.pref_get("license_name", allocator) or_else "",
-		email = db.pref_get("license_email", allocator) or_else "",
-		machine = db.pref_get("license_machine", allocator) or_else "",
-		checked = checked,
-		ended = ended_pref == "1",
-	}
+	license.key = db.pref_get("license_key", allocator) or_return
+	license.activation = db.pref_get("license_activation", allocator) or_return
+	license.name = db.pref_get("license_name", allocator) or_return
+	license.email = db.pref_get("license_email", allocator) or_return
+	license.machine = db.pref_get("license_machine", allocator) or_return
+	license.checked = checked
+	license.ended = ended_pref == "1"
+	return license, nil
 }
 
 license_save :: proc(license: License) -> (err: db.Error) {
@@ -134,20 +133,23 @@ license_due :: proc(license: License) -> bool {
 	)
 }
 
-trial_start :: proc() -> db.Error {
-	first_seen_pref := db.pref_get("first_seen", context.temp_allocator) or_else ""
-	if _, ok := strconv.parse_i64(first_seen_pref); ok do return nil
-
-	return db.pref_set("first_seen", fmt.tprint(unix_now()))
+trial_start :: proc() -> (err: db.Error) {
+	db.begin() or_return
+	defer if err != nil do db.rollback()
+	first_seen_pref := db.pref_get("first_seen", context.temp_allocator) or_return
+	if _, ok := strconv.parse_i64(first_seen_pref); !ok {
+		db.pref_set("first_seen", fmt.tprint(unix_now())) or_return
+	}
+	return db.commit()
 }
 
-trial_days_left :: proc() -> int {
-	first_seen_pref := db.pref_get("first_seen", context.temp_allocator) or_else ""
+trial_days_left :: proc() -> (days: int, err: db.Error) {
+	first_seen_pref := db.pref_get("first_seen", context.temp_allocator) or_return
 	first, ok := strconv.parse_i64(first_seen_pref)
 	if !ok do first = unix_now()
 
 	used := int((unix_now() - first) / SECONDS_PER_DAY)
-	return max(LICENSE_TRIAL_DAYS - used, 0)
+	return max(LICENSE_TRIAL_DAYS - used, 0), nil
 }
 
 unix_now :: proc() -> i64 {
@@ -302,14 +304,17 @@ cli_license :: proc(raw: []string) -> int {
 	}
 	defer db.close()
 
-	license := license_load()
+	license, read_err := license_load()
+	if read_err != nil {
+		fmt.eprintln("designobo:", cli_db_error(read_err))
+		return 1
+	}
 	arg := ""
 	if len(raw) > 0 do arg = raw[0]
 
 	switch arg {
 	case "":
-		cli_license_print(license)
-		return 0
+		return cli_license_print(license)
 
 	case "check":
 		if license.key == "" {
@@ -328,8 +333,7 @@ cli_license :: proc(raw: []string) -> int {
 			return 1
 		}
 
-		cli_license_print(license)
-		return 0
+		return cli_license_print(license)
 
 	case "remove":
 		if license.key == "" {
@@ -366,14 +370,17 @@ cli_license :: proc(raw: []string) -> int {
 		return 1
 	}
 	notify_post()
-	cli_license_print(activated)
-	return 0
+	return cli_license_print(activated)
 }
 
-cli_license_print :: proc(license: License) {
+cli_license_print :: proc(license: License) -> int {
 	switch license_status(license) {
 	case .Personal:
-		days := trial_days_left()
+		days, err := trial_days_left()
+		if err != nil {
+			fmt.eprintln("designobo:", cli_db_error(err))
+			return 1
+		}
 		if days > 0 {
 			fmt.printfln(
 				"Personal use. Commercial trial: %d days left. Buy a license at %s",
@@ -386,7 +393,7 @@ cli_license_print :: proc(license: License) {
 				BUY_URL,
 			)
 		}
-		return
+		return 0
 	case .Active:
 		fmt.println("Active")
 	case .Offline:
@@ -403,6 +410,7 @@ cli_license_print :: proc(license: License) {
 	if who != "" do fmt.println("Licensed to", who)
 	fmt.println("This Mac:", license.machine)
 	fmt.println("Key:", license_masked(license.key))
+	return 0
 }
 
 license_masked :: proc(key: string) -> string {

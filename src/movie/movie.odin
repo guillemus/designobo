@@ -82,15 +82,16 @@ Error :: enum u8 {
 }
 
 Movie :: struct {
-	player:  Obj,
-	item:    Obj,
-	output:  Obj,
-	cache:   rawptr,
-	held:    [FRAMES_HELD]rawptr, // CVMetalTextures, which keep the decoder's memory
-	held_at: int,
-	seconds: f64,
+	player:        Obj,
+	item:          Obj,
+	output:        Obj,
+	cache:         rawptr,
+	held:          [FRAMES_HELD]rawptr, // CVMetalTextures, which keep the decoder's memory
+	held_at:       int,
+	unconvertible: bool,
+	seconds:       f64,
 	// The size of the last frame.
-	w, h:    int,
+	w, h:          int,
 }
 
 movie_open :: proc(path: string, device: dui.Native_Device) -> (movie: Movie, err: Error) {
@@ -210,7 +211,8 @@ movie_frame :: proc(movie: ^Movie) -> dui.Native_Texture {
 		0,
 		&texture,
 	)
-	if status != 0 do return nil
+	movie.unconvertible = status != 0
+	if movie.unconvertible do return nil
 
 	movie.w = int(w)
 	movie.h = int(h)

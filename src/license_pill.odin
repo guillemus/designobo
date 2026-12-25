@@ -104,7 +104,9 @@ pill_look :: proc() -> Pill_Look {
 	case .Personal, .Active:
 	}
 
-	if trial_days_left() > 0 do return PILL_TRIAL
+	days, err := trial_days_left()
+	if err != nil do return PILL_OFFLINE
+	if days > 0 do return PILL_TRIAL
 
 	return PILL_TRIAL_OVER
 }

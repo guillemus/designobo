@@ -29,6 +29,7 @@ shortcuts_ui: struct {
 
 @(private = "file")
 recorder_open :: proc(command: Command) {
+	if !shortcuts.loaded && !shortcuts_load() do return
 	shortcuts_ui.recording = command
 	shortcuts_ui.pressed = {}
 	shortcuts_ui.resetting = false
@@ -37,6 +38,7 @@ recorder_open :: proc(command: Command) {
 // Puts back command's default shortcuts. The recorder asks first about one that another has.
 @(private = "file")
 reset_ask :: proc(command: Command) {
+	if !shortcuts.loaded && !shortcuts_load() do return
 	for shortcut in COMMANDS[command].keys {
 		owner := shortcut_command(shortcut)
 		if owner == .None || owner == command do continue

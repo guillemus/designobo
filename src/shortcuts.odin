@@ -135,20 +135,30 @@ SYSTEM_SHORTCUTS := [?]Shortcut {
 SHORTCUTS_PREF :: "shortcuts"
 
 shortcuts: struct {
-	keys: [Command]Shortcut_Keys,
+	keys:    [Command]Shortcut_Keys,
+	loaded:  bool,
+	unknown: string,
+	mem:     Swap,
 }
 
-shortcuts_load :: proc() {
+shortcuts_load :: proc() -> bool {
 	for info, command in COMMANDS {
 		shortcuts.keys[command] = info.keys
 	}
 
 	changed: bit_set[Command]
-	saved := db.pref_get(SHORTCUTS_PREF, tick_alloc()) or_else ""
+	saved, err := db.pref_get(SHORTCUTS_PREF, tick_alloc())
+	shortcuts.loaded = err == nil
+	if !db_saved(err, "Can't read the shortcuts") do return false
+
+	unknown := strings.builder_make(swap(&shortcuts.mem))
 	for line in strings.split_lines(saved, tick_alloc()) {
 		name, _, keys_text := strings.partition(line, "=")
 		command := command_named(name)
-		if command == .None do continue
+		if command == .None {
+			if line != "" do fmt.sbprintf(&unknown, "%s\n", line)
+			continue
+		}
 
 		keys: Shortcut_Keys
 		for key_text, i in strings.split(keys_text, " ", tick_alloc()) {
@@ -166,11 +176,14 @@ shortcuts_load :: proc() {
 			}
 		}
 	}
+	shortcuts.unknown = strings.to_string(unknown)
+	return true
 }
 
 @(private = "file")
 shortcuts_save :: proc() {
 	saved := strings.builder_make(tick_alloc())
+	strings.write_string(&saved, shortcuts.unknown)
 	for keys, command in shortcuts.keys {
 		if !shortcut_changed(command) do continue
 
@@ -278,6 +291,7 @@ shortcut_drop :: proc(keys: ^Shortcut_Keys, shortcut: Shortcut) {
 
 // Gives command its shortcuts, or none. Commands that had one of them lose it.
 shortcut_set :: proc(command: Command, keys: Shortcut_Keys) {
+	if !shortcuts.loaded && !shortcuts_load() do return
 	for shortcut in keys {
 		for &other_keys, other in shortcuts.keys {
 			if other != command do shortcut_drop(&other_keys, shortcut)
@@ -293,6 +307,9 @@ shortcut_reset :: proc(command: Command) {
 }
 
 shortcuts_reset_all :: proc() {
+	if !shortcuts.loaded && !shortcuts_load() do return
+	// An explicit Reset all also clears commands from other versions.
+	shortcuts.unknown = ""
 	for info, command in COMMANDS {
 		shortcuts.keys[command] = info.keys
 	}

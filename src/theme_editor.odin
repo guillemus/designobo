@@ -54,21 +54,23 @@ TRACKING_MIN_EM :: -0.05
 TRACKING_MAX_EM :: 0.2
 
 Theme_Editor :: struct {
-	open:       bool,
-	creating:   bool,
-	theme_id:   i64,
-	name:       string,
-	draft:      design.Theme,
-	guidelines: string,
-	email:      string,
-	dark:       bool,
-	pop:        Editor_Pop,
-	pop_var:    string, // the value it edits, for .Corners and .Text
-	pop_anchor: Rect,
-	pop_tick:   u64,
-	dragging:   Editor_Slider,
-	mem:        Swap,
-	pop_mem:    Swap,
+	open:                bool,
+	creating:            bool,
+	theme_id:            i64,
+	name:                string,
+	draft:               design.Theme,
+	original:            map[string]design.Theme_Var,
+	original_guidelines: string,
+	guidelines:          string,
+	email:               string,
+	dark:                bool,
+	pop:                 Editor_Pop,
+	pop_var:             string, // the value it edits, for .Corners and .Text
+	pop_anchor:          Rect,
+	pop_tick:            u64,
+	dragging:            Editor_Slider,
+	mem:                 Swap,
+	pop_mem:             Swap,
 }
 
 theme_editor: Theme_Editor
@@ -157,15 +159,20 @@ CHART_BARS := [6][5]f32 {
 }
 
 theme_editor_open :: proc(theme_id: i64) {
-	row, err := db.theme_get(theme_id)
-	if err != nil do return
+	row, err := db.theme_get(theme_id, tick_alloc())
+	if !db_saved(err, "Can't read theme") do return
 
 	allocator := swap(&theme_editor.mem)
 	theme_editor.draft = design.Theme {
 		name = strings.clone(row.name, allocator),
 		vars = make(map[string]design.Theme_Var, allocator = allocator),
 	}
-	for value in db.theme_vars(theme_id, allocator) or_else nil {
+	vars, read_err := db.theme_vars(theme_id, allocator)
+	if !db_saved(read_err, "Can't read theme") do return
+	theme_editor.original_guidelines = strings.clone(row.guidelines, allocator)
+	theme_editor.original = make(map[string]design.Theme_Var, allocator)
+	for value in vars {
+		theme_editor.original[value.name] = {value.light, value.dark}
 		theme_editor.draft.vars[value.name] = {value.light, value.dark}
 	}
 	theme_editor_load_guidelines(row.guidelines, allocator)
@@ -342,49 +349,57 @@ theme_editor_save :: proc() {
 		return
 	}
 
-	other, err := db.theme_named(name)
-	if err == nil && other.id != theme_editor.theme_id {
-		toast(tprintf("There's already a theme called %s", other.name))
-		return
-	}
-
-	vars := theme_db_vars(theme_editor.draft.vars, tick_alloc())
 	guidelines := guideline_lines(theme_editor.guidelines)
 
-	if !db_saved(theme_save_tx(name, vars, guidelines), "Can't save theme") do return
+	ok, err := theme_save_tx(name, guidelines)
+	if !db_saved(err, "Can't save theme") || !ok do return
 
 	theme_editor.open = false
 	open_dashboard()
 }
 
 @(private = "file")
-theme_save_tx :: proc(name: string, vars: []db.Theme_Var, guidelines: string) -> (err: db.Error) {
+theme_save_tx :: proc(name, guidelines: string) -> (ok: bool, err: db.Error) {
 	db.begin() or_return
-	defer if err != nil do db.rollback()
+	defer if !ok || err != nil do db.rollback()
 
-	if theme_editor.creating {
-		_ = db.theme_create(name, vars, guidelines) or_return
-	} else {
-		old_vars := db.theme_vars(theme_editor.theme_id, tick_alloc()) or_return
-		for value in vars {
-			changed := true
-			for old_value in old_vars {
-				if old_value == value do changed = false
-			}
-			if changed {
-				db.theme_set_var(theme_editor.theme_id, value) or_return
-			}
-		}
-
-		row := db.theme_get(theme_editor.theme_id, tick_alloc()) or_return
-		if row.name != name {
-			db.theme_rename(theme_editor.theme_id, name) or_return
-		}
-		if row.guidelines != guidelines {
-			db.theme_set_guidelines(theme_editor.theme_id, guidelines) or_return
+	renamed := name != strings.trim_space(theme_editor.draft.name)
+	if theme_editor.creating || renamed {
+		other, lookup_err := db.theme_named(name, tick_alloc())
+		if lookup_err != nil && lookup_err != .No_Rows do return false, lookup_err
+		if lookup_err == nil && other.id != theme_editor.theme_id {
+			toast(tprintf("There's already a theme called %s", other.name))
+			return false, nil
 		}
 	}
-	return db.commit()
+
+	if theme_editor.creating {
+		vars := theme_db_vars(theme_editor.draft.vars, tick_alloc())
+		_ = db.theme_create(name, vars, guidelines) or_return
+	} else {
+		changes := make(map[string]Theme_Edit, tick_alloc())
+		for key, value in theme_editor.draft.vars {
+			original, known := theme_editor.original[key]
+			if known && value == original do continue
+			edit: Theme_Edit
+			if value.light != original.light do edit.light = value.light
+			if value.dark != original.dark do edit.dark = value.dark
+			changes[key] = edit
+		}
+		base := theme_editor.original_guidelines
+		saved := theme_write_changes(
+			theme_editor.theme_id,
+			changes,
+			guidelines != guideline_lines(base),
+			base,
+			guidelines,
+		) or_return
+		if !saved do return false, nil
+		if renamed {
+			db.theme_rename(theme_editor.theme_id, name) or_return
+		}
+	}
+	return true, db.commit()
 }
 
 // The sheet the dashboard edits a theme in.

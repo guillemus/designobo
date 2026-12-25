@@ -667,6 +667,24 @@ instances_draw_like_divs :: proc(t: ^testing.T) {
 	render.host.font_resolve = render.families_resolve
 	testing.expect(t, render.renderer_init(FRAME_W, FRAME_H, 1))
 
+	for content in ([]string{DOT, "Hidden text"}) {
+		library := library_make()
+		component_add(t, library, COMPONENT_FILE, "Item", SIZED, content)
+		host := frame_of(t, library, 1, "Host", SIZED, `<Item hidden style="display: contents"/>`)
+		detached, err := design.detach(
+			host,
+			design.base_of(host.root.children[0]).id,
+			&library.lib,
+		)
+		if err != "" do testing.fail_now(t, err)
+		blank := drawn(t, library, frame_of(t, library, 1, "Host", SIZED, `<div hidden></div>`))
+		testing.expect(t, pixels_apart(blank, drawn(t, library, host)) == 0)
+		testing.expect(t, pixels_apart(blank, drawn(t, library, detached.doc)) == 0)
+
+		visible := frame_of(t, library, 1, "Host", SIZED, `<Item style="display: contents"/>`)
+		testing.expect(t, pixels_apart(blank, drawn(t, library, visible)) > 0)
+	}
+
 	props := supported_props()
 	for prop in props {
 		item, has_case := PROP_CASES[prop]

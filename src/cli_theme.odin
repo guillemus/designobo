@@ -120,7 +120,9 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 		if dark, has_dark := args.flags["dark"]; has_dark {
 			value.dark = strings.trim_space(dark)
 		} else {
-			for old in db.theme_vars(theme.id) or_else nil {
+			vars, read_err := db.theme_vars(theme.id)
+			if read_err != nil do return cli_db_error(read_err)
+			for old in vars {
 				if old.name == value.name {
 					value.dark = old.dark
 				}
@@ -269,8 +271,11 @@ cli_theme_of :: proc(wanted: string) -> (db.Theme_Row, string) {
 
 cli_theme_vars :: proc(wanted: string) -> (map[string]design.Theme_Var, string) {
 	if theme, found := cli_find_theme(wanted); found {
+		values, err := db.theme_vars(theme.id)
+		if err != nil do return nil, cli_db_error(err)
+
 		vars := make(map[string]design.Theme_Var)
-		for value in db.theme_vars(theme.id) or_else nil {
+		for value in values {
 			vars[value.name] = {value.light, value.dark}
 		}
 		return vars, ""

@@ -46,6 +46,7 @@ License_Job :: struct {
 }
 
 license_ui: struct {
+	loaded:    bool,
 	license:   License,
 	mem:       Swap,
 	job:       ^License_Job,
@@ -59,13 +60,15 @@ license_ui: struct {
 }
 
 license_reload :: proc() {
-	license_ui.license = license_load(swap(&license_ui.mem))
+	license, err := license_load(tick_alloc())
+	license_ui.loaded = db_saved(err, "Can't read the license")
+	if license_ui.loaded do license_ui.license = license_clone(license, swap(&license_ui.mem))
 }
 
 license_start :: proc() {
 	license_reload()
 	db_saved(trial_start(), "Can't start the trial")
-	if license_due(license_ui.license) do license_run(.Validate, license_ui.license)
+	if license_ui.loaded && license_due(license_ui.license) do license_run(.Validate, license_ui.license)
 }
 
 license_licensed :: proc() -> bool {
@@ -76,6 +79,12 @@ license_licensed :: proc() -> bool {
 license_run :: proc(kind: License_Job_Kind, license: License, key := "") {
 	if license_ui.job != nil do return
 
+	if !license_ui.loaded {
+		license_reload()
+		if !license_ui.loaded do return
+		toast("License reloaded. Please try again.")
+		return
+	}
 	job := new(License_Job, runtime.heap_allocator())
 	job.kind = kind
 	job.key = strings.clone(key, runtime.heap_allocator())
@@ -192,11 +201,14 @@ open_url :: proc(url: string) {
 }
 
 work_banner_due :: proc() -> bool {
-	if license_licensed() || trial_days_left() > 0 {
+	if license_licensed() || !license_ui.loaded do return false
+	days, err := trial_days_left()
+	if err != nil || days > 0 {
 		return false
 	}
 
-	snoozed_pref := db.pref_get("license_snoozed", context.temp_allocator) or_else ""
+	snoozed_pref, read_err := db.pref_get("license_snoozed", context.temp_allocator)
+	if read_err != nil do return false
 	snoozed, _ := strconv.parse_i64(snoozed_pref)
 	return unix_now() - snoozed > BANNER_SNOOZE_DAYS * 86400
 }
@@ -412,8 +424,10 @@ license_personal_pane :: proc() {
 	dk_text(body, {tone = .Muted, width = dui.grow()})
 	if status == .Personal {
 		trial := "Your commercial trial has ended."
-		days := trial_days_left()
-		if days > 0 {
+		days, err := trial_days_left()
+		if err != nil {
+			trial = "Couldn't read the commercial trial status."
+		} else if days > 0 {
 			trial = tprintf("%d days left to evaluate Designobo for commercial use.", days)
 		}
 		dui.gap(dui_host.ui, 4, 0)

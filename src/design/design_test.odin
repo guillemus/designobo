@@ -2219,3 +2219,21 @@ test_svg_file :: proc(t: ^testing.T) {
 	_, _, is_svg := svg_file_markup(transmute([]u8)string("<html><svg></svg></html>"))
 	testing.expect(t, !is_svg)
 }
+
+@(test)
+test_svg_file_href :: proc(t: ^testing.T) {
+	for attrs in ([]string{`href="#new" xlink:href="#old"`, `xlink:href="#old" href="#new"`, `xlink:href="#new"`}) {
+		source := fmt.aprintf(`<svg><use %s/></svg>`, attrs)
+		markup, _, ok := svg_file_markup(transmute([]u8)source)
+		testing.expectf(
+			t,
+			ok && strings.count(markup, "href=") == 1 && strings.contains(markup, ` href="#new"`),
+			"%s: %s",
+			attrs,
+			markup,
+		)
+	}
+	source := `<svg><use xlink:href="#old" href="external.svg"/></svg>`
+	markup, _, ok := svg_file_markup(transmute([]u8)source)
+	testing.expectf(t, ok && !strings.contains(markup, "href="), "%s", markup)
+}

@@ -304,7 +304,10 @@ parse_content :: proc(
 			}
 
 			// The text of display: contents is in an item of its parent's font.
-			if !parent.flow && element_display(parser, html_node) == "contents" {
+			if !parent.flow &&
+			   html_node.data != INSTANCE_TAG &&
+			   element_display(parser, html_node) == "contents" {
+				if _, hidden := html_attr(html_node, "hidden"); hidden do continue
 				only_text := html_node.first_child != nil
 				for child := html_node.first_child; child != nil; child = child.next_sibling {
 					only_text &&= child.type == .Text
@@ -481,7 +484,9 @@ is_inline_content :: proc(
 	// An absolutely positioned element leaves the text: CSS makes it a block. One with
 	// display: contents has no box, so only what it holds counts.
 	joined := joined
-	if style.display != "contents" {
+	if style.display == "contents" {
+		if _, hidden := html_attr(el, "hidden"); hidden do return false
+	} else {
 		if style.display != "inline" || out_of_flow(style.position) do return false
 
 		if style_has_box(&style) {
@@ -880,7 +885,7 @@ parse_element :: proc(
 	}
 
 	if style.display == "contents" {
-		if replaced do return nil
+		if _, hidden := html_attr(el, "hidden"); hidden || replaced do return nil
 
 		inner := parent
 		inner.inherit = style.inherit

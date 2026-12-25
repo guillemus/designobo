@@ -19,24 +19,26 @@ import "libs:dui"
 // on the Mac. One video at a time is loaded: its frames take the still's place on the canvas
 // (render/playback.odin), under controls laid over it.
 Player :: struct {
-	node:        string, // owned, the renderer's id of the loaded video; "" for none
-	path:        string, // owned, as the design has it
-	movie:       movie.Movie,
-	playing:     bool,
-	muted:       bool,
-	showing:     bool, // its frames are on the canvas
+	node:                string, // owned, the renderer's id of the loaded video; "" for none
+	path:                string, // owned, as the design has it
+	movie:               movie.Movie,
+	playing:             bool,
+	muted:               bool,
+	conversion_deadline: f64,
+	showing:             bool, // its frames are on the canvas
 	// Where the scrubber was dragged to, sent once the frame of the seek before is in.
-	seek:        Maybe(f64),
-	sought_at:   f64,
-	awaiting:    bool, // the frame of a seek
-	scrubbing:   bool,
-	resume:      bool, // plays again once the scrubber is let go
-	controls_on: bool, // the pointer is on a control
+	seek:                Maybe(f64),
+	sought_at:           f64,
+	awaiting:            bool, // the frame of a seek
+	scrubbing:           bool,
+	resume:              bool, // plays again once the scrubber is let go
+	controls_on:         bool, // the pointer is on a control
 }
 
 player: Player
 
 SEEK_WAIT_S :: 0.5
+FIRST_FRAME_RETRY_S :: 1.0
 
 VIDEO_BUTTON :: 48
 VIDEO_BAR_H :: 36
@@ -133,11 +135,21 @@ player_tick :: proc() {
 
 	if frame := movie.movie_frame(&player.movie); frame != nil {
 		if !player.showing {
+			player.conversion_deadline = 0
 			render.playback_start(player.node, i32(player.movie.w), i32(player.movie.h))
 			player.showing = true
 		}
 		render.playback_show(frame)
 		player.awaiting = false
+	} else if !player.showing && player.movie.unconvertible {
+		// Allow later buffers to recover, but stop even if no more buffers arrive.
+		if player.conversion_deadline == 0 {
+			player.conversion_deadline = clock.time + FIRST_FRAME_RETRY_S
+		} else if clock.time >= player.conversion_deadline {
+			toast(video_problem(player.path, .Unplayable))
+			player_close()
+			return
+		}
 	}
 
 	// Seeks sent faster than their frames arrive would cancel each other.
@@ -556,24 +568,44 @@ video_relink :: proc(old, path: string) {
 		return
 	}
 
-	if store_err := video_store(video); store_err != "" {
-		toast(tprintf("%s %s", filepath.base(path), store_err))
-		return
-	}
-
+	// tx_begin refreshes the designs, so do it before retaining any frame pointers.
 	end_text_edit()
-	player_close()
 	tx_begin()
-	context.allocator = design_alloc()
-	for frame in app.designs.frames {
-		if !read_design(app.designs, frame) do continue
+	defer tx_commit()
 
-		doc, changed, relink_err := design.video_relink(frame.doc, old, path)
-		if !changed do continue
-		if editing(frame.id) == nil || !edited(frame, doc, relink_err) do break
+	Replacement :: struct {
+		frame: ^Design,
+		doc:   design.Document,
 	}
-	tx_commit()
-	video_files_forget()
+	replacements := make([dynamic]Replacement, tick_alloc())
+	{
+		context.allocator = design_alloc()
+		for frame in app.designs.frames {
+			if !read_design(app.designs, frame) {
+				toast(tprintf("Can't relink video: can't read %s: %s", frame.name, frame.err))
+				return
+			}
+			doc, changed, relink_err := design.video_relink(frame.doc, old, path)
+			if relink_err != "" {
+				toast(tprintf("Can't relink %s: %s", frame.name, relink_err))
+				return
+			}
+			if changed do append(&replacements, Replacement{frame, doc})
+		}
+	}
+
+	if len(replacements) > 0 {
+		if store_err := video_store(video); store_err != "" {
+			toast(tprintf("%s %s", filepath.base(path), store_err))
+			return
+		}
+		player_close()
+		for replacement in replacements {
+			tx_touch(replacement.frame.id)
+			edited(replacement.frame, replacement.doc, "")
+		}
+		video_files_forget()
+	}
 }
 
 // video_find is where the file a design has at path is: there, or where it was moved to. "" when
