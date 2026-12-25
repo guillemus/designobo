@@ -21,6 +21,6 @@ fixture layered {
 }
 $env.HEADLESS_CLI_TIMEOUT = 5
 start layered
-let took = steps open:Fuzz fit idle:5 | took
-if $took >= 4500 { fail $"the app never settled after opening \(($took) ms)" }
+steps open:Fuzz fit
+if not (settles) { fail "the app never settled after opening" }
 cli ls Fuzz

@@ -46,6 +46,12 @@ update_work_fake :: proc(job: ^Update_Job) {
 	if scenario == "damaged" do job.error = strings.clone("The download was damaged. Try again.")
 }
 
+// The scenarios whose job never ends, which nothing should wait for.
+update_fake_stays :: proc() -> bool {
+	scenario := config.env.fake_update
+	return update_is_fake() && (scenario == "checking" || scenario == "downloading")
+}
+
 // inter gives Inter for every font, broken fails them all, and stuck never asks.
 fonts_are_fake :: proc() -> bool {
 	return DUI_TEST && config.env.fake_fonts != ""

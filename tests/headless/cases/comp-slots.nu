@@ -16,5 +16,4 @@ let host = cli ls Fuzz | parse -r 'frame (?<id>\d+) "SlotHost"' | get id.0
 let kids = 0..<$count | each { $'<p slot="s($in)" style="margin:0">k($in)</p>' } | str join
 cli write $host $"<div><Slotty>($kids)</Slotty></div>"
 open-project Fuzz
-let took = steps idle:5 | took
-if $took >= 4500 { fail $"the app never settled with the slot host \(($took) ms)" }
+if not (settles) { fail "the app never settled with the slot host" }

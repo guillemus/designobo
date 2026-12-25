@@ -24,6 +24,8 @@ Script :: struct {
 	pick_until:       f64,
 	idle:             bool,
 	idle_until:       f64,
+	// The seconds an idle step asked for, 0 for the waits dui adds itself.
+	idle_asked:       f64,
 	// SDL ticks until which an idle past its limit still waits for glyphs and images being drawn.
 	drawing_until:    u64,
 	fails:            int,
@@ -797,8 +799,13 @@ script_step :: proc(host: ^Sdl_Host) {
 			if ticks < script.drawing_until do return
 		}
 
+		// Said in words: how long it took doesn't tell, as the virtual clock skips the wait.
+		if script.idle_asked > 0 && script_busy(host) {
+			out_printfln("idle: still busy after %v s", script.idle_asked)
+		}
 		script.drawing_until = 0
 		script.idle = false
+		script.idle_asked = 0
 	}
 
 	if script.at >= len(script.steps) {
@@ -992,6 +999,7 @@ script_step :: proc(host: ^Sdl_Host) {
 		if arg != "" do seconds, _ = strconv.parse_f64(arg)
 		script.idle = true
 		script.idle_until = current + seconds
+		script.idle_asked = seconds
 
 	case "shot":
 		if script.pending_shot != "" {

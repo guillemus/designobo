@@ -48,7 +48,7 @@ def detach-all [project: record] {
 }
 
 let work = $projects | each {|project| [{before: true, project: $project} {before: false, project: $project}] } | flatten
-$work | par-each {|it|
+$work | par-each --threads (cli-jobs) {|it|
     if $it.before {
         shoot $untouched $it.project.frames $"(out)/before"
     } else {

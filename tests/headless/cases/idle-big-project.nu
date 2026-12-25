@@ -11,17 +11,7 @@ fixture idle-big-project {
 }
 start idle-big-project
 open-project Big
-let took = steps idle:10 | took
-if $took >= 5000 { fail $"a big page with the perf overlay never settled \(($took) ms)" }
+if not (settles 10 --within 5sec) { fail "a big page with the perf overlay never settled" }
 
-let frames = {||
-    steps status
-        | parse -r '(?<n>\d+) frames'
-        | get n.0?
-        | default "0"
-        | into int
-}
-let before = do $frames
-sleep 2sec
-let after = do $frames
-if $after - $before > 5 { fail $"frames kept coming while idle: ($after - $before) in 2 s" }
+let drawn = frames-over 2sec
+if $drawn > 5 { fail $"frames kept coming while idle: ($drawn) in 2 s" }

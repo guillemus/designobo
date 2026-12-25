@@ -67,6 +67,10 @@ installed_scan_start :: proc() {
 	installed_scan.worker = thread.create_and_start(installed_scan_run, applog.thread_context())
 }
 
+installed_scan_running :: proc() -> bool {
+	return installed_scan.worker != nil && !thread.is_done(installed_scan.worker)
+}
+
 @(private = "file")
 installed_scan_run :: proc() {
 	context.allocator = runtime.heap_allocator()

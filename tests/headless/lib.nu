@@ -11,6 +11,9 @@ export def db [] { $env.HL_DB }
 def step-timeout [] { $env.HEADLESS_STEP_TIMEOUT? | default 20 | into int }
 def cli-timeout [] { $env.HEADLESS_CLI_TIMEOUT? | default 10 | into int }
 
+# How many CLI commands a case may run at once.
+export def cli-jobs [] { $env.HEADLESS_JOBS? | default (sys cpu | length) | into int }
+
 def first-match [pattern: string] {
     lines
         | where { $in =~ $pattern }
@@ -62,6 +65,7 @@ def launch [fonts: string = "offline"] {
         DESIGNOBO_CLOCK: $env.HL_CLOCK
         DESIGNOBO_GPU: $env.HL_GPU
     }
+    let said_before = try { open --raw $log | str length } catch { 0 }
     let bin = app
     let job = job spawn { with-env $vars { ^$bin app o+e>> $log } }
 
@@ -76,17 +80,26 @@ def launch [fonts: string = "offline"] {
 
     $job | save --force $"(out)/app.job"
 
-    # Until it listens there's nobody to post to.
-    let deadline = (date now) + (step-timeout | into duration --unit sec)
+    # Until it listens there's nobody to post to. Waiting for a GPU slot isn't its own time: it gives
+    # up on that by itself.
+    let limit = step-timeout | into duration --unit sec
+    mut deadline = (date now) + $limit
+    mut waiting = $env.HL_GPU == "metal"
     mut started = false
-    while (alive) and (date now) < $deadline {
+    while (alive) and ($waiting or (date now) < $deadline) {
+        if $waiting {
+            $waiting = try { (open --raw $log | str substring $said_before.. | str contains "has a GPU slot") == false } catch { true }
+            $deadline = (date now) + $limit
+            if $waiting { sleep 5ms; continue }
+        }
         $started = try { post-steps "idle;idle" | ignore; true } catch { false }
         if $started { break }
 
         sleep 5ms
     }
     if not $started {
-        fail "the app didn't start"
+        let slot = try { open --raw $log | first-match "GPU slot (came|of)|can't open the GPU slot" } catch { "" }
+        fail $"the app didn't start($slot | if $in == '' { '' } else { $': ($in)' })"
         error make {msg: "the app didn't start"}
     }
 }
@@ -234,6 +247,21 @@ export def took []: string -> int {
         | get 0?
         | default 999999
         | into int
+}
+
+# Whether the app comes to rest within some seconds: of its own clock, which the virtual one skips
+# through, and also of real ones.
+export def settles [seconds: int = 5, --within: duration = 4500ms] {
+    let said = steps $"idle:($seconds)"
+    not ($said | str contains "still busy") and ($said | took) < ($within / 1ms)
+}
+
+# How many frames the app makes while it's left alone. Between steps it runs on the real clock.
+export def frames-over [time: duration] {
+    let made = {|| steps status | parse -r 'failed, (?<n>\d+) frames' | get n.0 | into int }
+    let before = do $made
+    sleep $time
+    (do $made) - $before
 }
 
 export def project [name: string] { cli new-project $name | id page }
@@ -389,12 +417,10 @@ def check-frame-count [] {
 
 export def finish [] {
     if not (alive) {
-        let why = open --raw $"(out)/app.log" | first-match 'panicked|Bounds|Invalid|fault|unwrap'
+        let why = open --raw $"(out)/app.log" | first-match '(?i)panic|Bounds|Invalid|fault|unwrap'
         fail $"the app died: ($why | str substring 0..<200)"
     } else {
-        if (steps idle:5 | took) >= 4500 {
-            fail "the app didn't settle within 5s"
-        }
+        if not (settles) { fail "the app didn't settle within 5s" }
         check-frame-count
 
         steps quit | ignore
@@ -428,13 +454,13 @@ export def finish [] {
     strays
 }
 
-# Cases that look at pixels, or have the app make a picture or a video, need the real GPU. The rest
-# run on one that draws nothing, which fails their shots.
+# Cases whose app takes shots, makes a picture or plays a video need the real GPU. The rest run on one
+# that draws nothing, where the app stops at any of these. Their CLI's pictures are real either way.
 export def needs-gpu [file: string] {
     let source = open --raw $file | str replace --all --regex '(?m)^\s*#.*$' "" | str replace --all "export PATH" ""
     if $source =~ 'HL_GPU = "null"' { return false }
 
-    $source =~ '(?i)shot|record|export|eyedrop|video|picture|image'
+    $source =~ '\bshot:|\brecord-real:|(?i)eyedrop|button:export|\bvideo'
 }
 
 export def run-case [file: string, port: int, dir: string] {

@@ -3,6 +3,7 @@ package dui
 
 import "base:runtime"
 import "core:c/libc"
+import "core:fmt"
 import "core:strings"
 import objc "core:sys/darwin/ObjectiveC"
 
@@ -72,7 +73,12 @@ null_method :: proc "contextless" (class: objc.Class, name: cstring, implementat
 null_resolve :: proc "c" (class: objc.Class, _: objc.SEL, selector: objc.SEL) -> bool {
 	context = runtime.default_context()
 	implementation := rawptr(null_self)
-	if strings.has_prefix(string(objc.sel_getName(selector)), "new") {
+	name := string(objc.sel_getName(selector))
+	// Its memory would be missing, and the renderer writes into it.
+	if strings.has_prefix(name, "newBuffer") {
+		fmt.panicf("the null GPU doesn't know how to make a buffer with %s", name)
+	}
+	if strings.has_prefix(name, "new") {
 		implementation = rawptr(null_new)
 	}
 	objc.class_addMethod(class, selector, objc.IMP(implementation), "@@:")
@@ -106,9 +112,13 @@ null_seconds :: proc "c" (_: objc.id, _: objc.SEL) -> f64 {
 
 @(private = "file")
 null_buffer_new :: proc "c" (_: objc.id, _: objc.SEL, size, _: uint) -> objc.id {
+	context = runtime.default_context()
+	memory := libc.calloc(1, max(size, 1))
 	object := objc.class_createInstance(null_buffer_class, size_of(Null_Buffer))
+	if memory == nil || object == nil do fmt.panicf("no memory for a null buffer of %d bytes", size)
+
 	buffer := (^Null_Buffer)(objc.object_getIndexedIvars(object))
-	buffer.memory = libc.calloc(1, size)
+	buffer.memory = memory
 	buffer.size = size
 	return object
 }

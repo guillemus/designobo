@@ -50,6 +50,10 @@ setup_path_start :: proc() {
 	path_worker = thread.create_and_start(setup_path_run, applog.thread_context())
 }
 
+setup_path_running :: proc() -> bool {
+	return path_worker != nil && !thread.is_done(path_worker)
+}
+
 setup_path_wait :: proc() -> Setup_Path_Result {
 	thread.join(path_worker)
 	return path_result

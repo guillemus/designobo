@@ -147,8 +147,17 @@ script_waits :: proc(ui: ^dui.UI, _: rawptr) -> bool {
 		render.state.more_frames ||
 		clock.busy ||
 		fonts_pending() ||
-		threads_pending() \
+		threads_pending() ||
+		jobs_pending() \
 	)
+}
+
+// Work on threads that don't ask for frames while they run: a script waits for them on the real clock,
+// or its virtual one would skip past what they answer.
+@(private = "file")
+jobs_pending :: proc() -> bool {
+	updating := update.job != nil && !update_fake_stays()
+	return license_ui.job != nil || updating || setup_path_running() || installed_scan_running()
 }
 
 // Frames of a wait or an animation, which only a capture, a recording or a playing video needs. The
@@ -191,10 +200,17 @@ step_shot :: proc(ui: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 	}
 	if script.shot == "" {
 		script.shot = swap_clone(&script.shot_mem, arg)
+		shot_waiting_since = 0
+		shot_unfinished = false
 		render.host.pixels = nil
 		render.host.capture = true
 		ui.repaint = true
 		return .Again
+	}
+	if shot_unfinished {
+		fail("shot:%s: text or pictures were still missing after %v s", arg, SHOT_WAIT_MS / 1000)
+		script.shot = ""
+		return .Next
 	}
 	if render.host.pixels == nil {
 		ui.repaint = true
@@ -216,20 +232,28 @@ step_shot :: proc(ui: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 	return .Next
 }
 
-// Frames a shot waits for what the renderer still has to add to it.
+// How long a shot waits for what the renderer still has to add to it, in real time.
 @(private = "file")
-SHOT_WAIT_FRAMES :: 120
+SHOT_WAIT_MS :: 10_000
 
 @(private = "file")
-shot_frames_waited: int
+shot_waiting_since: f64
 
+@(private = "file")
+shot_unfinished: bool
+
+// Whether the frame just drawn is too early for the shot, which then takes a later one. When none is
+// ever finished the shot fails.
 script_shot_early :: proc(renderer: ^dui.Renderer) -> bool {
-	if dui.renderer_unfinished(renderer) && shot_frames_waited < SHOT_WAIT_FRAMES {
-		shot_frames_waited += 1
-		return true
+	if !dui.renderer_unfinished(renderer) do return false
+
+	now := render.real_ms()
+	if shot_waiting_since == 0 do shot_waiting_since = now
+	if now - shot_waiting_since > SHOT_WAIT_MS {
+		shot_unfinished = true
+		render.host.capture = false
 	}
-	shot_frames_waited = 0
-	return false
+	return true
 }
 
 @(private = "file")
