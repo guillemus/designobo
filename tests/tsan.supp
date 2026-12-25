@@ -1,3 +1,0 @@
-# A thread that wakes the app with an event runs dui's resize watch, which reads host.waiting before
-# it looks at the event's type and then ignores it. To go once dui checks the type first.
-race_top:live_resize_watch

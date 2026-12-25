@@ -1010,6 +1010,10 @@ wake_frame :: proc(host: ^Sdl_Host) {
 // in step with the window's edge, and on the timer for animations. Linux and the web never send it.
 @(private)
 live_resize_watch :: proc "c" (user: rawptr, event: ^sdl.Event) -> bool {
+	// SDL runs watches on the thread that pushed the event.
+	if event.type != .WINDOW_EXPOSED && event.type != .WINDOW_RESIZED && event.type != .WINDOW_PIXEL_SIZE_CHANGED do return true
+	if !sdl.IsMainThread() do return true
+
 	host := (^Sdl_Host)(user)
 	if !host.waiting || host.quit do return true
 

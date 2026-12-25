@@ -10,7 +10,6 @@ use ../tools/lib.nu [repo collections exit-code with-gpu-slot]
 
 const out = "build/tsan"
 const reports = "build/tsan/reports"
-const suppressions = path self tsan.supp
 
 # The failures of a headless test that count here. The rest is what the case itself checks, which can
 # go wrong just because the app is many times slower, as when a toast is gone before it's looked for.
@@ -48,7 +47,6 @@ def options [name: string] {
     let found = if ($symbolizer | path exists) { [$"external_symbolizer_path=($symbolizer)"] } else { [] }
     let all = [
         $"log_path=($repo)/($reports)/($name)"
-        $"suppressions=($suppressions)"
         halt_on_error=0
         exitcode=0
         # The app quits without waiting for its threads.

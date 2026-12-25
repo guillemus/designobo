@@ -656,6 +656,7 @@ release_doomed :: proc(renderer: ^Renderer) {
 
 @(private)
 ensure_cmd :: proc(renderer: ^Renderer) -> ^Mtl_Command_Buffer {
+	if renderer.lost do return nil
 	if renderer.command_buffer != nil do return renderer.command_buffer
 
 	if renderer.fence != nil {
@@ -686,6 +687,10 @@ commit :: proc(renderer: ^Renderer, drawable: Obj = nil) -> ^Mtl_Command_Buffer 
 	if command_buffer == nil do return nil
 
 	renderer.command_buffer = nil
+	if renderer.lost {
+		release(command_buffer)
+		return nil
+	}
 	// During a live resize the drawable is shown in the Core Animation transaction that resizes
 	// the window, so the content moves with the window's edge instead of lagging and shaking.
 	in_transaction := drawable != nil && renderer.live_resize
@@ -733,7 +738,7 @@ stage_texture :: proc(
 	data: []u8,
 	level: u32 = 0,
 ) {
-	if texture == nil do return
+	if renderer.lost || texture == nil do return
 
 	at := stage(renderer, data)
 	append(&renderer.uploads, Upload{texture, format, x, y, w, h, at, level})
@@ -801,15 +806,12 @@ lease_take :: proc(renderer: ^Renderer, size: int) -> Lease {
 
 @(private)
 flush_uploads :: proc(renderer: ^Renderer) {
-	if len(renderer.uploads) == 0 do return
+	// Pending uploads borrow their textures. After device loss only teardown may consume them.
+	if renderer.lost || len(renderer.uploads) == 0 do return
 
 	command_buffer := ensure_cmd(renderer)
 	need := len(renderer.staging)
-	if command_buffer == nil || need == 0 {
-		clear(&renderer.uploads)
-		clear(&renderer.staging)
-		return
-	}
+	if command_buffer == nil || need == 0 do return
 
 	sched_unit_begin(&renderer.sched, UNIT_STAGE)
 	buffer, base := lease_write(
@@ -820,7 +822,11 @@ flush_uploads :: proc(renderer: ^Renderer) {
 		4,
 	)
 	sched_unit_end(&renderer.sched, need >> 16)
-	if buffer != nil do draw_uploads(renderer, command_buffer, buffer, u32(base))
+	if buffer == nil {
+		renderer.lost = true
+		return
+	}
+	draw_uploads(renderer, command_buffer, buffer, u32(base))
 
 	clear(&renderer.uploads)
 	clear(&renderer.staging)
@@ -1744,6 +1750,7 @@ gpu_pass_begin :: proc(
 		)
 	}
 	flush_uploads(renderer)
+	if renderer.lost do return false
 
 	load := UInt(2)
 	if target.cleared do load = 1
@@ -2301,7 +2308,7 @@ gpu_read_texture :: proc(
 gpu_download :: proc(renderer: ^Renderer, handle: u32, region: [4]u32, out: ^Readback) -> bool {
 	command_buffer := ensure_cmd(renderer)
 	flush_uploads(renderer)
-	if command_buffer == nil || renderer.download_pipeline == nil do return false
+	if renderer.lost || command_buffer == nil || renderer.download_pipeline == nil do return false
 	if handle == 0 || int(handle) >= len(renderer.textures) do return false
 
 	source := &renderer.textures[handle]
@@ -2357,6 +2364,7 @@ gpu_end_frame :: proc(renderer: ^Renderer, show := true) {
 	}
 	command_buffer := ensure_cmd(renderer)
 	flush_uploads(renderer)
+	if renderer.lost do return
 	if renderer.direct_frame {
 		if !renderer.main.cleared && renderer.frame_tex != nil {
 			gpu_clear_target(renderer, &renderer.main)
@@ -2444,6 +2452,7 @@ gpu_offscreen_present :: proc(renderer: ^Renderer, texture: u32) {
 	if ensure_cmd(renderer) == nil do return
 
 	flush_uploads(renderer)
+	if renderer.lost do return
 	source: Gpu_Texture
 	if texture != 0 && int(texture) < len(renderer.textures) do source = renderer.textures[texture]
 	drawable := present_texture(renderer, source, {0, 0, 0, 1})
@@ -2539,10 +2548,12 @@ gpu_offscreen_open :: proc(renderer: ^Renderer, density: f32) -> bool {
 	return false
 }
 
-// Metal compiles fast enough to start over.
-gpu_offscreen_restart :: proc(renderer: ^Renderer, density: f32) -> bool {
-	offscreen_destroy(renderer)
-	return offscreen_init(renderer, density)
+when DUI_TEST {
+	// Metal compiles fast enough to start over.
+	gpu_offscreen_restart :: proc(renderer: ^Renderer, density: f32) -> bool {
+		offscreen_destroy(renderer)
+		return offscreen_init(renderer, density)
+	}
 }
 
 gpu_offscreen_close :: proc(renderer: ^Renderer) {
@@ -2553,8 +2564,9 @@ gpu_offscreen_close :: proc(renderer: ^Renderer) {
 
 // Sends the frame's commands without presenting; the next frame waits for them.
 gpu_submit :: proc(renderer: ^Renderer) {
-	ensure_cmd(renderer)
+	if ensure_cmd(renderer) == nil do return
 	flush_uploads(renderer)
+	if renderer.lost do return
 	renderer.fence = commit(renderer)
 	if renderer.fence != nil do msg(nil, renderer.fence, "retain")
 	release_doomed(renderer)
@@ -2562,7 +2574,7 @@ gpu_submit :: proc(renderer: ^Renderer) {
 
 // Submits the frame's command buffer, returning a fence that signals when the GPU is through.
 gpu_submit_fenced :: proc(renderer: ^Renderer) -> Gpu_Fence {
-	ensure_cmd(renderer)
+	if ensure_cmd(renderer) == nil do return nil
 	fence := commit(renderer)
 	if fence != nil do msg(nil, fence, "retain")
 	return fence
