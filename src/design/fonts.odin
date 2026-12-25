@@ -10,12 +10,14 @@ import "core:unicode/utf8"
 // The Google Fonts families the renderer can load, which font-family values are checked against.
 
 Font :: struct {
-	family:   string,
-	category: string,
-	weights:  []int,
-	italics:  []int,
-	wght:     []f64,
-	symbols:  bool,
+	family:       string,
+	// In lower case, to search by. Only Google Fonts have it.
+	lower_family: string,
+	category:     string,
+	weights:      []int,
+	italics:      []int,
+	wght:         []f64,
+	symbols:      bool,
 }
 
 GOOGLE_FONTS :: #load("google_fonts.tsv", string)
@@ -73,7 +75,8 @@ read_fonts :: proc() {
 			font.wght[i] = f64(weight)
 		}
 
-		font_indexes[lower(font.family)] = len(google_fonts)
+		font.lower_family = lower(font.family)
+		font_indexes[font.lower_family] = len(google_fonts)
 		append(&google_fonts, font)
 	}
 }
@@ -233,12 +236,13 @@ match_fonts :: proc(indexes: []int, query: string) -> [dynamic]int {
 	word_starts_with_query: [dynamic]int
 	contains_query: [dynamic]int
 
+	query_as_word := strings.concatenate({" ", query})
 	for index in indexes {
-		family := lower(google_fonts[index].family)
+		family := google_fonts[index].lower_family
 		switch {
 		case strings.has_prefix(family, query):
 			append(&starts_with_query, index)
-		case strings.contains(family, strings.concatenate({" ", query})):
+		case strings.contains(family, query_as_word):
 			append(&word_starts_with_query, index)
 		case strings.contains(family, query):
 			append(&contains_query, index)
@@ -277,11 +281,16 @@ nearest_fonts :: proc(name: string, max_count: int) -> [dynamic]string {
 	}
 	close_fonts: [dynamic]Scored
 	max_distance := max(2, len(query) / 3)
+	query_length := utf8.rune_count(query)
 
 	for font, index in google_fonts {
 		if len(query) > MAX_FONT_QUERY do break
 
-		distance := edit_distance(query, lower(font.family))
+		// Names this unlike in length are at least that far apart.
+		length_difference := abs(utf8.rune_count(font.lower_family) - query_length)
+		if length_difference > max_distance do continue
+
+		distance := edit_distance(query, font.lower_family)
 		if distance <= max_distance {
 			append(&close_fonts, Scored{index, distance})
 		}
@@ -317,7 +326,7 @@ nearest_fonts :: proc(name: string, max_count: int) -> [dynamic]string {
 	if found && len(first_word) >= MIN_FIRST_WORD_LENGTH {
 		first_word_matches := match_fonts(all_indexes, first_word)
 		for index in first_word_matches {
-			family := lower(google_fonts[index].family)
+			family := google_fonts[index].lower_family
 			if strings.has_prefix(family, first_word) {
 				add_family(&names, max_count, index)
 			}
@@ -336,8 +345,8 @@ edit_distance :: proc(a, b: string) -> int {
 		previous_row[j] = j
 	}
 
+	current_row := make([]int, len(b_runes) + 1)
 	for i in 1 ..= len(a_runes) {
-		current_row := make([]int, len(b_runes) + 1)
 		current_row[0] = i
 		for j in 1 ..= len(b_runes) {
 			cost := 1
@@ -352,7 +361,7 @@ edit_distance :: proc(a, b: string) -> int {
 			)
 		}
 
-		previous_row = current_row
+		previous_row, current_row = current_row, previous_row
 	}
 
 	return previous_row[len(b_runes)]
