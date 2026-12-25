@@ -48,9 +48,10 @@ test_timeout_start :: proc(seconds: int) {
 	posix.alarm(c.uint(seconds))
 }
 
-// How many test processes may have the GPU open at once: apps, and CLI commands that draw. A case's
-// app keeps its slot while its commands draw, so they have one of their own or all could wait on
-// each other.
+// How many test processes may have the GPU open at once: 5 of any kind, and a CLI command that draws.
+// A case's app keeps its slot while its commands draw, so they have one of their own besides, or all
+// could wait on each other. css-test, the renderer's tests and Chrome take the apps' slots, through
+// with-gpu-slot in tools/lib.nu, which has the same count.
 @(private = "file")
 GPU_APPS :: 5
 @(private = "file")
@@ -59,43 +60,94 @@ GPU_COMMANDS :: 1
 @(private = "file")
 GPU_SLOT_POLL :: 5 * time.Millisecond
 
+// As long as a whole suite may keep them. Past it something holds one that shouldn't.
+@(private = "file")
+GPU_SLOT_WAIT :: 180 * time.Second
+
+// What lockf(1) exits with when it can't have the lock.
+@(private = "file")
+GPU_SLOT_BUSY :: 75
+
+foreign import libc "system:c"
+
+@(private = "file")
+LOCK_EX :: 2
+@(private = "file")
+LOCK_NB :: 4
+
+foreign libc {
+	// Not fcntl's locks: lockf(1) takes these.
+	@(private = "file")
+	flock :: proc(fd: posix.FD, operation: c.int) -> c.int ---
+}
+
 // With DESIGNOBO_GPU_SLOTS, waits for a slot before the GPU is opened. The process keeps it, and
 // the system frees it however the process ends.
 test_gpu_slot_take :: proc(for_app: bool) {
 	folder := config.env.gpu_slots
 	if folder == "" || (for_app && config.env.null_gpu) do return
 
-	kind := "command"
-	count := GPU_COMMANDS
-	if for_app {
-		kind = "app"
-		count = GPU_APPS
-	}
-
-	slots: [GPU_APPS]posix.FD
-	for i in 0 ..< count {
-		path := fmt.ctprintf("%s/%s-%d", folder, kind, i)
-		slots[i] = posix.open(path, {.CREAT, .RDWR, .CLOEXEC}, {.IRUSR, .IWUSR})
-		if slots[i] < 0 do fmt.panicf("can't open the GPU slot %s", path)
-	}
-
-	// Waiting for others isn't the command's own time.
-	posix.alarm(0)
-	taken := -1
-	for taken < 0 {
-		for slot, i in slots[:count] {
-			lock := posix.flock {
-				l_type   = .WRLCK,
-				l_whence = i16(posix.SEEK_SET),
-			}
-			if posix.fcntl(slot, .SETLK, &lock) != -1 {
-				taken = i
-				break
-			}
+	// A command takes an app's when its own is taken: it waits for nobody while it has it.
+	slots: [GPU_COMMANDS + GPU_APPS]posix.FD
+	count := 0
+	if !for_app {
+		for i in 0 ..< GPU_COMMANDS {
+			slots[count] = gpu_slot_open(folder, "command", i)
+			count += 1
 		}
-		if taken < 0 do time.sleep(GPU_SLOT_POLL)
 	}
-	if !for_app do test_timeout_start(config.env.timeout)
+	for i in 0 ..< GPU_APPS {
+		slots[count] = gpu_slot_open(folder, "app", i)
+		count += 1
+	}
+
+	// Waiting for others isn't the command's own time: what was left of it goes on afterwards.
+	seconds_left := posix.alarm(0)
+	started := time.tick_now()
+	for !gpu_slot_try(slots[:count], folder) {
+		if time.tick_since(started) > GPU_SLOT_WAIT {
+			gpu_slot_fail(
+				"no GPU slot came free in %v: other tests hold every one of %s (lsof %s/* lists them)",
+				GPU_SLOT_WAIT,
+				folder,
+				folder,
+			)
+		}
+		time.sleep(GPU_SLOT_POLL)
+	}
+	posix.alarm(seconds_left)
+
+	// The harness gives the app its time to start from here on.
+	if for_app do fmt.println("designobo: has a GPU slot")
+}
+
+@(private = "file")
+gpu_slot_open :: proc(folder, kind: string, idx: int) -> posix.FD {
+	path := fmt.ctprintf("%s/%s-%d", folder, kind, idx)
+	slot := posix.open(path, {.CREAT, .RDWR, .CLOEXEC}, {.IRUSR, .IWUSR})
+	if slot < 0 do gpu_slot_fail("can't open the GPU slot %s: %v", path, posix.errno())
+	return slot
+}
+
+@(private = "file")
+gpu_slot_try :: proc(slots: []posix.FD, folder: string) -> bool {
+	for slot in slots {
+		if flock(slot, LOCK_EX | LOCK_NB) == 0 do return true
+
+		err := posix.errno()
+		// Another process has it, or a signal came: the next round tries again.
+		if err == .EWOULDBLOCK || err == .EAGAIN || err == .EINTR do continue
+
+		gpu_slot_fail("can't lock a GPU slot of %s: %v", folder, err)
+	}
+	return false
+}
+
+@(private = "file")
+gpu_slot_fail :: proc(format: string, args: ..any) -> ! {
+	fmt.eprint("designobo: ")
+	fmt.eprintfln(format, ..args)
+	os.exit(GPU_SLOT_BUSY)
 }
 
 // Whether this process runs a CLI command that draws. The others open the renderer only to measure.
@@ -124,6 +176,11 @@ test_gpu_cli :: proc() {
 
 test_gpu_drawing :: proc() {
 	if cli_gpu_null do panic("a command test_gpu_command doesn't know draws")
+}
+
+// The same for the app, which DESIGNOBO_GPU=null leaves without one; CLI commands ignore that.
+test_gpu_app_drawing :: proc() {
+	if config.env.null_gpu do panic("the app makes a picture, and DESIGNOBO_GPU=null draws none")
 }
 
 // How far apart two pixels can be: ImageMagick's mean counts alpha too.

@@ -8,7 +8,7 @@ There's no CI. Nothing gets tested unless you run it.
 - **Before merging into main:** `check`, `test`, and all the headless tests, once.
 - **Before a release:** everything above, plus `test:css`, `test:css-generated`, `test:board`, `test:e2e` and `test:e2e-asan`.
 
-The full headless suite takes about 10 seconds of the whole Mac. Don't run it after every edit.
+The full headless suite takes about 10 seconds of the whole Mac, 16 when the app has to be built. Don't run it after every edit.
 
 Builds are skipped when nothing they read changed (`tools/build.nu`). `BUILD_FORCE=1` builds anyway.
 
@@ -29,6 +29,19 @@ Builds are skipped when nothing they read changed (`tools/build.nu`). `BUILD_FOR
 
 To measure performance, use `mise run bench` or `mise run bench:canvas`. See [tests/bench](tests/bench/README.md).
 
+## The GPU
+
+Too many processes drawing at once freeze the Mac, so tests wait for one of 6 slots: locks in the user's temporary
+folder, the same for every checkout and shell. 5 are for anything that draws; the sixth is only for CLI commands, whose
+app may hold one of the 5. After 3 minutes without a slot a test fails and says who to look for.
+
+- **Covered:** the apps and CLI commands of `test:headless`, `test:board`, `test:e2e` and `test:tsan`; the renderer's
+  and instances' tests in `test`; each Chrome and `css-test` of `test:css` and `test:css-generated`.
+- **Not covered:** `bench`, `test:cursor`, `tools/`, and `build/css-test` or `build/designobo-fast` run by hand.
+
+To run something else that draws, put `tools/gpu-slot.nu` before it. The numbers are in `src/testing.odin` and
+`tools/lib.nu`. Don't raise them.
+
 ## Headless tests
 
 Each file in `tests/headless/cases` is one test. To run only some, give the start of their names:
@@ -41,12 +54,14 @@ mise run test:headless note-write svg  # note-write, and names starting with "sv
 
 How they run (`tests/lib.nu`, `tests/headless/lib.nu`):
 
-- Time is virtual: the app's clock jumps over its waits and animations. `wait-real` waits for real; use it only for
-  what really takes time, like a video.
-- A case that takes no screenshot (`shot:`) runs without the GPU.
-- At most 5 apps and 1 CLI command draw at once, counting every checkout on the Mac. The rest wait their turn
-  (`src/testing.odin`). Don't raise it: too many freeze the Mac.
+- Time is virtual: the app's clock jumps over its waits and animations, so how long `idle` took says nothing. To see
+  that the app comes to rest use `settles`, which every case ends with, or `frames-over`. `wait-real` waits for real;
+  use it only for what really takes time, like a video.
+- A case whose app takes no `shot:`, exports nothing and plays no video runs the app without a GPU (`needs-gpu`). That
+  doesn't exercise the real Metal pipelines. The other cases, the CLI's `screenshot` and `board`, `test`, `test:css`
+  and `test:e2e` do.
 - The database never waits for the disk, and each test's app listens on its own ports.
+- `HEADLESS_JOBS` is how many cases run at once in all: one per core unless set.
 
 Tests run in parallel, each with its own app and database. Results are in `build/test/headless/<name>`:
 
@@ -68,7 +83,7 @@ mise run test:css -keep     # save images for passing fixtures too
 mise run test:css -update   # save the current results as the new baseline
 ```
 
-Needs Google Chrome. It draws in 4 parts at once, on the GPU, so don't raise that either. A fixture fails if it's new or does worse than in `tests/css/baseline.json`. Before you run
+Needs Google Chrome. It draws in 4 parts at once. A fixture fails if it's new or does worse than in `tests/css/baseline.json`. Before you run
 `-update`, check the images in `build/css/out`: ours, Chrome's and the difference.
 
 `tests/css/hunt` holds 1,413 more, found while hunting for bugs. They take a few minutes, so they only run when you ask

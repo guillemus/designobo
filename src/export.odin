@@ -89,6 +89,8 @@ export_step :: proc() {
 
 @(private = "file")
 export_open :: proc(job: ^Export_Job) -> bool {
+	when DUI_TEST do test_gpu_app_drawing()
+
 	context.allocator = virtual.arena_allocator(&job.mem)
 	if job.designs == nil do job.designs = load_designs(job.project)
 

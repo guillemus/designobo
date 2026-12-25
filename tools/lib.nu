@@ -116,3 +116,38 @@ export def run-together [jobs: list, --quiet]: nothing -> int {
 
     $results | where exit_code != 0 | length
 }
+
+# The locks that keep how many test processes draw at once, over every checkout and shell of the user,
+# to what the Mac can take. $TMPDIR would do for one shell only: others may have their own.
+export def gpu-slots [] {
+    let folder = if $nu.os-info.name == "macos" {
+        ^getconf DARWIN_USER_TEMP_DIR | str trim | path join designobo-gpu
+    } else {
+        $"/tmp/designobo-gpu-(^id -u | str trim)"
+    }
+    mkdir $folder
+    $folder
+}
+
+# As many as src/testing.odin's GPU_APPS and as long as its GPU_SLOT_WAIT: they share the locks.
+const gpu_apps = 5
+const gpu_slot_wait = 180sec
+
+# Runs a command that draws, which doesn't take a slot itself, once it has one. Gives what complete does.
+export def --wrapped with-gpu-slot [...cmd: string] {
+    let folder = gpu-slots
+    let deadline = (date now) + $gpu_slot_wait
+    while (date now) < $deadline {
+        for slot in 0..<$gpu_apps {
+            let ran = ^lockf -k -t 0 $"($folder)/app-($slot)" ...$cmd | complete
+            let busy = $ran.exit_code == 75 and ($ran.stderr | str ends-with "already locked\n")
+            if not $busy { return $ran }
+        }
+        sleep 10ms
+    }
+    {
+        exit_code: 75
+        stdout: ""
+        stderr: $"no GPU slot came free in ($gpu_slot_wait): other tests hold every one of ($folder)/app-*"
+    }
+}

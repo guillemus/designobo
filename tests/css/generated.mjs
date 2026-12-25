@@ -20,8 +20,8 @@ const SHEET_SLACK = 100
 const SHOWN = 40
 const CHROMES = 4
 const TIMEOUT = 20 * 60 * 1000
-// Each draws on the GPU, so never more than 6.
-const SHARDS = Math.max(1, Math.min(6, os.cpus().length - 2))
+// As many as there are GPU slots, which each Chrome and css-test waits for.
+const SHARDS = Math.max(1, Math.min(5, os.cpus().length - 2))
 
 const update = process.argv.includes('-update')
 const prefixes = process.argv.slice(2).filter((a) => a && !a.startsWith('-'))
@@ -35,6 +35,8 @@ const run = (command, args) =>
     child.on('close', (code) => done({ code, output }))
   })
 
+const draw = (command, args) => run(path.join(root, 'tools/gpu-slot.nu'), [command, ...args])
+
 const generated = await run('node', [path.join(here, 'generate.mjs')])
 if (generated.code !== 0) throw new Error(generated.output)
 
@@ -45,7 +47,7 @@ const manifest = JSON.parse(fs.readFileSync(path.join(sheets, 'manifest.json'), 
 // Chrome first, a few at a time: one draws only what changed.
 const chromes = await Promise.all(
   Array.from({ length: Math.min(CHROMES, wanted.length) }, (_, i) =>
-    run('node', [path.join(here, 'chrome.mjs'), ...wanted.filter((_, k) => k % CHROMES === i)]),
+    draw('node', [path.join(here, 'chrome.mjs'), ...wanted.filter((_, k) => k % CHROMES === i)]),
   ),
 )
 for (const chrome of chromes) {
@@ -56,7 +58,7 @@ const results = {}
 const shards = Array.from({ length: SHARDS }, async (_, i) => {
   const file = path.join(root, `build/css/results-${i}.json`)
   fs.rmSync(file, { force: true })
-  const drawn = await run(path.join(root, 'build/css-test'), [...wanted, `-shard=${i}/${SHARDS}`, `-results=${file}`])
+  const drawn = await draw(path.join(root, 'build/css-test'), [...wanted, `-shard=${i}/${SHARDS}`, `-results=${file}`])
   if (drawn.output.includes('no fixture matches')) return
   if (!fs.existsSync(file)) throw new Error(`the app stopped while drawing:\n${drawn.output.slice(-2000)}`)
 

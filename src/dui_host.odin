@@ -154,6 +154,7 @@ dui_rendered :: proc(_: ^dui.UI, renderer: ^dui.Renderer, _: rawptr) {
 	render.video_blit(renderer, renderer.main.texture, dui_frame_size())
 	if render.host.capture {
 		when DUI_TEST {
+			test_gpu_app_drawing()
 			if script_shot_early(renderer) do return
 		}
 		render.host.capture = !dui.texture_read_later(

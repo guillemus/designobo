@@ -25,10 +25,8 @@ def main [...prefixes: string] {
     cd $repo
     let dir = $env.HEADLESS_ROOT? | default "build/test/headless" | path expand
     let port = $env.HEADLESS_PORT? | default 47600 | into int
-    # As many as there are GPU slots for apps (src/testing.odin); more would only wait.
-    let gpu_jobs = $env.HEADLESS_GPU_JOBS? | default 5 | into int | [$in 5] | math min
-    let cores = sys cpu | length
-    let jobs = $env.HEADLESS_JOBS? | default ([($cores - $gpu_jobs) 1] | math max) | into int
+    # HEADLESS_JOBS is how many cases run at once in all, one per core unless set.
+    let jobs = $env.HEADLESS_JOBS? | default (sys cpu | length) | into int | [$in 1] | math max
     mkdir $dir tmp
 
     if $env.DESIGNOBO_BIN? == null { ensure-built }
@@ -53,11 +51,16 @@ def main [...prefixes: string] {
     let started = date now
     rm -rf $"($dir)/results"
     let indexed = $queue | enumerate | insert gpu {|case| needs-gpu $case.item }
-    let pools = [
-        {threads: $gpu_jobs, cases: ($indexed | where gpu)}
-        {threads: $jobs, cases: ($indexed | where not gpu)}
-    ]
-    let runs = $pools | par-each {|pool|
+    let drawing = $indexed | where gpu
+    let others = $indexed | where not gpu
+    # The ones that draw get up to half: no more than there are GPU slots for apps (src/testing.odin).
+    let drawing_jobs = [5 (if ($others | is-empty) { $jobs } else { $jobs // 2 }) ($drawing | length)] | math min
+    let pools = if $drawing_jobs == 0 {
+        [{threads: $jobs, cases: $indexed}]
+    } else {
+        [{threads: $drawing_jobs, cases: $drawing} {threads: ($jobs - $drawing_jobs), cases: $others}]
+    }
+    let runs = $pools | where { $in.cases | is-not-empty } | par-each {|pool|
         $pool.cases | par-each --threads $pool.threads {|case|
             let began = date now
             let result = run-case $case.item ($port + $case.index) $dir

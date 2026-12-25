@@ -5,8 +5,8 @@
 # build/tsan/reports.
 #
 # Slow, and heavy on the machine: for CI, or by hand after changing what threads share. HEADLESS_JOBS
-# is how many apps run at once, 2 unless set. Arguments pick the headless tests by prefix.
-use ../tools/lib.nu [repo collections exit-code]
+# is how many apps run at once in all, 2 unless set. Arguments pick the headless tests by prefix.
+use ../tools/lib.nu [repo collections exit-code with-gpu-slot]
 
 const out = "build/tsan"
 const reports = "build/tsan/reports"
@@ -86,7 +86,7 @@ def main [...cases: string] {
     build src $"($out)/designobo" -define:DUI_TEST=true -define:LOAD_THREADS=6
 
     # Without its locks HarfBuzz may crash or hang, so only the reports count.
-    with-env (options unlocked) { ^timeout 300 $"($out)/render-unlocked" o+e>| complete } | ignore
+    with-env (options unlocked) { with-gpu-slot timeout 300 $"($out)/render-unlocked" } | ignore
     let missed = races unlocked | is-empty
     if $missed {
         print "FAIL the sanitizer saw nothing wrong without the locks, so it can't be trusted here"
@@ -95,9 +95,9 @@ def main [...cases: string] {
         print "ok   the sanitizer sees the missing locks"
     }
 
-    let render = with-env (options render) { ^timeout 600 $"($out)/render" o+e>| complete }
+    let render = with-env (options render) { with-gpu-slot timeout 600 $"($out)/render" }
     if $render.exit_code != 0 {
-        print $"FAIL the renderer's tests\n($render.stdout)"
+        print $"FAIL the renderer's tests\n($render.stdout)($render.stderr)"
         $failed = true
     }
 
