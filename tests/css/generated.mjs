@@ -20,7 +20,8 @@ const SHEET_SLACK = 100
 const SHOWN = 40
 const CHROMES = 4
 const TIMEOUT = 20 * 60 * 1000
-const SHARDS = Math.max(1, Math.min(9, os.cpus().length - 2))
+// Each draws on the GPU, so never more than 6.
+const SHARDS = Math.max(1, Math.min(6, os.cpus().length - 2))
 
 const update = process.argv.includes('-update')
 const prefixes = process.argv.slice(2).filter((a) => a && !a.startsWith('-'))

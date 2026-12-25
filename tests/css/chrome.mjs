@@ -4,7 +4,7 @@
 // (the layout boxes of the frame and of every [data-name] element). A fixture is drawn again only
 // when its HTML, this script or Chrome changed, so most runs don't start Chrome at all.
 //
-//	node tests/css/chrome.mjs [prefix...]
+//	node tests/css/chrome.mjs [prefix...] [-shard=i/n]
 import { spawn, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -75,7 +75,9 @@ for (const [dir, groups] of [
 const fixtures = Object.keys(fixtureFiles)
 const prefixes = process.argv.slice(2).filter((a) => a && !a.startsWith('-'))
 const wanted = prefixes.length > 0 ? prefixes : EVERYDAY.map((group) => `${group}/`)
-const picked = fixtures.filter((f) => wanted.some((p) => f.startsWith(p)))
+// -shard=i/n draws only every nth one, so that several of these can share the work.
+const [shard, shards] = (process.argv.find((a) => a.startsWith('-shard='))?.slice(7) ?? '0/1').split('/').map(Number)
+const picked = fixtures.filter((f) => wanted.some((p) => f.startsWith(p))).filter((_, i) => i % shards === shard)
 
 // The components a fixture starts with, written as divs where they are placed: a component's root is a
 // flex column with its own styles, which the instance's follow. A root that fits its content is left

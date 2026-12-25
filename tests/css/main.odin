@@ -30,6 +30,8 @@ import sdl "libs:dui/libs/sdl3"
 // (canvas | chrome | diff) of the failures, of every fixture with -keep, go to build/css/out.
 //
 //	mise test:css [prefix...] [-update] [-keep]
+//
+// -shard=i/n draws only every nth fixture, so that several of these can share the work.
 
 HERE :: #directory
 ROOT :: HERE + "/../.."
@@ -106,11 +108,12 @@ main :: proc() {
 		}
 	}
 
+	picked := list_fixtures(prefixes[:])
 	fixtures := make([dynamic]string)
-	for name, i in list_fixtures(prefixes[:]) {
+	for name, i in picked {
 		if i % shards == shard do append(&fixtures, name)
 	}
-	if len(fixtures) == 0 {
+	if len(picked) == 0 {
 		fmt.eprintln("css: no fixture matches")
 		os.exit(1)
 	}
