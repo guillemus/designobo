@@ -86,6 +86,12 @@ renderer_of :: proc(ui: ^UI) -> ^Renderer {
 	return nil
 }
 
+// The frame just painted lacks some text or pictures, which the next ones add: a test's capture of
+// the window waits for them.
+renderer_unfinished :: proc(renderer: ^Renderer) -> bool {
+	return renderer.partial || image_cache_loading(&renderer.images)
+}
+
 // What a draw_host callback draws into: the window or an opacity group, in device pixels. dui's
 // own pass is closed then, so record your passes on gpu_texture into command_buffer, loading
 // what it holds; don't submit. generation is Gpu_Region.generation.

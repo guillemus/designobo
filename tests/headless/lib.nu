@@ -81,7 +81,8 @@ def launch [fonts: string = "offline"] {
     $job | save --force $"(out)/app.job"
 
     # Until it listens there's nobody to post to. Waiting for a GPU slot isn't its own time: it gives
-    # up on that by itself.
+    # up on that by itself after 180 s, unless it hangs before it gets there.
+    let slot_deadline = (date now) + 200sec
     let limit = step-timeout | into duration --unit sec
     mut deadline = (date now) + $limit
     mut waiting = $env.HL_GPU == "metal"
@@ -90,6 +91,7 @@ def launch [fonts: string = "offline"] {
         if $waiting {
             $waiting = try { (open --raw $log | str substring $said_before.. | str contains "has a GPU slot") == false } catch { true }
             $deadline = (date now) + $limit
+            if $waiting and (date now) > $slot_deadline { break }
             if $waiting { sleep 5ms; continue }
         }
         $started = try { post-steps "idle;idle" | ignore; true } catch { false }
@@ -98,7 +100,11 @@ def launch [fonts: string = "offline"] {
         sleep 5ms
     }
     if not $started {
-        let slot = try { open --raw $log | first-match "GPU slot (came|of)|can't open the GPU slot" } catch { "" }
+        let slot = if $waiting and (alive) {
+            "it never got to a GPU slot"
+        } else {
+            try { open --raw $log | first-match "GPU slot (came|of)|can't open the GPU slot" } catch { "" }
+        }
         fail $"the app didn't start($slot | if $in == '' { '' } else { $': ($in)' })"
         error make {msg: "the app didn't start"}
     }

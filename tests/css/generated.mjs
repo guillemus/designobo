@@ -19,7 +19,7 @@ const SHAPE_SLACK = 60
 const SHEET_SLACK = 100
 const SHOWN = 40
 const CHROMES = 4
-const TIMEOUT = 20 * 60 * 1000
+const TIMEOUT_S = 20 * 60
 // As many as there are GPU slots, which each Chrome and css-test waits for.
 const SHARDS = Math.max(1, Math.min(5, os.cpus().length - 2))
 
@@ -28,16 +28,19 @@ const prefixes = process.argv.slice(2).filter((a) => a && !a.startsWith('-'))
 
 const run = (command, args) =>
   new Promise((done) => {
-    const child = spawn(command, args, { cwd: root, timeout: TIMEOUT })
+    const child = spawn(command, args, { cwd: root })
     let output = ''
     child.stdout.on('data', (data) => (output += data))
     child.stderr.on('data', (data) => (output += data))
+    child.on('error', (error) => done({ code: 1, output: String(error) }))
     child.on('close', (code) => done({ code, output }))
   })
 
-const draw = (command, args) => run(path.join(root, 'tools/gpu-slot.nu'), [command, ...args])
+// The time limit goes inside the slot: killing gpu-slot.nu would leave what it runs drawing, slot and all.
+const draw = (command, args) =>
+  run(path.join(root, 'tools/gpu-slot.nu'), ['timeout', '-k', '10', String(TIMEOUT_S), command, ...args])
 
-const generated = await run('node', [path.join(here, 'generate.mjs')])
+const generated = await run('timeout', [String(TIMEOUT_S), 'node', path.join(here, 'generate.mjs')])
 if (generated.code !== 0) throw new Error(generated.output)
 
 const groups = fs.readdirSync(sheets).filter((name) => !name.includes('.') && /^(matrix-|placed-|fuzz)/.test(name))
@@ -60,6 +63,7 @@ const shards = Array.from({ length: SHARDS }, async (_, i) => {
   fs.rmSync(file, { force: true })
   const drawn = await draw(path.join(root, 'build/css-test'), [...wanted, `-shard=${i}/${SHARDS}`, `-results=${file}`])
   if (drawn.output.includes('no fixture matches')) return
+  if (drawn.code === 124) throw new Error(`css-test took over ${TIMEOUT_S} s`)
   if (!fs.existsSync(file)) throw new Error(`the app stopped while drawing:\n${drawn.output.slice(-2000)}`)
 
   Object.assign(results, JSON.parse(fs.readFileSync(file, 'utf8')))

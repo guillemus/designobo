@@ -88,60 +88,19 @@ const SIZES = [
 const MARGINS = ['0', '8px', '-8px', '10%', '-10%', 'auto', '1em', 'calc(10% + 2px)']
 const INSETS = ['0', '8px', '-8px', '25%', '-10%', '1em', 'calc(50% - 5px)', 'auto']
 const ALIGNS = [
-  'auto',
-  'normal',
-  'stretch',
-  'start',
-  'end',
-  'center',
-  'flex-start',
-  'flex-end',
-  'self-start',
-  'self-end',
-  'baseline',
-  'last baseline',
-  'safe center',
-  'unsafe end',
+  'auto', 'normal', 'stretch', 'start', 'end', 'center', 'flex-start', 'flex-end', 'self-start', 'self-end',
+  'baseline', 'last baseline', 'safe center', 'unsafe end',
 ]
 const DISTRIBUTES = [
-  'normal',
-  'start',
-  'end',
-  'center',
-  'flex-start',
-  'flex-end',
-  'left',
-  'right',
-  'stretch',
-  'space-between',
-  'space-around',
-  'space-evenly',
-  'safe center',
+  'normal', 'start', 'end', 'center', 'flex-start', 'flex-end', 'left', 'right', 'stretch',
+  'space-between', 'space-around', 'space-evenly', 'safe center',
 ]
 const COLORS = [
-  'red',
-  'transparent',
-  '#0f0',
-  '#0f08',
-  '#336699',
-  '#33669980',
-  'rgb(200, 30, 60)',
-  'rgba(200, 30, 60, 0.5)',
-  'rgb(200 30 60 / 40%)',
-  'hsl(200, 80%, 40%)',
-  'hsla(200, 80%, 40%, 0.5)',
-  'hsl(0.5turn 80% 40%)',
-  'hwb(200 20% 20%)',
-  'lab(50% 40 59)',
-  'lch(50% 70 40)',
-  'oklch(0.6 0.2 250)',
-  'oklch(60% 0.2 250 / 0.5)',
-  'oklab(0.6 0.1 -0.1)',
-  'color-mix(in srgb, red 40%, blue)',
-  'color-mix(in oklch, red, blue)',
-  'color(display-p3 1 0 0)',
-  'currentColor',
-  'rebeccapurple',
+  'red', 'transparent', '#0f0', '#0f08', '#336699', '#33669980', 'rgb(200, 30, 60)', 'rgba(200, 30, 60, 0.5)',
+  'rgb(200 30 60 / 40%)', 'hsl(200, 80%, 40%)', 'hsla(200, 80%, 40%, 0.5)', 'hsl(0.5turn 80% 40%)',
+  'hwb(200 20% 20%)', 'lab(50% 40 59)', 'lch(50% 70 40)', 'oklch(0.6 0.2 250)', 'oklch(60% 0.2 250 / 0.5)',
+  'oklab(0.6 0.1 -0.1)', 'color-mix(in srgb, red 40%, blue)', 'color-mix(in oklch, red, blue)',
+  'color(display-p3 1 0 0)', 'currentColor', 'rebeccapurple',
 ]
 const LINE_STYLES = ['none', 'hidden', 'solid', 'dashed', 'dotted', 'double', 'groove', 'ridge', 'inset', 'outset']
 const IMAGES = [
@@ -169,93 +128,31 @@ const IMAGES = [
   `linear-gradient(rgba(255, 0, 0, 0.5), transparent), url(${PHOTO})`,
 ]
 const POSITIONS = [
-  'left top',
-  'center',
-  'right bottom',
-  'top',
-  '25% 75%',
-  '10px 5px',
-  '-5px -5px',
-  'right 5px bottom 3px',
-  'left 10% top 20%',
-  'calc(100% - 5px) 0',
+  'left top', 'center', 'right bottom', 'top', '25% 75%', '10px 5px', '-5px -5px', 'right 5px bottom 3px',
+  'left 10% top 20%', 'calc(100% - 5px) 0',
 ]
 const REPEATS = ['repeat', 'no-repeat', 'repeat-x', 'repeat-y', 'round', 'space', 'round space']
 const SHAPES = [
-  'circle(40%)',
-  'circle(15px at 20px 20px)',
-  'circle(closest-side at 30% 50%)',
-  'ellipse(40% 30%)',
-  'ellipse(20px 10px at right bottom)',
-  'inset(5px)',
-  'inset(10% 20% 5px 0 round 8px)',
-  'polygon(50% 0, 100% 100%, 0 100%)',
-  'polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 25% 25%, 75% 25%, 50% 75%)',
-  "path('M0 0 L40 0 L20 30 Z')",
-  'xywh(5px 5px 50% 50%)',
-  'rect(5px 30px 20px 5px)',
-  'none',
+  'circle(40%)', 'circle(15px at 20px 20px)', 'circle(closest-side at 30% 50%)', 'ellipse(40% 30%)',
+  'ellipse(20px 10px at right bottom)', 'inset(5px)', 'inset(10% 20% 5px 0 round 8px)',
+  'polygon(50% 0, 100% 100%, 0 100%)', 'polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 25% 25%, 75% 25%, 50% 75%)',
+  "path('M0 0 L40 0 L20 30 Z')", 'xywh(5px 5px 50% 50%)', 'rect(5px 30px 20px 5px)', 'none',
 ]
 const FILTERS = [
-  'blur(2px)',
-  'brightness(0.5)',
-  'brightness(150%)',
-  'contrast(2)',
-  'grayscale(1)',
-  'grayscale(50%)',
-  'hue-rotate(90deg)',
-  'invert(1)',
-  'opacity(0.4)',
-  'saturate(3)',
-  'sepia(0.8)',
-  'drop-shadow(3px 3px 2px rgba(0, 0, 0, 0.6))',
-  'drop-shadow(4px 0 red)',
-  'blur(1px) grayscale(1)',
-  'none',
+  'blur(2px)', 'brightness(0.5)', 'brightness(150%)', 'contrast(2)', 'grayscale(1)', 'grayscale(50%)',
+  'hue-rotate(90deg)', 'invert(1)', 'opacity(0.4)', 'saturate(3)', 'sepia(0.8)',
+  'drop-shadow(3px 3px 2px rgba(0, 0, 0, 0.6))', 'drop-shadow(4px 0 red)', 'blur(1px) grayscale(1)', 'none',
 ]
 const TRANSFORMS = [
-  'none',
-  'translate(10px, 5px)',
-  'translate(50%, -25%)',
-  'translateX(10px)',
-  'translateY(-50%)',
-  'rotate(20deg)',
-  'rotate(-0.1turn)',
-  'scale(1.3)',
-  'scale(0.5, 1.2)',
-  'scaleX(-1)',
-  'scaleY(-1)',
-  'skew(15deg)',
-  'skew(10deg, 5deg)',
-  'skewY(-10deg)',
-  'matrix(1, 0.2, -0.2, 1, 5, 5)',
-  'translateX(10px) rotate(30deg) scale(0.8)',
-  'rotate(30deg) translateX(10px)',
-  'perspective(100px) rotateY(40deg)',
-  'perspective(100px) rotateX(40deg)',
-  'translate3d(5px, 5px, 0)',
-  'rotate3d(1, 1, 0, 40deg)',
-  'perspective(100px) translateZ(20px)',
-  'scale(0)',
+  'none', 'translate(10px, 5px)', 'translate(50%, -25%)', 'translateX(10px)', 'translateY(-50%)', 'rotate(20deg)',
+  'rotate(-0.1turn)', 'scale(1.3)', 'scale(0.5, 1.2)', 'scaleX(-1)', 'scaleY(-1)', 'skew(15deg)', 'skew(10deg, 5deg)',
+  'skewY(-10deg)', 'matrix(1, 0.2, -0.2, 1, 5, 5)', 'translateX(10px) rotate(30deg) scale(0.8)',
+  'rotate(30deg) translateX(10px)', 'perspective(100px) rotateY(40deg)', 'perspective(100px) rotateX(40deg)',
+  'translate3d(5px, 5px, 0)', 'rotate3d(1, 1, 0, 40deg)', 'perspective(100px) translateZ(20px)', 'scale(0)',
 ]
 const BLENDS = [
-  'normal',
-  'multiply',
-  'screen',
-  'overlay',
-  'darken',
-  'lighten',
-  'color-dodge',
-  'color-burn',
-  'hard-light',
-  'soft-light',
-  'difference',
-  'exclusion',
-  'hue',
-  'saturation',
-  'color',
-  'luminosity',
-  'plus-lighter',
+  'normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'color-dodge', 'color-burn', 'hard-light',
+  'soft-light', 'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity', 'plus-lighter',
 ]
 
 // --- The matrix. Each table: with, declarations every case needs beside its own; props, values by
@@ -280,99 +177,41 @@ const TABLES = {
   },
   limits: {
     props: {
-      ...cross(
-        ['min-width', 'max-width', 'min-height', 'max-height'],
-        [
-          '0',
-          '40px',
-          '20px',
-          '60%',
-          '10%',
-          'auto',
-          'none',
-          'fit-content',
-          'min-content',
-          'max-content',
-          'calc(50% + 5px)',
-        ],
-      ),
+      ...cross(['min-width', 'max-width', 'min-height', 'max-height'], [
+        '0', '40px', '20px', '60%', '10%', 'auto', 'none', 'fit-content', 'min-content', 'max-content', 'calc(50% + 5px)',
+      ]),
     },
     parents: ALL,
     subjects: ['box', 'text', 'image'],
   },
   ratio: {
     props: { 'aspect-ratio': ['1', '16 / 9', '1 / 2', 'auto', 'auto 2 / 1', '0.5'] },
-    withs: [
-      '',
-      'width: 30px',
-      'height: 30px',
-      'width: 30px; height: 20px',
-      'width: 50%',
-      'height: 50%',
-      'min-height: 40px',
-      'width: 40px; max-height: 15px',
-      'width: 30px; padding: 5px; box-sizing: content-box',
-    ],
+    withs: ['', 'width: 30px', 'height: 30px', 'width: 30px; height: 20px', 'width: 50%', 'height: 50%', 'min-height: 40px',
+      'width: 40px; max-height: 15px', 'width: 30px; padding: 5px; box-sizing: content-box'],
     parents: ALL,
     subjects: ['empty', 'box', 'image'],
   },
   flex: {
     props: {
-      flex: [
-        '1',
-        '2',
-        'none',
-        'auto',
-        'initial',
-        '0 0 40px',
-        '1 1 0',
-        '1 1 50%',
-        '0 1 auto',
-        '1 0 20px',
-        '0.5',
-        '1 1 min-content',
-      ],
+      flex: ['1', '2', 'none', 'auto', 'initial', '0 0 40px', '1 1 0', '1 1 50%', '0 1 auto', '1 0 20px', '0.5', '1 1 min-content'],
       'flex-grow': ['0', '1', '0.4', '3'],
       'flex-shrink': ['0', '1', '3', '0.5'],
       'flex-basis': ['0', '40px', '50%', 'auto', 'content', 'max-content', 'calc(20% + 5px)', '100px'],
     },
     withs: ['', 'width: 60px', 'height: 50px'],
-    parents: [
-      'row',
-      'row-auto',
-      'row-hug',
-      'row-wrap',
-      'row-tight',
-      'column',
-      'column-auto',
-      'column-tight',
-      'block',
-      'grid',
-    ],
+    parents: ['row', 'row-auto', 'row-hug', 'row-wrap', 'row-tight', 'column', 'column-auto', 'column-tight', 'block', 'grid'],
     subjects: ['box', 'text', 'image'],
   },
   margin: {
-    props: {
-      ...cross(sides('margin-'), MARGINS),
-      margin: ['auto', '0 auto', '4px 8px', '10% 5px 2px', '1px 2px 3px 4px'],
-      'margin-inline': ['auto', '5px 10px'],
-      'margin-block': ['5px 10px'],
-      'margin-inline-start': ['7px'],
-      'margin-block-end': ['7px'],
-    },
+    props: { ...cross(sides('margin-'), MARGINS), margin: ['auto', '0 auto', '4px 8px', '10% 5px 2px', '1px 2px 3px 4px'],
+      'margin-inline': ['auto', '5px 10px'], 'margin-block': ['5px 10px'], 'margin-inline-start': ['7px'], 'margin-block-end': ['7px'] },
     with: 'width: 30px; height: 20px',
     parents: ALL,
     subjects: ['box', 'text'],
   },
   padding: {
-    props: {
-      ...cross(sides('padding-'), ['0', '8px', '10%', '1em', 'calc(10% + 2px)']),
-      padding: ['4px', '4px 8px', '10% 5px 2px', '1px 2px 3px 4px'],
-      'padding-inline': ['5px 10px'],
-      'padding-block': ['5px'],
-      'padding-inline-end': ['7px'],
-      'padding-block-start': ['7px'],
-    },
+    props: { ...cross(sides('padding-'), ['0', '8px', '10%', '1em', 'calc(10% + 2px)']), padding: ['4px', '4px 8px', '10% 5px 2px', '1px 2px 3px 4px'],
+      'padding-inline': ['5px 10px'], 'padding-block': ['5px'], 'padding-inline-end': ['7px'], 'padding-block-start': ['7px'] },
     withs: ['', 'width: 40px; height: 30px', 'width: 40px; height: 30px; box-sizing: content-box'],
     parents: ALL,
     subjects: ['box', 'text', 'image', 'button'],
@@ -387,20 +226,11 @@ const TABLES = {
     props: {
       ...cross(['left', 'top', 'right', 'bottom'], INSETS),
       inset: ['0', '5px', '10% 20%', 'auto 0 0 auto', '5px auto auto 5px'],
-      'inset-inline': ['5px'],
-      'inset-block': ['5px'],
-      'inset-inline-start': ['9px'],
-      'inset-block-end': ['9px'],
+      'inset-inline': ['5px'], 'inset-block': ['5px'], 'inset-inline-start': ['9px'], 'inset-block-end': ['9px'],
     },
-    withs: [
-      'position: absolute',
-      'position: absolute; width: 30px; height: 20px',
-      'position: relative; width: 30px; height: 20px',
+    withs: ['position: absolute', 'position: absolute; width: 30px; height: 20px', 'position: relative; width: 30px; height: 20px',
       'position: sticky; width: 30px; height: 20px',
-      'position: absolute; width: 30px; height: 20px; margin: auto',
-      'position: absolute; left: 10px; top: 10px',
-      'width: 30px; height: 20px',
-    ],
+      'position: absolute; width: 30px; height: 20px; margin: auto', 'position: absolute; left: 10px; top: 10px', 'width: 30px; height: 20px'],
     parents: ['block', 'padded', 'row', 'row-center', 'column', 'grid', 'grid-center'],
     subjects: ['box', 'text', 'image'],
   },
@@ -423,34 +253,15 @@ const TABLES = {
       'grid-column': ['1', '2', 'span 2', '1 / 3', '1 / -1', '-1', 'auto', 'auto / span 2', '3', '2 / span 2'],
       'grid-row': ['1', '2', 'span 2', '1 / 3', '1 / -1', '3'],
       'grid-area': ['2 / 1', '1 / 2 / 3 / 3', 'auto'],
-      'grid-column-start': ['2', 'span 2'],
-      'grid-column-end': ['3', '-1'],
-      'grid-row-start': ['2'],
-      'grid-row-end': ['3', 'span 2'],
+      'grid-column-start': ['2', 'span 2'], 'grid-column-end': ['3', '-1'], 'grid-row-start': ['2'], 'grid-row-end': ['3', 'span 2'],
     },
     withs: ['', 'width: 20px; height: 15px', 'width: 50%; height: 50%'],
     parents: ['grid', 'grid-auto', 'grid-center'],
     subjects: ['box', 'text', 'image'],
   },
   display: {
-    props: {
-      display: [
-        'block',
-        'inline',
-        'inline-block',
-        'flex',
-        'inline-flex',
-        'grid',
-        'inline-grid',
-        'flow-root',
-        'contents',
-        'none',
-        'list-item',
-        'table',
-        'inline-table',
-        'table-cell',
-      ],
-    },
+    props: { display: ['block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid', 'flow-root', 'contents', 'none', 'list-item',
+      'table', 'inline-table', 'table-cell'] },
     withs: ['', 'width: 40px; height: 30px', 'padding: 5px'],
     parents: ALL,
     subjects: ['box', 'text', 'words', 'image', 'svg', 'button'],
@@ -482,34 +293,10 @@ const TABLES = {
   },
   'grid-box': {
     props: {
-      'grid-template-columns': [
-        '1fr 1fr',
-        '20px 1fr',
-        '1fr 2fr',
-        'auto 1fr',
-        'auto auto',
-        'min-content 1fr',
-        'max-content max-content',
-        '30% 70%',
-        'repeat(3, 1fr)',
-        'repeat(2, 20px 10px)',
-        'repeat(auto-fill, 25px)',
-        'repeat(auto-fit, minmax(25px, 1fr))',
-        'minmax(10px, 30px) 1fr',
-        'minmax(0, 1fr) minmax(0, 2fr)',
-        'fit-content(20px) 1fr',
-        '[a] 20px [b] 1fr [c]',
-        'none',
-        'subgrid',
-      ],
-      'grid-template-rows': [
-        '20px 30px',
-        '1fr 1fr',
-        'auto 1fr',
-        '50% 50%',
-        'repeat(2, minmax(10px, auto))',
-        'repeat(auto-fill, 15px)',
-      ],
+      'grid-template-columns': ['1fr 1fr', '20px 1fr', '1fr 2fr', 'auto 1fr', 'auto auto', 'min-content 1fr', 'max-content max-content', '30% 70%',
+        'repeat(3, 1fr)', 'repeat(2, 20px 10px)', 'repeat(auto-fill, 25px)', 'repeat(auto-fit, minmax(25px, 1fr))', 'minmax(10px, 30px) 1fr',
+        'minmax(0, 1fr) minmax(0, 2fr)', 'fit-content(20px) 1fr', '[a] 20px [b] 1fr [c]', 'none', 'subgrid'],
+      'grid-template-rows': ['20px 30px', '1fr 1fr', 'auto 1fr', '50% 50%', 'repeat(2, minmax(10px, auto))', 'repeat(auto-fill, 15px)'],
       'grid-auto-rows': ['20px', '1fr', 'minmax(20px, auto)', '10px 20px', 'min-content'],
       'grid-auto-columns': ['20px', '1fr', '10px 20px'],
       'grid-auto-flow': ['row', 'column', 'dense', 'column dense'],
@@ -534,39 +321,20 @@ const TABLES = {
     kids: ['dots', 'uneven', 'over'],
   },
   overflow: {
-    props: {
-      overflow: ['visible', 'hidden', 'clip', 'auto', 'scroll', 'hidden visible'],
-      'overflow-x': ['hidden', 'clip', 'auto'],
-      'overflow-y': ['hidden', 'clip', 'auto'],
-      'box-sizing': ['border-box', 'content-box'],
-      visibility: ['visible', 'hidden', 'collapse'],
-      'overflow-clip-margin': ['5px'],
-    },
-    withs: [
-      'width: 50px; height: 35px',
-      'width: 50px; height: 35px; padding: 5px; border: 3px solid #0f172a; border-radius: 12px',
-      'display: flex; width: 50px; height: 35px',
-      'max-height: 30px',
-    ],
+    props: { overflow: ['visible', 'hidden', 'clip', 'auto', 'scroll', 'hidden visible'], 'overflow-x': ['hidden', 'clip', 'auto'], 'overflow-y': ['hidden', 'clip', 'auto'],
+      'box-sizing': ['border-box', 'content-box'], visibility: ['visible', 'hidden', 'collapse'], 'overflow-clip-margin': ['5px'] },
+    withs: ['width: 50px; height: 35px', 'width: 50px; height: 35px; padding: 5px; border: 3px solid #0f172a; border-radius: 12px', 'display: flex; width: 50px; height: 35px',
+      'max-height: 30px'],
     parents: ['block', 'row', 'column', 'column-tight', 'row-tight'],
     kids: ['over', 'uneven', 'dots'],
   },
   background: {
     props: {
-      background: [
-        ...COLORS.slice(0, 6),
-        `url(${PHOTO}) center / cover`,
-        `red url(${PHOTO}) no-repeat 5px 5px / 20px 20px`,
-        'linear-gradient(red, blue) padding-box, lime',
-        'none',
-      ],
+      background: [...COLORS.slice(0, 6), `url(${PHOTO}) center / cover`, `red url(${PHOTO}) no-repeat 5px 5px / 20px 20px`, 'linear-gradient(red, blue) padding-box, lime', 'none'],
       'background-color': COLORS,
       'background-image': IMAGES,
     },
-    withs: [
-      'width: 60px; height: 40px',
-      'width: 60px; height: 40px; border-radius: 12px; border: 4px solid rgba(15, 23, 42, 0.4); padding: 4px',
-    ],
+    withs: ['width: 60px; height: 40px', 'width: 60px; height: 40px; border-radius: 12px; border: 4px solid rgba(15, 23, 42, 0.4); padding: 4px'],
     parents: ['row'],
     subjects: ['empty', 'box', 'text'],
   },
@@ -574,8 +342,7 @@ const TABLES = {
     props: {
       'background-size': ['auto', 'cover', 'contain', '20px', '20px 10px', '50%', '50% 25%', 'auto 20px', '100% 100%'],
       'background-position': POSITIONS,
-      'background-position-x': ['10px', 'right'],
-      'background-position-y': ['10px', 'bottom'],
+      'background-position-x': ['10px', 'right'], 'background-position-y': ['10px', 'bottom'],
       'background-repeat': REPEATS,
       'background-origin': ['border-box', 'padding-box', 'content-box'],
       'background-clip': ['border-box', 'padding-box', 'content-box', 'text'],
@@ -596,96 +363,36 @@ const TABLES = {
       'border-width': ['1px', '5px', 'thin', 'medium', 'thick', '1px 2px 3px 4px', '0.5px', '0 0 4px'],
       'border-style': [...LINE_STYLES, 'solid dashed dotted double'],
       'border-color': ['red', 'red blue', 'transparent', 'red green blue orange', 'currentColor'],
-      'border-top': ['4px solid red'],
-      'border-right': ['4px dashed red'],
-      'border-bottom': ['4px dotted red'],
-      'border-left': ['10px solid red'],
-      'border-inline': ['4px solid red'],
-      'border-block': ['4px solid red'],
-      'border-inline-start': ['4px solid red'],
+      'border-top': ['4px solid red'], 'border-right': ['4px dashed red'], 'border-bottom': ['4px dotted red'], 'border-left': ['10px solid red'],
+      'border-inline': ['4px solid red'], 'border-block': ['4px solid red'], 'border-inline-start': ['4px solid red'],
       'border-image': ['linear-gradient(red, blue) 1', 'linear-gradient(45deg, red, blue) 4 / 6px'],
     },
-    withs: [
-      'border: 4px solid #0f172a; width: 60px; height: 40px',
-      'border: 6px solid #0f172a; border-radius: 14px; width: 60px; height: 40px',
-      'border: 4px solid #0f172a',
-    ],
+    withs: ['border: 4px solid #0f172a; width: 60px; height: 40px', 'border: 6px solid #0f172a; border-radius: 14px; width: 60px; height: 40px', 'border: 4px solid #0f172a'],
     parents: ['row', 'block'],
     subjects: ['box', 'text', 'image', 'button'],
   },
   radius: {
     props: {
-      'border-radius': [
-        '0',
-        '8px',
-        '50%',
-        '100%',
-        '999px',
-        '20px 0',
-        '4px 8px 12px 16px',
-        '10px / 20px',
-        '50% 20% / 10% 40%',
-        '1em',
-        'calc(10% + 4px)',
-        '10%',
-        '25%',
-      ],
-      ...cross(
-        [
-          'border-top-left-radius',
-          'border-top-right-radius',
-          'border-bottom-right-radius',
-          'border-bottom-left-radius',
-        ],
-        ['12px', '50%', '20px 8px', '0'],
-      ),
+      'border-radius': ['0', '8px', '50%', '100%', '999px', '20px 0', '4px 8px 12px 16px', '10px / 20px', '50% 20% / 10% 40%', '1em', 'calc(10% + 4px)', '10%', '25%'],
+      ...cross(['border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'], ['12px', '50%', '20px 8px', '0']),
       'border-start-start-radius': ['12px'],
       'corner-shape': ['squircle', 'bevel'],
     },
-    withs: [
-      'width: 60px; height: 40px',
-      'width: 60px; height: 40px; border: 5px solid #0f172a; overflow: hidden',
-      'width: 60px; height: 40px; border-radius: 6px',
-      'width: 50%; height: 50%',
-      '',
-    ],
+    withs: ['width: 60px; height: 40px', 'width: 60px; height: 40px; border: 5px solid #0f172a; overflow: hidden', 'width: 60px; height: 40px; border-radius: 6px', 'width: 50%; height: 50%', ''],
     parents: ['row', 'block', 'row-hug'],
     subjects: ['box', 'text', 'image'],
   },
   shadow: {
     props: {
-      'box-shadow': [
-        '3px 3px red',
-        '0 4px 8px rgba(0, 0, 0, 0.5)',
-        '0 0 0 3px blue',
-        'inset 0 2px 6px rgba(0, 0, 0, 0.7)',
-        'inset 4px 0 red',
-        '0 0 10px 4px lime',
-        '2px 2px red, -2px -2px blue',
-        '0 0 6px -2px black',
-        'inset 0 0 0 2px red, 0 2px 4px black',
-        'none',
-        '1em 0 0 currentColor',
-      ],
-      outline: [
-        '2px solid red',
-        '3px dashed blue',
-        '2px dotted red',
-        '4px double red',
-        'none',
-        'auto',
-        'thick groove red',
-      ],
+      'box-shadow': ['3px 3px red', '0 4px 8px rgba(0, 0, 0, 0.5)', '0 0 0 3px blue', 'inset 0 2px 6px rgba(0, 0, 0, 0.7)', 'inset 4px 0 red', '0 0 10px 4px lime', '2px 2px red, -2px -2px blue',
+        '0 0 6px -2px black', 'inset 0 0 0 2px red, 0 2px 4px black', 'none', '1em 0 0 currentColor'],
+      outline: ['2px solid red', '3px dashed blue', '2px dotted red', '4px double red', 'none', 'auto', 'thick groove red'],
       'outline-offset': ['0', '4px', '-6px'],
       'outline-width': ['1px', 'thick'],
       'outline-color': ['red', 'currentColor'],
       'outline-style': LINE_STYLES,
     },
-    withs: [
-      'width: 50px; height: 30px; margin: 15px',
-      'width: 50px; height: 30px; margin: 15px; border-radius: 10px; outline: 3px solid #0f172a',
-      'margin: 15px; outline: 2px solid #0f172a',
-    ],
+    withs: ['width: 50px; height: 30px; margin: 15px', 'width: 50px; height: 30px; margin: 15px; border-radius: 10px; outline: 3px solid #0f172a', 'margin: 15px; outline: 2px solid #0f172a'],
     parents: ['row'],
     subjects: ['box', 'text', 'image'],
   },
@@ -697,16 +404,9 @@ const TABLES = {
       'mix-blend-mode': BLENDS,
       'clip-path': SHAPES,
       'mask-image': IMAGES.slice(1, 12),
-      mask: [
-        'linear-gradient(black, transparent)',
-        'linear-gradient(black, black) center / 50% 50% no-repeat',
-        'radial-gradient(circle, black 40%, transparent 41%)',
-      ],
+      mask: ['linear-gradient(black, transparent)', 'linear-gradient(black, black) center / 50% 50% no-repeat', 'radial-gradient(circle, black 40%, transparent 41%)'],
     },
-    withs: [
-      'width: 60px; height: 40px; margin: -4px 10px',
-      'width: 60px; height: 40px; margin: 10px; border-radius: 12px; border: 4px solid #7c3aed',
-    ],
+    withs: ['width: 60px; height: 40px; margin: -4px 10px', 'width: 60px; height: 40px; margin: 10px; border-radius: 12px; border: 4px solid #7c3aed'],
     parents: ['row'],
     subjects: ['box', 'text', 'image'],
   },
@@ -715,10 +415,7 @@ const TABLES = {
       'mask-size': ['50%', '20px 10px', 'cover', 'contain'],
       'mask-position': POSITIONS,
       'mask-repeat': REPEATS,
-      'mask-mode': ['luminance'],
-      'mask-composite': ['intersect'],
-      'mask-origin': ['content-box'],
-      'mask-clip': ['content-box'],
+      'mask-mode': ['luminance'], 'mask-composite': ['intersect'], 'mask-origin': ['content-box'], 'mask-clip': ['content-box'],
     },
     with: 'mask-image: linear-gradient(45deg, black, transparent); mask-size: 25px 15px; width: 60px; height: 40px; padding: 5px; border: 3px solid #0f172a',
     parents: ['row'],
@@ -738,26 +435,13 @@ const TABLES = {
       'backface-visibility': ['visible', 'hidden'],
       zoom: ['1.5', '0.5'],
     },
-    withs: [
-      'width: 40px; height: 30px; margin: 20px',
-      'width: 40px; height: 30px; margin: 20px; transform: rotate(20deg)',
-      'width: 40px; height: 30px; margin: 20px; transform: perspective(80px) rotateY(150deg)',
-      'margin: 20px',
-    ],
+    withs: ['width: 40px; height: 30px; margin: 20px', 'width: 40px; height: 30px; margin: 20px; transform: rotate(20deg)', 'width: 40px; height: 30px; margin: 20px; transform: perspective(80px) rotateY(150deg)', 'margin: 20px'],
     parents: ['row', 'block'],
     subjects: ['box', 'text', 'image'],
   },
   object: {
-    props: {
-      'object-fit': ['fill', 'contain', 'cover', 'none', 'scale-down'],
-      'object-position': POSITIONS,
-      'image-rendering': ['pixelated', 'auto'],
-    },
-    withs: [
-      'width: 60px; height: 60px; object-fit: contain',
-      'width: 80px; height: 20px; object-fit: cover',
-      'width: 60px; height: 60px; object-fit: none; padding: 6px; border: 2px solid red; border-radius: 12px',
-    ],
+    props: { 'object-fit': ['fill', 'contain', 'cover', 'none', 'scale-down'], 'object-position': POSITIONS, 'image-rendering': ['pixelated', 'auto'] },
+    withs: ['width: 60px; height: 60px; object-fit: contain', 'width: 80px; height: 20px; object-fit: cover', 'width: 60px; height: 60px; object-fit: none; padding: 6px; border: 2px solid red; border-radius: 12px'],
     parents: ['row'],
     subjects: ['image'],
   },
@@ -765,43 +449,16 @@ const TABLES = {
 
 // Text is drawn on a paragraph, a box with bare text, a span in a paragraph and a paragraph that
 // inherits it.
-const FAMILIES = [
-  'Lora',
-  "'JetBrains Mono'",
-  "'Playfair Display', serif",
-  "'Space Grotesk'",
-  'Inter',
-  "Missing, 'Lora'",
-  'inherit',
-]
+const FAMILIES = ['Lora', "'JetBrains Mono'", "'Playfair Display', serif", "'Space Grotesk'", 'Inter', "Missing, 'Lora'", 'inherit']
 const TEXT = {
   color: COLORS,
   'font-family': FAMILIES,
-  'font-size': [
-    '10px',
-    '18px',
-    '13.5px',
-    '1.5em',
-    '1.2rem',
-    '120%',
-    'small',
-    'x-large',
-    'larger',
-    'calc(8px + 0.5em)',
-    'clamp(10px, 2vw, 20px)',
-  ],
+  'font-size': ['10px', '18px', '13.5px', '1.5em', '1.2rem', '120%', 'small', 'x-large', 'larger', 'calc(8px + 0.5em)', 'clamp(10px, 2vw, 20px)'],
   'font-weight': ['100', '300', '400', '500', '600', '700', '900', 'normal', 'bold', 'bolder', 'lighter', '550'],
   'font-style': ['normal', 'italic', 'oblique', 'oblique 20deg'],
   'font-stretch': ['condensed'],
   font: ['italic 700 14px/20px Lora', '16px Inter', '600 1.2em/1.5 Inter', 'small-caps 14px Inter'],
-  'font-variant-numeric': [
-    'tabular-nums',
-    'slashed-zero',
-    'oldstyle-nums',
-    'diagonal-fractions',
-    'ordinal',
-    'lining-nums tabular-nums',
-  ],
+  'font-variant-numeric': ['tabular-nums', 'slashed-zero', 'oldstyle-nums', 'diagonal-fractions', 'ordinal', 'lining-nums tabular-nums'],
   'font-variant-caps': ['small-caps', 'all-small-caps'],
   'font-variant-ligatures': ['none', 'discretionary-ligatures'],
   'font-variant-position': ['super', 'sub'],
@@ -817,16 +474,7 @@ const TEXT = {
   'text-align': ['left', 'right', 'center', 'justify', 'start', 'end', 'match-parent'],
   'text-align-last': ['auto', 'right', 'center', 'justify', 'end'],
   'text-justify': ['none', 'inter-character'],
-  'text-decoration': [
-    'underline',
-    'underline red',
-    'line-through 2px',
-    'overline dotted blue',
-    'underline wavy red',
-    'underline overline',
-    'none',
-    'underline dashed 3px lime',
-  ],
+  'text-decoration': ['underline', 'underline red', 'line-through 2px', 'overline dotted blue', 'underline wavy red', 'underline overline', 'none', 'underline dashed 3px lime'],
   'text-decoration-line': ['underline', 'overline', 'line-through', 'underline line-through', 'none'],
   'text-decoration-style': ['solid', 'double', 'dotted', 'dashed', 'wavy'],
   'text-decoration-color': ['red', 'currentColor', 'rgba(255, 0, 0, 0.4)'],
@@ -836,13 +484,7 @@ const TEXT = {
   'text-underline-position': ['under', 'from-font'],
   'text-emphasis': ['dot red', 'filled sesame'],
   'text-transform': ['none', 'uppercase', 'lowercase', 'capitalize', 'full-width'],
-  'text-shadow': [
-    '1px 1px red',
-    '2px 2px 3px rgba(0, 0, 0, 0.5)',
-    '0 0 4px blue',
-    '1px 1px red, -1px -1px blue',
-    'none',
-  ],
+  'text-shadow': ['1px 1px red', '2px 2px 3px rgba(0, 0, 0, 0.5)', '0 0 4px blue', '1px 1px red, -1px -1px blue', 'none'],
   'white-space': ['normal', 'nowrap', 'pre', 'pre-wrap', 'pre-line', 'break-spaces'],
   'white-space-collapse': ['collapse', 'preserve', 'preserve-breaks'],
   'word-break': ['normal', 'break-all', 'keep-all', 'break-word', 'auto-phrase'],
@@ -895,16 +537,13 @@ const TEXT_WITHS = {
 const SENTENCE = 'Quick (fox) jumped 0123 over  lazyunbreakabledogs, ffi Ag'
 const TEXT_FORMS = {
   paragraph: (id, style) => `<p data-name="${id}s" style="font-size: 13px; ${style}">${SENTENCE}</p>`,
-  words: (id, style) =>
-    `<div data-name="${id}s" style="font-size: 13px; background: #e0f2fe; ${style}">${SENTENCE}</div>`,
-  span: (id, style) =>
-    `<p style="font-size: 13px">Quick <span data-name="${id}s" style="${style}">brown fox</span> jumps over lazy dogs</p>`,
+  words: (id, style) => `<div data-name="${id}s" style="font-size: 13px; background: #e0f2fe; ${style}">${SENTENCE}</div>`,
+  span: (id, style) => `<p style="font-size: 13px">Quick <span data-name="${id}s" style="${style}">brown fox</span> jumps over lazy dogs</p>`,
   inherited: (id, style) =>
     `<div data-name="${id}s" style="font-size: 13px; ${style}"><p>${SENTENCE}</p><div style="padding: 2px"><span>More</span> of <b>it</b></div></div>`,
   row: (id, style) =>
     `<div style="display: flex; gap: 4px; width: 110px; background: #f1f5f9"><div style="width: 12px; height: 12px; background: #3b82f6"></div><span data-name="${id}s" style="font-size: 13px; min-width: 0; ${style}">${SENTENCE}</span></div>`,
-  button: (id, style) =>
-    `<button data-name="${id}s" style="font-family: Inter; font-size: 13px; ${style}">Press it</button>`,
+  button: (id, style) => `<button data-name="${id}s" style="font-family: Inter; font-size: 13px; ${style}">Press it</button>`,
 }
 
 // --- Writing them.
@@ -951,8 +590,7 @@ const quote = (style) => style.replaceAll('"', '&quot;')
 const asRoot = (style, form) => {
   const display = style.match(/(?:^|;)\s*display:\s*([\w-]+)/)?.[1]
   if (!display) return join('display: block', style)
-  if (form === 'placed' && display.includes('flex') && !/flex-(direction|flow)/.test(style))
-    return join(style, 'flex-direction: row')
+  if (form === 'placed' && display.includes('flex') && !/flex-(direction|flow)/.test(style)) return join(style, 'flex-direction: row')
   return style
 }
 const PLACES =
@@ -960,10 +598,7 @@ const PLACES =
 const split = (style) => {
   const placing = []
   const own = []
-  for (const decl of style
-    .split(/;(?![^(]*\))/)
-    .map((d) => d.trim())
-    .filter(Boolean)) {
+  for (const decl of style.split(/;(?![^(]*\))/).map((d) => d.trim()).filter(Boolean)) {
     ;(PLACES.test(decl.split(':')[0]) ? placing : own).push(decl)
   }
   return [placing.join('; '), own.join('; ')]
@@ -1036,25 +671,11 @@ for (const [prop, values] of Object.entries(TEXT)) {
   for (const value of values) {
     const style = join(TEXT_WITHS[prop] ?? '', `${prop}: ${value}`)
     for (const [form, write] of Object.entries(TEXT_FORMS)) {
-      cell('matrix-text', (id) => ({ html: write(id, quote(style)) }), {
-        prop,
-        value,
-        with: TEXT_WITHS[prop] ?? '',
-        parent: 'cell',
-        subject: form,
-        form: 'plain',
-      })
+      cell('matrix-text', (id) => ({ html: write(id, quote(style)) }), { prop, value, with: TEXT_WITHS[prop] ?? '', parent: 'cell', subject: form, form: 'plain' })
     }
     for (const form of ['placed', 'root']) {
       const words = { tag: 'div', style: 'font-size: 13px', content: `<p>${SENTENCE}</p>` }
-      cell('matrix-text', (id, name) => element(id, name, words, style, form), {
-        prop,
-        value,
-        with: TEXT_WITHS[prop] ?? '',
-        parent: 'cell',
-        subject: 'component',
-        form,
-      })
+      cell('matrix-text', (id, name) => element(id, name, words, style, form), { prop, value, with: TEXT_WITHS[prop] ?? '', parent: 'cell', subject: 'component', form })
     }
   }
 }
@@ -1115,13 +736,7 @@ const FUZZ_BOX = {
   'align-items': ['center', 'flex-start', 'flex-end', 'stretch', 'baseline'],
   'justify-content': ['center', 'flex-end', 'space-between', 'space-evenly'],
   'align-content': ['center', 'space-between', 'flex-start'],
-  'grid-template-columns': [
-    '1fr 1fr',
-    '20px 1fr',
-    'auto auto',
-    'repeat(3, minmax(0, 1fr))',
-    'repeat(auto-fit, minmax(20px, 1fr))',
-  ],
+  'grid-template-columns': ['1fr 1fr', '20px 1fr', 'auto auto', 'repeat(3, minmax(0, 1fr))', 'repeat(auto-fit, minmax(20px, 1fr))'],
   'grid-template-rows': ['auto 1fr', '20px 20px'],
   'justify-items': ['center', 'start'],
 }
@@ -1130,8 +745,7 @@ const FILLS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899',
 for (let seed = 1; seed <= seeds; seed++) {
   const { pick, chance } = randoms(seed)
   let names = 0
-  const some = (table, p) =>
-    Object.entries(table).flatMap(([prop, values]) => (chance(p) ? [`${prop}: ${pick(values)}`] : []))
+  const some = (table, p) => Object.entries(table).flatMap(([prop, values]) => (chance(p) ? [`${prop}: ${pick(values)}`] : []))
   cell(
     'fuzz',
     (id, component) => {
@@ -1140,12 +754,7 @@ for (let seed = 1; seed <= seeds; seed++) {
         const name = `${id}n${names++}`
         const container = depth < 2 && (depth === 0 || chance(0.4))
         let style = join(...(container ? some(FUZZ_BOX, 0.4) : []), ...some(FUZZ_ITEM, depth === 0 ? 0.08 : 0.12))
-        if (depth === 0)
-          style = join(
-            `width: ${pick(['100px', '110px', '70px'])}`,
-            chance(0.6) ? `height: ${pick(['80px', '50px'])}` : '',
-            style,
-          )
+        if (depth === 0) style = join(`width: ${pick(['100px', '110px', '70px'])}`, chance(0.6) ? `height: ${pick(['80px', '50px'])}` : '', style)
         style = join(`background: ${pick(FILLS)}`, style)
 
         const text = !container && chance(0.4)
@@ -1195,12 +804,7 @@ function parse(html) {
       continue
     }
     const node = {
-      tag,
-      kids: [],
-      start: m.index,
-      content: m.index + m[0].length,
-      contentEnd: m.index + m[0].length,
-      end: m.index + m[0].length,
+      tag, kids: [], start: m.index, content: m.index + m[0].length, contentEnd: m.index + m[0].length, end: m.index + m[0].length,
       attrs: Object.fromEntries([...attrs.matchAll(/([\w:-]+)="([^"]*)"/g)].map((a) => [a[1], a[2]])),
     }
     stack.at(-1).kids.push(node)
@@ -1244,10 +848,7 @@ for (const group of ['layout', 'paint', 'effects', 'text', 'elements']) {
         })
         const dir = path.join(out, `placed-${group}`)
         fs.mkdirSync(dir, { recursive: true })
-        fs.writeFileSync(
-          path.join(dir, `${path.basename(file, '.html')}-${depth}-${form}.html`),
-          head + components + body + html.slice(at),
-        )
+        fs.writeFileSync(path.join(dir, `${path.basename(file, '.html')}-${depth}-${form}.html`), head + components + body + html.slice(at))
       }
     }
   }

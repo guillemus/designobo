@@ -83,12 +83,6 @@ script_start :: proc(steps: string, show := false, virtual := false, null_gpu :=
 	}
 }
 
-// The frame just painted lacks some text or pictures, which the next ones add: a test's capture of
-// the window waits for them.
-renderer_unfinished :: proc(renderer: ^Renderer) -> bool {
-	return renderer.partial || image_cache_loading(&renderer.images)
-}
-
 // Runs an offscreen renderer on script_start's null_gpu, for a test that lays out without drawing.
 // Call before offscreen_init.
 script_null_gpu :: proc() {
