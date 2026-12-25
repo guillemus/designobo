@@ -78,6 +78,8 @@ Script_Args :: struct {
 	hz:         f64,
 	virtual:    bool,
 	no_gpu:     bool,
+	// Draw on a device that does nothing (gpu_metal_null_darwin.odin).
+	null_gpu:   bool,
 }
 
 script_args: Script_Args

@@ -74,7 +74,12 @@ main :: proc() {
 		steps := config.env.steps
 		scripted = steps != "" || control_wanted()
 		if steps == "" && control_wanted() do steps = "idle"
-		dui.script_start(steps, show = config.env.show)
+		dui.script_start(
+			steps,
+			show = config.env.show,
+			virtual = config.env.virtual_clock,
+			null_gpu = config.env.null_gpu,
+		)
 		script_init()
 	}
 	// Hidden runs stay out of the Dock.

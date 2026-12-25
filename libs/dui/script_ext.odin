@@ -64,12 +64,15 @@ script_extend :: proc(hooks: Script_Hooks) {
 }
 
 // Steps to run as --dui-do runs them, e.g. from the app's own environment; --dui-do wins. show
-// keeps the window on screen, as --dui-show does. Call before run.
-script_start :: proc(steps: string, show := false) {
+// keeps the window on screen, as --dui-show does; virtual runs on the clock of --dui-clock=virtual.
+// null_gpu, on macOS, runs the renderer on a device that draws nothing. Call before run.
+script_start :: proc(steps: string, show := false, virtual := false, null_gpu := false) {
 	when ODIN_OS != .JS {
 		when DUI_TEST {
 			script_args.steps = steps
 			script_args.show = show
+			script_args.virtual = virtual
+			script_args.null_gpu = null_gpu
 		}
 	}
 }

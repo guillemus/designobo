@@ -2530,7 +2530,7 @@ gpu_create_image :: proc(renderer: ^Renderer, decoded: ^Decoded) -> u32 {
 }
 
 gpu_offscreen_open :: proc(renderer: ^Renderer, density: f32) -> bool {
-	device := MTLCreateSystemDefaultDevice()
+	device := metal_device_open()
 	if device == nil do return false
 	if renderer_init(renderer, device, nil, .RGBA8Unorm, density) do return true
 
@@ -2587,7 +2587,7 @@ gpu_readback_free :: proc(renderer: ^Renderer, buffer: Readback_Buffer) {
 }
 
 window_device_open :: proc(win: ^Window) -> bool {
-	win.gpu_device = MTLCreateSystemDefaultDevice()
+	win.gpu_device = metal_device_open()
 	if win.gpu_device == nil {
 		fmt.eprintln("dui: no Metal device")
 		return false

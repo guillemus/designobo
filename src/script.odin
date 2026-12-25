@@ -1,5 +1,6 @@
 package designobo
 
+import "app:config"
 import "app:movie"
 import "app:platform"
 import "app:render"
@@ -170,6 +171,10 @@ parse_numbers :: proc(text: string) -> [dynamic]f32 {
 // Asks for the next frame's pixels, then saves them once they're back a frame or two later.
 @(private = "file")
 step_shot :: proc(ui: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
+	if config.env.null_gpu {
+		fail("shot:%s needs the GPU, and this run has none (DESIGNOBO_GPU=null)", arg)
+		return .Next
+	}
 	if script.shot == "" {
 		script.shot = swap_clone(&script.shot_mem, arg)
 		render.host.pixels = nil
@@ -469,6 +474,10 @@ step_coast :: proc(_: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 
 @(private = "file")
 step_record_real :: proc(_: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
+	if config.env.null_gpu {
+		fail("record-real:%s needs the GPU, and this run has none (DESIGNOBO_GPU=null)", arg)
+		return .Next
+	}
 	record_start(arg)
 	return .Next
 }

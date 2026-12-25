@@ -17,6 +17,10 @@ Config :: struct {
 	steps:         string,
 	// DESIGNOBO_SHOW: shows the window of a scripted run.
 	show:          bool,
+	// DESIGNOBO_CLOCK=virtual: the app's clock skips its waits, in test builds.
+	virtual_clock: bool,
+	// DESIGNOBO_GPU=null: draws nothing and leaves the GPU alone, in test builds.
+	null_gpu:      bool,
 	// DESIGNOBO_CONTROL: 1 or a port, lets `designobo ctl` drive a test build.
 	control:       string,
 	// DESIGNOBO_TRACE: the file a trace build writes its trace to.
@@ -58,6 +62,8 @@ load :: proc "contextless" () {
 	env.hz, _ = strconv.parse_f64(os.get_env("DESIGNOBO_HZ", context.temp_allocator))
 	env.steps = os.get_env("DESIGNOBO_DO", context.allocator)
 	env.show = os.get_env("DESIGNOBO_SHOW", context.temp_allocator) != ""
+	env.virtual_clock = os.get_env("DESIGNOBO_CLOCK", context.temp_allocator) == "virtual"
+	env.null_gpu = os.get_env("DESIGNOBO_GPU", context.temp_allocator) == "null"
 	env.control = os.get_env("DESIGNOBO_CONTROL", context.allocator)
 	env.trace = os.get_env("DESIGNOBO_TRACE", context.allocator)
 	env.fonts_offline = os.get_env("DESIGNOBO_FONTS", context.temp_allocator) == "offline"

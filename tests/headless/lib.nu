@@ -51,7 +51,8 @@ def launch [fonts: string = "offline"] {
         DESIGNOBO_CONTROL: $env.HL_PORT
         DESIGNOBO_SIZE: 1440x900
         DESIGNOBO_FONTS: $fonts
-        DESIGNOBO_HZ: 60
+        DESIGNOBO_HZ: 240
+        DESIGNOBO_CLOCK: ($env.HL_CLOCK? | default virtual)
     }
     let bin = app
     let job = job spawn { with-env $vars { ^$bin app o+e>> $log } }
@@ -289,10 +290,10 @@ export def layer-index [id: string] {
 }
 
 def gone [] {
-    for _ in 1..100 {
+    for _ in 1..1000 {
         if not (alive) { break }
 
-        sleep 50ms
+        sleep 5ms
     }
     if (alive) { ^kill (app-pid) | complete | ignore }
 }
