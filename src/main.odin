@@ -45,6 +45,7 @@ main :: proc() {
 		command := os.args[1]
 		when DUI_TEST {
 			test_timeout_start(config.env.timeout)
+			test_gpu_command(command)
 			switch command {
 			case "ctl":
 				os.exit(ctl_main())

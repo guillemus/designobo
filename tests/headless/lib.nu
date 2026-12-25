@@ -1,3 +1,5 @@
+use ../lib.nu [test-env]
+
 const repo = path self ../..
 
 # What timeout exits with when it ran out.
@@ -435,14 +437,6 @@ export def needs-gpu [file: string] {
     $source =~ '(?i)shot|record|export|eyedrop|video|picture|image'
 }
 
-# Locks every test process takes one of before it opens the GPU, shared by all checkouts: at most 6
-# draw at once on this Mac (src/testing.odin).
-export def gpu-slots [] {
-    let folder = $env.TMPDIR? | default "/tmp" | path join designobo-gpu
-    mkdir $folder
-    $folder
-}
-
 export def run-case [file: string, port: int, dir: string] {
     let name = $file | path parse | get stem
     let out = $"($dir)/($name)"
@@ -451,10 +445,6 @@ export def run-case [file: string, port: int, dir: string] {
     mkdir $out $"($dir)/fixtures"
 
     let vars = {
-        DESIGNOBO_SYNC: "off"
-        DESIGNOBO_GPU_SLOTS: (gpu-slots)
-        # 16 ports of its own: the app tells every open one of each write.
-        DESIGNOBO_NOTIFY: (45000 + ($port mod 256) * 16)
         HL_CASE: $file
         HL_PORT: ($port | into string)
         HL_ROOT: $dir
@@ -462,7 +452,7 @@ export def run-case [file: string, port: int, dir: string] {
         HL_DB: $db
         HL_GPU: (if (needs-gpu $file) { "metal" } else { "null" })
         HL_CLOCK: ($env.HEADLESS_CLOCK? | default virtual)
-    }
+    } | merge (test-env ($port mod 200))
     let script = $"use ($repo)/tests/headless/lib.nu *
 try { source ($file | path expand) } catch {|e| threw $e }
 finish"

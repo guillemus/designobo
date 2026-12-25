@@ -35,7 +35,7 @@ cli_renderer_open :: proc() -> string {
 	_ = sdl.SetHintWithPriority(sdl.HINT_VIDEO_DRIVER, "dummy", .OVERRIDE)
 	if !sdl.Init({.VIDEO}) do return "can't reach the display"
 
-	when DUI_TEST do test_gpu_slot_take(for_app = false)
+	when DUI_TEST do test_gpu_cli()
 	if !dui.offscreen_init(&render.own_gpu) do return "can't open the GPU"
 
 	platform.platform_init()
@@ -138,6 +138,7 @@ frame_picture :: proc(
 	err: string,
 ) {
 	if err = cli_renderer_open(); err != "" do return picture, err
+	when DUI_TEST do test_gpu_drawing()
 
 	picture = {
 		crop  = crop,
@@ -225,6 +226,7 @@ page_open :: proc(designs: ^Designs, page: i64, only: string, w, h: int) -> stri
 
 // The page page_open opened, drawn: straight RGBA, and its size in pixels.
 page_picture :: proc() -> (pixels: []u8, w, h: int) {
+	when DUI_TEST do test_gpu_drawing()
 	late := render.real_ms() + PICTURE_WAIT_S * 1000
 	settled := false
 	for {

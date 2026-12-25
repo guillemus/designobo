@@ -375,6 +375,13 @@ real_now :: proc(host: ^Sdl_Host) -> f64 {
 	return f64(sdl.GetTicksNS() - host.start) / NS_PER_SECOND
 }
 
+// Nobody looks at what the next frame paints, so a hidden run may leave it out.
+script_unseen :: proc(host: ^Sdl_Host) -> bool {
+	if host.config.on_rendered == nil do return true
+
+	return script_hooks.unseen != nil && script_hooks.unseen(&host.ui, host.data)
+}
+
 // The app waits on something a virtual clock can't skip.
 script_hooks_outside :: proc(host: ^Sdl_Host) -> bool {
 	if script_hooks.outside != nil do return script_hooks.outside(&host.ui, host.data)

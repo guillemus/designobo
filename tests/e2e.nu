@@ -3,7 +3,7 @@
 # (DESIGNOBO_DO steps), then reopened to check what it saved. Shots land in build/test/e2e. The
 # parts run at once, each on its own database and control port (E2E_PORT and the three after).
 use ../tools/lib.nu [repo rm-db]
-use lib.nu [is fails]
+use lib.nu [is fails test-env]
 
 const script = path self
 const out = "build/test/e2e"
@@ -27,8 +27,10 @@ def --wrapped to-log [log: string, ...cmd: string] {
     $result.exit_code
 }
 
+# Only runs that take a picture need the GPU, and they wait for each other to be done with it.
 def drive [log: string, steps: string] {
-    with-env {DESIGNOBO_DO: $steps} { to-log $log (app) app }
+    let gpu = if ($steps | str contains "shot:") { "metal" } else { "null" }
+    with-env {DESIGNOBO_DO: $steps, DESIGNOBO_GPU: $gpu} { to-log $log (app) app }
 }
 
 def --wrapped session-tool [log: string, ...args: string] { to-log $log tools/session.nu ...$args }
@@ -281,10 +283,8 @@ def --env pages [] {
 }
 
 def --env license [] {
-    let dev = $env.DESIGNOBO_DEV_BIN? | default ./build/designobo-dev
-    $env.DESIGNOBO_HZ = "60"
     let base = "tmp/e2e-license.db"
-    with-env {DESIGNOBO_DB: $base} { ^$dev seed | ignore }
+    with-env {DESIGNOBO_DB: $base} { ^(app) seed | ignore }
 
     let now = date now | into int | $in // 1_000_000_000
     let days_ago = {|days| $now - $days * $day_s }
@@ -302,10 +302,10 @@ def --env license [] {
         let log = $"($out)/license-($name).log"
         let vars = {DESIGNOBO_DB: $db, DESIGNOBO_FAKE_POLAR: $polar}
         let all_steps = $"wait:200;idle;($steps);status;shot:($out)/license-($name).png"
-        with-env ($vars | insert DESIGNOBO_DO $all_steps) { to-log $log $dev app }
+        with-env ($vars | insert DESIGNOBO_DO $all_steps | insert DESIGNOBO_GPU metal) { to-log $log (app) app }
 
         "-- saved\n" | save --append $log
-        with-env $vars { to-log $log $dev license }
+        with-env $vars { to-log $log (app) license }
         $log
     }
     let pref = {|db, key|
@@ -314,48 +314,64 @@ def --env license [] {
     let open = "click:@Commercial trial;idle"
     let activate = "click:@License key;type:DESIGNOBO-FAKE;click:@Activate;wait:300;idle"
 
-    let log = do $attempt personal ok "" $"see:!@banner:Using Designobo at work?;($open);see:@Free for personal use;see:@30 days left"
+    [
+        [name, polar, sql, steps];
+        [personal, ok, "", $"see:!@banner:Using Designobo at work?;($open);see:@Free for personal use;see:@30 days left"]
+        [trial-over, ok, $"INSERT INTO prefs VALUES \('first_seen', '(do $days_ago 31)')", "see:@Trial expired;see:@banner:Using Designobo at work?;click:@Not now;idle;see:!@banner:Using Designobo at work?"]
+        [activate, ok, "", $"($open);($activate);see:@status:Active · licensed to Jane Doe;click:@Done;idle;see:!@Commercial trial"]
+        [wrong-key, wrong-key, "", $"($open);($activate);see:@That key isn't valid"]
+        [full, full, "", $"($open);($activate);see:@This key is already on 3 Macs"]
+        [busy, busy, "", $"($open);($activate);see:@Polar is busy"]
+        [no-network, offline, "", $"($open);($activate);see:@Couldn't reach Polar"]
+        [still-active, ok, (do $saved (do $days_ago 2)), "see:!@Commercial trial;key:cmd+,;idle;see:@status:Active · licensed to Jane Doe"]
+        [ended, ended, (do $saved (do $days_ago 2)), "see:@License expired;key:cmd+,;idle;see:@Renew to keep using it for work"]
+        [offline-15, offline, (do $saved (do $days_ago 15)), "see:@License not checked;key:cmd+,;idle;see:@status:Not checked for 14 days"]
+        [offline-3, offline, (do $saved (do $days_ago 3)), "see:!@Commercial trial"]
+        [remove, ok, (do $saved $now), "key:cmd+,;idle;click:@Remove from this Mac;wait:300;idle;see:@Free for personal use;key:esc;idle;see:@Commercial trial"]
+    ] | par-each {|it| do $attempt $it.name $it.polar $it.sql $it.steps } | ignore
+
+    let log = $"($out)/license-personal.log"
     expect $log 'license Personal' "a new install is personal use"
     expect $log 'Commercial trial: 30 days left' "with a 30-day commercial trial"
     expect $log $"shot ($out)/license-personal.png" "the pill opens License, with no banner during the trial"
 
-    let log = do $attempt trial-over ok $"INSERT INTO prefs VALUES \('first_seen', '(do $days_ago 31)')" "see:@Trial expired;see:@banner:Using Designobo at work?;click:@Not now;idle;see:!@banner:Using Designobo at work?"
+    let log = $"($out)/license-trial-over.log"
     expect $log $"shot ($out)/license-trial-over.png" "after the trial the work banner shows, and Not now hides it"
     is ((do $pref tmp/e2e-license-trial-over.db license_snoozed) >= $now) "Not now is remembered"
 
-    let log = do $attempt activate ok "" $"($open);($activate);see:@status:Active · licensed to Jane Doe;click:@Done;idle;see:!@Commercial trial"
+    let log = $"($out)/license-activate.log"
     expect $log 'license Active' "a key activates"
     expect $log 'Licensed to Jane Doe' "and is saved with who it's for"
     expect $log $"shot ($out)/license-activate.png" "the pill goes away once licensed"
 
-    let log = do $attempt wrong-key wrong-key "" $"($open);($activate);see:@That key isn't valid"
+    let log = $"($out)/license-wrong-key.log"
     expect $log 'license Personal' "a wrong key stays personal use"
     expect $log $"shot ($out)/license-wrong-key.png" "and says so"
 
-    let log = do $attempt full full "" $"($open);($activate);see:@This key is already on 3 Macs"
+    let log = $"($out)/license-full.log"
     expect $log $"shot ($out)/license-full.png" "a key on 3 Macs says so"
 
-    let log = do $attempt busy busy "" $"($open);($activate);see:@Polar is busy"
+    let log = $"($out)/license-busy.log"
     expect $log $"shot ($out)/license-busy.png" "a rate-limited activation asks to try again"
 
-    let log = do $attempt no-network offline "" $"($open);($activate);see:@Couldn't reach Polar"
+    let log = $"($out)/license-no-network.log"
     expect $log $"shot ($out)/license-no-network.png" "activating offline says so"
 
-    let log = do $attempt still-active ok (do $saved (do $days_ago 2)) "see:!@Commercial trial;key:cmd+,;idle;see:@status:Active · licensed to Jane Doe"
+    let log = $"($out)/license-still-active.log"
     expect $log 'license Active' "a license checked 2 days ago is checked again at launch"
     is ((do $pref tmp/e2e-license-still-active.db license_checked) >= $now) "and the check is saved"
 
-    let log = do $attempt ended ended (do $saved (do $days_ago 2)) "see:@License expired;key:cmd+,;idle;see:@Renew to keep using it for work"
+    let log = $"($out)/license-ended.log"
     expect $log 'license Ended' "a subscription that ended is noticed at launch"
     expect $log 'Ended: the subscription' "and saved"
 
-    let log = do $attempt offline-15 offline (do $saved (do $days_ago 15)) "see:@License not checked;key:cmd+,;idle;see:@status:Not checked for 14 days"
+    let log = $"($out)/license-offline-15.log"
     expect $log 'license Offline' "a license not checked for 15 days counts as personal use"
 
-    let log = do $attempt offline-3 offline (do $saved (do $days_ago 3)) "see:!@Commercial trial"
+    let log = $"($out)/license-offline-3.log"
     expect $log 'license Active' "offline for 3 days stays licensed"
 
-    let log = do $attempt remove ok (do $saved $now) "key:cmd+,;idle;click:@Remove from this Mac;wait:300;idle;see:@Free for personal use;key:esc;idle;see:@Commercial trial"
+    let log = $"($out)/license-remove.log"
     expect $log 'license Personal' "Remove from this Mac takes the license off"
     expect $log 'Personal use. Commercial trial' "and forgets it"
 }
@@ -384,7 +400,12 @@ def main [...parts: string] {
     $env.DESIGNOBO_DB = "tmp/e2e.db"
     $env.DESIGNOBO_SIZE = "1440x900"
     $env.DESIGNOBO_FONTS = "offline"
+    # The sessions take no video or shot, so their apps leave the GPU to the runs that do.
     $env.SESSION_VIDEO = "0"
+    $env.DESIGNOBO_GPU = "null"
+    $env.DESIGNOBO_CLOCK = "virtual"
+    $env.DESIGNOBO_HZ = "60"
+    load-env (test-env 210)
     ^(app) seed | ignore
 
     let parts = if ($parts | is-empty) {
@@ -393,12 +414,15 @@ def main [...parts: string] {
         $parts
     }
     let results = $parts | par-each --keep-order {|part|
-        ^$nu.current-exe --no-config-file $script part $part o+e>| complete
+        let began = date now
+        let result = ^$nu.current-exe --no-config-file $script part $part o+e>| complete
+        $result | insert took ((date now) - $began)
     }
     for result in $results {
         print --no-newline $result.stdout
     }
 
+    print ($parts | zip $results | each {|it| $"($it.0) ($it.1.took)" } | str join ", ")
     print $"shots in ($out)"
     exit ($results | get exit_code | math sum)
 }

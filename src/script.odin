@@ -108,6 +108,7 @@ script_init :: proc() {
 		steps     = steps[:],
 		busy      = script_busy,
 		outside   = script_waits,
+		unseen    = script_unseen,
 		find      = script_find,
 		on_step   = script_on_step,
 		print     = script_print,
@@ -148,6 +149,13 @@ script_waits :: proc(ui: ^dui.UI, _: rawptr) -> bool {
 		fonts_pending() ||
 		threads_pending() \
 	)
+}
+
+// Frames of a wait or an animation, which only a capture, a recording or a playing video needs. The
+// null GPU paints them all: it costs nothing there.
+@(private = "file")
+script_unseen :: proc(_: ^dui.UI, _: rawptr) -> bool {
+	return !config.env.null_gpu && !render.host.capture && !render.video.on
 }
 
 // Each step goes to the trace and the real-time recording's log.
@@ -206,6 +214,22 @@ step_shot :: proc(ui: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 	script.shot = ""
 	render.host.pixels = nil
 	return .Next
+}
+
+// Frames a shot waits for what the renderer still has to add to it.
+@(private = "file")
+SHOT_WAIT_FRAMES :: 120
+
+@(private = "file")
+shot_frames_waited: int
+
+script_shot_early :: proc(renderer: ^dui.Renderer) -> bool {
+	if dui.renderer_unfinished(renderer) && shot_frames_waited < SHOT_WAIT_FRAMES {
+		shot_frames_waited += 1
+		return true
+	}
+	shot_frames_waited = 0
+	return false
 }
 
 @(private = "file")

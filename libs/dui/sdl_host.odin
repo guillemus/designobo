@@ -941,7 +941,7 @@ frame :: proc(host: ^Sdl_Host) {
 			host.win.offscreen &&
 			!script_args.no_gpu &&
 			!host.script.record.on &&
-			host.config.on_rendered == nil &&
+			script_unseen(host) &&
 			host.script.pending_shot == "" &&
 			!host.script.needs_each_paint &&
 			in_fast_phase &&
@@ -949,7 +949,9 @@ frame :: proc(host: ^Sdl_Host) {
 			host.paints > 0 &&
 			!host.more_frames &&
 			!host.win.gpu.held
-		if skip_paint {
+		// Pictures load only once a frame has drawn them. An app that says what it looks at waits
+		// for them itself (renderer_unfinished).
+		if skip_paint && script_hooks.unseen == nil {
 			for &cmd in commands {
 				if cmd.kind == .Image || cmd.kind == .Svg {
 					skip_paint = false

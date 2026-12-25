@@ -1,5 +1,17 @@
 export def bin [] { $env.DESIGNOBO_BIN? | default ./build/designobo }
 
+# What every test runs the app and the CLI with. slot, 0 to 255, is the test's own, so that its
+# writes are told to its own app (src/testing.odin, src/notify.odin).
+export def test-env [slot: int] {
+    let gpu_slots = $env.TMPDIR? | default "/tmp" | path join designobo-gpu
+    mkdir $gpu_slots
+    {
+        DESIGNOBO_SYNC: "off"
+        DESIGNOBO_GPU_SLOTS: $gpu_slots
+        DESIGNOBO_NOTIFY: (45000 + $slot * 16)
+    }
+}
+
 def chomp [] { str replace -r '\n+$' '' }
 
 export def --wrapped cli [...args: string] { $in | ^(bin) ...$args | complete | get stdout | chomp }

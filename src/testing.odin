@@ -63,7 +63,7 @@ GPU_SLOT_POLL :: 5 * time.Millisecond
 // the system frees it however the process ends.
 test_gpu_slot_take :: proc(for_app: bool) {
 	folder := config.env.gpu_slots
-	if folder == "" || config.env.null_gpu do return
+	if folder == "" || (for_app && config.env.null_gpu) do return
 
 	kind := "command"
 	count := GPU_COMMANDS
@@ -98,6 +98,34 @@ test_gpu_slot_take :: proc(for_app: bool) {
 	if !for_app do test_timeout_start(config.env.timeout)
 }
 
+// Whether this process runs a CLI command that draws. The others open the renderer only to measure.
+@(private = "file")
+cli_draws: bool
+
+@(private = "file")
+cli_gpu_null: bool
+
+test_gpu_command :: proc(command: string) {
+	if command == "screenshot" || command == "board" do cli_draws = true
+}
+
+// Before a CLI command opens the renderer: with DESIGNOBO_GPU_SLOTS, one that draws takes a slot and
+// one that measures leaves the GPU alone.
+test_gpu_cli :: proc() {
+	if config.env.gpu_slots == "" do return
+
+	if cli_draws {
+		test_gpu_slot_take(for_app = false)
+	} else {
+		cli_gpu_null = true
+		dui.script_null_gpu()
+	}
+}
+
+test_gpu_drawing :: proc() {
+	if cli_gpu_null do panic("a command test_gpu_command doesn't know draws")
+}
+
 // How far apart two pixels can be: ImageMagick's mean counts alpha too.
 @(private = "file")
 OFF_PIXEL :: 4 * 255
@@ -116,6 +144,10 @@ test_batch :: proc() -> int {
 	if read_err != nil || parse_err != nil {
 		fmt.eprintln("designobo: batch takes a JSON list of {args, stdin}")
 		return 2
+	}
+
+	for batch_command in commands {
+		if len(batch_command.args) > 0 do test_gpu_command(batch_command.args[0])
 	}
 
 	// Commands never free what they make.
