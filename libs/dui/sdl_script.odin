@@ -296,7 +296,7 @@ script_timeout :: proc(host: ^Sdl_Host) -> i32 {
 	}
 	if script.idle {
 		// Waiting out the app's timers can skip to them; a poll for a step about to run can't.
-		if !script_args.virtual || !script_busy(host) || script_hooks_busy(host) do return clamp_mom(20, mom_wait)
+		if !script_args.virtual || !script_busy(host) || script_hooks_outside(host) do return clamp_mom(20, mom_wait)
 
 		return clamp_mom(clamp(i32((script.idle_until - current) * 1000) + 1, 1, 1000), mom_wait)
 	}
@@ -330,7 +330,7 @@ script_waits_outside :: proc(host: ^Sdl_Host) -> bool {
 	if script.record.on || script.real_until > 0 do return true
 	if len(host.windows) > 0 do return true
 
-	return momentum_real_running() || script_hooks_busy(host)
+	return momentum_real_running() || script_hooks_outside(host)
 }
 
 // The most of one loop's work that counts on the virtual clock while waiting on something outside
@@ -375,7 +375,10 @@ real_now :: proc(host: ^Sdl_Host) -> f64 {
 	return f64(sdl.GetTicksNS() - host.start) / NS_PER_SECOND
 }
 
-script_hooks_busy :: proc(host: ^Sdl_Host) -> bool {
+// The app waits on something a virtual clock can't skip.
+script_hooks_outside :: proc(host: ^Sdl_Host) -> bool {
+	if script_hooks.outside != nil do return script_hooks.outside(&host.ui, host.data)
+
 	return script_hooks.busy != nil && script_hooks.busy(&host.ui, host.data)
 }
 

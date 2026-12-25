@@ -9,6 +9,8 @@ Clock :: struct {
 	ticks:      u64,
 	// Something wants another frame soon (dui.next_frame).
 	busy:       bool,
+	// The same for an animation, which only waits for time to pass: a script's virtual clock skips it.
+	animating:  bool,
 }
 
 clock: Clock
@@ -19,6 +21,7 @@ clock_tick :: proc() {
 	clock.dt = clamp(t - clock.time, 0, 0.1)
 	clock.time = t
 	clock.busy = false
+	clock.animating = false
 }
 
 wake_in :: proc(seconds: f64) {

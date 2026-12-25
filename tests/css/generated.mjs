@@ -99,7 +99,9 @@ for (const name of Object.keys(results).sort()) {
 
     const { prop, value, with: beside, ...rest } = cells[i]
     const what = prop ? `${prop}: ${value}` : 'random mix'
-    failures.push(`${name} c${i}: ${what}${beside ? `; ${beside}` : ''} (${Object.values(rest).join(', ').slice(0, 200)})`)
+    failures.push(
+      `${name} c${i}: ${what}${beside ? `; ${beside}` : ''} (${Object.values(rest).join(', ').slice(0, 200)})`,
+    )
   }
 }
 

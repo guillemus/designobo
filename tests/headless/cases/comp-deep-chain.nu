@@ -14,15 +14,16 @@ def name-of [i: int] {
 fixture deep-chain {
     let count = 500
     let page = project Fuzz
-    let ids = 0..<$count | each {|i| frame $page (name-of $i) 100 40 }
-    for i in 0..<$count {
+    let ids = cli-batch (0..<$count | each {|i| [new-frame $page (name-of $i) -w 100 -h 40] }) | each { id frame }
+    let writes = 0..<$count | each {|i|
         let inside = if $i == $count - 1 {
             '<p style="margin:0">leaf</p>'
         } else {
             $"<(name-of ($i + 1))/>"
         }
-        cli write ($ids | get $i) $'<div style="padding:1px">($inside)</div>'
+        [write ($ids | get $i) $'<div style="padding:1px">($inside)</div>']
     }
+    cli-batch $writes | ignore
 }
 start deep-chain
 open-project Fuzz

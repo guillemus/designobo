@@ -2,7 +2,7 @@ use ../lib.nu *
 
 # Pages left while their screens are still being laid out off the main thread: what was asked for
 # one page must not land on another, and the last page must come out as if opened alone.
-fixture threads-page-switches { bench-board }
+fixture --seeded threads-page-switches { bench-board }
 start threads-page-switches
 open-project Bench
 

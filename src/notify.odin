@@ -1,6 +1,7 @@
 package designobo
 
 import "app:applog"
+import "app:config"
 import "app:db"
 import "app:prof"
 import "base:runtime"
@@ -17,6 +18,13 @@ import sdl "libs:dui/libs/sdl3"
 NOTIFY_PORT :: 47432
 NOTIFY_PORTS :: 16
 NOTIFY_BUFFER_SIZE :: 4096
+
+@(private = "file")
+notify_first_port :: proc() -> int {
+	if DUI_TEST && config.env.notify > 0 do return config.env.notify
+
+	return NOTIFY_PORT
+}
 
 Notify :: struct {
 	db_file: string,
@@ -45,7 +53,7 @@ notify_listen :: proc() {
 	listen_socket: net.TCP_Socket
 	err: net.Network_Error
 	for i in 0 ..< NOTIFY_PORTS {
-		listen_socket, err = net.listen_tcp({net.IP4_Loopback, NOTIFY_PORT + i})
+		listen_socket, err = net.listen_tcp({net.IP4_Loopback, notify_first_port() + i})
 		if err == nil do break
 	}
 	if err != nil do return
@@ -105,7 +113,7 @@ notify_post :: proc() {
 	message := strings.concatenate({db_file, "\n"}, context.temp_allocator)
 
 	for i in 0 ..< NOTIFY_PORTS {
-		connection, err := net.dial_tcp_from_endpoint({net.IP4_Loopback, NOTIFY_PORT + i})
+		connection, err := net.dial_tcp_from_endpoint({net.IP4_Loopback, notify_first_port() + i})
 		if err != nil do continue
 
 		_, _ = net.send_tcp(connection, transmute([]u8)message)

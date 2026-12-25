@@ -91,6 +91,9 @@ connection_setup :: proc(file_path: string, busy_ms: int) -> Open_Error {
 	dsql.exec(conn, `PRAGMA journal_mode = WAL`) or_return
 	dsql.exec(conn, `PRAGMA synchronous = NORMAL`) or_return
 	dsql.exec(conn, `PRAGMA checkpoint_fullfsync = ON`) or_return
+	if #config(DUI_TEST, false) && config.env.sync_off {
+		dsql.exec(conn, `PRAGMA synchronous = OFF`) or_return
+	}
 	dsql.exec(conn, `PRAGMA temp_store = FILE`) or_return
 	dsql.exec(conn, `PRAGMA journal_size_limit = 134217728`) or_return
 	dsql.exec(conn, `PRAGMA foreign_keys = ON`) or_return

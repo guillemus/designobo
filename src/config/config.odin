@@ -21,6 +21,16 @@ Config :: struct {
 	virtual_clock: bool,
 	// DESIGNOBO_GPU=null: draws nothing and leaves the GPU alone, in test builds.
 	null_gpu:      bool,
+	// DESIGNOBO_SYNC=off: never waits for the disk, in test builds. Only a power cut could lose data.
+	sync_off:      bool,
+	// DESIGNOBO_GPU_SLOTS: a folder of locks that keeps how many test processes draw at once, all
+	// over the Mac, to a number it can take (src/testing.odin).
+	gpu_slots:     string,
+	// DESIGNOBO_TIMEOUT: the seconds a CLI command may take, in test builds.
+	timeout:       int,
+	// DESIGNOBO_NOTIFY: the first port open apps are told of writes on, in test builds, which tests
+	// keep apart from each other and from the user's app; zero is the usual one.
+	notify:        int,
 	// DESIGNOBO_CONTROL: 1 or a port, lets `designobo ctl` drive a test build.
 	control:       string,
 	// DESIGNOBO_TRACE: the file a trace build writes its trace to.
@@ -64,6 +74,10 @@ load :: proc "contextless" () {
 	env.show = os.get_env("DESIGNOBO_SHOW", context.temp_allocator) != ""
 	env.virtual_clock = os.get_env("DESIGNOBO_CLOCK", context.temp_allocator) == "virtual"
 	env.null_gpu = os.get_env("DESIGNOBO_GPU", context.temp_allocator) == "null"
+	env.gpu_slots = os.get_env("DESIGNOBO_GPU_SLOTS", context.allocator)
+	env.sync_off = os.get_env("DESIGNOBO_SYNC", context.temp_allocator) == "off"
+	env.timeout, _ = strconv.parse_int(os.get_env("DESIGNOBO_TIMEOUT", context.temp_allocator))
+	env.notify, _ = strconv.parse_int(os.get_env("DESIGNOBO_NOTIFY", context.temp_allocator))
 	env.control = os.get_env("DESIGNOBO_CONTROL", context.allocator)
 	env.trace = os.get_env("DESIGNOBO_TRACE", context.allocator)
 	env.fonts_offline = os.get_env("DESIGNOBO_FONTS", context.temp_allocator) == "offline"

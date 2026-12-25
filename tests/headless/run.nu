@@ -1,25 +1,40 @@
 #!/usr/bin/env nu
-use lib.nu run-case
-use ../../tools/lib.nu ensure-built
+use lib.nu [needs-gpu run-case]
+use ../../tools/lib.nu [ensure-built rm-db]
 
 const repo = path self ../..
 
 def stem [file: string] { $file | path parse | get stem }
 
+# The libraries cases start from: the seed projects, and none.
+def make-libraries [app: string, dir: string] {
+    let seeded = $"($dir)/seeded.db"
+    let empty = $"($dir)/empty.db"
+    rm-db $seeded
+    rm-db $empty
+    with-env {DESIGNOBO_DB: $seeded} { ^$app seed | ignore }
+    touch $empty
+    with-env {DESIGNOBO_DB: $empty} { ^$app projects | ignore }
+    ^sqlite3 $empty "INSERT INTO prefs (key, value) VALUES ('onboarded', '1')"
+    for file in [$seeded $empty] {
+        ^sqlite3 $file 'PRAGMA wal_checkpoint(TRUNCATE)' | ignore
+    }
+}
+
 def main [...prefixes: string] {
     cd $repo
     let dir = $env.HEADLESS_ROOT? | default "build/test/headless" | path expand
     let port = $env.HEADLESS_PORT? | default 47600 | into int
-    let jobs = $env.HEADLESS_JOBS? | default (sys cpu | length) | into int
+    # As many as there are GPU slots for apps (src/testing.odin); more would only wait.
+    let gpu_jobs = $env.HEADLESS_GPU_JOBS? | default 5 | into int | [$in 5] | math min
+    let cores = sys cpu | length
+    let jobs = $env.HEADLESS_JOBS? | default ([($cores - $gpu_jobs) 1] | math max) | into int
     mkdir $dir tmp
 
     if $env.DESIGNOBO_BIN? == null { ensure-built }
     let app = $env.DESIGNOBO_BIN? | default build/designobo-fast | path expand
 
-    let base = $"($dir)/base.db"
-    rm -f $base $"($base)-wal" $"($base)-shm"
-    with-env {DESIGNOBO_DB: $base} { ^$app seed | ignore }
-    ^sqlite3 $base 'PRAGMA wal_checkpoint(TRUNCATE)' | ignore
+    make-libraries $app $dir
 
     let cases = glob tests/headless/cases/*.nu | sort | where {|file|
         ($prefixes | is-empty) or ($prefixes | any {|prefix| stem $file | str starts-with $prefix })
@@ -37,11 +52,18 @@ def main [...prefixes: string] {
 
     let started = date now
     rm -rf $"($dir)/results"
-    let runs = $queue | enumerate | par-each --threads $jobs {|case|
-        let began = date now
-        let result = run-case $case.item ($port + $case.index) $dir
-        {name: (stem $case.item), result: $result, took: ((date now) - $began)}
-    } | sort-by name
+    let indexed = $queue | enumerate | insert gpu {|case| needs-gpu $case.item }
+    let pools = [
+        {threads: $gpu_jobs, cases: ($indexed | where gpu)}
+        {threads: $jobs, cases: ($indexed | where not gpu)}
+    ]
+    let runs = $pools | par-each {|pool|
+        $pool.cases | par-each --threads $pool.threads {|case|
+            let began = date now
+            let result = run-case $case.item ($port + $case.index) $dir
+            {name: (stem $case.item), result: $result, took: ((date now) - $began)}
+        }
+    } | flatten | sort-by name
     let new_times = $runs | reduce --fold $times {|run, all| $all | upsert $run.name $run.took }
     $new_times | save --force $times_file
 

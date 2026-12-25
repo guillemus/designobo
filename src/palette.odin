@@ -826,7 +826,7 @@ palette :: proc() {
 	}
 
 	appear := f32(min((clock.time - palette_state.opened_at) / PALETTE_FADE_S, 1))
-	if appear < 1 do clock.busy = true
+	if appear < 1 do clock.animating = true
 
 	layer_id := dui.make_id(ui, #location())
 	clicked_outside := ui.pointer.pressed[.Left] && ui.hot == layer_id

@@ -367,7 +367,7 @@ shortcut_recorder :: proc(anchor: dui.Id) {
 		recorder_save()
 		return
 	}
-	if ready do clock.busy = true
+	if ready do clock.animating = true
 
 	style := new_clone(ui.styles.popover, tick_alloc())
 	style.surface.padding = {}

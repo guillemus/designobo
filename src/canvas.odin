@@ -1116,7 +1116,7 @@ glide_from :: proc(before: [3]f64, duration: f64 = CAM_GLIDE_S) {
 		duration    = duration,
 	}
 
-	clock.busy = true
+	clock.animating = true
 }
 
 // Runs before the canvas takes input. A camera moved by anything else (a drag, a trackpad) ends it.
@@ -1156,7 +1156,7 @@ cam_glide_step :: proc() {
 	if progress >= 1 {
 		glide.active = false
 	} else {
-		clock.busy = true
+		clock.animating = true
 	}
 
 	app.camera_moved_at = now()
@@ -1198,7 +1198,7 @@ wheel_zoom :: proc(delta: f64, anchor: [2]f32) {
 	zoom_factor := math.exp(-delta * ZOOM_PER_PX)
 	smooth.target_zoom = clamp(smooth.target_zoom * zoom_factor, render.MIN_ZOOM, render.MAX_ZOOM)
 	smooth.zoom_anchor = anchor
-	clock.busy = true
+	clock.animating = true
 }
 
 cam_smooth_step :: proc() {
@@ -1238,7 +1238,7 @@ cam_smooth_step :: proc() {
 
 	smooth.last_camera = cam_now()
 	if smooth.zooming || smooth.coasting {
-		clock.busy = true
+		clock.animating = true
 	}
 
 	app.camera_moved_at = now()
@@ -1308,7 +1308,7 @@ coast_start :: proc() {
 		last_time   = current_time,
 		last_camera = cam_now(),
 	}
-	clock.busy = true
+	clock.animating = true
 }
 
 CARET_BLINK_S :: 1.0

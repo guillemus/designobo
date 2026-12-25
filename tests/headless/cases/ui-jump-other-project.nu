@@ -24,9 +24,7 @@ start
 let page = project Library
 let project_id = sql "SELECT id FROM projects WHERE name = ?" Library
 let target = cli new-frame $page Zebra -x 0 -y 9000 -w 400 -h 300 | id frame
-for i in 1..200 {
-    cli new-frame $page $"Part ($i)" -x ($i * 600 | into string) -y 0 -w 400 -h 300 | ignore
-}
+cli-batch (1..200 | each {|i| [new-frame $page $"Part ($i)" -x ($i * 600 | into string) -y 0 -w 400 -h 300] }) | ignore
 let link = $"link:designobo:($project_id):($page):($target)"
 project Elsewhere | ignore
 

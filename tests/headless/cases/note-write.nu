@@ -13,13 +13,13 @@ steps key:escape idle | ignore
 if (notes) != 0 { fail "a note left empty stayed" }
 expect (steps status) "undo 0" "a note left empty left an undo step"
 
-steps dbl:700,300 "type:Shopping list" wait-real:1200 idle | ignore
+steps dbl:700,300 "type:Shopping list" wait:1200 idle | ignore
 expect (steps status) "editing text of" "double-clicking the bare canvas didn't start a note"
 expect (html) "Shopping list" "the note wasn't saved while typing"
 expect (sql "SELECT name FROM frames WHERE kind = 'note'") "Shopping list" "the note isn't named after its text"
 
 steps key:enter "type:- Milk" key:enter type:Bread key:enter key:enter type:After | ignore
-steps wait-real:1200 idle | ignore
+steps wait:1200 idle | ignore
 expect (html) "Shopping list<br>•  Milk<br>•  Bread<br>After" "the list didn't go on or end"
 steps key:enter "type:1. One" key:enter type:Two key:enter type:Three | ignore
 steps key:up key:up key:cmd+right key:enter type:New key:escape idle | ignore

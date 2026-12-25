@@ -38,6 +38,9 @@ Script_Hooks :: struct {
 	targets:   proc(ui: ^UI, data: rawptr, out: ^[dynamic]Script_Target),
 	// True while the app has work the screen waits on (loads on threads), so idle waits too.
 	busy:      proc(ui: ^UI, data: rawptr) -> bool,
+	// True while some of that work is on threads or outside the app, so --dui-clock=virtual runs in
+	// real time meanwhile. The rest, such as animations, it skips through. Nil: all of it is outside.
+	outside:   proc(ui: ^UI, data: rawptr) -> bool,
 	// Finds an @target the app's own way, asked before dui looks; rect is in window points.
 	find:      proc(ui: ^UI, data: rawptr, spec: string) -> (Rect, bool),
 	// Gets the harness's output, a line or more at a time, instead of stdout.

@@ -2,7 +2,7 @@ use ../lib.nu *
 
 # A list wraps the same when its page loads, off the main thread, as when it's edited, on it, whatever
 # was on screen before.
-start
+start --seeded
 let text = '## Shopping list\n- Milk from the corner shop, the small bottle with the blue lid\n- Bread, but only if they still have the dark one from this morning\n10. Batteries for the remote control, the thin ones and not the thick ones'
 
 for before in ["Fidelity loop" "Astryx"] {

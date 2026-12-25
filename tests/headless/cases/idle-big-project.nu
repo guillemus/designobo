@@ -3,10 +3,10 @@ use ../lib.nu *
 # The perf overlay refreshes on a timer; with it on, a settled big page must still go idle.
 fixture idle-big-project {
     let page = project Big
-    for i in 0..<400 {
-        let id = frame $page $"Card($i)" 200 120
-        cli write $id $'<div style="padding:8px;background:#eef"><p style="margin:0">Card ($i)</p></div>'
-    }
+    let ids = cli-batch (0..<400 | each {|i| [new-frame $page $"Card($i)" -w 200 -h 120] }) | each { id frame }
+    cli-batch ($ids | enumerate | each {|card|
+        [write $card.item $'<div style="padding:8px;background:#eef"><p style="margin:0">Card ($card.index)</p></div>']
+    }) | ignore
     ^sqlite3 (db) "insert or replace into prefs (key, value) values ('perf', '1')"
 }
 start idle-big-project

@@ -18,30 +18,35 @@ def first-match [pattern: string] {
 
 export def fail [message: string] { $"($message)\n" | save --append $"(out)/failures" }
 
+# How long something took, for the log.
+def since [began: datetime] { $"[(((date now) - $began) // 1ms)ms]" }
+
 def log [message: string] { $"($message)\n" | save --append $"(out)/steps.log" }
 
 def app-pid [] { try { open --raw $"(out)/app.pid" | into int } catch { 0 } }
 
+# The app runs as a job of the case's Nu, which ends with it.
 export def alive [] {
-    let stat = ^ps -o stat= -p (app-pid) | complete | get stdout | str trim
-    $stat != "" and not ($stat | str starts-with Z)
+    let app_job = try { open --raw $"(out)/app.job" | into int } catch { return false }
+    $app_job in (job list | get id)
 }
 
-def run-app [timeout: int, args: list<string>, --control]: any -> record {
+def run-app [timeout: int, args: list<string>]: any -> record {
     let input = $in | default ""
     let bin = app
-    let result = if $control {
-        with-env {DESIGNOBO_CONTROL: $env.HL_PORT} {
-            $input | ^timeout $timeout $bin ...$args o+e>| complete
-        }
-    } else {
-        with-env {DESIGNOBO_DB: (db)} {
-            hide-env -i DESIGNOBO_CONTROL
-            $input | ^timeout $timeout $bin ...$args o+e>| complete
-        }
+    let result = with-env {DESIGNOBO_DB: (db), DESIGNOBO_TIMEOUT: $timeout} {
+        hide-env -i DESIGNOBO_CONTROL
+        $input | ^$bin ...$args o+e>| complete
     }
 
     {said: ($result.stdout | str trim --right), code: $result.exit_code}
+}
+
+# Posts steps to the app, as `designobo ctl` sends them, without a process for each.
+def post-steps [steps: string] {
+    let url = $"http://127.0.0.1:($env.HL_PORT)/"
+    let limit = step-timeout | into duration --unit sec
+    $steps | http post --max-time $limit --content-type text/plain --headers {X-Designobo-Control: "1"} $url
 }
 
 def launch [fonts: string = "offline"] {
@@ -51,8 +56,9 @@ def launch [fonts: string = "offline"] {
         DESIGNOBO_CONTROL: $env.HL_PORT
         DESIGNOBO_SIZE: 1440x900
         DESIGNOBO_FONTS: $fonts
-        DESIGNOBO_HZ: 240
-        DESIGNOBO_CLOCK: ($env.HL_CLOCK? | default virtual)
+        DESIGNOBO_HZ: 60
+        DESIGNOBO_CLOCK: $env.HL_CLOCK
+        DESIGNOBO_GPU: $env.HL_GPU
     }
     let bin = app
     let job = job spawn { with-env $vars { ^$bin app o+e>> $log } }
@@ -66,8 +72,18 @@ def launch [fonts: string = "offline"] {
     }
     $pids | get 0? | default 0 | save --force $"(out)/app.pid"
 
-    let started = do-steps [idle idle]
-    if $started.code != 0 {
+    $job | save --force $"(out)/app.job"
+
+    # Until it listens there's nobody to post to.
+    let deadline = (date now) + (step-timeout | into duration --unit sec)
+    mut started = false
+    while (alive) and (date now) < $deadline {
+        $started = try { post-steps "idle;idle" | ignore; true } catch { false }
+        if $started { break }
+
+        sleep 5ms
+    }
+    if not $started {
         fail "the app didn't start"
         error make {msg: "the app didn't start"}
     }
@@ -77,9 +93,12 @@ def rm-db [file: string] {
     rm -f $file $"($file)-wal" $"($file)-shm"
 }
 
-export def start [fixture?: string, --online] {
-    let from = if $fixture == null {
-        $"($env.HL_ROOT)/base.db"
+# Starts the app on an empty library, on a fixture, or with --seeded on the ten seed projects.
+export def start [fixture?: string, --online, --seeded] {
+    let from = if $seeded {
+        $"($env.HL_ROOT)/seeded.db"
+    } else if $fixture == null {
+        $"($env.HL_ROOT)/empty.db"
     } else {
         $"($env.HL_ROOT)/fixtures/($fixture).db"
     }
@@ -88,15 +107,17 @@ export def start [fixture?: string, --online] {
     launch (if $online { "online" } else { "offline" })
 }
 
-export def fixture [name: string, build: closure] {
-    let key = open --raw $env.HL_CASE | hash sha256 | str substring 0..<12
+# Builds a library once for the case, on an empty one, or with --seeded on the ten seed projects.
+export def fixture [name: string, build: closure, --seeded] {
+    let key = [$env.HL_CASE $"($repo)/tests/headless/lib.nu"] | each { open --raw $in } | str join | hash sha256 | str substring 0..<12
     let path = $"($env.HL_ROOT)/fixtures/($name).db"
     let made = try { open --raw $"($path).key" | str trim } catch { "" }
     if ($path | path exists) and $made == $key { return }
 
     let building = $"($path).building"
     rm-db $building
-    ^cp -c $"($env.HL_ROOT)/base.db" $building
+    let from = if $seeded { "seeded" } else { "empty" }
+    ^cp -c $"($env.HL_ROOT)/($from).db" $building
     with-env {HL_DB: $building} { do $build }
     ^sqlite3 $building 'PRAGMA wal_checkpoint(TRUNCATE)' | ignore
 
@@ -126,11 +147,16 @@ def do-steps [args: list<string>] {
         return {said: "", code: 1}
     }
 
-    let result = run-app --control (step-timeout) [ctl ...$args]
-    if $result.code == $timed_out {
-        fail $"steps took over (step-timeout)s: ($said)"
+    let began = date now
+    let result = try {
+        {said: (post-steps ($args | str join ";") | str trim --right), code: 0}
+    } catch {|e|
+        if (date now) - $began >= (step-timeout | into duration --unit sec) {
+            fail $"steps took over (step-timeout)s: ($said)"
+        }
+        {said: $"no answer: ($e.msg) ($e.debug)", code: 1}
     }
-    log $"$ steps ($said)"
+    log $"$ steps ($said) (since $began)"
     log $result.said
 
     let error = $result.said | first-match '^FAIL '
@@ -144,23 +170,24 @@ export def --wrapped steps [...args: string] { (do-steps $args).said }
 
 def strays [] {
     let mine = app-pid
-    let pids = ^pgrep -f designobo | complete | get stdout | lines
-    for pid in $pids {
-        if ($pid | into int) == $mine { continue }
+    let pids = ^pgrep -f $"^(app)" | complete | get stdout | lines
+    if ($pids | is-empty) { return }
 
-        let vars = ^ps eww -p $pid | complete | get stdout
-        if ($vars | str contains $"DESIGNOBO_DB=(db) ") {
-            ^kill -9 $pid | complete | ignore
-        }
+    let found = ^ps eww -o pid=,command= -p ($pids | str join ,) | complete | get stdout | lines
+    for process in ($found | where { str contains $"DESIGNOBO_DB=(db) " }) {
+        let pid = $process | str trim | split row " " | first
+        if ($pid | into int) != $mine { ^kill -9 $pid | complete | ignore }
     }
 }
 
 def run-cli [args: list<string>]: any -> record {
-    let result = $in | run-app (cli-timeout) $args
+    let input = $in
+    let began = date now
+    let result = $input | run-app (cli-timeout) $args
     if $result.code == $timed_out { strays }
 
     let said = $args | str join ' '
-    log $"$ designobo ($said | str substring 0..<300)"
+    log $"$ designobo ($said | str substring 0..<300) (since $began)"
     log ($result.said | str substring 0..<2000)
 
     if $result.code == $timed_out {
@@ -171,6 +198,24 @@ def run-cli [args: list<string>]: any -> record {
         fail $"designobo ($args.0) crashed \(($result.code)): ($why)"
     }
     $result
+}
+
+# Runs CLI commands one after another in a single process, for setting up many frames: each is its
+# arguments, or {args, stdin}. Gives what each said; a command that fails fails the case.
+export def cli-batch [commands: list, --timeout: int = 60]: nothing -> list<string> {
+    let batch = $commands | each {|command|
+        let whole = if ($command | describe) =~ "^record" { $command } else { {args: $command, stdin: ""} }
+        $whole | update args { each { into string } }
+    }
+    let began = date now
+    let result = $batch | to json --raw | run-app $timeout [batch]
+    log $"$ designobo batch of ($commands | length) (since $began)"
+    log ($result.said | str substring 0..<2000)
+    if $result.code != 0 {
+        let why = $result.said | first-match '^designobo:|Bounds|panic|Invalid|unwrap' | str substring 0..<200
+        fail $"a batch of ($commands | length) commands failed \(($result.code)): ($why)"
+    }
+    $result.said | split row -r '\x{1e}\d+\n?' | first ($commands | length) | each { str trim --right }
 }
 
 export def --wrapped cli [...args: string] { ($in | run-cli $args).said }
@@ -257,26 +302,35 @@ export def repeat [n: int]: string -> string {
     "" | fill --character "\u{1}" --width $n | str replace --all "\u{1}" $text
 }
 
+def pixels [...args: string] {
+    let result = run-app 30 [pixels ...$args]
+    if $result.code != 0 { error make {msg: $result.said} }
+    $result.said
+}
+
 # Pixels whose red, green and blue are all between low's and high's, inclusive.
-export def count-px [file: string, low: list<int>, high: list<int>, --crop: string, --per: int = 1] {
-    let crop_args = if $crop == null {
-        []
-    } else {
-        [-crop $crop +repage]
-    }
-    let range = $"sRGB\(($low | str join ','))-sRGB\(($high | str join ','))"
-    ^magick $file ...$crop_args -alpha off -color-threshold $range -format $"%[fx:round\(mean*w*h/($per))]" info: | into int
+export def count-px [file: string, low: list<int>, high: list<int>, --crop: string = "", --per: int = 1] {
+    let count = pixels count $file ($low | str join ",") ($high | str join ",") $crop | into int
+    ($count / $per) + 0.5 | math floor
 }
 
 export def magenta [file: string] { count-px $file [250 0 250] [255 5 255] }
 
-export def width [file: string] { ^magick identify -format '%w' $file | into int }
+# The box, in the crop, around every size by size block of pixels between low and high; null without one.
+export def block-of-px [file: string, low: list<int>, high: list<int>, size: int, crop: string] {
+    pixels block $file ($low | str join ",") ($high | str join ",") ($size | into string) $crop
+        | parse -r '^(?<w>\d+)x(?<h>\d+)\+(?<x>\d+)\+(?<y>\d+)$'
+        | into int w h x y
+        | get 0?
+}
 
-export def differing-px [a: string, b: string, crop: string] {
-    if (open --raw $a) == (open --raw $b) { return "0" }
+export def width [file: string] { pixels size $file | split row " " | first | into int }
 
-    let compared = ^magick compare -metric AE $"($a)($crop)" $"($b)($crop)" null: | complete
-    $compared.stderr | split row " " | get 0
+export def differing-px [a: string, b: string, crop: string] { pixels diff $a $b $crop }
+
+# How much each picture of folder a differs from the one of the same name in b.
+export def differing-pictures [a: string, b: string] {
+    pixels diff $a $b | lines | split column "\t" name px
 }
 
 export def layer-index [id: string] {
@@ -296,6 +350,7 @@ def gone [] {
         sleep 5ms
     }
     if (alive) { ^kill (app-pid) | complete | ignore }
+    rm -f $"(out)/app.job"
 }
 
 export def abort [message: string] {
@@ -371,6 +426,23 @@ export def finish [] {
     strays
 }
 
+# Cases that look at pixels, or have the app make a picture or a video, need the real GPU. The rest
+# run on one that draws nothing, which fails their shots.
+export def needs-gpu [file: string] {
+    let source = open --raw $file | str replace --all --regex '(?m)^\s*#.*$' "" | str replace --all "export PATH" ""
+    if $source =~ 'HL_GPU = "null"' { return false }
+
+    $source =~ '(?i)shot|record|export|eyedrop|video|picture|image'
+}
+
+# Locks every test process takes one of before it opens the GPU, shared by all checkouts: at most 6
+# draw at once on this Mac (src/testing.odin).
+export def gpu-slots [] {
+    let folder = $env.TMPDIR? | default "/tmp" | path join designobo-gpu
+    mkdir $folder
+    $folder
+}
+
 export def run-case [file: string, port: int, dir: string] {
     let name = $file | path parse | get stem
     let out = $"($dir)/($name)"
@@ -379,16 +451,22 @@ export def run-case [file: string, port: int, dir: string] {
     mkdir $out $"($dir)/fixtures"
 
     let vars = {
+        DESIGNOBO_SYNC: "off"
+        DESIGNOBO_GPU_SLOTS: (gpu-slots)
+        # 16 ports of its own: the app tells every open one of each write.
+        DESIGNOBO_NOTIFY: (45000 + ($port mod 256) * 16)
         HL_CASE: $file
         HL_PORT: ($port | into string)
         HL_ROOT: $dir
         HL_OUT: $out
         HL_DB: $db
+        HL_GPU: (if (needs-gpu $file) { "metal" } else { "null" })
+        HL_CLOCK: ($env.HEADLESS_CLOCK? | default virtual)
     }
     let script = $"use ($repo)/tests/headless/lib.nu *
 try { source ($file | path expand) } catch {|e| threw $e }
 finish"
-    let ran = with-env $vars { ^nu --no-config-file -c $script o+e>| complete }
+    let ran = with-env $vars { ^$nu.current-exe --no-config-file -c $script o+e>| complete }
     if $ran.exit_code != 0 {
         let said = $ran.stdout | ansi strip | str trim | str substring 0..<300
         with-env $vars { fail $"the case's script failed: ($said)" }

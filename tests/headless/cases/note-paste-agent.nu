@@ -19,9 +19,9 @@ expect (steps status) "editing text of" "a double-click didn't edit an agent's n
 steps key:cmd+down key:enter type:three $"shot:(out)/agent-note.png" key:escape idle | ignore
 expect (cli html $note) "•  two<br>•  three</p>" "a list in an agent's note didn't go on"
 
-steps key:t click:300,700 type:Mine wait-real:1200 idle | ignore
+steps key:t click:300,700 type:Mine wait:1200 idle | ignore
 let mine = sql "SELECT id FROM frames WHERE name = 'Mine'" | into string
 cli text $mine $"($mine)-1" Agent | ignore
-steps type:s wait-real:1200 key:escape idle | ignore
+steps type:s wait:1200 key:escape idle | ignore
 expect (html) "Mines</p>" "the text typed after an agent's write was lost"
 expect (steps status) "Kept yours" "nothing said the agent's change was overwritten"

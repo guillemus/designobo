@@ -107,6 +107,7 @@ script_init :: proc() {
 	hooks := dui.Script_Hooks {
 		steps     = steps[:],
 		busy      = script_busy,
+		outside   = script_waits,
 		find      = script_find,
 		on_step   = script_on_step,
 		print     = script_print,
@@ -134,13 +135,18 @@ fail :: proc(format: string, args: ..any) {
 }
 
 @(private = "file")
-script_busy :: proc(ui: ^dui.UI, _: rawptr) -> bool {
+script_busy :: proc(ui: ^dui.UI, data: rawptr) -> bool {
+	return clock.animating || script_waits(ui, data)
+}
+
+@(private = "file")
+script_waits :: proc(ui: ^dui.UI, _: rawptr) -> bool {
 	return(
 		render.pending_loads() > 0 ||
 		render.state.more_frames ||
 		clock.busy ||
-		len(render.host.font_requests) > 0 ||
-		fonts_pending() \
+		fonts_pending() ||
+		threads_pending() \
 	)
 }
 

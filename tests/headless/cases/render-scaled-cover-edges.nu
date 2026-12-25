@@ -15,14 +15,16 @@ if $index == null or $dark == "" {
 
 def light-edge [file: string] {
     let scale = (width $file) // 1440
-    let region = $"(1120 * $scale)x(600 * $scale)+(320 * $scale)+(200 * $scale)"
-    let dark = ^magick $file -crop $region +repage -fill black +opaque 'rgb(30,31,34)' -morphology Open Square:3 -format '%@' info:
-        | parse -r '^(?<w>\d+)x(?<h>\d+)\+(?<x>\d+)\+(?<y>\d+)$'
-    if ($dark | is-empty) { return none }
+    let left = 320 * $scale
+    let top = 200 * $scale
+    # Blocks of dark pixels are the screen; single ones could be anything.
+    let dark = block-of-px $file [30 31 34] [30 31 34] 7 $"(1120 * $scale)x(600 * $scale)+($left)+($top)"
+    if $dark == null { return none }
 
-    let box = $dark.0 | into int w h x y
-    let edge = $"($box.w + 6)x($box.h + 6)+($box.x - 3)+($box.y - 3)"
-    ^magick $file -crop $region +repage -crop $edge +repage -alpha off -color-threshold 'sRGB(0,0,0)-sRGB(54,54,54)' -negate -format '%[fx:round(mean*w*h)]' info:
+    let w = $dark.w + 6
+    let h = $dark.h + 6
+    let edge = $"($w)x($h)+($left + $dark.x - 3)+($top + $dark.y - 3)"
+    $w * $h - (count-px $file [0 0 0] [54 54 54] --crop $edge)
 }
 
 steps focus-mode:off move:500,880
@@ -30,7 +32,7 @@ for zoom in [0.11 0.17 0.2 0.25 0.34 0.5] {
     let shot = $"(out)/($zoom).png"
     steps $"camon:($index),($zoom)" wait:100 idle $"shot:($shot)"
     let count = light-edge $shot
-    if $count != "0" {
+    if $count != 0 {
         fail $"at zoom ($zoom) the frame's edge has ($count) light pixels"
     }
 }

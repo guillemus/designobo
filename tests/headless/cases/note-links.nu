@@ -12,7 +12,7 @@ def html [] { sql "SELECT html FROM frames WHERE kind = 'note' ORDER BY id LIMIT
 def links [] { sql "SELECT group_concat(target) FROM frame_links" | default "" | into string }
 
 steps cam:-400,-600,1 idle key:t click:500,650 "type:See [[" wait:200 | ignore
-steps $"shot:(out)/picker.png" type:Plan wait:200 key:enter idle "type: now" wait-real:1200 idle | ignore
+steps $"shot:(out)/picker.png" type:Plan wait:200 key:enter idle "type: now" wait:1200 idle | ignore
 expect (html) $":($page):($plan)\" style=\"color: #4078e8; text-decoration: underline\">Plan</a> now</p>" "[[ didn't link the frame, or the link went on"
 expect (links) $"($plan)" "the link isn't in frame_links"
 

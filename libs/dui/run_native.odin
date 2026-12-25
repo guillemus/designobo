@@ -180,6 +180,11 @@ run_host :: proc(config: Config, app: App_Proc, data: rawptr) -> int {
 				timeout = 0
 			} else if host.more_frames || host.out.next_frame {
 				timeout = window_frame_wait(&host.win)
+				// The virtual clock has no frame rate to keep. A bit of rest, for the renderer's
+				// threads to finish what the frame waits for.
+				when DUI_TEST {
+					if host.script.active && script_args.virtual do timeout = min(timeout, 1)
+				}
 			}
 
 			if host.out.wake_at > 0 {

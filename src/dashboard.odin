@@ -527,7 +527,7 @@ draw_favorite_ghost :: proc(item: Card_Item, area: Rect) {
 	position := [2]f32{area.x, area.y}
 	tilt_degrees := GHOST_TILT_DEGREES * lift
 	scale := 1 + GHOST_LIFT_SCALE * lift
-	if lift < 1 do clock.busy = true
+	if lift < 1 do clock.animating = true
 
 	card_w := dashboard_state.card_size[0]
 	card_h := dashboard_state.card_size[1]

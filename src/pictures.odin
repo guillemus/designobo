@@ -35,6 +35,7 @@ cli_renderer_open :: proc() -> string {
 	_ = sdl.SetHintWithPriority(sdl.HINT_VIDEO_DRIVER, "dummy", .OVERRIDE)
 	if !sdl.Init({.VIDEO}) do return "can't reach the display"
 
+	when DUI_TEST do test_gpu_slot_take(for_app = false)
 	if !dui.offscreen_init(&render.own_gpu) do return "can't open the GPU"
 
 	platform.platform_init()

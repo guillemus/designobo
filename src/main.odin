@@ -44,7 +44,15 @@ main :: proc() {
 
 		command := os.args[1]
 		when DUI_TEST {
-			if command == "ctl" do os.exit(ctl_main())
+			test_timeout_start(config.env.timeout)
+			switch command {
+			case "ctl":
+				os.exit(ctl_main())
+			case "batch":
+				os.exit(test_batch())
+			case "pixels":
+				os.exit(test_pixels(os.args[2:]))
+			}
 		}
 		if command != "seed" do os.exit(cli_main())
 
@@ -81,6 +89,7 @@ main :: proc() {
 			null_gpu = config.env.null_gpu,
 		)
 		script_init()
+		test_gpu_slot_take(for_app = true)
 	}
 	// Hidden runs stay out of the Dock.
 	if scripted && !config.env.show do sdl.SetHint(sdl.HINT_MAC_BACKGROUND_APP, "1")
@@ -337,17 +346,12 @@ after_frame :: proc(ui: ^dui.UI, _: rawptr) {
 		}
 	}
 
-	pending :=
-		dui.decode_pending(&render.state.decoder) > 0 ||
-		len(render.host.font_requests) > 0 ||
-		len(render.host.file_requests) > 0 ||
-		loader_pending() ||
-		render.state.dirty
+	pending := threads_pending() || render.state.dirty
 	if settle_frames > 0 {
 		settle_frames -= 1
 		busy = true
 	}
-	if busy || clock.busy || pending {
+	if busy || clock.busy || clock.animating || pending {
 		dui.next_frame(ui)
 	}
 	trace_tick(
@@ -358,6 +362,16 @@ after_frame :: proc(ui: ^dui.UI, _: rawptr) {
 		frame_timing.settled,
 	)
 	frame_timing.settled = !ui.next_frame
+}
+
+// Work on other threads that this one takes up once it's done.
+threads_pending :: proc() -> bool {
+	return(
+		dui.decode_pending(&render.state.decoder) > 0 ||
+		len(render.host.font_requests) > 0 ||
+		len(render.host.file_requests) > 0 ||
+		loader_pending() \
+	)
 }
 
 // Quits once the frame is done, after the perf recorder and a recording stop: they need the GPU.
@@ -416,7 +430,7 @@ tick :: proc() {
 			editor_chrome()
 		}
 		editor_menus()
-		if render.state.zooming do clock.busy = true
+		if render.state.zooming do clock.animating = true
 
 	case .Welcome:
 		render.frame_begin()

@@ -106,14 +106,22 @@ control_serve :: proc(socket: net.TCP_Socket) {
 			}
 
 			received += chunk_size
-			if request_buf[received - 1] == '\n' {
-				break
-			}
+			if control_request_whole(string(request_buf[:received])) do break
 		}
 
 		asked := string(request_buf[:received])
-		looks_like_http := strings.contains_rune(asked, '\r') || strings.contains(asked, " HTTP/")
-		if looks_like_http {
+		over_http := control_is_http(asked)
+		if over_http {
+			steps, ok := control_http_steps(asked)
+			if !ok {
+				net.close(client)
+				continue
+			}
+			asked = steps
+		}
+
+		// Nothing to run would never be answered.
+		if strings.trim_space(asked) == "" {
 			net.close(client)
 			continue
 		}
@@ -128,7 +136,15 @@ control_serve :: proc(socket: net.TCP_Socket) {
 		_ = sdl.PushEvent(&wake_event)
 		sync.sema_wait(&control.answered)
 
-		unsent := transmute([]u8)strings.to_string(control.reply)
+		answer := strings.to_string(control.reply)
+		if over_http {
+			answer = fmt.tprintf(
+				"HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+				len(answer),
+				answer,
+			)
+		}
+		unsent := transmute([]u8)answer
 		for len(unsent) > 0 {
 			sent := net.send_tcp(client, unsent) or_break
 
@@ -136,7 +152,47 @@ control_serve :: proc(socket: net.TCP_Socket) {
 		}
 
 		net.close(client)
+		free_all(context.temp_allocator)
 	}
+}
+
+@(private = "file")
+control_is_http :: proc(request: string) -> bool {
+	return strings.contains_rune(request, '\r') || strings.contains(request, " HTTP/")
+}
+
+// Steps end with a line break, and an HTTP request once its body is in.
+@(private = "file")
+control_request_whole :: proc(request: string) -> bool {
+	if !control_is_http(request) do return strings.has_suffix(request, "\n")
+
+	head, separator, body := strings.partition(request, "\r\n\r\n")
+	if separator == "" do return false
+
+	length, _ := strconv.parse_int(control_http_header(head, "content-length"))
+	return len(body) >= length
+}
+
+@(private = "file")
+control_http_header :: proc(head, name: string) -> string {
+	rest := head
+	for line in strings.split_lines_iterator(&rest) {
+		key, _, value := strings.partition(line, ":")
+		if strings.equal_fold(key, name) do return strings.trim_space(value)
+	}
+	return ""
+}
+
+// The headless tests post their steps, which is quicker than a `designobo ctl` each. A web page
+// can't: it may send neither the header, without asking first, nor another Host.
+@(private = "file")
+control_http_steps :: proc(request: string) -> (string, bool) {
+	head, _, body := strings.partition(request, "\r\n\r\n")
+	allowed := control_http_header(head, "x-designobo-control") == "1"
+	host := control_http_header(head, "host")
+	if !allowed || host != fmt.tprintf("127.0.0.1:%d", control_port()) do return "", false
+
+	return body, true
 }
 
 // The harness's output: the reply while a ctl call runs, else stdout.

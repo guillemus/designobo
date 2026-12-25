@@ -142,7 +142,7 @@ welcome_screen :: proc() {
 			if onboarding.rise >= SETUP_HOLD_S + SETUP_RISE_S {
 				onboarding.rise = 0
 			}
-			clock.busy = true
+			clock.animating = true
 		}
 	}
 
@@ -165,7 +165,7 @@ welcome_screen :: proc() {
 		fill     = look.shade(theme.SURFACE, u8(cover * 255)),
 	}
 	_ = dui.leaf(dui_host.ui, cover_box)
-	clock.busy = true
+	clock.animating = true
 }
 
 @(private = "file")
@@ -195,8 +195,11 @@ welcome_animation :: proc() {
 
 	// The animation draws when dui paints; motion.waiting is from the frame before.
 	onboarding.drawn = {since_tap, elapsed, onboarding.hover}
-	clock.busy = true
-	if motion.waiting do return
+	if motion.waiting {
+		clock.busy = true
+		return
+	}
+	clock.animating = true
 
 	onboarding.clock += f32(clock.dt)
 	if onboarding.fade > 0 do return

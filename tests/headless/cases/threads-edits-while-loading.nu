@@ -2,7 +2,7 @@ use ../lib.nu *
 
 # An agent writes screens and the user types while the page's other screens are still being laid
 # out off the main thread.
-fixture threads-edits-while-loading { bench-board }
+fixture --seeded threads-edits-while-loading { bench-board }
 start threads-edits-while-loading
 open-project Bench
 
