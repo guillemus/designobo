@@ -94,3 +94,25 @@ export def find-page [project: string, name: string, about: string] {
         $first
     }
 }
+
+# Runs every job, {name, run}, at the same time. A job's run returns {exit_code, stdout, stderr}, as
+# complete does. Prints what each said, in order, and says how many failed.
+export def run-together [jobs: list, --quiet]: nothing -> int {
+    let results = $jobs | par-each --keep-order --threads ([($jobs | length) 1] | math max) {|job|
+        let began = date now
+        let result = try { do $job.run } catch {|err| {exit_code: 1, stdout: "", stderr: $err.rendered} }
+        {name: $job.name, took: ((date now) - $began), ...$result}
+    }
+
+    for result in $results {
+        let failed = $result.exit_code != 0
+        let output = [$result.stdout? $result.stderr?] | compact --empty | each { str trim } | str join "\n"
+        if ($output | is-not-empty) and ($failed or not $quiet) { print $output }
+
+        let took = $result.took | into int | $in / 1_000_000_000 | math round --precision 2
+        let state = if $failed { "FAIL" } else { "ok  " }
+        print $"($state) ($result.name) ($took)s"
+    }
+
+    $results | where exit_code != 0 | length
+}

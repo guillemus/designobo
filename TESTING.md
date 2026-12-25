@@ -8,7 +8,9 @@ There's no CI. Nothing gets tested unless you run it.
 - **Before merging into main:** `check`, `test`, and all the headless tests, once.
 - **Before a release:** everything above, plus `test:css`, `test:css-generated`, `test:board`, `test:e2e` and `test:e2e-asan`.
 
-The full headless suite is slow. Don't run it after every edit.
+The full headless suite takes about 10 seconds of the whole Mac. Don't run it after every edit.
+
+Builds are skipped when nothing they read changed (`tools/build.nu`). `BUILD_FORCE=1` builds anyway.
 
 | Command | What it checks | Also run after changing |
 |---|---|---|
@@ -37,6 +39,15 @@ mise run test:headless undo            # names starting with "undo"
 mise run test:headless note-write svg  # note-write, and names starting with "svg"
 ```
 
+How they run (`tests/lib.nu`, `tests/headless/lib.nu`):
+
+- Time is virtual: the app's clock jumps over its waits and animations. `wait-real` waits for real; use it only for
+  what really takes time, like a video.
+- A case that takes no screenshot (`shot:`) runs without the GPU.
+- At most 5 apps and 1 CLI command draw at once, counting every checkout on the Mac. The rest wait their turn
+  (`src/testing.odin`). Don't raise it: too many freeze the Mac.
+- The database never waits for the disk, and each test's app listens on its own ports.
+
 Tests run in parallel, each with its own app and database. Results are in `build/test/headless/<name>`:
 
 - `failures`
@@ -57,7 +68,7 @@ mise run test:css -keep     # save images for passing fixtures too
 mise run test:css -update   # save the current results as the new baseline
 ```
 
-Needs Google Chrome. A fixture fails if it's new or does worse than in `tests/css/baseline.json`. Before you run
+Needs Google Chrome. It draws in 4 parts at once, on the GPU, so don't raise that either. A fixture fails if it's new or does worse than in `tests/css/baseline.json`. Before you run
 `-update`, check the images in `build/css/out`: ours, Chrome's and the difference.
 
 `tests/css/hunt` holds 1,413 more, found while hunting for bugs. They take a few minutes, so they only run when you ask

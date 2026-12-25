@@ -540,7 +540,12 @@ drawn :: proc(t: ^testing.T, library: ^Library, doc: design.Document) -> []u8 {
 
 pixels_apart :: proc(a, b: []u8) -> int {
 	apart := 0
-	for i := 0; i < len(a); i += 4 {
+	a_pixels := slice.reinterpret([]u32, a)
+	b_pixels := slice.reinterpret([]u32, b)
+	for pixel, pixel_idx in a_pixels {
+		if pixel == b_pixels[pixel_idx] do continue
+
+		i := pixel_idx * 4
 		for channel in 0 ..< 4 {
 			if abs(int(a[i + channel]) - int(b[i + channel])) > TOLERANCE {
 				apart += 1

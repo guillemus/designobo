@@ -15,6 +15,11 @@ odin = "dev-2026-12"
 #   DESIGNOBO_FAKE_POLAR, DESIGNOBO_FAKE_UPDATE, DESIGNOBO_FAKE_FONTS
 #                      a made-up answer from the license server, the update feed or Google Fonts, in
 #                      test builds (src/license.odin, src/fake.odin)
+#   DESIGNOBO_CLOCK, DESIGNOBO_GPU, DESIGNOBO_SYNC, DESIGNOBO_GPU_SLOTS, DESIGNOBO_NOTIFY,
+#   DESIGNOBO_TIMEOUT  what the tests run the app with, in test builds: a virtual clock, no GPU, no
+#                      fsync, a cap on the apps drawing at once, ports of its own, and a time limit
+#                      (src/config/config.odin)
+#   BUILD_FORCE        1: build even when nothing changed since the last build (tools/build.nu)
 #   DESIGNOBO_TRACE    file for the per-step and per-frame trace, in a build:trace build (tools/PROFILING.md)
 #
 # Build flags (-define): DESIGNOBO_DEV (⌘R rebuilds and reopens, ⌃⌘R records a perf trace) is on in
@@ -78,7 +83,7 @@ odin build src $COLLECTIONS -out:build/designobo-install \
 description = "Build unoptimized into build/designobo-dev"
 depends = ["build:sqlite", "libs:dui"]
 run = '''
-odin build src $COLLECTIONS -out:build/designobo-dev \
+tools/build.nu build/designobo-dev src $COLLECTIONS \
   -o:none -debug \
   -minimum-os-version:15.0 \
   $(tools/stamp.nu) \
@@ -92,7 +97,7 @@ odin build src $COLLECTIONS -out:build/designobo-dev \
 description = "Build optimized, with the dev keys, into build/designobo-fast"
 depends = ["build:sqlite", "libs:dui"]
 run = '''
-odin build src $COLLECTIONS -out:build/designobo-fast \
+tools/build.nu build/designobo-fast src $COLLECTIONS \
   -o:speed -use-separate-modules \
   -minimum-os-version:15.0 \
   $(tools/stamp.nu) \
@@ -106,7 +111,7 @@ odin build src $COLLECTIONS -out:build/designobo-fast \
 description = "Build what ships, but unoptimized, into build/designobo-unoptimized"
 depends = ["build:sqlite", "libs:dui"]
 run = '''
-odin build src $COLLECTIONS -out:build/designobo-unoptimized \
+tools/build.nu build/designobo-unoptimized src $COLLECTIONS \
   -o:none -use-single-module \
   -minimum-os-version:15.0 \
   $(tools/stamp.nu) \
@@ -173,52 +178,12 @@ run = "tools/schema.nu"
 [tasks.check]
 description = "Type-check the app, the CSS test, the benchmark, tools/motion, the Nu scripts and the schema map"
 depends = ["build:sqlite", "libs:dui"]
-run = [
-  '''
-  odin check src $COLLECTIONS \
-    -vet-unused -vet-using-stmt -strict-style \
-    -define:DUI_TEST=true
-  ''',
-  "odin check src $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
-  "odin check tests/css $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
-  "odin check tests/instances $COLLECTIONS -no-entry-point -vet-unused -vet-using-stmt -strict-style",
-  "odin check tests/bench $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
-  "odin check tools/motion $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
-  "nu --no-config-file -c 'for f in (glob **/*.nu --exclude [**/target/** build/** tmp/**]) { nu-check --debug $f | ignore }'",
-  "tools/schema.nu check",
-]
+run = "tests/check.nu"
 
 [tasks.test]
 description = "Run the design engine's, the database's and the renderer's tests"
 depends = ["build:sqlite", "libs:dui"]
-run = [
-  '''
-  odin build src/design $COLLECTIONS -build-mode:test -out:build/design-test \
-    -define:ODIN_TEST_TRACK_MEMORY=false
-  ''',
-  "./build/design-test",
-  '''
-  odin build src/db $COLLECTIONS -build-mode:test -out:build/db-test \
-    -define:ODIN_TEST_THREADS=1 \
-    -define:ODIN_TEST_TRACK_MEMORY=false
-  ''',
-  "./build/db-test",
-  '''
-  odin build src/render $COLLECTIONS -build-mode:test -out:build/render-test \
-    -define:ODIN_TEST_THREADS=1 \
-    -define:ODIN_TEST_TRACK_MEMORY=false \
-    -define:THREAD_CHECKS=true \
-    "$LINK"
-  ''',
-  "./build/render-test",
-  '''
-  odin build tests/instances $COLLECTIONS -build-mode:test -out:build/instances-test \
-    -define:ODIN_TEST_THREADS=1 \
-    -define:ODIN_TEST_TRACK_MEMORY=false \
-    "$LINK"
-  ''',
-  "./build/instances-test",
-]
+run = "tests/unit.nu"
 
 # The CSS test: every fixture in tests/css drawn by the app's renderer and by Chrome, compared
 # against tests/css/baseline.json. Chrome only redraws fixtures that changed. Pass a prefix
@@ -226,11 +191,7 @@ run = [
 [tasks."test:css"]
 description = "Compare the renderer with Chrome on the CSS fixtures"
 depends = ["build:sqlite", "libs:dui"]
-run = [
-  "odin build tests/css $COLLECTIONS -out:build/css-test \"$LINK\"",
-  "node tests/css/chrome.mjs {{arg(name='args', var=true, default='')}}",
-  "./build/css-test {{arg(name='args', var=true, default='')}}",
-]
+run = "tests/css/run.nu {{arg(name='args', var=true, default='')}}"
 
 # The same on about 97,000 generated cases: every property with every kind of value, in every kind of
 # parent, on every kind of element and as a component. Fails on a difference that isn't in
@@ -239,7 +200,7 @@ run = [
 description = "Compare the renderer with Chrome on generated cases of every CSS property"
 depends = ["build:sqlite", "libs:dui"]
 run = [
-  "odin build tests/css $COLLECTIONS -o:speed -out:build/css-test \"$LINK\"",
+  "tools/build.nu build/css-test tests/css $COLLECTIONS -o:speed -use-separate-modules \"$LINK\"",
   "node tests/css/generated.mjs {{arg(name='args', var=true, default='')}}",
 ]
 
@@ -351,7 +312,7 @@ run = "tools/profile.nu"
 # build/test, with what each step said.
 [tasks."test:e2e"]
 description = "Run the scripted end-to-end session into build/test"
-depends = ["build:fast", "build:dev"]
+depends = ["build:fast"]
 env = { DESIGNOBO_BIN = "{{ vars.test_bin }}" }
 run = "tests/e2e.nu"
 
@@ -363,10 +324,17 @@ env = { DESIGNOBO_BIN = "{{ vars.test_bin }}" }
 run = "tests/cursor.nu"
 
 [tasks."test:headless"]
-description = "Run the headless tests in parallel, once what ships links too"
-depends = ["build:fast", "build:unoptimized"]
+description = "Run the headless tests in parallel, and see that what ships links too"
+depends = ["build:fast"]
 env = { DESIGNOBO_BIN = "{{ vars.test_bin }}" }
-run = "tests/headless/run.nu {{arg(name='cases', var=true, default='')}}"
+run = '''
+mise run build:unoptimized &
+links=$!
+tested=0
+tests/headless/run.nu {{arg(name='cases', var=true, default='')}} || tested=$?
+wait $links || { echo "what ships doesn't build (build:unoptimized)"; exit 1; }
+exit $tested
+'''
 
 # The board commands on a fresh database: flows, notes, pointers, findings and board's checks.
 [tasks."test:board"]
@@ -383,7 +351,7 @@ description = "Build debug with AddressSanitizer into build/designobo-asan"
 depends = ["build:sqlite", "libs:dui"]
 run = '''
 PATH=/opt/homebrew/opt/llvm@22/bin:$PATH \
-  odin build src $COLLECTIONS -out:build/designobo-asan \
+  tools/build.nu build/designobo-asan src $COLLECTIONS \
   -o:none -debug -sanitize:address \
   -minimum-os-version:15.0 \
   $(tools/stamp.nu) \
