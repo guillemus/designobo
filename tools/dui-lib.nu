@@ -4,8 +4,8 @@
 use lib.nu repo
 
 # When dui's deps/ changes, tag a dui release and update both.
-export const tag = "v0.1.0"
-const sha256 = "86999d2ac05a7810d9d159a21c37c71eca800dd64af94873e1c3ee198d7bba86"
+export const tag = "v0.2.0"
+const sha256 = "f26834289e8c30fe591f800640ee2346161c0f395902f37d59a4bb0dec3297a5"
 
 def main [] {
     let file = "libdui_darwin_arm64.a"
