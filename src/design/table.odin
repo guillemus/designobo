@@ -1,5 +1,6 @@
 package design
 
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 
@@ -29,6 +30,7 @@ style_is_table_part :: proc(style: ^Style) -> bool {
 
 // element_display is the display an element's own CSS or tag gives it.
 element_display :: proc(parser: ^Document_Parser, el: ^Html_Node) -> string {
+	if el.data == INSTANCE_TAG do return instance_display(parser, el)
 	if display := display_of(decls_of(parser, el)); display != "" do return display
 
 	return default_display(el.data)
@@ -178,6 +180,30 @@ table_children :: proc(
 		if parser.err != "" do return nil
 		if child.type != .Element do continue
 
+		hoisted := len(parser.hoisted)
+		defer mark_hoisted(parser, child, hoisted)
+
+		if child.data == INSTANCE_TAG {
+			part := Placed_Part.None
+			switch element_display(parser, child) {
+			case "table-row", "none":
+				part = .Row
+			case "table-row-group", "table-header-group", "table-footer-group":
+				part = .Row_Group
+			case "table-caption":
+				if el.data == "table" do part = .Caption
+			}
+			if part != .None {
+				placed := table_instance(parser, child, parent, part, group_valign, depth)
+				if part == .Caption {
+					inject_at(&out, 0, ..placed)
+				} else {
+					append(&out, ..placed)
+				}
+				continue
+			}
+		}
+
 		child_scope := scope_for(parser, child)
 		style := computed(parser, child, parent, child_scope)
 		switch style.display {
@@ -188,25 +214,15 @@ table_children :: proc(
 				table_row(parser, child, &style, parent, group_valign, depth, child_scope),
 			)
 		case "table-row-group", "table-header-group", "table-footer-group":
-			group := parent
-			group.inherit = style.inherit
-			group_valign := group_valign
-			if style.valign != nil do group_valign = style.valign
-			group_rows := table_children(parser, child, group, group_valign, depth, child_scope)
-			group_paint: Box
-			apply_paint(&style, &group_paint.paint, nil, child_scope)
-			if _, ok := group_paint.stroke.?; ok {
-				warn(
-					child_scope,
-					"border",
-					"",
-					"row group borders are not supported yet, so they were ignored",
-					"put the border on its rows",
-				)
-			}
-			for row in group_rows {
-				if box, ok := row.(^Box); ok && box.fill == nil do box.fill = group_paint.fill
-			}
+			group_rows := table_group(
+				parser,
+				child,
+				&style,
+				parent,
+				group_valign,
+				depth,
+				child_scope,
+			)
 			append(&out, ..group_rows[:])
 		case "table-caption":
 			if el.data != "table" {
@@ -241,6 +257,95 @@ table_children :: proc(
 	}
 
 	return out
+}
+
+// table_group is the rows of a row group, which has no layer of its own.
+table_group :: proc(
+	parser: ^Document_Parser,
+	el: ^Html_Node,
+	style: ^Style,
+	parent: Parent_Context,
+	outer_valign: Maybe(Valign),
+	depth: int,
+	scope: Scope,
+) -> [dynamic]Node {
+	group := parent
+	group.inherit = style.inherit
+	group_valign := outer_valign
+	if style.valign != nil do group_valign = style.valign
+	rows := table_children(parser, el, group, group_valign, depth, scope)
+
+	group_paint: Box
+	apply_paint(style, &group_paint.paint, nil, scope)
+	if _, ok := group_paint.stroke.?; ok {
+		warn(
+			scope,
+			"border",
+			"",
+			"row group borders are not supported yet, so they were ignored",
+			"put the border on its rows",
+		)
+	}
+	for row in rows {
+		#partial switch layer in row {
+		case ^Box:
+			if layer.fill == nil do layer.fill = group_paint.fill
+		case ^Instance:
+			layer.placed.row_fill = group_paint.fill
+		}
+	}
+
+	return rows
+}
+
+// table_instance is a component placed as a part of a table, which component_part reads there.
+table_instance :: proc(
+	parser: ^Document_Parser,
+	el: ^Html_Node,
+	parent: Parent_Context,
+	part: Placed_Part,
+	valign: Maybe(Valign),
+	depth: int,
+) -> []Node {
+	if parser.depth + depth > MAX_DEPTH {
+		too_deep(parser)
+		return nil
+	}
+
+	instance, is_instance := parse_instance(parser, el, parent, depth).(^Instance)
+	if !is_instance || parser.err != "" do return nil
+
+	instance.placed.part = part
+	instance.placed.valign = valign
+	return slice.clone([]Node{instance})
+}
+
+// component_part is a component's root el read as the part of a table it is placed as: one
+// layer, or the rows of a row group.
+component_part :: proc(
+	parser: ^Document_Parser,
+	el: ^Html_Node,
+	placed: ^Placement,
+	parent: Parent_Context,
+) -> []Node {
+	scope := scope_for(parser, el)
+	style := computed(parser, el, parent, scope)
+
+	node: Node
+	switch placed.part {
+	case .None:
+		return nil
+	case .Row_Group:
+		return table_group(parser, el, &style, parent, placed.valign, 0, scope)[:]
+	case .Row:
+		node = table_row(parser, el, &style, parent, placed.valign, 0, scope)
+	case .Cell:
+		node = table_cell(parser, el, &style, parent, placed.valign, 0, scope)
+	case .Caption:
+		node = table_caption(parser, el, &style, parent, 0, scope)
+	}
+
+	return slice.clone([]Node{node})
 }
 
 // table_cols reads a table's column elements, directly or in a colgroup. A column takes its own
@@ -317,6 +422,7 @@ table_caption :: proc(
 	box.table = .Caption
 
 	child_context := parser_child_context(box, style, parent)
+	if el == parser.component_root do child_context.positioned = true
 	outer_holder := parser.holder
 	parser.holder = box.id
 	box.children = parse_content(parser, child_nodes(el), child_context, depth + 1, scope)
@@ -369,6 +475,14 @@ table_cells :: proc(
 		if parser.err != "" do return nil
 		if child.type != .Element do continue
 
+		hoisted := len(parser.hoisted)
+		defer mark_hoisted(parser, child, hoisted)
+
+		if child.data == INSTANCE_TAG {
+			append(&out, ..table_instance(parser, child, parent, .Cell, row_valign, depth))
+			continue
+		}
+
 		child_scope := scope_for(parser, child)
 		style := computed(parser, child, parent, child_scope)
 		switch style.display {
@@ -413,6 +527,7 @@ table_cell :: proc(
 		header   = el.data == "th",
 	}
 	child_context := parser_child_context(box, style, parent)
+	if el == parser.component_root do child_context.positioned = true
 	outer_holder := parser.holder
 	parser.holder = box.id
 	box.children = parse_content(parser, child_nodes(el), child_context, depth + 1, scope)

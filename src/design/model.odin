@@ -165,6 +165,24 @@ Base :: struct {
 	part:               bool,
 	// valign is vertical-align on an atomic inline, a child of a text that sits on its lines.
 	valign:             Vertical_Align,
+	// outside marks an absolute layer of a component that goes against a box around the component,
+	// until expanding it puts it there.
+	outside:            bool,
+	// switches are what shows and hides an absolute layer placed outside the element it is written
+	// in: its own prop, then that of each element around it which has one or is hidden. It shows
+	// when all of them do.
+	switches:           [dynamic]Switch,
+	// in_slots are the ids of the slot boxes an absolute layer is written in but placed outside of:
+	// it goes when one of them is filled.
+	in_slots:           [dynamic]string,
+	// made_relative is whether expanding positioned the layer for the absolute ones in it.
+	made_relative:      bool,
+}
+
+// Switch is a prop that shows and hides a layer, if any, and how it is without a value.
+Switch :: struct {
+	prop:   string,
+	hidden: bool,
 }
 
 // Table_Part is what a box is in a table: the table itself, one of its rows or one of a row's cells.
@@ -507,11 +525,26 @@ Instance :: struct {
 // Placement is an instance's place as its frame's source gives it: the parent it sits in, what its
 // tag's style writes, and the margins it had before collapsing with its neighbours'.
 Placement :: struct {
-	parent: Parent_Context,
-	decls:  []Decl,
-	margin: Margin,
+	parent:     Parent_Context,
+	decls:      []Decl,
+	margin:     Margin,
 	// atom is whether it sits on a line of text.
-	atom:   bool,
+	atom:       bool,
+	// part is the part of a table it is, if any; valign is what its row or row group aligns cells to,
+	// and row_fill what its row group paints on it.
+	part:       Placed_Part,
+	valign:     Maybe(Valign),
+	row_fill:   Fill,
+	// containing is what the children of the nearest positioned layer around it resolve against.
+	containing: Parent_Context,
+}
+
+Placed_Part :: enum u8 {
+	None,
+	Row_Group,
+	Row,
+	Cell,
+	Caption,
 }
 
 Size_Mode :: enum {

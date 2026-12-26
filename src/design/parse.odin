@@ -202,9 +202,17 @@ text_content :: proc(node: ^Html_Node) -> string {
 	return strings.to_string(builder)
 }
 
+// breaks_show reports a white-space under which line breaks show instead of collapsing.
+breaks_show :: proc(white_space: string) -> bool {
+	return preserves_space(white_space) || white_space == "pre-line"
+}
+
 // drop_layout_space takes out of a frame's or a component's root the line breaks its source has
-// between the root's children, which nobody wrote as text: they'd show under white-space: pre.
-drop_layout_space :: proc(root: ^Html_Node) {
+// between the root's children, which nobody wrote as text, where white_space would show them.
+// Elsewhere they collapse as in any element: to a space between inline children.
+drop_layout_space :: proc(root: ^Html_Node, white_space: string) {
+	if !breaks_show(white_space) do return
+
 	next: ^Html_Node
 	for child := root.first_child; child != nil; child = next {
 		next = child.next_sibling
@@ -704,7 +712,6 @@ has_line_break :: proc(el: ^Html_Node) -> bool {
 	return false
 }
 
-@(private = "file")
 too_deep :: proc(parser: ^Document_Parser) {
 	parser.err = limit_error(
 		"elements nest more than %d levels deep; flatten the structure",
@@ -721,6 +728,36 @@ MARKERLESS_TAGS := map[string]bool {
 	"svg"      = true,
 	"textarea" = true,
 	"video"    = true,
+}
+
+// mark_hoisted has the layers hoisted out of el, those from first on, show, hide and be replaced
+// with it. el itself, when hoisted, isn't among them yet.
+mark_hoisted :: proc(parser: ^Document_Parser, el: ^Html_Node, first: int) {
+	if len(parser.hoisted) == first || el == parser.component_root do return
+
+	id, _ := html_attr(el, "id")
+	_, is_slot := html_attr(el, "data-slot")
+	prop, _ := html_attr(el, "data-prop")
+	prop = strings.trim_space(prop)
+	_, hidden := html_attr(el, "hidden")
+	hidden ||= element_display(parser, el) == "none"
+
+	for node in parser.hoisted[first:] {
+		base := base_of(node)
+		if is_slot && id != "" do append(&base.in_slots, id)
+		if prop == "" && !hidden do continue
+
+		if len(base.switches) == 0 do append(&base.switches, Switch{base.prop, base.hidden})
+		append(&base.switches, Switch{prop, hidden})
+		base.hidden ||= hidden
+	}
+}
+
+// parser_hoists reports an absolute element placed against the box around its parent that has a
+// position. Without one around it stays in its parent.
+@(private = "file")
+parser_hoists :: proc(parser: ^Document_Parser, decls: []Decl) -> bool {
+	return parser.containing.positioned && inset_axes(decls) == {true, true}
 }
 
 parse_element :: proc(
@@ -790,7 +827,7 @@ parse_element :: proc(
 
 		decls := decls_of(parser, el)
 		leaves_parent := position_of(decls) == .Absolute && !parent.positioned
-		if leaves_parent && inset_axes(decls) == {true, true} {
+		if leaves_parent && parser_hoists(parser, decls) {
 			containing := parser.containing
 			containing.inherit = parent.inherit
 			append(&parser.hoisted, ..parse_element(parser, el, containing, depth))
@@ -841,12 +878,15 @@ parse_element :: proc(
 
 	is_component := el == parser.component_root
 	leaves_parent := position_of(decls) == .Absolute && !parent.positioned && !is_component
-	if leaves_parent && inset_axes(decls) == {true, true} {
+	if leaves_parent && parser_hoists(parser, decls) {
 		containing := parser.containing
 		containing.inherit = parent.inherit
 		append(&parser.hoisted, ..parse_element(parser, el, containing, depth))
 		return nil
 	}
+
+	hoisted := len(parser.hoisted)
+	defer mark_hoisted(parser, el, hoisted)
 
 	if leaves_parent {
 		warn(
@@ -2889,6 +2929,7 @@ parse_instance :: proc(
 	instance.placed = new_clone(
 		Placement {
 			parent = parent,
+			containing = parser.containing,
 			decls = slice.clone(decls_of(parser, el)),
 			margin = instance.margin,
 		},

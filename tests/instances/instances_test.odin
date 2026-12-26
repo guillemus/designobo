@@ -43,6 +43,24 @@ LONG :: `<div style="flex-shrink: 0; width: 130px; height: 80px; background: #ef
 MARK :: `<div style="width: 10px; height: 20px; background: #facc15"></div>`
 WORDS :: `<p>Some words that wrap here</p>`
 TURNED :: `<div style="width: 30px; height: 30px; background: #ef4444; transform: rotateY(50deg)"></div>`
+UNDER :: `<div style="position: absolute; z-index: -1; left: -10px; top: 5px; width: 50px; height: 20px; background: #ef4444"></div>`
+PIECE :: `<div style="display: inline-block; width: 20px; height: 10px; background: #ef4444"></div>`
+PIECES :: "\n\t" + PIECE + "\n\t" + PIECE + "\n"
+TABLE :: "display: table; border-spacing: 4px"
+CELL :: `<div style="display: table-cell; background: #facc15">Cell</div>`
+CELLS :: CELL + CELL
+CELL_ROWS ::
+	`<div style="display: table-row">` +
+	CELLS +
+	`</div><div style="display: table-row">` +
+	CELL +
+	`</div>`
+BOTTOM_ROW :: "display: table-row; vertical-align: bottom; height: 90px"
+PASSED_BOTTOM :: "display: table-cell; vertical-align: bottom; display: table-row; height: 90px"
+STATIC :: "position: static"
+PIN :: `<div style="position: absolute; inset: 10px 20px 30px 40px; background: #ef4444"></div>`
+PIN_CELL :: `<div style="display: table-cell">Cell<div>` + PIN + `</div></div>`
+PIN_ROW :: `<div style="display: table-row">` + PIN_CELL + `</div>`
 LAYERED :: `<div style="position: absolute; left: 10px; top: 5px; width: 90px; height: 60px; background: #ef4444"></div>`
 
 // Case is style written on an instance, in a parent beside two more components. component and
@@ -488,6 +506,34 @@ MORE_CASES := []Case {
 	{"", ROW, SIZED + "; filter: blur(4px)", DOT},
 	{"opacity: 0.5", ROW, SIZED + "; filter: blur(4px)", DOT},
 	{"mix-blend-mode: normal", ROW, SIZED + "; mix-blend-mode: multiply", DOT},
+	// A layer under the content of the root goes under the root itself, unless that is isolated.
+	{"position: relative", BLOCK, SIZED, UNDER},
+	{"position: relative; isolation: isolate", BLOCK, SIZED, UNDER},
+	{"", BLOCK, SIZED + "; position: relative; isolation: isolate", UNDER},
+	// The line breaks between inline layers are spaces.
+	{"display: block", BLOCK, "width: 100px; height: fit-content", PIECES},
+	{"", BLOCK, "width: 100px; height: fit-content; display: block; text-align: center", PIECES},
+	// Parts of a table.
+	{"display: table-cell; vertical-align: bottom", TABLE, FITS, WORDS},
+	{"", TABLE, FITS + "; display: table-cell; padding: 5px", WORDS},
+	{"display: table-row", TABLE, FITS, CELLS},
+	{"", TABLE, FITS + "; display: table-row", CELLS},
+	{"display: table-row-group", TABLE, FITS, CELL_ROWS},
+	{"", TABLE, FITS + "; display: table-row-group", CELL_ROWS},
+	// A cell takes the alignment around it only where the same div does, and its own over it.
+	{"display: table-cell", BOTTOM_ROW, FITS, WORDS},
+	{"display: table-cell; vertical-align: top", BOTTOM_ROW, FITS, WORDS},
+	{"", BOTTOM_ROW, FITS + "; display: table-cell; vertical-align: middle", WORDS},
+	{"display: table-cell", PASSED_BOTTOM, FITS, WORDS},
+	{"display: table-cell; vertical-align: top", PASSED_BOTTOM, FITS, WORDS},
+	// Without a box that can hold them, absolute layers go against the one around the parent.
+	{"display: contents", STATIC, FITS, WORDS + PIN},
+	{"", STATIC, FITS + "; display: contents", "<div>" + WORDS + PIN + "</div>"},
+	{"display: contents", BLOCK, FITS, WORDS + PIN},
+	{"display: table", STATIC, FITS, PIN_ROW},
+	{"display: table-row", STATIC + "; " + TABLE, FITS, PIN_CELL + CELL},
+	{"display: table-row-group", STATIC + "; " + TABLE, FITS, PIN_ROW + CELL_ROWS},
+	{"display: table-cell", STATIC + "; " + TABLE, FITS + "; position: relative", WORDS + PIN},
 }
 
 Library :: struct {
@@ -704,6 +750,69 @@ instances_draw_like_divs :: proc(t: ^testing.T) {
 
 	for item in MORE_CASES {
 		expect_same(t, item)
+	}
+
+	for item in REPEATED {
+		expect_repeated_same(t, item)
+	}
+}
+
+// Repeated is a component placed at each %s of a page, in places that draw it differently.
+Repeated :: struct {
+	component, content, page: string,
+}
+
+REPEATED := []Repeated {
+	{
+		"display: table-cell",
+		WORDS,
+		`<div style="display: table; border-spacing: 4px"><div style="` +
+		PASSED_BOTTOM +
+		`">%s</div>` +
+		`<div style="display: table-cell; vertical-align: top; display: table-row; height: 40px">%s</div>` +
+		`<div style="` +
+		BOTTOM_ROW +
+		`">%s</div></div>`,
+	},
+	{
+		"display: contents",
+		"<div>" + PIN + "</div>",
+		`<div style="position: relative; width: 200px; height: 80px">%s</div>` +
+		`<div style="position: relative; width: 120px; height: 60px"><div>%s</div></div>` +
+		`<div style="position: relative; width: 90px; height: 70px"><div style="width: 9px">%s</div></div>`,
+	},
+}
+
+expect_repeated_same :: proc(t: ^testing.T, item: Repeated) {
+	FRAME :: "width: 320px; height: 240px; background: #ffffff"
+	library := library_make()
+	style := strings.concatenate({FITS, "; background: #3b82f6; ", item.component})
+	component_add(t, library, COMPONENT_FILE, "Item", style, item.content)
+
+	fitted, _ := strings.replace_all(style, "fit-content", "auto")
+	div := fmt.tprintf(`<div style="%s">%s</div>`, fitted, item.content)
+	div_page, _ := strings.replace_all(item.page, "%s", div)
+	divs := drawn(t, library, frame_of(t, library, 1, "Host", FRAME, div_page))
+
+	placed_page, _ := strings.replace_all(item.page, "%s", `<Item data-name="item"/>`)
+	host := frame_of(t, library, 1, "Host", FRAME, placed_page)
+	for detached in 0 ..= strings.count(item.page, "%s") {
+		apart := pixels_apart(drawn(t, library, host), divs)
+		testing.expectf(
+			t,
+			apart == 0,
+			"%q repeated, %d detached: %d px unlike the same divs",
+			item.component,
+			detached,
+			apart,
+		)
+		for visited in design.all_nodes(host.root) {
+			instance := visited.node.(^design.Instance) or_continue
+			result, err := design.detach(host, instance.id, &library.lib)
+			if err != "" do testing.fail_now(t, err)
+			host = result.doc
+			break
+		}
 	}
 }
 

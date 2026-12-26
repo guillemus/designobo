@@ -431,6 +431,8 @@ clone_node :: proc(node: Node) -> Node {
 clone_base :: proc(base: Base) -> Base {
 	base := base
 	base.transforms = slice.clone_to_dynamic(base.transforms[:])
+	base.switches = slice.clone_to_dynamic(base.switches[:])
+	base.in_slots = slice.clone_to_dynamic(base.in_slots[:])
 	base.effects = clone_effects(base.effects)
 	if base.marker != nil {
 		marker := new(Marker)

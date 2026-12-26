@@ -50,15 +50,27 @@ detach :: proc(host: Document, instance_id: string, lib: ^Library) -> (Detached,
 	for visited in all_nodes(component.doc.root) {
 		detacher.nodes[base_of(visited.node).id] = visited.node
 	}
+	expander := Expander {
+		lib = lib,
+	}
+	// Expanding changes the instance's own slot content.
+	copied := clone_node(instance).(^Instance)
+	detacher.drawn, _, _ = expander_instance(&expander, copied, {}, {detacher.file}, 0)
 	group_content(&detacher, host_el)
 	find_slot_targets(&detacher, root_el)
 
 	builder := strings.builder_make()
 	strings.write_string(
 		&builder,
-		detached_root_tag(&detacher, component, instance, host_el, root_el, lib),
+		detached_root_tag(&detacher, component, instance, host_el, root_el),
 	)
-	write_children(&detacher, &builder, root_el)
+	write_children(
+		&detacher,
+		&builder,
+		root_el,
+		nil,
+		root_breaks_show(component, instance, root_el),
+	)
 	children_end := strings.builder_len(builder)
 	strings.write_string(&builder, detacher.src[root_el.at.close_start:root_el.at.end])
 
@@ -115,6 +127,8 @@ Detacher :: struct {
 	file:          i64,
 	next_id:       int,
 	instance_id:   string,
+	// drawn is the instance expanded, its own layers included.
+	drawn:         ^Box,
 	props:         map[string]string,
 	signature:     Signature,
 	nodes:         map[string]Node,
@@ -130,9 +144,8 @@ Detacher :: struct {
 // Piece is an instance child: an element, or text written straight in the instance.
 @(private = "file")
 Piece :: struct {
-	html:     string,
-	element:  bool,
-	absolute: bool,
+	html:    string,
+	element: bool,
 }
 
 element_at :: proc(source: string, start: int, lib: ^Library) -> (^Html_Node, string) {
@@ -177,15 +190,10 @@ group_content :: proc(detacher: ^Detacher, el: ^Html_Node) {
 		}
 
 		slot, _ := html_attr(child, "slot")
-		style, _ := html_attr(child, "style")
 		add(
 			detacher,
 			strings.trim_space(slot),
-			Piece {
-				html = src[child.at.start:child.at.end],
-				element = true,
-				absolute = position_of(parse_style_attr(style)[:]) == .Absolute,
-			},
+			Piece{html = src[child.at.start:child.at.end], element = true},
 		)
 		cursor = child.at.end
 	}
@@ -217,7 +225,11 @@ find_slot_targets :: proc(detacher: ^Detacher, el: ^Html_Node) {
 shown :: proc(detacher: ^Detacher, node: Node) -> bool {
 	base := base_of(node)
 	value, set := detacher.props[base.prop]
-	if base.prop == "" || !set do return !base.hidden
+	if base.prop == "" || !set {
+		// The elements it is written in have been written, so only its own switch counts.
+		if len(base.switches) > 0 do return !base.switches[0].hidden
+		return !base.hidden
+	}
 
 	param, _ := signature_param(detacher.signature, base.prop)
 	text, is_text := text_of_layer(node)
@@ -250,19 +262,26 @@ written_children :: proc(el: ^Html_Node) -> [dynamic]^Html_Node {
 }
 
 // write_children writes el's content; nested are the slots of a nested instance el that the
-// instance fills, which replace what the component put in them.
+// instance fills, which replace what the component put in them. drops_breaks leaves out the line
+// breaks between its children, as drop_layout_space does.
 @(private = "file")
 write_children :: proc(
 	detacher: ^Detacher,
 	builder: ^strings.Builder,
 	el: ^Html_Node,
 	nested: map[string][dynamic]Piece = nil,
+	drops_breaks := false,
 ) {
+	is_break :: proc(gap: string) -> bool {
+		return strings.contains(gap, "\n") && strings.trim_space(gap) == ""
+	}
+
 	src := detacher.src
 	replaced_default := "" in nested
 	cursor := el.at.open_end
 	for child in written_children(el) {
 		gap := src[cursor:child.at.start]
+		if drops_breaks && is_break(gap) do gap = ""
 		if !replaced_default || strings.trim_space(gap) == "" {
 			strings.write_string(builder, gap)
 		}
@@ -275,6 +294,7 @@ write_children :: proc(
 	}
 
 	tail := src[cursor:el.at.close_start]
+	if drops_breaks && is_break(tail) do tail = ""
 	if !replaced_default || strings.trim_space(tail) == "" {
 		strings.write_string(builder, tail)
 	}
@@ -284,6 +304,14 @@ write_children :: proc(
 			strings.write_string(builder, slotted(piece, name))
 		}
 	}
+}
+
+// root_breaks_show is whether the line breaks in a component's root would show where it is placed.
+@(private = "file")
+root_breaks_show :: proc(component: Component, instance: ^Instance, root_el: ^Html_Node) -> bool {
+	decls := component_decls(component.doc, root_el, instance.placed.decls)
+	style := compute_style("div", decls, instance.placed.parent, discard_scope())
+	return breaks_show(style.inherit.white_space)
 }
 
 // nested_groups are the slots of nested instance el that the instance fills, by slot name.
@@ -331,7 +359,7 @@ write_element :: proc(detacher: ^Detacher, builder: ^strings.Builder, el: ^Html_
 	slot_name, has_slot := slot.?
 	filled := has_slot && detacher.slot_targets[slot_name] == id
 	filled = filled && len(detacher.groups[slot_name]) > 0
-	if filled do tag = laid_out_as_slot(tag, el, detacher.groups[slot_name][:])
+	if filled do tag = laid_out_as_slot(tag, el, holds_absolute_layers(detacher, id))
 
 	content := strings.builder_make()
 	text, sets_text := detacher.texts[id]
@@ -363,10 +391,22 @@ write_element :: proc(detacher: ^Detacher, builder: ^strings.Builder, el: ^Html_
 	}
 }
 
+// holds_absolute_layers is whether the component's layer id is drawn with absolute layers in it,
+// those that instances in its content leave outside them included.
+@(private = "file")
+holds_absolute_layers :: proc(detacher: ^Detacher, id: string) -> bool {
+	drawn := find_node(detacher.drawn, derived_id(detacher.instance_id, id))
+	for child in children_of(drawn) {
+		if base_of(child).positioning == .Absolute do return true
+	}
+
+	return false
+}
+
 // laid_out_as_slot lays a filled slot box out as instances fill it: what goes in a slot is
 // laid out as in a flex column, never as the box's own text, and is placed against the box.
 @(private = "file")
-laid_out_as_slot :: proc(tag: string, el: ^Html_Node, pieces: []Piece) -> string {
+laid_out_as_slot :: proc(tag: string, el: ^Html_Node, holds_absolute: bool) -> string {
 	style, _ := html_attr(el, "style")
 	decls := parse_style_attr(style)
 	flexes := false
@@ -377,10 +417,6 @@ laid_out_as_slot :: proc(tag: string, el: ^Html_Node, pieces: []Piece) -> string
 		flexes ||= strings.contains(display, "flex") || strings.contains(display, "grid")
 	}
 
-	holds_absolute := false
-	for piece in pieces {
-		holds_absolute ||= piece.absolute
-	}
 	positions := holds_absolute && !has_decl(decls[:], "position")
 	if flexes && !positions do return tag
 
@@ -434,7 +470,6 @@ detached_root_tag :: proc(
 	component: Component,
 	instance: ^Instance,
 	host_el, root_el: ^Html_Node,
-	lib: ^Library,
 ) -> string {
 	root_tag := detacher.src[root_el.at.start:root_el.at.open_end]
 	builder := strings.builder_make()
@@ -494,12 +529,9 @@ detached_root_tag :: proc(
 		set_decl(&decls, Decl{"height", css_px(root.h.px)})
 	}
 
-	if !has_decl(decls[:], "position") && placed_relative(root) {
+	holds := component_holds(decls[:], instance.placed.part)
+	if holds && !has_decl(decls[:], "position") && detacher.drawn.positioning == .Relative {
 		append(&decls, Decl{"position", "relative"})
-	}
-
-	if !has_decl(decls[:], "isolation") && placed_isolates(component, lib) {
-		append(&decls, Decl{"isolation", "isolate"})
 	}
 
 	if style := style_attr(decls[:]); style != "" {
@@ -508,17 +540,6 @@ detached_root_tag :: proc(
 
 	strings.write_string(&builder, ">")
 	return strings.to_string(builder)
-}
-
-// placed_isolates is whether a component's root is a stacking context where it is placed, as
-// expanding it makes one that has layers under its content.
-@(private = "file")
-placed_isolates :: proc(component: Component, lib: ^Library) -> bool {
-	expander := Expander {
-		lib = lib,
-	}
-	root := expander_frame(&expander, component.doc, {component.file}, 1)
-	return under_content(root)
 }
 
 // set_decl adds decl after the ones it overrides: the same property and its longhands.

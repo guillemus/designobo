@@ -114,7 +114,7 @@ load_source :: proc(
 		warnings = parser.warnings,
 		element  = "html",
 	}
-	drop_layout_space(root_el)
+	drop_layout_space(root_el, child_context.inherit.white_space)
 	nodes := parse_content(parser, child_nodes(root_el), child_context, 1, html_scope)
 	if parser.err != "" do return {}, nil, parser.err
 
