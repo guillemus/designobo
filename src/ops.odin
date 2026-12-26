@@ -360,10 +360,12 @@ rename_node :: proc(node, name: string) {
 	if frame != nil {
 		context.allocator = design_alloc()
 		if is_root(node) {
+			// Read under the old name, which their tags still say.
+			placers := placing(app.designs, frame.id, tick_alloc())
 			frame.name = strings.clone(design.cap_name(name))
 			names_gen += 1
 			frame.edited = true
-			for placer in placing(app.designs, frame.id, tick_alloc()) {
+			for placer in placers {
 				doc, changed, err := design.retag_instances(placer.doc, frame.id, frame.name)
 				if (changed || err != "") && editing(placer.id) != nil {
 					edited(placer, doc, err)

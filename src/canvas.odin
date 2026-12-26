@@ -815,6 +815,10 @@ canvas_keys :: proc() {
 	event := canvas_key()
 	if event == nil do return
 
+	// The color picker and the theme's popovers, built after, close on Escape themselves.
+	popover_shown := color_picker_shown() || (theme_tab_shown() && theme_editor.pop != .None)
+	if event.key == .Escape && popover_shown do return
+
 	event.handled = true
 	if canvas_command(shortcut_command(shortcut_of_event(event^))) do return
 

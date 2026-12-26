@@ -21,6 +21,7 @@ import "libs:dui"
 //
 //   snapshot                 list what's on screen to aim at: e1 button "Focus" 1392,28
 //   see:@T  see:!@T          fail unless T is on screen (or isn't)
+//   whole:@T                 fail if a text in T is cut short
 //   shot:path.png            save the next frame (path.tif: uncompressed RGBA, much quicker)
 //   record-real:path.mp4     every frame as it happened, in real time, each one in path.log
 //   record-real-stop
@@ -78,6 +79,7 @@ script_init :: proc() {
 		{"shot", step_shot},
 		{"snapshot", step_snapshot},
 		{"see", step_see},
+		{"whole", step_whole},
 		{"status", step_status},
 		{"focus-mode", step_focus_mode},
 		{"memory", step_memory},
@@ -276,6 +278,28 @@ step_see :: proc(_: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 		fail("%s %q is on screen", found.role, found.label)
 	} else if !absent && !ok {
 		fail("nothing on screen matches %q", spec)
+	}
+	return .Next
+}
+
+@(private = "file")
+step_whole :: proc(ui: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
+	spec := strings.trim_prefix(arg, "@")
+	found, ok := find_target(spec)
+	if !ok {
+		fail("nothing on screen matches %q", spec)
+		return .Next
+	}
+
+	for previous in ui.previous {
+		if .Truncated not_in previous.flags do continue
+
+		text_rect := dui_rect(previous.rect)
+		text_center := [2]f32{text_rect.x + text_rect.w / 2, text_rect.y + text_rect.h / 2}
+		if contains(found.rect, text_center) {
+			fail("%s %q is cut short", found.role, found.label)
+			break
+		}
 	}
 	return .Next
 }

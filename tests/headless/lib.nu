@@ -60,7 +60,7 @@ def launch [fonts: string = "offline"] {
     let vars = {
         DESIGNOBO_DB: (db)
         DESIGNOBO_CONTROL: $env.HL_PORT
-        DESIGNOBO_SIZE: 1440x900
+        DESIGNOBO_SIZE: ($env.HL_SIZE? | default 1440x900)
         DESIGNOBO_FONTS: $fonts
         DESIGNOBO_HZ: 60
         DESIGNOBO_CLOCK: $env.HL_CLOCK

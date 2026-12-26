@@ -323,3 +323,25 @@ test_colour_literals :: proc(t: ^testing.T) {
 		styles,
 	)
 }
+
+@(test)
+test_style_decls_background :: proc(t: ^testing.T) {
+	doc, result := write_into(
+		t,
+		new_doc(t),
+		"5-0",
+		`<div data-name="A" style="width: 40px; background-image: url(a.png); background: linear-gradient(#f00, #00f); color: red; background-size: 50% 50%"></div>
+<div data-name="B" style="width: 40px"></div>`,
+	)
+	expect_warnings(t, result.warnings[:], {})
+
+	decls := style_decls(doc, box_named(t, doc, "A").id, "background")
+	want := []Decl{{"background", "linear-gradient(#f00, #00f)"}, {"background-size", "50% 50%"}}
+	testing.expectf(t, len(decls) == len(want), "decls %v", decls)
+	for decl, i in decls {
+		if i < len(want) do testing.expectf(t, decl == want[i], "decl %d %v", i, decl)
+	}
+
+	none := style_decls(doc, box_named(t, doc, "B").id, "background")
+	testing.expectf(t, len(none) == 0, "a box without a background declares %v", none)
+}

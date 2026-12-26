@@ -852,6 +852,7 @@ dashboard_card :: proc(item: Card_Item, fav_index := -1) {
 	} else if dui.column(ui, card) {
 		card_idx = card_body(item, name, dragging)
 	}
+	if card_idx < 0 do return
 
 	ui.last_id = ui.nodes[card_idx].id
 	ui.last_node = card_idx

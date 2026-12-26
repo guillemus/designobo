@@ -6,10 +6,13 @@ import "core:strconv"
 import "core:strings"
 
 // css_number reads a CSS number: decimal only, finite, surrounding space trimmed. Unlike
-// strconv.parse_f64 it rejects digit separators ("1_000"), inf and nan.
+// strconv.parse_f64 it rejects digit separators ("1_000"), hex ("0x10"), inf and nan.
 css_number :: proc(s: string) -> (f64, bool) {
 	trimmed := strings.trim_space(s)
-	if strings.contains_rune(trimmed, '_') do return 0, false
+	for c in transmute([]u8)trimmed {
+		is_digit := c >= '0' && c <= '9'
+		if !is_digit && c != '.' && c != '+' && c != '-' && c != 'e' && c != 'E' do return 0, false
+	}
 
 	parsed_len: int
 	value, ok := strconv.parse_f64(trimmed, &parsed_len)

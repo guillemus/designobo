@@ -1215,7 +1215,8 @@ emit_line :: proc(
 		}
 		if .Word_Sep in glyph.flags do item.advance += justify_extra
 		if text_info.box_count > 0 {
-			edges := metrics[glyph_idx].edges
+			// No metrics when no glyph is in a box: the boxes are all empty.
+			edges := metrics_at(metrics, glyph_idx, {}).edges
 			item.left = edges.before
 			item.right = edges.after
 			if item.level & 1 == 1 do item.left, item.right = item.right, item.left
@@ -1460,6 +1461,9 @@ inline_boxes_place :: proc(
 	line_from: int,
 	baseline, cut_right: f32,
 ) {
+	// No glyph is in a box: they are all empty.
+	if len(metrics) == 0 do return
+
 	text_info := text_of(frame, node)
 	items := text_scratch_here().items[:]
 

@@ -378,9 +378,18 @@ Dk_Edit :: struct {
 	text:     strings.Builder,
 	seen:     u64,
 	revision: u64,
+	scope:    u64,
 }
 
 dk_field_state: Dk_Field
+
+// dk_field_editing says whether a field of scope was focused in the last tick.
+dk_field_editing :: proc(scope: u64) -> bool {
+	for _, edit in dk_field_state.editing {
+		if edit.scope == scope && edit.seen + 1 >= clock.ticks do return true
+	}
+	return false
+}
 
 dk_field :: proc(value: string, options: Field, loc := #caller_location) -> (string, bool) {
 	ui := dui_host.ui
@@ -403,6 +412,7 @@ dk_field :: proc(value: string, options: Field, loc := #caller_location) -> (str
 		edit := Dk_Edit {
 			text     = strings.builder_make(),
 			revision = options.revision,
+			scope    = state.scope,
 		}
 		strings.write_string(&edit.text, value)
 		state.editing[id] = edit

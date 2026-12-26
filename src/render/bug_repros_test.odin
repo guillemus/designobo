@@ -113,3 +113,31 @@ bug_19_sweep_ends_after_a_slow_step :: proc(t: ^testing.T) {
 	}
 	testing.expectf(t, frames < 1000, "still asking for more frames after %d", frames)
 }
+
+// An empty inline box with margins beside text that has its own colour: the text has spans, none of
+// them in a box, so no glyph has metrics of its own while the text still has a box.
+@(test)
+empty_inline_box_beside_coloured_text_is_laid_out :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	if !renderer_ready(t) do return
+
+	styles := make(design.Styles)
+	styles["width"] = "400px"
+	styles["height"] = "300px"
+	doc, _, new_err := design.new_document(1, "Frame", styles)
+	testing.expect_value(t, new_err, "")
+
+	into := design.Into {
+		parent_id = doc.root.id,
+	}
+	html := `<p>big<a style="margin: 0 15px"></a><b style="color: red">trail</b></p>`
+	written, _, write_err := design.insert_html(doc, into, html, nil)
+	testing.expect_value(t, write_err, "")
+
+	root := Frame_Root {
+		id = "1-0",
+	}
+	slot := put_frame(written, root)
+	layout_one(slot)
+	testing.expect_value(t, len(state.frames[slot].lines), 1)
+}

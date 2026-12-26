@@ -1696,6 +1696,8 @@ cli_frame_cmd :: proc(
 			return cli_edit(&edit)
 		}
 
+		// Read under the old name, which their tags still say.
+		placers := placing(edit.designs, frame.id, context.allocator)
 		frame.name = design.cap_name(strings.trim_space(edit.name))
 		names_gen += 1
 		if err := cli_edit(&edit); err != "" {
@@ -1703,7 +1705,7 @@ cli_frame_cmd :: proc(
 		}
 
 		retagged := make([dynamic]^Design)
-		for placer in placing(edit.designs, frame.id, context.allocator) {
+		for placer in placers {
 			doc, changed, err := design.retag_instances(placer.doc, frame.id, frame.name)
 			if err != "" {
 				return fmt.aprintf(

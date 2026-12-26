@@ -10,6 +10,7 @@ import "core:fmt"
 import "core:hash"
 import "core:math"
 import "core:mem/virtual"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "libs:dui"
@@ -18,13 +19,24 @@ import "libs:dui"
 // color with nothing selected, else the selected layer's sections of fields.
 
 Inspector :: struct {
-	hidden_fills: map[string]string,
+	hidden_fills: map[string]Hidden_Fill,
 	hidden_arena: virtual.Arena,
 	panel:        Rect,
 	color_bar:    dui.Id,
+	// The selection the panel showed last, and its fields' scope.
+	shown:        [dynamic]string,
+	shown_arena:  virtual.Arena,
+	shown_scope:  u64,
 }
 
 inspector_state: Inspector
+
+// A fill hidden with the eye: what the layer's style said of its background, to say again, and
+// what its row shows meanwhile.
+Hidden_Fill :: struct {
+	declared: string,
+	shown:    design.Fill,
+}
 
 right_panel :: proc() {
 	ui := dui_host.ui
@@ -33,6 +45,19 @@ right_panel :: proc() {
 	scope := u64(app.page)
 	if len(app.selection) > 0 {
 		scope = hash.fnv64a(transmute([]u8)app.selection[0])
+	}
+
+	// A field left by a click that changed the selection, on the canvas or the layers, still
+	// commits to the layer it was typed for: the panel shows that layer until the field lets go.
+	selected := app.selection
+	shown_scope := inspector_state.shown_scope
+	left_behind := shown_scope != 0 && scope != shown_scope && dk_field_editing(shown_scope)
+	if left_behind {
+		scope = shown_scope
+		app.selection = make([dynamic]string, tick_alloc())
+		append(&app.selection, ..inspector_state.shown[:])
+	} else {
+		inspector_shown_keep(scope)
 	}
 	dk_field_state.scope = scope
 	defer dk_field_state.scope = 0
@@ -70,10 +95,36 @@ right_panel :: proc() {
 		if change_count > 0 do theme_save_bar(change_count)
 	}
 
+	if left_behind {
+		// What the panel selected meanwhile, as Go to component does, is kept.
+		picked := app.selection
+		app.selection = selected
+		if !slice.equal(picked[:], inspector_state.shown[:]) {
+			kept := make([]string, len(picked), tick_alloc())
+			for id, i in picked {
+				kept[i] = strings.clone(id, tick_alloc())
+			}
+			select_only(..kept)
+		}
+	}
+
 	if !platform.state.down do theme_editor.dragging = .None
 	editor_popover()
 	color_picker()
 	font_picker_ui(font_picker.target)
+}
+
+@(private = "file")
+inspector_shown_keep :: proc(scope: u64) {
+	inspector_state.shown_scope = scope
+	if slice.equal(inspector_state.shown[:], app.selection[:]) do return
+
+	shown_allocator := virtual.arena_allocator(&inspector_state.shown_arena)
+	free_all(shown_allocator)
+	inspector_state.shown = make([dynamic]string, 0, len(app.selection), shown_allocator)
+	for id in app.selection {
+		append(&inspector_state.shown, strings.clone(id, shown_allocator))
+	}
 }
 
 @(private = "file")
@@ -391,8 +442,7 @@ fill_section :: proc(id: string, paint: ^design.Paint, only_set: bool) {
 		if has_fill {
 			fill_row(id, paint.fill, false)
 		} else if hidden {
-			hidden_color, _ := design.parse_color(hidden_fill)
-			fill_row(id, design.Solid{hidden_color}, true)
+			fill_row(id, hidden_fill.shown, true)
 		}
 	}
 	if !acted do return
@@ -459,19 +509,62 @@ fill_row :: proc(id: string, fill: design.Fill, hidden: bool) {
 		}
 		if row_action(eye_icon, eye_tip) {
 			if hidden {
-				set_css(id, "background", inspector_state.hidden_fills[id])
-				delete_key(&inspector_state.hidden_fills, id)
-			} else if solid, ok := fill.(design.Solid); ok {
-				hidden_alloc := virtual.arena_allocator(&inspector_state.hidden_arena)
-				owned_id := strings.clone(id, hidden_alloc)
-				inspector_state.hidden_fills[owned_id] = strings.clone(
-					css_color(solid.color),
-					hidden_alloc,
-				)
-				set_css(id, "background", "")
+				fill_show(id)
+			} else {
+				fill_hide(id, fill)
 			}
 		}
 	}
+}
+
+@(private = "file")
+fill_hide :: proc(id: string, fill: design.Fill) {
+	frame := find_design(app.designs, frame_of_node(id))
+	if frame == nil do return
+
+	declared_parts := make([dynamic]string, tick_alloc())
+	{
+		context.allocator = tick_alloc()
+		for decl in design.style_decls(frame.doc, id, "background") {
+			append(&declared_parts, tprintf("%s: %s", decl.prop, decl.value))
+		}
+	}
+
+	// The row shows what kind of fill it was; a gradient's or image's parts go with the document.
+	shown := fill
+	switch paint_fill in fill {
+	case design.Solid:
+		if len(declared_parts) == 0 {
+			append(&declared_parts, tprintf("background: %s", css_color(paint_fill.color)))
+		}
+	case design.Gradient:
+		shown = design.Gradient{}
+	case design.Image_Fill:
+		shown = design.Image_Fill{}
+	}
+	if len(declared_parts) == 0 do return
+
+	hidden_alloc := virtual.arena_allocator(&inspector_state.hidden_arena)
+	owned_id := strings.clone(id, hidden_alloc)
+	declared := strings.join(declared_parts[:], "; ", tick_alloc())
+	inspector_state.hidden_fills[owned_id] = {
+		declared = strings.clone(declared, hidden_alloc),
+		shown    = shown,
+	}
+	set_css(id, "background", "")
+}
+
+@(private = "file")
+fill_show :: proc(id: string) {
+	hidden_fill := inspector_state.hidden_fills[id]
+	delete_key(&inspector_state.hidden_fills, id)
+
+	context.allocator = tick_alloc()
+	styles := make(design.Styles)
+	for decl in design.parse_style_attr(hidden_fill.declared) {
+		styles[decl.prop] = decl.value
+	}
+	set_styles(id, styles)
 }
 
 @(private = "file")
@@ -812,7 +905,7 @@ component_link :: proc(component: i64, node: string, note := "", detach := "") {
 			) {
 				go_to_component(component, node)
 			}
-			if detach != "" && dk_button("Detach", width = dui.grow(), height = ROW_H) {
+			if detach != "" && dk_button("Detach", width = dui.fit(), height = ROW_H) {
 				detach_instance(detach)
 				// The button goes with the instance; ⌘Z and the other keys go back to the canvas.
 				dui.focus(dui_host.ui, canvas.id, prevent_scroll = true)
@@ -1122,9 +1215,9 @@ color_row :: proc(id, prop: string, fill: design.Fill, title: string, hidden := 
 		color_swatch(swatch, .Css, id, prop, title, solid && !hidden)
 		if !solid || hidden {
 			label := shown
-			if hidden do label = hex_text(swatch)
+			if hidden && solid do label = hex_text(swatch)
 			dk_label(label, {variant = .Compact, tone = .Muted, width = dui.grow()})
-			if hidden {
+			if hidden && solid {
 				dk_label(alpha_text(swatch.a), {variant = .Compact, tone = .Muted})
 			}
 			return

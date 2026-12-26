@@ -2237,3 +2237,21 @@ test_svg_file_href :: proc(t: ^testing.T) {
 	markup, _, ok := svg_file_markup(transmute([]u8)source)
 	testing.expectf(t, ok && !strings.contains(markup, "href="), "%s", markup)
 }
+
+// CSS numbers are decimal: hex, digit separators, inf and nan aren't numbers.
+@(test)
+test_css_number_is_decimal :: proc(t: ^testing.T) {
+	for s in ([]string{"0x10", "0X1p4", "0b101", "0o17", "1_000", "inf", "nan", "1e", ""}) {
+		_, ok := css_number(s)
+		testing.expectf(t, !ok, "%q read as a number", s)
+	}
+
+	Read :: struct {
+		s:    string,
+		want: f64,
+	}
+	for read in ([]Read{{"16", 16}, {" -2.5 ", -2.5}, {"+.5", 0.5}, {"1e3", 1000}, {"2E-1", 0.2}}) {
+		got, ok := css_number(read.s)
+		testing.expectf(t, ok && got == read.want, "%q read as %v, %v", read.s, got, ok)
+	}
+}

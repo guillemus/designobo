@@ -194,6 +194,41 @@ style_declared :: proc(doc: Document, id: string, props: ..string) -> string {
 	return ""
 }
 
+// style_decls is what the style of id declares of prop and its longhands, in order, less what a later
+// declaration takes the place of: set again, in any order, they draw the same.
+style_decls :: proc(doc: Document, id, prop: string) -> [dynamic]Decl {
+	decls := make([dynamic]Decl)
+	if doc.source == "" || doc.root == nil {
+		return decls
+	}
+
+	node := find_node(doc.root, id)
+	if node == nil do return decls
+
+	span := base_of(node).at
+	if span.open_end <= span.start || span.open_end > len(doc.source) {
+		return decls
+	}
+
+	style, ok := tag_value(doc.source[span.start:span.open_end], "style")
+	if !ok do return decls
+
+	covered := removed_by(prop)
+	append(&covered, prop)
+	for decl in parse_style_attr(html_unescape(style, true)) {
+		if !slice.contains(covered[:], decl.prop) do continue
+
+		replaced := removed_by(decl.prop)
+		append(&replaced, decl.prop)
+		for i := len(decls) - 1; i >= 0; i -= 1 {
+			if slice.contains(replaced[:], decls[i].prop) do ordered_remove(&decls, i)
+		}
+		append(&decls, decl)
+	}
+
+	return decls
+}
+
 style_token :: proc(doc: Document, id: string, props: ..string) -> string {
 	value := style_declared(doc, id, ..props)
 	start := strings.index(value, "var(--")

@@ -2824,6 +2824,9 @@ cli_fit :: proc(args: Cli_Args) -> string {
 				item.id,
 			)
 		}
+		if !read_design(board.designs, item) {
+			return fmt.aprintf("frame %d can't be read as a design: %s", item.id, item.err)
+		}
 
 		fit_styles := parse_styles("height: fit-content")
 		fitted, style_result, style_err := design.update_styles(

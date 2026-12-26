@@ -135,6 +135,11 @@ picker_still_valid :: proc() -> bool {
 	return false
 }
 
+// color_picker_shown says whether the picker is open, and so takes Escape.
+color_picker_shown :: proc() -> bool {
+	return picker.target != .None && picker_still_valid()
+}
+
 color_picker :: proc() {
 	if picker.target == .None do return
 
