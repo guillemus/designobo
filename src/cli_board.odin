@@ -1131,7 +1131,7 @@ set_caption :: proc(board: ^Board, frame: ^Design, text: string, w := 0.0) -> (^
 	return caption, err
 }
 
-SECTION_ROOT :: "display: flex; flex-direction: column; gap: 36px; padding: 120px 160px; background: rgba(255, 255, 255, 0.035); border: 3px solid rgba(255, 255, 255, 0.08); border-radius: 80px"
+SECTION_ROOT :: "display: flex; flex-direction: column; gap: 36px; padding: 120px 160px; background: rgba(255, 255, 255, 0.035); border: 3px solid rgba(255, 255, 255, 0.08)"
 
 section_html :: proc(name, text: string) -> string {
 	builder := strings.builder_make()
