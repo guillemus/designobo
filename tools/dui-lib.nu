@@ -5,8 +5,8 @@
 use lib.nu repo
 
 # When dui's deps/ changes, tag a dui release and update both.
-export const tag = "v0.2.0"
-const sha256 = "f26834289e8c30fe591f800640ee2346161c0f395902f37d59a4bb0dec3297a5"
+export const tag = "v0.2.1"
+const sha256 = "7481fc1d6153eb7d1f85a0bb931fa6e07fc7366b95f5a12bcd734bbbdd6ff1cb"
 
 const file = "libdui_darwin_arm64.a"
 const stamp_file = $"($repo)/libs/dui/($file).tag"
@@ -15,7 +15,7 @@ const stamp_file = $"($repo)/libs/dui/($file).tag"
 export def stamp-library [] { $"($tag)\n" | save --force $stamp_file }
 
 def main [] {
-    let url = $"https://github.com/guillemus/dui/releases/download/($tag)/($file)"
+    let url = $"https://github.com/duiorg/dui/releases/download/($tag)/($file)"
     let target = $repo | path join libs/dui $file
     let stamped = try { open --raw $stamp_file | str trim } catch { "" }
     if ($target | path exists) and $stamped == $tag { return }
