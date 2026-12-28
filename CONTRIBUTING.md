@@ -8,4 +8,4 @@ When code contributions open up, contributors will be asked to sign a license-gr
 
 ## License
 
-designobo is licensed under the [GNU Affero General Public License v3.0](LICENSE).
+designobo is licensed under the [MIT License](LICENSE).

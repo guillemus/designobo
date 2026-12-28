@@ -38,7 +38,7 @@ Report bugs and share ideas in [issues](https://github.com/guillemus/designobo/i
 
 ## License
 
-The source is licensed under the [AGPL-3.0](LICENSE).
+The source is licensed under the [MIT License](LICENSE).
 
 The app you download follows the [terms](https://designobo.com/terms): free for personal use, and $89/year for work after a 30-day trial.
 
