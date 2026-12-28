@@ -247,6 +247,11 @@ description = "Install Designobo.app into /Applications and designobo into ~/.lo
 depends = ["build:install"]
 run = ["tools/bundle.nu build/designobo-install", "tools/install.nu"]
 
+[tasks."app:install:release"]
+description = "Like app:install, with the exact build that ships: slower to build, better optimized"
+depends = ["build:app"]
+run = "tools/install.nu"
+
 [tasks."dev:install"]
 description = "Like app:install, with the dev keys build (build:fast), so ⌃⌘R records a perf trace"
 depends = ["build:fast"]
