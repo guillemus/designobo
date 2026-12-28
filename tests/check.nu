@@ -12,7 +12,7 @@ def --wrapped odin-check [source: string, ...flags: string] {
 
 def main [] {
     cd $repo
-    let scripts = "for f in (glob **/*.nu --exclude [**/target/** build/** tmp/**]) { nu-check --debug $f | ignore }"
+    let scripts = "for f in (glob **/*.nu --exclude [**/target/** build/** tmp/** .claude/**]) { nu-check --debug $f | ignore }"
     let failed = run-together --quiet [
         (odin-check src -define:DUI_TEST=true)
         (odin-check src)
