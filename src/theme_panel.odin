@@ -87,6 +87,7 @@ Theme_Panel :: struct {
 	choice_mem:          Swap,
 	naming:              bool, // the theme's name is a field
 	naming_started:      bool,
+	naming_drawn:        bool,
 	name_field:          strings.Builder,
 	guidelines_revision: u64,
 	action:              Theme_Action, // waiting for the leave dialog
@@ -365,6 +366,13 @@ theme_name_edit :: proc() {
 	strings.write_string(&theme_panel.name_field, vars.name)
 }
 
+theme_name_finish :: proc() {
+	if !theme_panel.naming || !theme_panel.naming_started || theme_panel.naming_drawn do return
+	theme_panel.naming = false
+	theme_panel.naming_started = false
+	if app_theme() != nil do theme_name_save(strings.to_string(theme_panel.name_field))
+}
+
 @(private = "file")
 theme_name_save :: proc(typed: string) {
 	name := strings.trim_space(typed)
@@ -468,12 +476,6 @@ inspector_tabs :: proc() {
 			dk_label(text, {variant = .Compact, weight = .Semibold, tone = label_tone})
 			if tab == .Theme && !selected && theme_change_count() > 0 do changed_dot()
 			dui.leave(ui)
-		}
-
-		_ = dui.leaf(ui, {width = dui.grow()})
-		if vars := app_theme(); vars != nil && theme_panel.tab == .Design {
-			draw_dots(theme_dots(vars, false))
-			dk_label(vars.name, {variant = .Compact, tone = .Muted})
 		}
 	}
 }
@@ -604,6 +606,7 @@ theme_picker_box :: proc() -> dui.Box {
 @(private = "file")
 theme_name_field :: proc(vars: ^design.Theme) {
 	ui := dui_host.ui
+	theme_panel.naming_drawn = true
 	box := theme_picker_box()
 	box.border = theme.ACCENT
 	if dui.row(ui, box) {
@@ -631,6 +634,7 @@ theme_name_field :: proc(vars: ^design.Theme) {
 		if result.focused do theme_panel.naming_started = true
 		if result.submitted || blurred || cancel {
 			theme_panel.naming = false
+			theme_panel.naming_started = false
 			if !cancel do theme_name_save(strings.to_string(theme_panel.name_field))
 		}
 	}
@@ -1118,28 +1122,10 @@ theme_choice_row :: proc(choice: Theme_Choice, checked: bool) -> bool {
 
 frame_theme_section :: proc(frame: ^Design) {
 	ui := dui_host.ui
-	vars := app_theme()
-	if vars == nil do return
+	if app_theme() == nil do return
 
-	if section("Theme") {
-		name_row := dui.Box {
-			dir     = .Row,
-			width   = dui.grow(),
-			height  = dui.fixed(ROW_H),
-			padding = dui.pad(8, 0),
-			gap     = 8,
-			align   = .Center,
-			radius  = theme.RADIUS_MD,
-			fill    = theme.SURFACE_RAISED,
-		}
-		if dui.row(ui, name_row) {
-			draw_dots(theme_dots(vars, frame.doc.dark))
-			dk_label(vars.name, {variant = .Compact, width = dui.grow()})
-		}
-
-		if dui.row(ui, {width = dui.grow(), gap = 8, align = .Center}) {
-			dk_label("Mode", {variant = .Label, tone = .Muted, width = dui.fixed(56)})
-
+	if section("Mode") {
+		if dui.row(ui, {width = dui.grow()}) {
 			mode_idx := int(frame.doc.dark)
 			dui.segmented(ui, &mode_idx, {"Light", "Dark"}, dk_segments())
 

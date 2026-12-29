@@ -71,6 +71,7 @@ right_panel :: proc() {
 	}
 	if change_count > 0 do body_h -= THEME_SAVE_BAR_H
 
+	theme_panel.naming_drawn = false
 	panel := floating_box(rect)
 	panel.height = dui.fit(0, rect.h)
 	if dui.column(ui, panel) {
@@ -94,6 +95,7 @@ right_panel :: proc() {
 		}
 		if change_count > 0 do theme_save_bar(change_count)
 	}
+	theme_name_finish()
 
 	if left_behind {
 		// What the panel selected meanwhile, as Go to component does, is kept.
@@ -141,7 +143,7 @@ page_section :: proc() {
 			break
 		}
 	}
-	title_row(.Folder, theme.INK_SECONDARY, page_name, "Page")
+	title_row(.Folder, theme.INK_SECONDARY, page_name)
 
 	if section("Background") {
 		background := render.state.background
@@ -176,7 +178,7 @@ color_bar :: proc(open_picker := false, loc := #caller_location) -> bool {
 }
 
 @(private = "file")
-title_row :: proc(icon: look.Icon, icon_color: Color, name, kind: string, editable_id := "") {
+title_row :: proc(icon: look.Icon, icon_color: Color, name: string, editable_id := "") {
 	row := dui.Box {
 		width   = dui.grow(),
 		height  = dui.fixed(48),
@@ -204,15 +206,13 @@ title_row :: proc(icon: look.Icon, icon_color: Color, name, kind: string, editab
 				rename_node(editable_id, new_name)
 			}
 		}
-
-		dk_label(kind, {variant = .Label, tone = .Muted})
 	}
 }
 
 @(private = "file")
 inspector :: proc() {
 	if len(app.selection) > 1 {
-		title_row(.Frame, theme.MUTED, tprintf("%d layers", len(app.selection)), "Mixed")
+		title_row(.Frame, theme.MUTED, tprintf("%d layers", len(app.selection)))
 		return
 	}
 
@@ -234,24 +234,20 @@ inspector :: proc() {
 	}
 
 	root := is_root(id)
-	kind := "Frame"
 	name := frame.name
 	icon_name := "frame"
 	if root && design_placed(app.designs, frame.id) {
 		icon_name = "component"
-		kind = "Component"
 	}
 	if root && note {
 		icon_name = "text"
-		kind = "Note"
 	}
 	if !root {
-		kind = strings.to_pascal_case(design.type_of(node), tick_alloc())
 		name = design.base_of(node).name
 		icon_name = design.type_of(node)
 	}
 	icon, icon_color := layer_icon(Layer_Row{icon = icon_name})
-	title_row(icon, icon_color, name, kind, id)
+	title_row(icon, icon_color, name, id)
 
 	if instance, is_instance := node.(^design.Instance); is_instance {
 		component_link(instance.component, frame_key(instance.component), detach = id)
@@ -791,7 +787,7 @@ drawn_layer :: proc(id: string) {
 	icon_name := render.layer_icon(drawn_frame, int(ref.node))
 	icon, icon_color := layer_icon(Layer_Row{icon = icon_name})
 	layer_name := render.layer_name(drawn_frame, &drawn_frame.nodes[ref.node])
-	title_row(icon, icon_color, layer_name, "")
+	title_row(icon, icon_color, layer_name)
 
 	source := id
 	if slash := strings.last_index_byte(id, '/'); slash >= 0 {
