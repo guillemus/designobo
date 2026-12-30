@@ -111,7 +111,9 @@ fn pill_look(status: library.LicenseStatus, days: Option<i64>) -> Option<PillLoo
 }
 
 /// What the license is now, which `settings.license_view` says. Call it each turn, before `tick`.
-pub fn pill_license(mut s: State, status: library.LicenseStatus, days: Option<i64>) { s.pill.look = pill_look(status, days) }
+pub fn pill_license(mut s: State, enabled: bool, status: library.LicenseStatus, days: Option<i64>) {
+    s.pill.look = if enabled { pill_look(status, days) } else { .None }
+}
 
 fn pill_tick(mut p: Pill, mut a: core.App) needs { core.Host } {
     if a.screen != .Dashboard { return }

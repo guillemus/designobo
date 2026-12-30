@@ -12,7 +12,10 @@ priv const PANE_W: f32 = WINDOW_W - NAV_W - 0.5 - 64.0
 fn key_field_id() -> ui.Id { field_id([WINDOW, "panel", "window", "content", "view", "key_row"], "key") }
 
 /// The first control of the window, which has the focus when it opens.
-priv fn first_id() -> ui.Id { ui.Id.root().child("kit").child(WINDOW).child("panel").child("window").child("nav").child("License") }
+priv fn first_id(licensed: bool) -> ui.Id {
+    let first = if licensed { "License" } else { "Shortcuts" }
+    ui.Id.root().child("kit").child(WINDOW).child("panel").child("window").child("nav").child(first)
+}
 
 /// The box the license card's texture shows in.
 priv const CARD: str = "license_card"
@@ -28,7 +31,7 @@ fn window_tick(mut s: State, mut a: core.App, mut k: kit.State) needs { core.Hos
     let rect: Option<ui.Rect> = if shows_card { k.host_rect(CARD) } else { .None }
     if shows_card && rect is .None { a.clock.animating = true }
     card_read(mut s.card, rect, a.pointer)
-    if s.window.focus { k.queue.push(.Focus { id: first_id() }) }
+    if s.window.focus { k.queue.push(.Focus { id: first_id(s.license.enabled) }) }
     s.window.focus = false
     a.cursor = if s.card.hovered { .Pointer } else { .Default }
 }
@@ -41,7 +44,7 @@ fn settings_window<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: c
     let h = WINDOW_H.min(view.h - 32.0)
     kit.dialog(mut v, "settings", kit.Dialog { width: WINDOW_W, pad: ui.Insets.zero() }, Host.from_settings<M>(.WindowClose)) { mut v =>
         v.row("window", ui.Box { w: .Fill, h: .Fixed { pt: h }, pad: ui.Insets.all(1.0) }) { mut v =>
-            settings_nav(s.window.section, mut v)
+            settings_nav(s.window.section, s.license.enabled, mut v)
             let width = PANE_W - (WINDOW_W - WINDOW_W.min(view.w - 32.0))
             let pad = ui.Insets { left: 32.0, right: 31.0, top: 21.0, bottom: 31.0 }
             if s.window.section == .Shortcuts {
@@ -75,7 +78,7 @@ priv fn settings_header<M: Host + std.Clone + std.Storable>(title: str, mut v: u
     gap(mut v, "header", 16.0)
 }
 
-priv fn settings_nav<M: Host + std.Clone + std.Storable>(on: core.SettingsSection, mut v: ui.View<M>) {
+priv fn settings_nav<M: Host + std.Clone + std.Storable>(on: core.SettingsSection, licensed: bool, mut v: ui.View<M>) {
     // Inside the dialog's line, which is drawn under what's in it.
     let r = theme.RADIUS_LG - 1.0
     let style = v.style(ui.Style { bg: .Some(kit.ink(theme.CANVAS)), radii: .Some(ui.CornerRadii { tl: r, tr: 0.0, br: 0.0, bl: r }) })
@@ -84,7 +87,7 @@ priv fn settings_nav<M: Host + std.Clone + std.Storable>(on: core.SettingsSectio
             kit.label(mut v, "Settings", kit.Text { variant: .Label, tone: .Muted })
         }
         gap(mut v, "title", 4.0)
-        nav_item(.License, .Key, "License", on == .License, mut v)
+        if licensed { nav_item(.License, .Key, "License", on == .License, mut v) }
         nav_item(.Shortcuts, .Keyboard, "Shortcuts", on == .Shortcuts, mut v)
         nav_item(.About, .Info, "About", on == .About, mut v)
     }

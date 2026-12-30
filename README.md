@@ -19,7 +19,7 @@ Free for personal use. Development is funded by [licenses](https://designobo.com
 
 ## Build from source
 
-You need a Mac with Apple silicon, Xcode's command line tools, [mise](https://mise.jdx.dev) and [Nushell](https://www.nushell.sh).
+You need a Mac with Apple silicon, Xcode's command line tools, [mise](https://mise.jdx.dev), [Nushell](https://www.nushell.sh) and [Blood](https://github.com/anomalyco/blood/releases) 0.0.28 (the `toolchain` in `workspace.blood`).
 
 ```sh
 git clone https://github.com/guillemus/designobo
@@ -29,17 +29,14 @@ mise run build:app
 open build/Designobo.app
 ```
 
-## Feedback
+## Contributing
 
-Report bugs and share ideas in [issues](https://github.com/guillemus/designobo/issues).
-
-> [!IMPORTANT]
-> Designobo isn't accepting pull requests yet. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Report bugs and share ideas in [issues](https://github.com/guillemus/designobo/issues), or open a pull request. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## License
 
-The source is licensed under the [MIT License](LICENSE).
+The source is licensed under the [MIT License](LICENSE) and can be built and used for free, for both personal and commercial use.
 
-The app you download follows the [terms](https://designobo.com/terms): free for personal use, and $89/year for work after a 30-day trial.
+The official signed app you download follows the [terms](https://designobo.com/terms): free for personal use, and $89/year for work after a 30-day trial.
 
 The licenses of the bundled third-party libraries are in [`licenses`](licenses).

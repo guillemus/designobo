@@ -30,9 +30,11 @@ fn palette_key(mut s: State, mut a: core.App, k: kit.State, pressed: core.Shortc
     // What was just typed counts.
     palette_typed(mut s, mut a, k)
     let count = s.palette.shown.len()
-    if pressed == key_alone(.Escape) { palette_shut(mut s, mut a) }
-    else if pressed == key_alone(.Enter) { palette_go(mut s, mut a, s.palette.selected) }
-    else if pressed == key_alone(.Down) || pressed == key_alone(.Up) {
+    if pressed == key_alone(.Escape) {
+        palette_shut(mut s, mut a) 
+    } else if pressed == key_alone(.Enter) {
+        palette_go(mut s, mut a, s.palette.selected) 
+    } else if pressed == key_alone(.Down) || pressed == key_alone(.Up) {
         if count == 0 { return }
         s.palette.selected = (s.palette.selected + if pressed.key == .Down { 1 } else { count - 1 }) % count
         s.palette.reveal = true

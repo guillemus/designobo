@@ -164,18 +164,25 @@ pub fn before_event(mut s: State, a: core.App, k: kit.State, event: ui.engine.Ho
     if s.recorder.command != .None { return key_event || event.kind == ui.engine.EV_TEXT }
     if !key_event { return false }
     let pressed = shortcut_of_event(event)
-    // Enter activates the license key typed, and stays in the field.
-    let takes = if s.palette.open { palette_takes(a, k, pressed) }
-        else { s.window.open && pressed == key_alone(.Enter) && live_text(k, key_field_id(), s.window.key_revision) is .Some(_) }
+    let takes = loop {
+        if s.palette.open { break palette_takes(a, k, pressed) }
+        // Enter activates the license key typed, and stays in the field.
+        if !s.license.enabled || !s.window.open || s.window.section != .License { break false }
+        if pressed != key_alone(.Enter) { break false }
+        if live_text(k, key_field_id(), s.window.key_revision) is .None { break false }
+        break true
+    }
     if takes { s.keys.push(pressed) }
     takes
 }
 
 fn keys_tick(mut s: State, mut a: core.App, mut k: kit.State) needs { core.Host } {
     for pressed in std.mem.take(mut s.keys) {
-        if s.recorder.command != .None { recorder_key(mut s, mut a, mut k, pressed) }
-        else if s.palette.open { palette_key(mut s, mut a, k, pressed) }
-        else if s.window.open && pressed == key_alone(.Enter) {
+        if s.recorder.command != .None {
+            recorder_key(mut s, mut a, mut k, pressed) 
+        } else if s.palette.open {
+            palette_key(mut s, mut a, k, pressed) 
+        } else if s.license.enabled && s.window.open && s.window.section == .License && pressed == key_alone(.Enter) {
             license_activate_typed(mut s, mut a, live_text(k, key_field_id(), s.window.key_revision) ?? s.window.key_text.clone())
         }
     }
@@ -216,7 +223,7 @@ pub fn on(mut s: State, mut a: core.App, mut k: kit.State, move m: Msg) needs { 
         .Nothing => {}
         .PaletteClose => if a.clock.time > s.palette.opened_at { palette_shut(mut s, mut a) }
         .PaletteGo(row) => palette_go(mut s, mut a, row)
-        .Section(section) => s.window.section = section
+        .Section(section) => if section != .License || s.license.enabled { s.window.section = section }
         .WindowClose => window_close(mut s, mut a, mut k)
         .OpenUrl(url) => core.ask(mut a, .OpenUrl(url))
         .KeyText(text) => s.window.key_text = text
@@ -266,12 +273,13 @@ fn palette_shut(mut s: State, mut a: core.App) {
 }
 
 pub fn open(mut s: State, mut a: core.App, section: core.SettingsSection) needs { core.Host } {
+    let target = if section == .License && !s.license.enabled { core.SettingsSection.Shortcuts } else { section }
     license_reload(mut s.license, mut a)
     s.license.error = ""
     s.window.open = true
     a.over.settings = true
-    s.window.section = section
-    s.window.focus = section != .Shortcuts
+    s.window.section = target
+    s.window.focus = target != .Shortcuts
     s.window.query = ""
     s.window.query_revision += 1
 }

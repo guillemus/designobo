@@ -173,6 +173,7 @@ test "the dashboard's stamp has what it shows" {
         shows(mut d, mut r, "the license") { mut d => d.panels.pill.look = .Some(panels.PILL_ENDED) }
         shows(mut d, mut r, "the plate's picture") { mut d => d.panels.pill.image = ui.ImageId { raw: 7 } }
         shows(mut d, mut r, "a press on the plate") { mut d => d.panels.pill.press = 1.0 }
+        d.settings.license.enabled = true
         shows(mut d, mut r, "the banner") { mut d => d.settings.license.banner = true }
         shows(mut d, mut r, "the update button") { mut d => d.settings.update.enabled = true }
         shows(mut d, mut r, "an update") { mut d => d.settings.update.state = .Available }

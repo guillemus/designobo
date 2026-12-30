@@ -1,11 +1,11 @@
 # Contributing
 
-designobo is not accepting code contributions yet, so pull requests are turned off.
+Bug reports, ideas, feedback and pull requests are welcome.
 
-Bug reports, ideas and feedback are welcome as issues.
+For larger changes, open an issue first to discuss the approach.
 
-When code contributions open up, contributors will be asked to sign a license-grant CLA first.
+Run `mise run check` and `mise run test` before opening a pull request.
 
 ## License
 
-designobo is licensed under the [MIT License](LICENSE).
+By contributing, you agree that your contributions will be licensed under the [MIT License](LICENSE).

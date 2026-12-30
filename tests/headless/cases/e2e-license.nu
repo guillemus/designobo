@@ -25,7 +25,7 @@ let attempt = {|name, polar, sql, steps|
     let flags = [
         ...(base-flags)
         --db $db
-        --fake-polar $polar
+        ...(if $polar != "" { [--fake-polar $polar] } else { [] })
         --null-gpu
         --size 1440x900
         --offline-fonts
@@ -51,6 +51,7 @@ let activate = "click:@License key;type:DESIGNOBO-FAKE;click:@Activate;wait:300;
 
 let attempts = [
     [name, polar, sql, steps];
+    [source-build, "", $"INSERT INTO prefs VALUES \('first_seen', '(do $days_ago 31)')", "see:!@Commercial trial;see:!@Trial expired;see:!@banner:Using Designobo at work?;key:cmd+,;idle;see:@Search shortcuts;see:!@License"]
     [personal, ok, "", $"see:!@banner:Using Designobo at work?;($open);see:@Free for personal use;see:@30 days left"]
     [trial-over, ok, $"INSERT INTO prefs VALUES \('first_seen', '(do $days_ago 31)')", "see:@Trial expired;see:@banner:Using Designobo at work?;click:@Not now;idle;see:!@banner:Using Designobo at work?"]
     [activate, ok, "", $"($open);($activate);see:@status:Active · licensed to Jane Doe;click:@Done;idle;see:!@Commercial trial"]

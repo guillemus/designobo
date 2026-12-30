@@ -376,7 +376,7 @@ fn turn(mut d: Desk, mut stage: Stage, mut sh: shell.Shell, mut scene: ui.Scene<
     if home.page_delete_take(mut d.home) is .Some(page) { panels.delete_page(mut d.a, page) }
     settings.tick(mut d.settings, mut d.a, mut d.kit)
     let license = settings.license_view(d.settings)
-    panels.pill_license(mut d.panels, license.status, license.trial_days)
+    panels.pill_license(mut d.panels, license.enabled, license.status, license.trial_days)
     prof.zone_end("editor ui", ticked)
     asks_answer(mut d, mut sh)
     core.export_step(mut d.a)

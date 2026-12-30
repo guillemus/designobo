@@ -35,5 +35,7 @@
 	<string>15.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright © 2026 Bytebridge LLC.</string>
 </dict>
 </plist>

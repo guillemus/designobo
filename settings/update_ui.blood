@@ -72,7 +72,7 @@ priv fn progress_pill<M: Host + kit.Host + std.Storable + std.Clone>(u: Update, 
 }
 
 /// Whether `work_banner` draws anything.
-pub fn work_banner_due(s: State) -> bool { s.license.banner }
+pub fn work_banner_due(s: State) -> bool { s.license.enabled && s.license.banner }
 
 /// The dashboard's banner once the commercial trial is over, until "Not now" puts it off for a week.
 pub fn work_banner<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, mut v: ui.View<M>) {

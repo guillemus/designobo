@@ -7,6 +7,7 @@ const BANNER_SNOOZE_DAYS: i64 = 7
 priv const LICENSE_EVERY_S: f64 = 1.0
 
 struct Licensing {
+    enabled: bool = false
     loaded: bool = false
     license: library.License = library.License {}
     status: library.LicenseStatus = .Personal
@@ -20,14 +21,20 @@ struct Licensing {
 
 /// What the license is, for the top bar's button.
 pub struct LicenseView {
+    pub enabled: bool
     pub status: library.LicenseStatus
     /// Of the commercial trial that are left, or none when they can't be read.
     pub trial_days: Option<i64>
 }
 
-pub fn license_view(s: State) -> LicenseView { LicenseView { status: s.license.status, trial_days: s.license.trial_days } }
+pub fn license_view(s: State) -> LicenseView { LicenseView { enabled: s.license.enabled, status: s.license.status, trial_days: s.license.trial_days } }
+
+/// Official releases, Polar sandbox and tests show the license; builds from MIT source don't.
+fn license_enabled(cfg: config.Config) -> bool { cfg.build.released || cfg.fake_polar != "" || cfg.sandbox }
 
 fn license_reload(mut l: Licensing, mut a: core.App) needs { core.Host } {
+    if !l.enabled { return }
+
     match try library.license_load(mut a.db) {
         .Ok(license) => {
             l.loaded = true
@@ -42,13 +49,21 @@ fn license_reload(mut l: Licensing, mut a: core.App) needs { core.Host } {
 }
 
 fn license_start(mut s: State, mut a: core.App) needs { core.Host } {
+    s.license.enabled = license_enabled(a.config)
+    if !s.license.enabled { return }
+
     license_reload(mut s.license, mut a)
     if (try library.trial_start(mut a.db)) is .Err(e) { core.toast_failed(mut a, e, "Can't start the trial") }
     if s.license.loaded && library.license_due(s.license.license) { license_run(mut s, mut a, .Validate { env: a.config.clone(), license: s.license.license.clone() }) }
 }
 
 fn license_tick(mut l: Licensing, mut a: core.App) needs { core.Host } {
+    if !l.enabled {
+        l.banner = false
+        return
+    }
     if a.clock.time - l.read_at < LICENSE_EVERY_S { return }
+
     l.read_at = a.clock.time
     l.status = library.license_status(l.license)
     l.trial_days = .None

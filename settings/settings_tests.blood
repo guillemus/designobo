@@ -222,6 +222,22 @@ test "the banner shows once the trial is over, and a week after Not now" {
     }
 }
 
+test "builds from source keep licensing off" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app("")?
+        let s = State {}
+        license_start(mut s, mut a)
+        assert !license_view(s).enabled
+        assert (db.pref_get(mut a.db, "first_seen") ?? "") == ""
+
+        db.pref_set(mut a.db, "first_seen", "${db.now_unix() - 31 * 86400}")?
+        assert !banner_shows(mut s, mut a)
+
+        open(mut s, mut a, .License)
+        assert s.window.section == .Shortcuts
+    }
+}
+
 priv fn latest(version: str, build: i64) -> UpdateLatest { UpdateLatest { version: version.clone(), build } }
 
 test "which release is newer, and what the feed says" {
