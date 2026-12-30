@@ -1,0 +1,45 @@
+namespace player
+
+test "clicks on the canvas keep video controls visible" {
+    let empty = render.Rect {}
+    let box = render.Rect { x: 10.0, y: 10.0, w: 20.0, h: 15.0 }
+
+    assert !dragging_canvas(.None, empty)
+    assert !dragging_canvas(.Press, empty)
+    assert !dragging_canvas(.Marquee, empty)
+
+    assert dragging_canvas(.Marquee, box)
+    assert dragging_canvas(.Frames, empty)
+    assert dragging_canvas(.Resize, empty)
+    assert dragging_canvas(.Pan, empty)
+    assert dragging_canvas(.NoteNew, empty)
+    assert dragging_canvas(.TextSelect, empty)
+}
+
+test "a paused loaded video keeps its bar on hover, then returns to Play once left" {
+    let s = State {}
+    let rect = render.Rect { x: 100.0, y: 100.0, w: 400.0, h: 240.0 }
+    let inside = [200.0f32, 200.0]
+    let outside = [10.0f32, 10.0]
+
+    // Playing and hovered shows the bar.
+    assert loaded_shows(mut s, "1-1", true, false, inside, rect) == .Some(.Bar)
+    assert s.bar_node == "1-1"
+
+    // Pausing while still hovered keeps the bar open so the user can scrub or mute.
+    assert loaded_shows(mut s, "1-1", false, false, inside, rect) == .Some(.Bar)
+
+    // Leaving the video closes the bar and shows the normal Play button.
+    assert loaded_shows(mut s, "1-1", false, false, outside, rect) == .Some(.Play)
+    assert s.bar_node == ""
+
+    // Hovering the paused video again keeps the Play button in place.
+    assert loaded_shows(mut s, "1-1", false, false, inside, rect) == .Some(.Play)
+
+    // Resuming playback and leaving hides controls; hovering again brings the bar back.
+    assert loaded_shows(mut s, "1-1", true, false, outside, rect) == .None
+    assert loaded_shows(mut s, "1-1", true, false, inside, rect) == .Some(.Bar)
+
+    // Dragging the scrubber outside the video keeps the bar open.
+    assert loaded_shows(mut s, "1-1", false, true, outside, rect) == .Some(.Bar)
+}

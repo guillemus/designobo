@@ -28,6 +28,8 @@ struct Controls {
 
 pub struct State {
     controls: Vec<Controls> = []
+    /// The video whose bar is open; stays open on hover after pausing until the pointer leaves it.
+    bar_node: str = ""
 }
 
 const BUTTON: f32 = 48.0
@@ -41,24 +43,55 @@ const CONTROLS_MIN: [f32; 2] = [48.0, 36.0]
 pub fn tick(mut s: State, mut a: core.App, k: kit.State) needs { core.Host } {
     core.player_scrub(mut a, a.player.node != "" && k.any_sliding() && (a.player.scrubbing || over_controls(s, a.pointer[0], a.pointer[1])))
     s.controls.clear()
-    if a.screen != .Editor || (a.gesture.kind != .None && !a.player.scrubbing) { return }
+    if a.player.node == "" || a.player.node != s.bar_node { s.bar_node = "" }
+    if a.screen != .Editor || (dragging_canvas(a.gesture.kind, a.c.editor.marquee) && !a.player.scrubbing) {
+        s.bar_node = ""
+        return
+    }
+
     for video in render.videos_on_page(mut a.c) {
         if !core.video_on_screen(a, video) { continue }
         let found = core.video_file(mut a, video.path)
         let rect = core.video_screen_rect(a, video)
         if rect.w < CONTROLS_MIN[0] || rect.h < CONTROLS_MIN[1] { continue }
+
         let shows: Shows = .Play
-        if a.player.node == video.id { shows = loaded_shows(a, rect) ?? { continue } } else if found == "" { shows = .Locate }
+        if a.player.node == video.id {
+            shows = loaded_shows(mut s, a.player.node, a.player.playing, a.player.scrubbing, a.pointer, rect) ?? { continue }
+        } else if found == "" {
+            shows = .Locate
+        }
+
         let at = place(a, rect, shows) ?? { continue }
         s.controls.push(Controls { id: video.id.clone(), path: video.path.clone(), rect, shows, at })
     }
 }
 
-priv fn loaded_shows(a: core.App, rect: render.Rect) -> Option<Shows> {
-    let over = a.pointer[0] >= rect.x && a.pointer[0] < rect.x + rect.w && a.pointer[1] >= rect.y && a.pointer[1] < rect.y + rect.h
-    if a.player.playing && !over && !a.player.scrubbing { return .None }
-    if rect.w >= BAR_MIN_W + 2.0 * BAR_INSET && rect.h >= 2.0 * BAR_H { return .Some(.Bar) }
-    .Some(if a.player.playing { .Pause } else { .Play })
+fn dragging_canvas(kind: core.GestureKind, marquee: render.Rect) -> bool {
+    match kind {
+        .None | .Press => false,
+        .Marquee => marquee.w > 0.0 || marquee.h > 0.0,
+        _ => true,
+    }
+}
+
+fn loaded_shows(mut s: State, node: str, playing: bool, scrubbing: bool, pointer: [f32; 2], rect: render.Rect) -> Option<Shows> {
+    let over = pointer[0] >= rect.x && pointer[0] < rect.x + rect.w && pointer[1] >= rect.y && pointer[1] < rect.y + rect.h
+    if !over && !scrubbing {
+        s.bar_node = ""
+        return if playing { .None } else { .Some(.Play) }
+    }
+
+    if !playing && !scrubbing && s.bar_node != node {
+        return .Some(.Play)
+    }
+
+    if rect.w >= BAR_MIN_W + 2.0 * BAR_INSET && rect.h >= 2.0 * BAR_H {
+        s.bar_node = node.clone()
+        return .Some(.Bar)
+    }
+
+    .Some(if playing { .Pause } else { .Play })
 }
 
 /// Where a control goes over its video. A bar is kept in view when the video reaches past the canvas.
@@ -72,8 +105,9 @@ priv fn place(a: core.App, rect: render.Rect, shows: Shows) -> Option<ui.Rect> {
             let shown = core.canvas_rect(a)
             let left = rect.x.max(shown.x) + BAR_INSET
             let right = (rect.x + rect.w).min(shown.x + shown.w) - BAR_INSET
+            let top = rect.y.max(shown.y) + BAR_INSET
             let bottom = (rect.y + rect.h).min(shown.y + shown.h) - BAR_INSET
-            if right - left < BAR_MIN_W { .None } else { .Some(ui.Rect.new(left, bottom - BAR_H, right - left, BAR_H)) }
+            if right - left < BAR_MIN_W || bottom - BAR_H < top { .None } else { .Some(ui.Rect.new(left, bottom - BAR_H, right - left, BAR_H)) }
         }
         .Locate => {
             let h: f32 = if roomy(rect) { 60.0 } else { 32.0 }
@@ -103,7 +137,7 @@ pub fn draw<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App
 priv fn play_button<M: Host + std.Clone + std.Storable>(mut v: ui.View<M>, c: Controls, icon: look.Icon, label: str) {
     let size = c.at.w
     let style = v.style(ui.Style { radius: size / 2.0, bg: .Some(kit.ink(look.shade(theme.BLACK, 150))), hover_bg: .Some(kit.ink(look.shade(theme.BLACK, 200))) })
-    kit.at(mut v, "video:${c.id}", c.at, ui.Box { align: .Center, justify: .Center, style }) { mut v =>
+    kit.at(mut v, "video:${c.id}:play", c.at, ui.Box { align: .Center, justify: .Center, style }) { mut v =>
         // Of this box: the last one after `kit.at` is as large as the window.
         v.on_click(Host.from_player<M>(.Toggle { node: c.id.clone(), path: c.path.clone() }))
         kit.role(mut v, "button", label)
@@ -113,7 +147,7 @@ priv fn play_button<M: Host + std.Clone + std.Storable>(mut v: ui.View<M>, c: Co
 
 priv fn bar<M: Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, a: core.App, k: kit.State, c: Controls) {
     let style = v.style(ui.Style { radius: theme.RADIUS_MD, bg: .Some(kit.ink(theme.SURFACE)), pad: ui.Insets.xy(4.0, 0.0) })
-    kit.at(mut v, "video:${c.id}", c.at, ui.Box { style }) { mut v =>
+    kit.at(mut v, "video:${c.id}:bar", c.at, ui.Box { style }) { mut v =>
         v.row("bar", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center }) { mut v =>
             let playing = a.player.playing || (a.player.scrubbing && a.player.resume)
             let tip = if playing { "Pause" } else { "Play" }
@@ -130,7 +164,7 @@ priv fn bar<M: Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, a:
 }
 
 priv fn locate<M: Host + std.Clone + std.Storable>(mut v: ui.View<M>, c: Controls) {
-    kit.at(mut v, "video:${c.id}", c.at, ui.Box {}) { mut v =>
+    kit.at(mut v, "video:${c.id}:locate", c.at, ui.Box {}) { mut v =>
         v.col("find", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0 }) { mut v =>
             if roomy(c.rect) {
                 let chip = v.style(ui.Style { radius: theme.RADIUS_SM, bg: .Some(kit.ink(look.shade(theme.BLACK, 180))), pad: ui.Insets.xy(8.0, 0.0) })
