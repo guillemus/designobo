@@ -1,0 +1,8 @@
+/// Objective-C block handles the compiler's `@objc_block` produces, and their release.
+Package {
+    name: "objc"
+    caps: []
+    ffi: Ffi {
+        symbols: ["_Block_copy", "_Block_release"]
+    }
+}

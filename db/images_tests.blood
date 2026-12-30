@@ -1,0 +1,172 @@
+namespace db
+
+priv const KEPT_TABLES: [str; 3] = ["counters", "prefs", "sqlite_sequence"]
+
+priv fn stored_images(mut c: Conn) -> i64 needs { Sql } fails { Error } { count(mut c, "SELECT count(*) FROM images")? }
+
+priv fn stored_image(mut c: Conn, sha: str) -> bool needs { Sql } fails { Error } {
+    c.sql.get<i64>("SELECT count(*) FROM images WHERE sha = ?", [.Text(sha)])? == 1
+}
+
+priv fn sha(digit: str) -> str { digit.repeat(SHA_LENGTH) }
+
+priv fn img(digit: str) -> str { "<img src=\"image:${sha(digit)}\">" }
+
+/// A page with the images a and b held, ready for frames to name them.
+priv fn open_with_images() -> (Conn, i64, i64) needs { Sql, std.sys.Fs, std.sys.Clock } fails { Error, SchemaError } {
+    let c = open_at(":memory:")?
+    errdefer close_quiet(move c)
+    let (project, page) = project_create(mut c, "p")?
+    image_hold(mut c, sha("a"), [1, 2, 3])?
+    image_hold(mut c, sha("b"), [4, 5, 6])?
+    (move c, project, page)
+}
+
+priv fn add_frame(mut c: Conn, page: i64, html: str) -> Frame needs { Sql, std.sys.Clock } fails { Error } {
+    let frame = frame_insert(mut c, page, "F", 0.0, 0.0)?
+    let _ = frame_write(mut c, frame, html)?
+    frame
+}
+
+// A new table fails here until the test fills it and a delete empties it.
+test "deleting everything leaves nothing" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let (c, project, page) = open_with_images()?
+        defer close(move c)?
+        video_hold(mut c, "/v.mp4", VideoFile { bookmark: [1] }, [1, 2, 3])?
+
+        let a = add_frame(mut c, page, img("a"))?
+        let html = "${img("b")}<a href=\"designobo:::${a.id}\">a</a><video src=\"/v.mp4\"></video>"
+        let b = add_frame(mut c, page, html)?
+        let _ = arrow_insert(mut c, ArrowRow { page, from_frame: a.id, to_frame: b.id, color: "ink", heads: "end" })?
+        let theme = theme_create(mut c, "t", [ThemeVar { name: "c", light: "#fff", dark: "#000" }])?
+        project_set_theme(mut c, project, theme)?
+        project_set_favorite(mut c, project, true)?
+        theme_set_favorite(mut c, theme, true)?
+        font_put(mut c, "custom/F/400/n", [1])?
+        font_set_starred(mut c, "F", true)?
+        pref_set(mut c, "kept", "1")?
+
+        let tables = c.sql.select<str>("SELECT name FROM sqlite_schema WHERE type = 'table'", [])?
+        for table in tables {
+            if count(mut c, "SELECT count(*) FROM ${table}")? == 0 { std.test.fail_msg("the test puts nothing in ${table}") }
+        }
+
+        project_delete(mut c, project)?
+        theme_delete(mut c, theme)?
+        font_delete(mut c, "custom/F/400/n")?
+        font_set_starred(mut c, "F", false)?
+
+        for table in tables {
+            if KEPT_TABLES.any({ kept => kept == table }) { continue }
+            let rows = count(mut c, "SELECT count(*) FROM ${table}")?
+            if rows > 0 { std.test.fail_msg("${table} keeps ${rows} rows of deleted things") }
+        }
+    }
+}
+
+test "image goes with its last use" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let (c, _, page) = open_with_images()?
+        defer close(move c)?
+        assert stored_images(mut c)? == 0
+        let one = add_frame(mut c, page, img("a"))?
+        let two = add_frame(mut c, page, img("a"))?
+        assert stored_images(mut c)? == 1
+
+        frame_delete(mut c, one.id)?
+        assert stored_images(mut c)? == 1
+
+        let _ = frame_write(mut c, two, img("b"))?
+        assert !stored_image(mut c, sha("a"))?
+        assert stored_image(mut c, sha("b"))?
+
+        page_delete(mut c, page)?
+        assert stored_images(mut c)? == 0
+    }
+}
+
+test "image moves between frames in one change" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let (c, _, page) = open_with_images()?
+        defer close(move c)?
+        let old = add_frame(mut c, page, img("a"))?
+        images_loose_clear(mut c, [])?
+
+        begin(mut c)?
+        frame_delete(mut c, old.id)?
+        let fresh = add_frame(mut c, page, img("a"))?
+        commit(mut c)?
+
+        assert image_bytes(mut c, "image:${sha("a")}")? == [1, 2, 3]
+        assert frame_image_list(mut c, fresh.id)?.len() == 1
+    }
+}
+
+test "undo brings an image back" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let (c, _, page) = open_with_images()?
+        defer close(move c)?
+        let frame = add_frame(mut c, page, img("a"))?
+        images_loose_clear(mut c, [])?
+        images_keep_for_undo(mut c)
+
+        frame_delete(mut c, frame.id)?
+        assert stored_images(mut c)? == 0
+
+        let _ = frame_write(mut c, frame, img("a"))?
+        assert stored_images(mut c)? == 1
+
+        frame_delete(mut c, frame.id)?
+        images_loose_clear(mut c, [])?
+        assert !image_held(mut c, sha("a"))?
+    }
+}
+
+test "rollback keeps images" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let (c, _, page) = open_with_images()?
+        defer close(move c)?
+        let frame = add_frame(mut c, page, img("a"))?
+        images_loose_clear(mut c, [])?
+
+        begin(mut c)?
+        frame_delete(mut c, frame.id)?
+        rollback(mut c)?
+        assert stored_images(mut c)? == 1
+
+        // A later commit must not collect what the rollback put back.
+        begin(mut c)?
+        commit(mut c)?
+        assert stored_images(mut c)? == 1
+    }
+}
+
+test "delete that forgets images is refused" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let (c, _, page) = open_with_images()?
+        defer close(move c)?
+        let frame = add_frame(mut c, page, img("a"))?
+        assert try { c.sql.exec("DELETE FROM frames WHERE id = ?", [.Int(frame.id)])?; false } catch { e => e == .ForeignKey }
+    }
+}
+
+test "image names" {
+    let a = sha("a")
+    let html = "<p style=\"background-image: url(image:${a})\">image: image:abc</p>${img("a")}${img("b")} image:${a[1..64]}"
+    assert image_names(html) == [a, sha("b")]
+}
+
+test "the first bytes of a stored picture are read alone" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let (c, _, page) = open_with_images()?
+        defer close(move c)?
+        let _ = add_frame(mut c, page, img("a"))?
+        let url = "${IMAGE_PREFIX}${sha("a")}"
+        assert image_head(mut c, url, 2)? == [1, 2]
+        assert image_head(mut c, url, 9)? == [1, 2, 3]
+        // One no frame uses yet is read whole, by image_bytes.
+        let loose = try { let _ = image_head(mut c, "${IMAGE_PREFIX}${sha("b")}", 2)?; false } catch { Error.NoRows => true, _ => ? }
+        assert loose
+    }
+}

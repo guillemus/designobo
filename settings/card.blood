@@ -1,0 +1,199 @@
+namespace settings
+
+// The License pane's card: a metal slab in 3D that turns toward the pointer. Its lettering is drawn into a texture once;
+// the shader tilts and lights it. It only redraws while it moves.
+
+priv const CARD_W: f32 = 480.0
+priv const CARD_H: f32 = 290.0
+const CARD_REGION_H: f32 = 360.0
+
+/// From the card's top left.
+priv const CARD_BUTTON: [f32; 4] = [320.0, 222.0, 132.0, 40.0]
+priv const CARD_CAMERA: f32 = 1000.0
+
+/// Yaw and pitch in radians: how it sits on its own, and the most the pointer turns it.
+const CARD_REST: [f32; 2] = [-0.13, 0.09]
+const CARD_TURN: f32 = 0.24
+/// How far around its region the pointer still turns it.
+const CARD_NEAR: f32 = 120.0
+const CARD_SETTLED: f32 = 0.0005
+
+priv const CARD_INK: design.Color = design.Color { r: 30, g: 33, b: 38, a: 255 }
+priv const CARD_SOFT: design.Color = design.Color { r: 74, g: 79, b: 89, a: 255 }
+/// Of gpu's targets, RGBA8Unorm.
+priv const TARGET_FORMAT: u32 = 70
+
+struct Card {
+    /// Where the region is in the window, none while it isn't drawn.
+    rect: Option<ui.Rect> = .None
+    pointer: [f32; 2] = [0.0, 0.0]
+    hovered: bool = false
+    /// The mouse went down on the region and is still down.
+    held: bool = false
+    /// The last thing that happened was a key.
+    by_key: bool = false
+    tilt: [f32; 2] = CARD_REST
+    last_time: f64 = 0.0
+
+    pipeline: u64 = 0
+    /// Metal refused it: a plain button is shown instead.
+    failed: bool = false
+    face: u32 = 0
+    face_size: [u64; 2] = [0, 0]
+    /// Not all of the lettering's glyphs were ready: draw it again.
+    unfinished: bool = false
+    motion: anim.Motion = anim.motion_new()
+    target: u32 = 0
+    target_size: [u64; 2] = [0, 0]
+    surface: gfx.Surface = gfx.Surface {}
+    drawn: Vec<f32> = []
+}
+
+/// The card's right, down and normal axes at a yaw and pitch.
+priv fn card_axes(tilt: [f32; 2]) -> [[f32; 3]; 3] {
+    let (sy, cy) = (std.f32.sin(tilt[0]), std.f32.cos(tilt[0]))
+    let (sp, cp) = (std.f32.sin(tilt[1]), std.f32.cos(tilt[1]))
+    [[cy, 0.0, -sy], [sy * sp, cp, cy * sp], [sy * cp, -sp, cy * cp]]
+}
+
+priv fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+
+/// Whether a point, from the region's middle, is over the button. Follows the pointer's ray onto the tilted face, as
+/// the shader does.
+fn card_over_button(tilt: [f32; 2], x: f32, y: f32) -> bool {
+    let axes = card_axes(tilt)
+    let ray: [f32; 3] = [x, y, -CARD_CAMERA]
+    let t = -CARD_CAMERA * axes[2][2] / dot3(ray, axes[2])
+    let hit: [f32; 3] = [x * t, y * t, CARD_CAMERA - CARD_CAMERA * t]
+    let at_x = dot3(hit, axes[0]) + CARD_W / 2.0 - CARD_BUTTON[0]
+    let at_y = dot3(hit, axes[1]) + CARD_H / 2.0 - CARD_BUTTON[1]
+    at_x >= 0.0 && at_x < CARD_BUTTON[2] && at_y >= 0.0 && at_y < CARD_BUTTON[3]
+}
+
+/// Where the pointer, from the region's middle, wants the card: facing it when it's near, at rest otherwise.
+fn card_target(w: f32, h: f32, x: f32, y: f32) -> [f32; 2] {
+    if x.abs() > w / 2.0 + CARD_NEAR || y.abs() > h / 2.0 + CARD_NEAR { return CARD_REST }
+    [(x / (w / 2.0)).max(-1.0).min(1.0) * CARD_TURN, -(y / (h / 2.0)).max(-1.0).min(1.0) * CARD_TURN]
+}
+
+/// The card's place and what the pointer does to it, from the turn's events.
+fn card_read(mut c: Card, rect: Option<ui.Rect>, pointer: [f32; 2]) {
+    c.rect = rect
+    c.pointer = pointer
+    c.hovered = false
+    let Some(r) = rect else {
+        c.held = false
+        return
+    }
+    let x = pointer[0] - r.x - r.w / 2.0
+    let y = pointer[1] - r.y - r.h / 2.0
+    c.hovered = x.abs() <= r.w / 2.0 && y.abs() <= r.h / 2.0 && card_over_button(c.tilt, x, y)
+}
+
+/// The license card's texture and its version, to show with `Shell.picture` under a key of its own, whose answer goes
+/// in `State.card_picture`. Call it each turn, outside the canvas's own drawing. None while no card shows. A turn that
+/// draws nothing new calls `card_shown`.
+/// `still`: the user asked macOS for less anim.
+pub fn card_draw(mut s: State, mut a: core.App, still: bool) -> Option<(u64, u64)> needs { Native, gfx.Metal, text.TextLib } {
+    let rect = s.card.rect ?? {
+        s.card.last_time = 0.0
+        return .None
+    }
+    if s.card.failed { return .None }
+    if s.card.pipeline == 0 {
+        s.card.pipeline = Native.card_pipeline(a.c.p.gpu.device, TARGET_FORMAT)
+        s.card.failed = s.card.pipeline == 0
+        if s.card.failed { return .None }
+    }
+    let density = a.window.density
+    let first = card_face(mut s.card, mut a, density * 1.5)
+    let size: [u64; 2] = [(rect.w * density).round().to_u64(), (rect.h * density).round().to_u64()]
+    if size != s.card.target_size {
+        if s.card.target != 0 { gfx.texture_destroy(mut a.c.p.gpu, s.card.target) }
+        s.card.target = gfx.target_create(mut a.c.p.gpu, size[0], size[1])
+        s.card.target_size = size
+        first = true
+    }
+
+    let moving = card_ease(mut s.card, rect, a.clock.time, still)
+    let uniforms = card_uniforms(s.card, rect, density)
+    if first || uniforms != s.card.drawn {
+        gfx.offscreen_frame(mut a.c.p.gpu)
+        if gfx.pass_begin(mut a.c.p.gpu, s.card.target, gfx.PassOptions { clear: .Some([0, 0, 0, 255]) }) {
+            Native.card_draw(a.c.p.gpu.pass, s.card.pipeline, gfx.texture_native(a.c.p.gpu, s.card.face), uniforms)
+            gfx.pass_end(mut a.c.p.gpu)
+        }
+        if gfx.offscreen_present(mut a.c.p.gpu, mut s.card.surface, s.card.target) { s.card.drawn = move uniforms }
+    }
+    let texture = gfx.surface_texture(a.c.p.gpu, mut s.card.surface, if first { 200 } else { 0 })
+    if moving || s.card.unfinished || gfx.surface_pending(s.card.surface) { a.clock.animating = true }
+    if texture == 0 { .None } else { .Some((texture, s.card.surface.frame)) }
+}
+
+/// The card as `card_draw` last left it: ui forgets a picture that a turn doesn't show.
+pub fn card_shown(s: State) -> Option<(u64, u64)> { if s.card.rect is .None || s.card.surface.view_of == 0 { .None } else { .Some((s.card.surface.view_of, s.card.surface.frame)) } }
+
+/// Moves the card toward where the pointer wants it. Whether it still moves.
+fn card_ease(mut c: Card, rect: ui.Rect, now: f64, still: bool) -> bool {
+    let dt = if c.last_time == 0.0 { 0.0f32 } else { (now - c.last_time).min(1.0 / 30.0).to_f32() }
+    // A script's clock stands still until this settles.
+    if now == c.last_time { dt = 1.0 / 60.0 }
+    c.last_time = now
+    let to = if still { CARD_REST } else { card_target(rect.w, rect.h, c.pointer[0] - rect.x - rect.w / 2.0, c.pointer[1] - rect.y - rect.h / 2.0) }
+    let step = 1.0 - std.f32.exp(-dt * 10.0)
+    c.tilt = [c.tilt[0] + (to[0] - c.tilt[0]) * step, c.tilt[1] + (to[1] - c.tilt[1]) * step]
+    if (to[0] - c.tilt[0]).abs() >= CARD_SETTLED || (to[1] - c.tilt[1]).abs() >= CARD_SETTLED { return true }
+    c.tilt = to
+    false
+}
+
+/// U in card_shader.blood.
+priv fn card_uniforms(c: Card, rect: ui.Rect, density: f32) -> Vec<f32> {
+    let axes = card_axes(c.tilt)
+    let out: Vec<f32> = []
+    for i in 0..3u64 {
+        for x in axes[i] { out.push(x) }
+        out.push(if i == 2 { CARD_CAMERA } else { 0.0 })
+    }
+    for x in CARD_BUTTON { out.push(x) }
+    let back = look.surface_style(.Dialog).fill
+    for x in [
+        rect.w, rect.h, CARD_W, CARD_H,
+        c.pointer[0] - rect.x - rect.w / 2.0, c.pointer[1] - rect.y - rect.h / 2.0,
+        density, if c.hovered { 1.0 } else { 0.0 }, if c.hovered && c.held { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0,
+        back.r.to_f32() / 255.0, back.g.to_f32() / 255.0, back.b.to_f32() / 255.0, 1.0,
+    ] { out.push(x) }
+    out
+}
+
+/// Draws the card's lettering, at `scale` pixels per point, unless it's there. Whether it drew.
+priv fn card_face(mut c: Card, mut a: core.App, scale: f32) -> bool needs { gfx.Metal, text.TextLib } {
+    let size: [u64; 2] = [(CARD_W * scale).to_u64(), (CARD_H * scale).to_u64()]
+    if c.face != 0 && c.face_size == size && !c.unfinished { return false }
+    if c.face != 0 && c.face_size != size {
+        gfx.texture_destroy(mut a.c.p.gpu, c.face)
+        c.face = 0
+    }
+    if c.face == 0 { c.face = gfx.target_create(mut a.c.p.gpu, size[0], size[1]) }
+    c.face_size = size
+
+    gfx.batch_begin(mut a.c.p.batch)
+    let budget_hit = a.c.p.glyph_budget_hit
+    a.c.p.glyph_budget_hit = false
+    c.motion.waiting = false
+    anim.set_view(mut c.motion, 0.0, 0.0, 1.0, scale, CARD_W, CARD_H)
+    let semibold = anim.Face { weight: .Semibold }
+    let _ = anim.text(mut c.motion, mut a.c.p, 28.0, 44.0, "Designobo work license", 16.0, CARD_INK, semibold)
+    let person = anim.measure(mut a.c.p, "per person", 13.0, semibold)
+    let _ = anim.text(mut c.motion, mut a.c.p, 452.0 - person, 44.0, "per person", 13.0, CARD_SOFT, semibold)
+    let price = anim.text(mut c.motion, mut a.c.p, 26.0, 168.0, "$$89", 96.0, CARD_INK, anim.Face { weight: .Heading })
+    let _ = anim.text(mut c.motion, mut a.c.p, 26.0 + price + 10.0, 168.0, "a year", 18.0, CARD_SOFT, semibold)
+    let _ = anim.text(mut c.motion, mut a.c.p, 28.0, 241.0, "Commercial use, for you", 13.0, CARD_SOFT, semibold)
+    let _ = anim.text(mut c.motion, mut a.c.p, 28.0, 261.0, "Up to 3 Macs", 13.0, CARD_SOFT, semibold)
+    let middle = CARD_BUTTON[0] + CARD_BUTTON[2] / 2.0
+    anim.text_mid(mut c.motion, mut a.c.p, middle, CARD_BUTTON[1] + CARD_BUTTON[3] / 2.0 + 5.0, "Buy license", 14.0, theme.WHITE, semibold)
+    c.unfinished = c.motion.waiting || a.c.p.glyph_budget_hit
+    if budget_hit { a.c.p.glyph_budget_hit = true }
+    render.painter_flush(mut a.c.p, c.face, gfx.PassOptions { clear: .Some([0, 0, 0, 0]) })
+    true
+}

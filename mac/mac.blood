@@ -1,0 +1,429 @@
+/// Objective-C runtime handles, CoreGraphics geometry, and Foundation helpers the native Blood
+/// layer shares. Handles wrap raw pointers as u64 (`0` is nil/null). Ownership follows Objective-C:
+/// `alloc`/`init`/`new`/`copy` give +1, convenience methods give autoreleased objects that live
+/// until the enclosing autorelease pool pops. `release_obj` releases a +1 object.
+namespace mac
+
+/// An Objective-C object (`id`).
+@derive(Copy)
+@repr(transparent) pub struct Obj { priv raw: u64 }
+/// An Objective-C class (`Class`).
+@derive(Copy)
+@repr(transparent) pub struct Cls { priv raw: u64 }
+/// An Objective-C selector (`SEL`).
+@derive(Copy)
+@repr(transparent) pub struct Sel { priv raw: u64 }
+/// An Objective-C instance variable descriptor (`Ivar`).
+@derive(Copy)
+@repr(transparent) pub struct Ivar { priv raw: u64 }
+/// An Objective-C method descriptor (`Method`).
+@derive(Copy)
+@repr(transparent) pub struct Method { priv raw: u64 }
+/// An Objective-C protocol (`Protocol *`).
+@derive(Copy)
+@repr(transparent) pub struct Proto { priv raw: u64 }
+
+pub fn obj_from(raw: u64) -> Obj { Obj { raw } }
+pub fn obj_raw(o: Obj) -> u64 { o.raw }
+pub fn cls_from(raw: u64) -> Cls { Cls { raw } }
+pub fn cls_raw(c: Cls) -> u64 { c.raw }
+pub fn sel_from(raw: u64) -> Sel { Sel { raw } }
+pub fn sel_raw(s: Sel) -> u64 { s.raw }
+pub fn ivar_from(raw: u64) -> Ivar { Ivar { raw } }
+pub fn ivar_raw(v: Ivar) -> u64 { v.raw }
+pub fn method_from(raw: u64) -> Method { Method { raw } }
+pub fn method_raw(m: Method) -> u64 { m.raw }
+pub fn proto_from(raw: u64) -> Proto { Proto { raw } }
+pub fn proto_raw(p: Proto) -> u64 { p.raw }
+
+/// CoreGraphics / AppKit geometry (`CGFloat` is `f64` on 64-bit Darwin).
+@derive(Copy, Eq)
+@repr(C) pub struct NsPoint { pub x: f64, pub y: f64 }
+@derive(Copy, Eq)
+@repr(C) pub struct NsSize { pub width: f64, pub height: f64 }
+@derive(Copy, Eq)
+@repr(C) pub struct NsRect { pub origin: NsPoint, pub size: NsSize }
+@derive(Copy, Eq)
+@repr(C) pub struct CgAffineTransform {
+    pub a: f64, pub b: f64, pub c: f64, pub d: f64, pub tx: f64, pub ty: f64,
+}
+@derive(Copy, Eq)
+@repr(C) pub struct NsRange { pub location: u64, pub length: u64 }
+/// CoreMedia time (`CMTime`): value/timescale, flags and epoch.
+@derive(Copy, Eq)
+@repr(C) pub struct CMTime { pub value: i64, pub timescale: i32, pub flags: u32, pub epoch: i64 }
+/// Metal size/origin/region.
+@derive(Copy, Eq)
+@repr(C) pub struct MtlSize { pub width: u64, pub height: u64, pub depth: u64 }
+@derive(Copy, Eq)
+@repr(C) pub struct MtlOrigin { pub x: u64, pub y: u64, pub z: u64 }
+@derive(Copy, Eq)
+@repr(C) pub struct MtlRegion { pub origin: MtlOrigin, pub size: MtlSize }
+@derive(Copy)
+@repr(C) pub struct MtlViewport {
+    pub origin_x: f64, pub origin_y: f64, pub width: f64, pub height: f64,
+    pub znear: f64, pub zfar: f64,
+}
+@derive(Copy, Eq)
+@repr(C) pub struct MtlScissorRect { pub x: u64, pub y: u64, pub width: u64, pub height: u64 }
+@derive(Copy)
+@repr(C) pub struct MtlClearColor { pub red: f64, pub green: f64, pub blue: f64, pub alpha: f64 }
+
+/// The Objective-C runtime and its C calls.
+pub extern service Runtime {
+    fn pool_push() -> u64 = "objc_autoreleasePoolPush";
+    fn pool_pop(tok: u64) = "objc_autoreleasePoolPop";
+    fn retain_raw(obj: u64) -> u64 = "objc_retain";
+    fn release_raw(obj: u64) = "objc_release";
+    fn sel_register(name: std.ffi.CStr) -> Sel = "sel_registerName";
+    fn get_class(name: std.ffi.CStr) -> Option<Cls> = "objc_getClass";
+    fn get_protocol(name: std.ffi.CStr) -> Option<Proto> = "objc_getProtocol";
+    fn superclass(cls: Cls) -> Option<Cls> = "class_getSuperclass";
+    fn class_name(cls: Cls) -> Option<str> = "class_getName";
+    fn class_instance_size(cls: Cls) -> u64 = "class_getInstanceSize";
+    fn object_class(obj: Obj) -> Option<Cls> = "object_getClass";
+    fn object_set_class(obj: Obj, cls: Cls) = "object_setClass";
+    fn allocate_pair(sup: Cls, name: std.ffi.CStr, extra: u64) -> Option<Cls> = "objc_allocateClassPair";
+    fn register_pair(cls: Cls) = "objc_registerClassPair";
+    fn dispose_pair(cls: Cls) = "objc_disposeClassPair";
+    fn add_method(cls: Cls, sel: Sel, imp: u64, types: std.ffi.CStr) -> u8 = "class_addMethod";
+    fn replace_method(cls: Cls, sel: Sel, imp: u64, types: std.ffi.CStr) -> u64 = "class_replaceMethod";
+    fn get_instance_method(cls: Cls, sel: Sel) -> Option<Method> = "class_getInstanceMethod";
+    fn get_class_method(cls: Cls, sel: Sel) -> Option<Method> = "class_getClassMethod";
+    fn method_get_impl(m: Method) -> u64 = "method_getImplementation";
+    fn method_set_impl(m: Method, imp: u64) -> u64 = "method_setImplementation";
+    fn method_get_types(m: Method) -> std.ffi.CStr = "method_getTypeEncoding";
+    fn add_ivar(cls: Cls, name: std.ffi.CStr, size: u64, align_log2: u8, types: std.ffi.CStr) -> u8 = "class_addIvar";
+    fn get_instance_variable(cls: Cls, name: std.ffi.CStr) -> Option<Ivar> = "class_getInstanceVariable";
+    fn ivar_offset(iv: Ivar) -> i64 = "ivar_getOffset";
+    fn add_protocol(cls: Cls, proto: Proto) -> u8 = "class_addProtocol";
+    fn conforms_to_protocol(cls: Cls, proto: Proto) -> u8 = "class_conformsToProtocol";
+    fn set_assoc(obj: Obj, key: u64, value: u64, policy: u64) = "objc_setAssociatedObject";
+    fn get_assoc(obj: Obj, key: u64) -> u64 = "objc_getAssociatedObject";
+    fn remove_assoc(obj: Obj) = "objc_removeAssociatedObjects";
+    fn sync_enter(obj: Obj) -> i32 = "objc_sync_enter";
+    fn sync_exit(obj: Obj) -> i32 = "objc_sync_exit";
+    fn c_write(fd: i32, buf: [u8]) -> i64 = "write";
+}
+
+/// The Foundation calls the shared helpers use.
+pub extern service Foundation {
+    @objc_class("NSObject")
+    fn nsobject_cls() -> Cls;
+    @objc_class("NSString")
+    fn nsstring_cls() -> Cls;
+    @objc("alloc")
+    fn alloc(cls: Cls) -> Obj;
+    @objc("init")
+    fn init(obj: Obj) -> Obj;
+    @objc("isKindOfClass:")
+    fn is_kind_of_class(obj: Obj, cls: Cls) -> bool;
+    @objc_class("NSBundle")
+    fn nsbundle_cls() -> Cls;
+    @objc("mainBundle")
+    fn main_bundle(cls: Cls) -> Option<Obj>;
+    @objc("bundleWithPath:")
+    fn bundle_with_path(cls: Cls, path: Obj) -> Option<Obj>;
+    @objc("infoDictionary")
+    fn bundle_info_dictionary(obj: Obj) -> Option<Obj>;
+    @objc("initWithBytes:length:encoding:")
+    fn string_init_bytes(obj: Obj, @ptr bytes: [u8], len: u64, enc: u64) -> Option<Obj>;
+    @objc("UTF8String")
+    fn string_utf8(obj: Obj) -> Option<std.ffi.CStr>;
+    @objc("length")
+    fn string_length(obj: Obj) -> u64;
+    @objc("dataUsingEncoding:")
+    fn string_data(obj: Obj, enc: u64) -> Option<Obj>;
+
+    @objc_class("NSData")
+    fn nsdata_cls() -> Cls;
+    @objc("initWithBytes:length:")
+    fn data_init_bytes(obj: Obj, @ptr bytes: [u8], len: u64) -> Obj;
+    @objc("length")
+    fn data_length(obj: Obj) -> u64;
+    @objc("getBytes:length:")
+    fn data_get_bytes(obj: Obj, @ptr mut out: [u8], len: u64);
+    @objc("bytes")
+    fn data_bytes_ptr(obj: Obj) -> u64;
+
+    @objc_class("NSURL")
+    fn nsurl_cls() -> Cls;
+    @objc("fileURLWithPath:")
+    fn url_file(cls: Cls, path: Obj) -> Option<Obj>;
+    @objc("URLWithString:")
+    fn url_string(cls: Cls, s: Obj) -> Option<Obj>;
+    @objc("path")
+    fn url_path(obj: Obj) -> Option<Obj>;
+    @objc("absoluteString")
+    fn url_absolute(obj: Obj) -> Option<Obj>;
+    @objc("isFileURL")
+    fn url_is_file(obj: Obj) -> bool;
+
+    @objc_class("NSMutableArray")
+    fn nsarray_cls() -> Cls;
+    @objc("addObject:")
+    fn array_add(obj: Obj, value: Obj);
+    @objc("count")
+    fn array_count(obj: Obj) -> u64;
+    @objc("objectAtIndex:")
+    fn array_at(obj: Obj, index: u64) -> Obj;
+    @objc("firstObject")
+    fn array_first(obj: Obj) -> Option<Obj>;
+    @objc("removeAllObjects")
+    fn array_clear(obj: Obj);
+    @objc("removeObjectAtIndex:")
+    fn array_remove_at(obj: Obj, index: u64);
+    @objc("containsObject:")
+    fn array_contains(obj: Obj, value: Obj) -> bool;
+
+    @objc_class("NSMutableDictionary")
+    fn nsdict_cls() -> Cls;
+    @objc("setObject:forKey:")
+    fn dict_set(obj: Obj, value: Obj, key: Obj);
+    @objc("objectForKey:")
+    fn dict_get(obj: Obj, key: Obj) -> Option<Obj>;
+
+    @objc_class("NSNumber")
+    fn nsnumber_cls() -> Cls;
+    @objc("numberWithInt:")
+    fn number_int(cls: Cls, v: i32) -> Obj;
+    @objc("numberWithUnsignedInt:")
+    fn number_uint(cls: Cls, v: u32) -> Obj;
+    @objc("numberWithUnsignedLongLong:")
+    fn number_ulonglong(cls: Cls, v: u64) -> Obj;
+    @objc("numberWithLongLong:")
+    fn number_longlong(cls: Cls, v: i64) -> Obj;
+    @objc("numberWithDouble:")
+    fn number_double(cls: Cls, v: f64) -> Obj;
+    @objc("numberWithBool:")
+    fn number_bool(cls: Cls, v: bool) -> Obj;
+    @objc("intValue")
+    fn number_int_value(obj: Obj) -> i32;
+    @objc("doubleValue")
+    fn number_double_value(obj: Obj) -> f64;
+
+    @objc_class("NSProcessInfo")
+    fn process_info_cls() -> Cls;
+    @objc("processInfo")
+    fn process_info(cls: Cls) -> Obj;
+    @objc("systemUptime")
+    fn system_uptime(obj: Obj) -> f64;
+
+    @objc("stringWithUTF8String:")
+    fn string_utf8_new(cls: Cls, s: std.ffi.CStr) -> Option<Obj>;
+    @objc("stringByAppendingString:")
+    fn string_append(obj: Obj, other: Obj) -> Obj;
+    @objc("stringByAppendingPathComponent:")
+    fn string_append_path(obj: Obj, part: Obj) -> Obj;
+    @objc("isEqualToString:")
+    fn string_eq(obj: Obj, other: Obj) -> bool;
+    @objc("hasPrefix:")
+    fn string_has_prefix(obj: Obj, other: Obj) -> bool;
+    @objc("lowercaseString")
+    fn string_lower(obj: Obj) -> Obj;
+    @objc("lastPathComponent")
+    fn string_last_component(obj: Obj) -> Obj;
+    @objc("pathExtension")
+    fn string_extension(obj: Obj) -> Obj;
+    @objc("integerValue")
+    fn string_integer_value(obj: Obj) -> i64;
+    @objc("doubleValue")
+    fn string_double_value(obj: Obj) -> f64;
+    @objc("componentsSeparatedByString:")
+    fn string_components(obj: Obj, sep: Obj) -> Obj;
+
+    @objc_class("NSError")
+    fn nserror_cls() -> Cls;
+    @objc("localizedDescription")
+    fn error_description(obj: Obj) -> Obj;
+    @objc("code")
+    fn error_code(obj: Obj) -> i64;
+
+    @objc_class("NSFileManager")
+    fn file_manager_cls() -> Cls;
+    @objc("defaultManager")
+    fn default_manager(cls: Cls) -> Obj;
+    @objc("fileExistsAtPath:isDirectory:")
+    fn file_exists(obj: Obj, path: Obj, mut is_dir: bool) -> bool;
+
+    fn temp_directory() -> Obj = "NSTemporaryDirectory";
+    fn getpid() -> i32 = "getpid";
+}
+
+/// Push a new autorelease pool; pop it with `pool_pop`.
+pub fn pool_push() -> u64 needs { Runtime } { Runtime.pool_push() }
+pub fn pool_pop(tok: u64) needs { Runtime } { Runtime.pool_pop(tok) }
+
+/// Retain `o` (+1) and return it.
+pub fn retain_obj(o: Obj) -> Obj needs { Runtime } { obj_from(Runtime.retain_raw(o.raw)) }
+/// Release a +1 object.
+pub fn release_obj(o: Obj) needs { Runtime } { Runtime.release_raw(o.raw) }
+
+pub fn obj_is_nil(o: Obj) -> bool { o.raw == 0u64 }
+pub fn obj_same(a: Obj, b: Obj) -> bool { a.raw == b.raw }
+
+/// The selector named `name` (static C string).
+pub fn sel_static(name: std.ffi.CStr) -> Sel needs { Runtime } { Runtime.sel_register(name) }
+/// The selector named `name`.
+pub fn sel_name(name: str) -> Sel needs { Runtime, std.mem.Arena } {
+    let c = std.ffi.CStr.from_str(name) ?? { return sel_from(0u64) }
+    Runtime.sel_register(c)
+}
+
+/// Write `s` and a newline to stderr without touching stdout.
+pub fn eprint(s: str) needs { Runtime } {
+    let out = std.bytes.Bytes.new()
+    out.push_str(s)
+    out.push_byte('\n')
+    let _ = Runtime.c_write(2, out.view_of())
+}
+
+/// An `NSString` from raw UTF-8 bytes, +1; `None` when the bytes are not UTF-8.
+pub fn nsstring_bytes(bytes: [u8]) -> Option<Obj> needs { Foundation } {
+    if bytes.len() == 0 {
+        return Foundation.string_utf8_new(Foundation.nsstring_cls(), std.ffi.cstr_static(""))
+    }
+    let obj = Foundation.alloc(Foundation.nsstring_cls())
+    Foundation.string_init_bytes(obj, bytes, bytes.len(), 4u64)
+}
+
+/// An `NSString` from a `str`, +1.
+pub fn nsstring_str(s: str) -> Option<Obj> needs { Foundation } {
+    let bytes = std.bytes.of_str(s)
+    nsstring_bytes(bytes.view_of())
+}
+
+/// UTF-8 bytes of an `NSString`; empty for nil or text that cannot be encoded.
+pub fn nsstring_utf8_bytes(o: Obj) -> Vec<u8> needs { Foundation } {
+    if o.raw == 0u64 { return [] }
+    match Foundation.string_data(o, 4u64) {
+        .Some(data) => nsdata_bytes(data)
+        .None => []
+    }
+}
+
+/// An `NSData` copying `bytes`, +1.
+pub fn nsdata_from_bytes(bytes: [u8]) -> Obj needs { Foundation } {
+    let obj = Foundation.alloc(Foundation.nsdata_cls())
+    Foundation.data_init_bytes(obj, bytes, bytes.len())
+}
+
+/// A copy of the bytes of `NSData`.
+pub fn nsdata_bytes(o: Obj) -> Vec<u8> needs { Foundation } {
+    let len = Foundation.data_length(o)
+    if len == 0 { return [] }
+    let out = Vec.filled<u8>(len, 0u8)
+    Foundation.data_get_bytes(o, mut out, len)
+    out
+}
+
+pub fn nsdata_len(o: Obj) -> u64 needs { Foundation } { Foundation.data_length(o) }
+
+/// An `NSURL` for a file path, autoreleased.
+pub fn nsurl_file(path: Obj) -> Option<Obj> needs { Foundation } {
+    Foundation.url_file(Foundation.nsurl_cls(), path)
+}
+
+/// An `NSMutableArray`, +1.
+pub fn nsarray_new() -> Obj needs { Foundation } {
+    let obj = Foundation.alloc(Foundation.nsarray_cls())
+    Foundation.init(obj)
+}
+
+pub fn nsarray_add(arr: Obj, value: Obj) needs { Foundation } { Foundation.array_add(arr, value) }
+pub fn nsarray_count(arr: Obj) -> u64 needs { Foundation } { Foundation.array_count(arr) }
+pub fn nsarray_at(arr: Obj, i: u64) -> Obj needs { Foundation } { Foundation.array_at(arr, i) }
+pub fn nsarray_first(arr: Obj) -> Option<Obj> needs { Foundation } { Foundation.array_first(arr) }
+pub fn nsarray_clear(arr: Obj) needs { Foundation } { Foundation.array_clear(arr) }
+pub fn nsarray_remove_at(arr: Obj, i: u64) needs { Foundation } { Foundation.array_remove_at(arr, i) }
+pub fn nsarray_contains(arr: Obj, value: Obj) -> bool needs { Foundation } { Foundation.array_contains(arr, value) }
+
+/// An `NSMutableDictionary`, +1.
+pub fn nsdict_new() -> Obj needs { Foundation } {
+    let obj = Foundation.alloc(Foundation.nsdict_cls())
+    Foundation.init(obj)
+}
+pub fn nsdict_set(d: Obj, value: Obj, key: Obj) needs { Foundation } { Foundation.dict_set(d, value, key) }
+pub fn nsdict_get(d: Obj, key: Obj) -> Option<Obj> needs { Foundation } { Foundation.dict_get(d, key) }
+
+/// The shared associated-object anchor (the `NSObject` class object). State kept across calls in
+/// C is a pointer stored on it with `state_set`/`state_get`.
+fn anchor() -> Obj needs { Runtime } {
+    match Runtime.get_class(std.ffi.cstr_static("NSObject")) {
+        .Some(cls) => obj_from(cls.raw),
+        .None => obj_from(0u64),
+    }
+}
+
+/// A pointer stored on the anchor under `key`, or 0.
+pub fn state_get(key: Sel) -> u64 needs { Runtime } {
+    Runtime.get_assoc(anchor(), key.raw)
+}
+
+/// Stores a pointer on the anchor under `key` (not retained; the state lives for the process).
+pub fn state_set(key: Sel, value: u64) needs { Runtime } {
+    Runtime.set_assoc(anchor(), key.raw, value, 0u64)
+}
+
+/// Serializes state setup on the anchor.
+pub fn state_lock() needs { Runtime } { let _ = Runtime.sync_enter(anchor()) }
+pub fn state_unlock() needs { Runtime } { let _ = Runtime.sync_exit(anchor()) }
+
+pub fn system_uptime() -> f64 needs { Foundation } {
+    Foundation.system_uptime(Foundation.process_info(Foundation.process_info_cls()))
+}
+
+pub fn error_description(o: Obj) -> Obj needs { Foundation } { Foundation.error_description(o) }
+pub fn error_code(o: Obj) -> i64 needs { Foundation } { Foundation.error_code(o) }
+
+pub fn string_data_utf8(o: Obj) -> Option<Obj> needs { Foundation } { Foundation.string_data(o, 4u64) }
+pub fn string_length(o: Obj) -> u64 needs { Foundation } { Foundation.string_length(o) }
+pub fn string_append(a: Obj, b: Obj) -> Obj needs { Foundation } { Foundation.string_append(a, b) }
+pub fn string_append_path(a: Obj, b: Obj) -> Obj needs { Foundation } { Foundation.string_append_path(a, b) }
+pub fn string_eq(a: Obj, b: Obj) -> bool needs { Foundation } { Foundation.string_eq(a, b) }
+pub fn string_has_prefix(a: Obj, b: Obj) -> bool needs { Foundation } { Foundation.string_has_prefix(a, b) }
+pub fn string_lower(a: Obj) -> Obj needs { Foundation } { Foundation.string_lower(a) }
+pub fn string_last_component(a: Obj) -> Obj needs { Foundation } { Foundation.string_last_component(a) }
+pub fn string_extension(a: Obj) -> Obj needs { Foundation } { Foundation.string_extension(a) }
+pub fn string_integer_value(a: Obj) -> i64 needs { Foundation } { Foundation.string_integer_value(a) }
+pub fn string_double_value(a: Obj) -> f64 needs { Foundation } { Foundation.string_double_value(a) }
+pub fn string_components(a: Obj, sep: Obj) -> Obj needs { Foundation } { Foundation.string_components(a, sep) }
+pub fn string_from_cstr(c: std.ffi.CStr) -> Option<Obj> needs { Foundation } { Foundation.string_utf8_new(Foundation.nsstring_cls(), c) }
+pub fn nsstring_to_str(o: Obj) -> str needs { Foundation } {
+    match Foundation.string_utf8(o) {
+        .Some(c) => c.to_str() ?? "",
+        .None => "",
+    }
+}
+pub fn url_file(path: Obj) -> Option<Obj> needs { Foundation } { Foundation.url_file(Foundation.nsurl_cls(), path) }
+pub fn url_string(s: Obj) -> Option<Obj> needs { Foundation } { Foundation.url_string(Foundation.nsurl_cls(), s) }
+pub fn url_path(u: Obj) -> Option<Obj> needs { Foundation } { Foundation.url_path(u) }
+pub fn url_absolute(u: Obj) -> Option<Obj> needs { Foundation } { Foundation.url_absolute(u) }
+pub fn url_is_file(u: Obj) -> bool needs { Foundation } { Foundation.url_is_file(u) }
+pub fn temp_directory() -> Obj needs { Foundation } { Foundation.temp_directory() }
+pub fn getpid() -> i32 needs { Foundation } { Foundation.getpid() }
+
+/// Reads string entries from the bundle at `bundle_path` (or `mainBundle` if empty).
+pub fn bundle_info_strings(bundle_path: str, keys: [str]) -> Vec<str> needs { Foundation, Runtime } {
+    let out = Vec.filled<str>(keys.len(), "")
+    let pool = pool_push()
+    defer pool_pop(pool)
+    let bundle = if bundle_path != "" {
+        let .Some(p) = nsstring_str(bundle_path) else { return out }
+        defer release_obj(p)
+        Foundation.bundle_with_path(Foundation.nsbundle_cls(), p)
+    } else {
+        Foundation.main_bundle(Foundation.nsbundle_cls())
+    }
+    let .Some(b) = bundle else { return out }
+    let .Some(info) = Foundation.bundle_info_dictionary(b) else { return out }
+    for i in 0..keys.len() {
+        let .Some(k) = nsstring_str(keys[i]) else { continue }
+        defer release_obj(k)
+        let .Some(val) = Foundation.dict_get(info, k) else { continue }
+        if Foundation.is_kind_of_class(val, Foundation.nsstring_cls()) {
+            out[i] = nsstring_to_str(val)
+        }
+    }
+    out
+}

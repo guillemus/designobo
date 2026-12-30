@@ -1,0 +1,26 @@
+namespace frames
+
+/// Writes how the pages listed in a file are laid out, one after another:
+/// build/frames LIST OUT, from the repo's root. With `draw` after them, how they are drawn.
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host, text.TextLib, gfx.Metal, media.ImageIo, media.Svg } {
+        let args = std.os.args()
+        let env = pages.page_env()
+        let host = Host.open("assets/fonts")?
+        let list = std.sys.Fs.read_text(args[0])?.split("\n")
+        let out = std.text.Builder.new()
+        if args.len() > 2 {
+            let keep = std.sys.Env.var("KEEP")
+            draw_pages(mut out, host, env, list, keep)?
+        } else {
+            let t = text.Text {}
+            for path in list {
+                if path.is_empty() { continue }
+                out.push_str("#### $path\n")
+                say_page(mut out, mut t, host, env, std.sys.Fs.read_text(path)?)
+            }
+        }
+        let all = move out.finish()
+        std.sys.write_text(args[1], all)?
+    }
+}

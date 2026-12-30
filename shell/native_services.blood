@@ -1,0 +1,1331 @@
+/// The menu bar, file panels, the clipboard, drags out of the window and what else macOS offers.
+namespace shell
+
+priv const TAG_CLOSE: i64 = 100
+priv const TAG_PASTE_MATCH: i64 = 101
+priv const TAG_HELP: i64 = 200
+
+extern service ShellServices {
+    @c_symbol("NSPasteboardTypeString") fn key_type_string() -> std.ffi.Ptr<u64>;
+    @c_symbol("NSPasteboardTypeHTML") fn key_type_html() -> std.ffi.Ptr<u64>;
+    @c_symbol("NSPasteboardTypeFileURL") fn key_type_file_url() -> std.ffi.Ptr<u64>;
+    @c_symbol("NSPasteboardURLReadingFileURLsOnlyKey") fn key_read_file_urls() -> std.ffi.Ptr<u64>;
+    @c_symbol("NSDocumentTypeDocumentAttribute") fn key_doc_type() -> std.ffi.Ptr<u64>;
+    @c_symbol("NSHTMLTextDocumentType") fn key_html_type() -> std.ffi.Ptr<u64>;
+    @c_symbol("NSCharacterEncodingDocumentAttribute") fn key_char_encoding() -> std.ffi.Ptr<u64>;
+    @c_symbol("NSFontAttributeName") fn key_font_attr() -> std.ffi.Ptr<u64>;
+    @c_symbol("NSForegroundColorAttributeName") fn key_color_attr() -> std.ffi.Ptr<u64>;
+
+    @objc_class("NSObject")
+    fn nsobject_cls() -> mac.Cls;
+    @objc_class("NSMenu")
+    fn nsmenu_cls() -> mac.Cls;
+    @objc("initWithTitle:")
+    fn menu_init_title(obj: mac.Obj, title: mac.Obj) -> Option<mac.Obj>;
+    @objc("addItemWithTitle:action:keyEquivalent:")
+    fn menu_add_item(menu: mac.Obj, title: mac.Obj, action: u64, key: mac.Obj) -> Option<mac.Obj>;
+    @objc("separatorItem")
+    fn menu_separator(cls: mac.Cls) -> mac.Obj;
+    @objc("insertItem:atIndex:")
+    fn menu_insert(menu: mac.Obj, item: mac.Obj, index: i64);
+    @objc("indexOfItemWithTitle:")
+    fn menu_index_of(menu: mac.Obj, title: mac.Obj) -> i64;
+    @objc("removeItemAtIndex:")
+    fn menu_remove_at(menu: mac.Obj, index: i64);
+    @objc("removeAllItems")
+    fn menu_remove_all(menu: mac.Obj);
+    @objc("itemAtIndex:")
+    fn menu_item_at(menu: mac.Obj, index: i64) -> mac.Obj;
+    @objc("numberOfItems")
+    fn menu_count(menu: mac.Obj) -> i64;
+    @objc("itemArray")
+    fn menu_items(menu: mac.Obj) -> mac.Obj;
+    @objc("title")
+    fn menu_title(menu: mac.Obj) -> mac.Obj;
+    @objc("setTitle:")
+    fn menu_set_title(menu: mac.Obj, title: mac.Obj);
+    @objc("addItem:")
+    fn menu_add(menu: mac.Obj, item: mac.Obj);
+
+    @objc_class("NSMenuItem")
+    fn nsmenuitem_cls() -> mac.Cls;
+    @objc("new")
+    fn new_obj(cls: mac.Cls) -> mac.Obj;
+    @objc("initWithTitle:action:keyEquivalent:")
+    fn item_init(obj: mac.Obj, title: mac.Obj, action: u64, key: mac.Obj) -> Option<mac.Obj>;
+    @objc("setTarget:")
+    fn item_set_target(item: mac.Obj, target: mac.Obj);
+    @objc("setTag:")
+    fn item_set_tag(item: mac.Obj, tag: i64);
+    @objc("setKeyEquivalentModifierMask:")
+    fn item_set_mods(item: mac.Obj, mods: u64);
+    @objc("setSubmenu:")
+    fn item_set_submenu(item: mac.Obj, submenu: mac.Obj);
+    @objc("title")
+    fn item_title(item: mac.Obj) -> mac.Obj;
+    @objc("setTitle:")
+    fn item_set_title(item: mac.Obj, title: mac.Obj);
+    @objc("action")
+    fn item_action(item: mac.Obj) -> u64;
+    @objc("target")
+    fn item_target(item: mac.Obj) -> Option<mac.Obj>;
+    @objc("submenu")
+    fn item_submenu(item: mac.Obj) -> Option<mac.Obj>;
+    @objc("tag")
+    fn item_tag(item: mac.Obj) -> i64;
+
+    @objc_class("NSApplication")
+    fn nsapplication_cls() -> mac.Cls;
+    @objc("mainMenu")
+    fn app_main_menu(app: mac.Obj) -> Option<mac.Obj>;
+    @objc("setHelpMenu:")
+    fn app_set_help_menu(app: mac.Obj, menu: mac.Obj);
+    @objc("sendAction:to:from:")
+    fn app_send_action(app: mac.Obj, action: u64, target: mac.Obj, sender: mac.Obj) -> bool;
+    @objc("currentEvent")
+    fn app_current_event(app: mac.Obj) -> Option<mac.Obj>;
+
+    @objc("stringByDeletingLastPathComponent")
+    fn string_parent(obj: mac.Obj) -> mac.Obj;
+    @objc("isKindOfClass:")
+    fn is_kind(obj: mac.Obj, cls: mac.Cls) -> bool;
+    @objc("respondsToSelector:")
+    fn responds(obj: mac.Obj, sel: mac.Sel) -> bool;
+
+    @objc_class("UTType")
+    fn uttype_cls() -> mac.Cls;
+    @objc("typeWithFilenameExtension:")
+    fn uttype_for(cls: mac.Cls, ext: mac.Obj) -> Option<mac.Obj>;
+
+    @objc_class("NSSavePanel")
+    fn savepanel_cls() -> mac.Cls;
+    @objc("savePanel")
+    fn save_panel(cls: mac.Cls) -> Option<mac.Obj>;
+    @objc_class("NSOpenPanel")
+    fn openpanel_cls() -> mac.Cls;
+    @objc("openPanel")
+    fn open_panel(cls: mac.Cls) -> Option<mac.Obj>;
+    @objc("setTitle:")
+    fn panel_set_title(panel: mac.Obj, text: mac.Obj);
+    @objc("setMessage:")
+    fn panel_set_message(panel: mac.Obj, text: mac.Obj);
+    @objc("setPrompt:")
+    fn panel_set_prompt(panel: mac.Obj, text: mac.Obj);
+    @objc("setDirectoryURL:")
+    fn panel_set_dir(panel: mac.Obj, url: mac.Obj);
+    @objc("setNameFieldStringValue:")
+    fn panel_set_name(panel: mac.Obj, text: mac.Obj);
+    @objc("setAllowedContentTypes:")
+    fn panel_set_types(panel: mac.Obj, types: mac.Obj);
+    @objc("setCanChooseFiles:")
+    fn open_set_files(panel: mac.Obj, on: bool);
+    @objc("setCanChooseDirectories:")
+    fn open_set_dirs(panel: mac.Obj, on: bool);
+    @objc("setCanCreateDirectories:")
+    fn open_set_create(panel: mac.Obj, on: bool);
+    @objc("setAllowsMultipleSelection:")
+    fn open_set_multiple(panel: mac.Obj, on: bool);
+    @objc("beginSheetModalForWindow:completionHandler:")
+    fn panel_begin(panel: mac.Obj, window: mac.Obj, block: objc.ObjcBlock<fn(i64) -> ()>);
+    @objc("URL")
+    fn panel_url(panel: mac.Obj) -> Option<mac.Obj>;
+    @objc("URLs")
+    fn panel_urls(panel: mac.Obj) -> mac.Obj;
+    @objc("endSheet:returnCode:")
+    fn window_end_sheet(window: mac.Obj, sheet: mac.Obj, code: i64);
+    @objc("performClose:")
+    fn window_perform_close(window: mac.Obj, sender: Option<mac.Obj>);
+
+    @objc_class("NSPasteboard")
+    fn pasteboard_cls() -> mac.Cls;
+    @objc("generalPasteboard")
+    fn general_pasteboard(cls: mac.Cls) -> mac.Obj;
+    @objc("pasteboardWithUniqueName")
+    fn unique_pasteboard(cls: mac.Cls) -> Option<mac.Obj>;
+    @objc("releaseGlobally")
+    fn pasteboard_release_globally(board: mac.Obj);
+    @objc("changeCount")
+    fn pasteboard_change_count(board: mac.Obj) -> i64;
+    @objc("clearContents")
+    fn pasteboard_clear(board: mac.Obj) -> i64;
+    @objc("setData:forType:")
+    fn pasteboard_set_data(board: mac.Obj, data: mac.Obj, kind: mac.Obj) -> bool;
+    @objc("dataForType:")
+    fn pasteboard_data(board: mac.Obj, kind: mac.Obj) -> Option<mac.Obj>;
+    @objc("stringForType:")
+    fn pasteboard_string(board: mac.Obj, kind: mac.Obj) -> Option<mac.Obj>;
+    @objc("setString:forType:")
+    fn pasteboard_set_string(board: mac.Obj, text: mac.Obj, kind: mac.Obj) -> bool;
+    @objc("readObjectsForClasses:options:")
+    fn pasteboard_read_objects(board: mac.Obj, classes: mac.Obj, options: Option<mac.Obj>) -> mac.Obj;
+    @objc("writeObjects:")
+    fn pasteboard_write_objects(board: mac.Obj, objects: mac.Obj) -> bool;
+    @objc("availableTypeFromArray:")
+    fn pasteboard_available_type(board: mac.Obj, types: mac.Obj) -> Option<mac.Obj>;
+
+    @objc_class("NSAttributedString")
+    fn attributed_cls() -> mac.Cls;
+    @objc("initWithData:options:documentAttributes:error:")
+    fn attributed_init_data(obj: mac.Obj, data: mac.Obj, options: mac.Obj, mut attrs: u64, error: u64) -> Option<mac.Obj>;
+    @objc("string")
+    fn attributed_string(obj: mac.Obj) -> mac.Obj;
+    @objc("initWithString:attributes:")
+    fn attributed_init_string(obj: mac.Obj, text: mac.Obj, attrs: Option<mac.Obj>) -> Option<mac.Obj>;
+    @objc("drawInRect:")
+    fn attributed_draw(obj: mac.Obj, move rect: mac.NsRect);
+    @objc("size")
+    fn attributed_size(obj: mac.Obj) -> mac.NsSize;
+
+    @objc_class("NSWorkspace")
+    fn workspace_cls() -> mac.Cls;
+    @objc("sharedWorkspace")
+    fn shared_workspace(cls: mac.Cls) -> mac.Obj;
+    @objc("openURL:")
+    fn workspace_open_url(ws: mac.Obj, url: mac.Obj) -> bool;
+    @objc("activateFileViewerSelectingURLs:")
+    fn workspace_reveal(ws: mac.Obj, urls: mac.Obj);
+    @objc("iconForFile:")
+    fn workspace_icon(ws: mac.Obj, path: mac.Obj) -> Option<mac.Obj>;
+    @objc("accessibilityDisplayShouldReduceMotion")
+    fn workspace_reduce_motion(ws: mac.Obj) -> bool;
+
+    @objc_class("NSImage")
+    fn nsimage_cls() -> mac.Cls;
+    @objc("initWithData:")
+    fn image_init_data(obj: mac.Obj, data: mac.Obj) -> Option<mac.Obj>;
+    @objc("initWithSize:")
+    fn image_init_size(obj: mac.Obj, move size: mac.NsSize) -> mac.Obj;
+    @objc("lockFocus")
+    fn image_lock_focus(image: mac.Obj);
+    @objc("unlockFocus")
+    fn image_unlock_focus(image: mac.Obj);
+    @objc("size")
+    fn image_size(image: mac.Obj) -> mac.NsSize;
+
+    @objc_class("NSFont")
+    fn nsfont_cls() -> mac.Cls;
+    @objc("systemFontOfSize:")
+    fn system_font(cls: mac.Cls, size: f64) -> Option<mac.Obj>;
+
+    @objc_class("NSColor")
+    fn nscolor_cls() -> mac.Cls;
+    @objc("labelColor")
+    fn label_color(cls: mac.Cls) -> Option<mac.Obj>;
+
+    @objc_class("NSDraggingItem")
+    fn dragging_item_cls() -> mac.Cls;
+    @objc("initWithPasteboardWriter:")
+    fn dragging_item_init(obj: mac.Obj, writer: mac.Obj) -> Option<mac.Obj>;
+    @objc("setDraggingFrame:contents:")
+    fn dragging_item_frame(item: mac.Obj, move frame: mac.NsRect, contents: mac.Obj);
+    @objc("item")
+    fn dragging_item_item(item: mac.Obj) -> mac.Obj;
+
+    @objc_class("NSPasteboardItem")
+    fn pasteboard_item_cls() -> mac.Cls;
+    @objc("setString:forType:")
+    fn pasteboard_item_set_string(item: mac.Obj, text: mac.Obj, kind: mac.Obj) -> bool;
+    @objc("stringForType:")
+    fn pasteboard_item_string(item: mac.Obj, kind: mac.Obj) -> Option<mac.Obj>;
+
+    @objc("setAnimatesToStartingPositionsOnCancelOrFail:")
+    fn session_set_animates(session: mac.Obj, on: bool);
+
+    @objc_class("NSView")
+    fn nsview_cls() -> mac.Cls;
+    @objc("beginDraggingSessionWithItems:event:source:")
+    fn view_begin_drag(view: mac.Obj, items: mac.Obj, event: mac.Obj, source: mac.Obj) -> Option<mac.Obj>;
+    @objc("convertPoint:fromView:")
+    fn view_convert_from(view: mac.Obj, move p: mac.NsPoint, other: Option<mac.Obj>) -> mac.NsPoint;
+    @objc("convertPoint:toView:")
+    fn view_convert_to(view: mac.Obj, move p: mac.NsPoint, other: Option<mac.Obj>) -> mac.NsPoint;
+    @objc("window")
+    fn view_window(view: mac.Obj) -> Option<mac.Obj>;
+    @objc("draggingSourceOperationMask")
+    fn dragging_info_mask(info: mac.Obj) -> u64;
+    @objc("draggingLocation")
+    fn dragging_info_location(info: mac.Obj) -> mac.NsPoint;
+    @objc("draggingPasteboard")
+    fn dragging_info_pasteboard(info: mac.Obj) -> mac.Obj;
+    @objc("draggingEntered:")
+    fn view_dragging_entered(view: mac.Obj, info: mac.Obj) -> u64;
+    @objc("draggingUpdated:")
+    fn view_dragging_updated(view: mac.Obj, info: mac.Obj) -> u64;
+    @objc("draggingExited:")
+    fn view_dragging_exited(view: mac.Obj, info: mac.Obj);
+    @objc("performDragOperation:")
+    fn view_perform_drop(view: mac.Obj, info: mac.Obj) -> bool;
+
+    @objc("convertPointFromScreen:")
+    fn window_convert_from_screen(window: mac.Obj, move p: mac.NsPoint) -> mac.NsPoint;
+    @objc("windowNumber")
+    fn window_number(window: mac.Obj) -> i64;
+    @objc("mouseLocationOutsideOfEventStream")
+    fn window_mouse_location(window: mac.Obj) -> mac.NsPoint;
+
+    @objc_class("NSEvent")
+    fn nsevent_cls() -> mac.Cls;
+    @objc("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:")
+    fn mouse_event(cls: mac.Cls, kind: u64, move loc: mac.NsPoint, flags: u64, ts: f64, window: i64, ctx: Option<mac.Obj>, event_number: i64, clicks: i64, pressure: f32) -> Option<mac.Obj>;
+    @objc("modifierFlags")
+    fn event_modifier_flags(cls: mac.Cls) -> u64;
+    @objc("type")
+    fn event_type(event: mac.Obj) -> u64;
+    @objc("locationInWindow")
+    fn event_location(event: mac.Obj) -> mac.NsPoint;
+
+    @c_symbol("dz_menu_perform_key") fn menu_perform_key_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> bool>;
+    @c_symbol("dz_menu_target_pick") fn menu_pick_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> ()>;
+    @c_symbol("dz_menu_target_validate") fn menu_validate_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> bool>;
+    @c_symbol("dz_drag_source_mask") fn drag_mask_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj, i64) -> u64>;
+    @c_symbol("dz_drag_source_ended") fn drag_ended_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj, move mac.NsPoint, u64) -> ()>;
+    @c_symbol("dz_test_drag_destination") fn test_drag_dest_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> u64>;
+    @c_symbol("dz_test_drag_mask") fn test_drag_mask_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> u64>;
+    @c_symbol("dz_test_drag_image_location") fn test_drag_loc_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> mac.NsPoint>;
+    @c_symbol("dz_test_drag_image") fn test_drag_image_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> u64>;
+    @c_symbol("dz_test_drag_source") fn test_drag_source_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> u64>;
+    @c_symbol("dz_test_drag_sequence") fn test_drag_seq_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> i64>;
+    @c_symbol("dz_test_drag_slide") fn test_drag_slide_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, move mac.NsPoint) -> ()>;
+    @c_symbol("dz_test_drag_spring") fn test_drag_spring_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> i64>;
+    @c_symbol("dz_test_drag_reset") fn test_drag_reset_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> ()>;
+    @c_symbol("dz_test_drag_enumerate") fn test_drag_enum_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, u64, u64, u64, u64, u64) -> ()>;
+    @c_symbol("dz_test_drag_pasteboard") fn test_drag_board_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> u64>;
+    @c_symbol("dz_test_drag_location") fn test_drag_location_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> mac.NsPoint>;
+    @c_symbol("dz_test_drag_formation") fn test_drag_formation_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> i64>;
+    @c_symbol("dz_test_drag_set_formation") fn test_drag_set_formation_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, i64) -> ()>;
+    @c_symbol("dz_test_drag_animates") fn test_drag_animates_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> bool>;
+    @c_symbol("dz_test_drag_set_animates") fn test_drag_set_animates_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, bool) -> ()>;
+    @c_symbol("dz_test_drag_count") fn test_drag_count_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> i64>;
+    @c_symbol("dz_test_drag_set_count") fn test_drag_set_count_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, i64) -> ()>;
+}
+
+priv fn read_ivar_u64(this: std.ffi.Ptr<u8>, name: std.ffi.CStr) -> u64 needs { std.Unsafe, mac.Runtime } {
+    let cls = mac.Runtime.object_class(mac.obj_from(this.raw())) ?? { return 0 }
+    let iv = mac.Runtime.get_instance_variable(cls, name) ?? { return 0 }
+    std.ffi.Ptr.from_raw<u64>(this.raw() + mac.Runtime.ivar_offset(iv).to_u64()).read()
+}
+priv fn read_ivar_f64(this: std.ffi.Ptr<u8>, name: std.ffi.CStr) -> f64 needs { std.Unsafe, mac.Runtime } {
+    let cls = mac.Runtime.object_class(mac.obj_from(this.raw())) ?? { return 0.0 }
+    let iv = mac.Runtime.get_instance_variable(cls, name) ?? { return 0.0 }
+    std.ffi.Ptr.from_raw<f64>(this.raw() + mac.Runtime.ivar_offset(iv).to_u64()).read()
+}
+priv fn write_ivar_u64(this: std.ffi.Ptr<u8>, name: std.ffi.CStr, v: u64) needs { std.Unsafe, mac.Runtime } {
+    let cls = mac.Runtime.object_class(mac.obj_from(this.raw())) ?? { return }
+    let iv = mac.Runtime.get_instance_variable(cls, name) ?? { return }
+    std.ffi.MutPtr.from_raw<u64>(this.raw() + mac.Runtime.ivar_offset(iv).to_u64()).write(v)
+}
+priv fn write_ivar_f64(this: std.ffi.Ptr<u8>, name: std.ffi.CStr, v: f64) needs { std.Unsafe, mac.Runtime } {
+    let cls = mac.Runtime.object_class(mac.obj_from(this.raw())) ?? { return }
+    let iv = mac.Runtime.get_instance_variable(cls, name) ?? { return }
+    std.ffi.MutPtr.from_raw<f64>(this.raw() + mac.Runtime.ivar_offset(iv).to_u64()).write(v)
+}
+
+priv fn add_methods(cls: mac.Cls, entries: [([u8; 0], u64, str)]) -> () { () }
+
+priv fn menu_class() -> mac.Cls needs { mac.Runtime, ShellServices } {
+    if mac.Runtime.get_class(std.ffi.cstr_static("DzMenu")) is .Some(c) { return c }
+    mac.state_lock()
+    defer mac.state_unlock()
+    if mac.Runtime.get_class(std.ffi.cstr_static("DzMenu")) is .Some(c) { return c }
+    let sup = ShellServices.nsmenu_cls()
+    let b = mac.Runtime.allocate_pair(sup, std.ffi.cstr_static("DzMenu"), 0) ?? { return sup }
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("performKeyEquivalent:")), ShellServices.menu_perform_key_cb().raw(), std.ffi.cstr_static("B@:@"))
+    mac.Runtime.register_pair(b)
+    b
+}
+
+priv fn menu_target_class() -> mac.Cls needs { mac.Runtime, ShellServices } {
+    if mac.Runtime.get_class(std.ffi.cstr_static("DzMenuTarget")) is .Some(c) { return c }
+    mac.state_lock()
+    defer mac.state_unlock()
+    if mac.Runtime.get_class(std.ffi.cstr_static("DzMenuTarget")) is .Some(c) { return c }
+    let sup = ShellServices.nsobject_cls()
+    let b = mac.Runtime.allocate_pair(sup, std.ffi.cstr_static("DzMenuTarget"), 0) ?? { return sup }
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("pick:")), ShellServices.menu_pick_cb().raw(), std.ffi.cstr_static("v@:@"))
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("validateMenuItem:")), ShellServices.menu_validate_cb().raw(), std.ffi.cstr_static("B@:@"))
+    if mac.Runtime.get_protocol(std.ffi.cstr_static("NSMenuItemValidation")) is .Some(p) { let _ = mac.Runtime.add_protocol(b, p) }
+    mac.Runtime.register_pair(b)
+    b
+}
+
+priv fn drag_source_class() -> mac.Cls needs { mac.Runtime, ShellServices } {
+    if mac.Runtime.get_class(std.ffi.cstr_static("DzDragSource")) is .Some(c) { return c }
+    mac.state_lock()
+    defer mac.state_unlock()
+    if mac.Runtime.get_class(std.ffi.cstr_static("DzDragSource")) is .Some(c) { return c }
+    let sup = ShellServices.nsobject_cls()
+    let b = mac.Runtime.allocate_pair(sup, std.ffi.cstr_static("DzDragSource"), 0) ?? { return sup }
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("draggingSession:sourceOperationMaskForDraggingContext:")), ShellServices.drag_mask_cb().raw(), std.ffi.cstr_static("Q@:@q"))
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("draggingSession:endedAtPoint:operation:")), ShellServices.drag_ended_cb().raw(), std.ffi.cstr_static("v@:@{CGPoint=dd}Q"))
+    if mac.Runtime.get_protocol(std.ffi.cstr_static("NSDraggingSource")) is .Some(p) { let _ = mac.Runtime.add_protocol(b, p) }
+    mac.Runtime.register_pair(b)
+    b
+}
+
+priv fn test_drag_class() -> mac.Cls needs { mac.Runtime, ShellServices } {
+    if mac.Runtime.get_class(std.ffi.cstr_static("DzTestDrag")) is .Some(c) { return c }
+    mac.state_lock()
+    defer mac.state_unlock()
+    if mac.Runtime.get_class(std.ffi.cstr_static("DzTestDrag")) is .Some(c) { return c }
+    let sup = ShellServices.nsobject_cls()
+    let b = mac.Runtime.allocate_pair(sup, std.ffi.cstr_static("DzTestDrag"), 0) ?? { return sup }
+    let _ = mac.Runtime.add_ivar(b, std.ffi.cstr_static("_pasteboard"), 8, 3, std.ffi.cstr_static("Q"))
+    let _ = mac.Runtime.add_ivar(b, std.ffi.cstr_static("_locx"), 8, 3, std.ffi.cstr_static("d"))
+    let _ = mac.Runtime.add_ivar(b, std.ffi.cstr_static("_locy"), 8, 3, std.ffi.cstr_static("d"))
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("draggingDestinationWindow")), ShellServices.test_drag_dest_cb().raw(), std.ffi.cstr_static("Q@:"))
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("draggingSourceOperationMask")), ShellServices.test_drag_mask_cb().raw(), std.ffi.cstr_static("Q@:"))
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("draggedImageLocation")), ShellServices.test_drag_loc_cb().raw(), std.ffi.cstr_static("{CGPoint=dd}@:"))
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("draggedImage")), ShellServices.test_drag_image_cb().raw(), std.ffi.cstr_static("Q@:"))
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("draggingSource")), ShellServices.test_drag_source_cb().raw(), std.ffi.cstr_static("Q@:"))
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("draggingSequenceNumber")), ShellServices.test_drag_seq_cb().raw(), std.ffi.cstr_static("q@:"))
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("slideDraggedImageTo:")), ShellServices.test_drag_slide_cb().raw(), std.ffi.cstr_static("v@:{CGPoint=dd}"))
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("springLoadingHighlight")), ShellServices.test_drag_spring_cb().raw(), std.ffi.cstr_static("q@:"))
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("resetSpringLoading")), ShellServices.test_drag_reset_cb().raw(), std.ffi.cstr_static("v@:"))
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("enumerateDraggingItemsWithOptions:forView:classes:searchOptions:usingBlock:")), ShellServices.test_drag_enum_cb().raw(), std.ffi.cstr_static("v@:Q@@@@"))
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("draggingPasteboard")), ShellServices.test_drag_board_cb().raw(), std.ffi.cstr_static("Q@:"))
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("draggingLocation")), ShellServices.test_drag_location_cb().raw(), std.ffi.cstr_static("{CGPoint=dd}@:"))
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("draggingFormation")), ShellServices.test_drag_formation_cb().raw(), std.ffi.cstr_static("q@:"))
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("setDraggingFormation:")), ShellServices.test_drag_set_formation_cb().raw(), std.ffi.cstr_static("v@:q"))
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("animatesToDestination")), ShellServices.test_drag_animates_cb().raw(), std.ffi.cstr_static("B@:"))
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("setAnimatesToDestination:")), ShellServices.test_drag_set_animates_cb().raw(), std.ffi.cstr_static("v@:B"))
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("numberOfValidItemsForDrop")), ShellServices.test_drag_count_cb().raw(), std.ffi.cstr_static("q@:"))
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("setNumberOfValidItemsForDrop:")), ShellServices.test_drag_set_count_cb().raw(), std.ffi.cstr_static("v@:q"))
+    if mac.Runtime.get_protocol(std.ffi.cstr_static("NSDraggingInfo")) is .Some(p) { let _ = mac.Runtime.add_protocol(b, p) }
+    mac.Runtime.register_pair(b)
+    b
+}
+
+@c_fn("dz_menu_perform_key")
+pub fn dz_menu_perform_key(this: std.ffi.Ptr<u8>, cmd: mac.Sel, event: mac.Obj) -> bool { false }
+
+@c_fn("dz_menu_target_pick")
+pub fn dz_menu_target_pick(this: std.ffi.Ptr<u8>, cmd: mac.Sel, item: mac.Obj) -> () {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+        let tag = ShellServices.item_tag(item)
+        if tag == TAG_PASTE_MATCH {
+            push_key(1, 118, 9)
+        } else if tag == TAG_CLOSE && load_g(globals()).closes_tab == 0u64 {
+            let w = load_g(globals()).window
+            if w != 0u64 { ShellServices.window_perform_close(mac.obj_from(w), .None) }
+        } else if tag == TAG_CLOSE {
+            push_key(1, 119, 13)
+        } else {
+            note_later(native_event(DZ_MENU, 0, 0, 0, 0.0, 0.0, 0.0, 0.0, tag.to_i32(), 0, 0, 0))
+        }
+    }
+}
+
+priv fn validate_menu_item(item: mac.Obj) -> bool needs { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+    let tag = ShellServices.item_tag(item)
+    let g = load_g(globals())
+    if tag == TAG_CLOSE {
+        let title = if g.closes_tab != 0u64 { "Close Tab" } else { "Close" }
+        if mac.nsstring_str(title) is .Some(t) {
+            ShellServices.item_set_title(item, t)
+            mac.release_obj(t)
+        }
+    }
+    if tag == TAG_PASTE_MATCH {
+        let caps = g.caps.to_u32()
+        return g.in_field != 0u64 || (caps & DZ_CAP_ON) == 0u32 || (caps & DZ_CAP_EDITABLE) != 0u32
+    }
+    if tag >= TAG_CLOSE { return true }
+    if tag < 0 || tag >= 64 { return false }
+    ((g.handled.to_u32() >> tag.to_u32()) & 1u32) != 0u32
+}
+
+@c_fn("dz_menu_target_validate")
+pub fn dz_menu_target_validate(this: std.ffi.Ptr<u8>, cmd: mac.Sel, item: mac.Obj) -> bool {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+        validate_menu_item(item)
+    }
+}
+
+@c_fn("dz_drag_source_mask")
+pub fn dz_drag_source_mask(this: std.ffi.Ptr<u8>, cmd: mac.Sel, session: mac.Obj, context: i64) -> u64 {
+    if context == 0 { 1 } else { 17 }
+}
+
+@c_fn("dz_drag_source_ended")
+pub fn dz_drag_source_ended(this: std.ffi.Ptr<u8>, cmd: mac.Sel, session: mac.Obj, move point: mac.NsPoint, operation: u64) {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+        let how: i32 = if (operation & 16u64) != 0u64 { 2 } else if operation != 0u64 { 1 } else { 0 }
+        let g = load_g(globals())
+        if g.view == 0u64 || g.window == 0u64 { return }
+        let window = mac.obj_from(g.window)
+        let view = mac.obj_from(g.view)
+        let in_window = ShellServices.window_convert_from_screen(window, point)
+        let at = ShellServices.view_convert_from(view, in_window, .None)
+        let loc = ShellServices.view_convert_to(view, at, .None)
+        if ShellServices.mouse_event(
+            ShellServices.nsevent_cls(), 2, loc, 0, mac.system_uptime(), ShellServices.window_number(window),
+            .None, 0, 1, 0.0,
+        ) is .Some(e) {
+            let app = ns_app()
+            if app != 0u64 { ShellCommon.post_event(mac.obj_from(app), e, false) }
+        }
+        note_later(native_event(DZ_DRAG_ENDED, 0, 0, 0, at.x.to_f32(), at.y.to_f32(), 0.0, 0.0, how, 0, 0, 0))
+    }
+}
+
+@c_fn("dz_test_drag_destination")
+pub fn dz_test_drag_destination(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> u64 {
+    provide { std.Unsafe, mac.Runtime, ShellCommon } { load_g(globals()).window }
+}
+@c_fn("dz_test_drag_mask")
+pub fn dz_test_drag_mask(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> u64 { 21 }
+@c_fn("dz_test_drag_image_location")
+pub fn dz_test_drag_image_location(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> mac.NsPoint {
+    provide { std.Unsafe, mac.Runtime } {
+        mac.NsPoint { x: read_ivar_f64(this, std.ffi.cstr_static("_locx")), y: read_ivar_f64(this, std.ffi.cstr_static("_locy")) }
+    }
+}
+@c_fn("dz_test_drag_image")
+pub fn dz_test_drag_image(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> u64 { 0 }
+@c_fn("dz_test_drag_source")
+pub fn dz_test_drag_source(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> u64 { 0 }
+@c_fn("dz_test_drag_sequence")
+pub fn dz_test_drag_sequence(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> i64 { 1 }
+@c_fn("dz_test_drag_slide")
+pub fn dz_test_drag_slide(this: std.ffi.Ptr<u8>, cmd: mac.Sel, move point: mac.NsPoint) {}
+@c_fn("dz_test_drag_spring")
+pub fn dz_test_drag_spring(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> i64 { 0 }
+@c_fn("dz_test_drag_reset")
+pub fn dz_test_drag_reset(this: std.ffi.Ptr<u8>, cmd: mac.Sel) {}
+@c_fn("dz_test_drag_enumerate")
+pub fn dz_test_drag_enumerate(this: std.ffi.Ptr<u8>, cmd: mac.Sel, opts: u64, view: u64, classes: u64, search: u64, block: u64) {}
+@c_fn("dz_test_drag_pasteboard")
+pub fn dz_test_drag_pasteboard(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> u64 {
+    provide { std.Unsafe, mac.Runtime } { read_ivar_u64(this, std.ffi.cstr_static("_pasteboard")) }
+}
+@c_fn("dz_test_drag_location")
+pub fn dz_test_drag_location(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> mac.NsPoint {
+    provide { std.Unsafe, mac.Runtime } {
+        mac.NsPoint { x: read_ivar_f64(this, std.ffi.cstr_static("_locx")), y: read_ivar_f64(this, std.ffi.cstr_static("_locy")) }
+    }
+}
+@c_fn("dz_test_drag_formation")
+pub fn dz_test_drag_formation(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> i64 { 0 }
+@c_fn("dz_test_drag_set_formation")
+pub fn dz_test_drag_set_formation(this: std.ffi.Ptr<u8>, cmd: mac.Sel, v: i64) {}
+@c_fn("dz_test_drag_animates")
+pub fn dz_test_drag_animates(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> bool { false }
+@c_fn("dz_test_drag_set_animates")
+pub fn dz_test_drag_set_animates(this: std.ffi.Ptr<u8>, cmd: mac.Sel, v: bool) {}
+@c_fn("dz_test_drag_count")
+pub fn dz_test_drag_count(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> i64 { 0 }
+@c_fn("dz_test_drag_set_count")
+pub fn dz_test_drag_set_count(this: std.ffi.Ptr<u8>, cmd: mac.Sel, v: i64) {}
+
+priv fn nsstring_or_empty(s: str) -> mac.Obj needs { mac.Runtime, mac.Foundation } {
+    mac.nsstring_str(s) ?? mac.obj_from(0)
+}
+
+priv fn add_menu_item(menu: mac.Obj, title: mac.Obj, key: mac.Obj, mods: u64, tag: i64, target: mac.Obj) -> mac.Obj needs { mac.Runtime, mac.Foundation, ShellServices } {
+    defer mac.release_obj(title)
+    let pick = mac.sel_static(std.ffi.cstr_static("pick:"))
+    let item = ShellServices.menu_add_item(menu, title, mac.sel_raw(pick), key) ?? { return mac.obj_from(0) }
+    if mac.string_length(key) > 0u64 { ShellServices.item_set_mods(item, mods) }
+    ShellServices.item_set_target(item, target)
+    ShellServices.item_set_tag(item, tag)
+    item
+}
+
+priv fn add_menu_action(menu: mac.Obj, title: mac.Obj, action: mac.Sel, key: mac.Obj, mods: u64) needs { mac.Runtime, mac.Foundation, ShellServices } {
+    defer mac.release_obj(title)
+    if ShellServices.menu_add_item(menu, title, mac.sel_raw(action), key) is .Some(item) {
+        if mac.string_length(key) > 0u64 { ShellServices.item_set_mods(item, mods) }
+    }
+}
+
+priv fn menu_rule(menu: mac.Obj) needs { mac.Runtime, ShellServices } {
+    ShellServices.menu_add(menu, ShellServices.menu_separator(ShellServices.nsmenuitem_cls()))
+}
+
+priv fn menu_submenu(parent: mac.Obj, title: mac.Obj) -> mac.Obj needs { mac.Runtime, mac.Foundation, ShellServices } {
+    let alloc = mac.Foundation.alloc(menu_class())
+    let menu = ShellServices.menu_init_title(alloc, title) ?? mac.obj_from(0)
+    let empty = nsstring_or_empty("")
+    let item = ShellServices.menu_add_item(parent, title, 0u64, empty) ?? { return menu }
+    mac.release_obj(empty)
+    ShellServices.item_set_submenu(item, menu)
+    menu
+}
+
+priv fn split_utf8(ptr: u64, len: u64) -> Vec<mac.Obj> needs { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon } {
+    let out: Vec<mac.Obj> = []
+    if len == 0u64 { return out }
+    let mut_i: u64 = 0
+    let start: u64 = 0
+    while mut_i <= len {
+        if mut_i == len || read_byte(ptr + mut_i) == 0u8 {
+            let part = bytes_vec(ptr + start, mut_i - start)
+            out.push(mac.nsstring_bytes(part) ?? nsstring_or_empty(""))
+            start = mut_i + 1u64
+        }
+        mut_i += 1
+    }
+    out
+}
+
+priv fn release_strings(list: Vec<mac.Obj>) needs { mac.Runtime } {
+    for s in list { mac.release_obj(s) }
+}
+
+priv fn menus_install() needs { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+    let addr = globals()
+    let g = load_g(addr)
+    let app = ns_app()
+    if app == 0u64 { return }
+    let app_obj = mac.obj_from(app)
+    let bar = ShellServices.app_main_menu(app_obj) ?? { return }
+    if g.menus_done != 0u64 || ShellServices.menu_count(bar) < 4 { return }
+    g.menus_done = 1
+    let target = mac.Foundation.init(mac.Foundation.alloc(menu_target_class()))
+    g.menu_target = mac.obj_raw(target)
+    store_g(addr, g)
+
+    let cmd = 1u64 << 20
+    let shift = 1u64 << 17
+    let alt = 1u64 << 19
+    let ctrl = 1u64 << 18
+    let app_menu = ShellServices.item_submenu(ShellServices.menu_item_at(bar, 0)) ?? { return }
+    let edit_menu = ShellServices.item_submenu(ShellServices.menu_item_at(bar, 1)) ?? { return }
+    // Keep Edit's keys (Find, Paste and Match Style) reaching the app as keys, like File's DzMenu.
+    // ui's match_blood_edit_key still intercepts the standard Edit chords before performKeyEquivalent:.
+    mac.Runtime.object_set_class(edit_menu, menu_class())
+    let window_menu = ShellServices.item_submenu(ShellServices.menu_item_at(bar, 3)) ?? { return }
+
+    let about_title = mac.nsstring_str("About ") ?? { return }
+    let app_title = ShellServices.menu_title(app_menu)
+    let about_text = mac.string_append(about_title, app_title)
+    mac.release_obj(about_title)
+    let about_alloc = mac.Foundation.alloc(ShellServices.nsmenuitem_cls())
+    let about_action = mac.sel_static(std.ffi.cstr_static("orderFrontStandardAboutPanel:"))
+    let empty = nsstring_or_empty("")
+    let about = ShellServices.item_init(about_alloc, about_text, mac.sel_raw(about_action), empty) ?? mac.obj_from(0)
+    defer mac.release_obj(about)
+    let settings_title = nsstring_or_empty("Settings…")
+    defer mac.release_obj(settings_title)
+    let settings_alloc = mac.Foundation.alloc(ShellServices.nsmenuitem_cls())
+    let pick = mac.sel_static(std.ffi.cstr_static("pick:"))
+    let settings = ShellServices.item_init(settings_alloc, settings_title, mac.sel_raw(pick), empty) ?? mac.obj_from(0)
+    defer mac.release_obj(settings)
+    ShellServices.item_set_target(settings, target)
+    ShellServices.item_set_tag(settings, 0)
+    ShellServices.menu_insert(app_menu, about, 0)
+    ShellServices.menu_insert(app_menu, ShellServices.menu_separator(ShellServices.nsmenuitem_cls()), 1)
+    ShellServices.menu_insert(app_menu, settings, 2)
+    ShellServices.menu_insert(app_menu, ShellServices.menu_separator(ShellServices.nsmenuitem_cls()), 3)
+
+    let file_title = nsstring_or_empty("File")
+    let file_menu = menu_submenu(bar, file_title)
+    defer mac.release_obj(file_menu)
+    mac.release_obj(file_title)
+    let n = nsstring_or_empty("n")
+    let _ = add_menu_item(file_menu, nsstring_or_empty("New"), n, cmd, 1, target)
+    mac.release_obj(n)
+    let o = nsstring_or_empty("o")
+    let _ = add_menu_item(file_menu, nsstring_or_empty("Open…"), o, cmd, 2, target)
+    mac.release_obj(o)
+    menu_rule(file_menu)
+    let w = nsstring_or_empty("w")
+    let _ = add_menu_item(file_menu, nsstring_or_empty("Close"), w, cmd, TAG_CLOSE, target)
+    mac.release_obj(w)
+    let s = nsstring_or_empty("s")
+    let _ = add_menu_item(file_menu, nsstring_or_empty("Save…"), s, cmd, 3, target)
+    let _ = add_menu_item(file_menu, nsstring_or_empty("Save As…"), s, cmd | shift, 4, target)
+    mac.release_obj(s)
+    menu_rule(file_menu)
+    let p = nsstring_or_empty("p")
+    let _ = add_menu_item(file_menu, nsstring_or_empty("Print…"), p, cmd, 5, target)
+    mac.release_obj(p)
+
+    let paste_title = nsstring_or_empty("Paste")
+    let at = ShellServices.menu_index_of(edit_menu, paste_title) + 1
+    mac.release_obj(paste_title)
+    let match_title = nsstring_or_empty("Paste and Match Style")
+    let match_alloc = mac.Foundation.alloc(ShellServices.nsmenuitem_cls())
+    let v = nsstring_or_empty("v")
+    defer mac.release_obj(v)
+    let match_item = ShellServices.item_init(match_alloc, match_title, mac.sel_raw(pick), v) ?? mac.obj_from(0)
+    defer mac.release_obj(match_item)
+    ShellServices.item_set_mods(match_item, cmd | alt | shift)
+    ShellServices.item_set_target(match_item, target)
+    ShellServices.item_set_tag(match_item, TAG_PASTE_MATCH)
+    ShellServices.menu_insert(edit_menu, match_item, at)
+    mac.release_obj(match_title)
+    let del_title = nsstring_or_empty("Delete")
+    let del_alloc = mac.Foundation.alloc(ShellServices.nsmenuitem_cls())
+    let del_action = mac.sel_static(std.ffi.cstr_static("delete:"))
+    let del = ShellServices.item_init(del_alloc, del_title, mac.sel_raw(del_action), empty) ?? mac.obj_from(0)
+    defer mac.release_obj(del)
+    ShellServices.menu_insert(edit_menu, del, at + 1)
+    mac.release_obj(del_title)
+    mac.release_obj(empty)
+    menu_rule(edit_menu)
+    let f = nsstring_or_empty("f")
+    let _ = add_menu_item(edit_menu, nsstring_or_empty("Find…"), f, cmd, 6, target)
+    mac.release_obj(f)
+    let gkey = nsstring_or_empty("g")
+    let _ = add_menu_item(edit_menu, nsstring_or_empty("Find Next"), gkey, cmd, 7, target)
+    let _ = add_menu_item(edit_menu, nsstring_or_empty("Find Previous"), gkey, cmd | shift, 8, target)
+    mac.release_obj(gkey)
+
+    let sub_title = nsstring_or_empty("Substitutions")
+    let substitutions = menu_submenu(edit_menu, sub_title)
+    defer mac.release_obj(substitutions)
+    mac.release_obj(sub_title)
+    let empty_key = nsstring_or_empty("")
+    add_menu_action(substitutions, nsstring_or_empty("Show Substitutions"), mac.sel_static(std.ffi.cstr_static("orderFrontSubstitutionsPanel:")), empty_key, 0)
+    add_menu_action(substitutions, nsstring_or_empty("Smart Quotes"), mac.sel_static(std.ffi.cstr_static("toggleAutomaticQuoteSubstitution:")), empty_key, 0)
+    add_menu_action(substitutions, nsstring_or_empty("Smart Dashes"), mac.sel_static(std.ffi.cstr_static("toggleAutomaticDashSubstitution:")), empty_key, 0)
+    let trans_title = nsstring_or_empty("Transformations")
+    let transformations = menu_submenu(edit_menu, trans_title)
+    defer mac.release_obj(transformations)
+    mac.release_obj(trans_title)
+    add_menu_action(transformations, nsstring_or_empty("Make Upper Case"), mac.sel_static(std.ffi.cstr_static("uppercaseWord:")), empty_key, 0)
+    add_menu_action(transformations, nsstring_or_empty("Make Lower Case"), mac.sel_static(std.ffi.cstr_static("lowercaseWord:")), empty_key, 0)
+    add_menu_action(transformations, nsstring_or_empty("Capitalize"), mac.sel_static(std.ffi.cstr_static("capitalizeWord:")), empty_key, 0)
+    menu_rule(edit_menu)
+    add_menu_action(edit_menu, nsstring_or_empty("Start Dictation…"), mac.sel_static(std.ffi.cstr_static("startDictation:")), empty_key, 0)
+    let space = nsstring_or_empty(" ")
+    add_menu_action(edit_menu, nsstring_or_empty("Emoji & Symbols"), mac.sel_static(std.ffi.cstr_static("orderFrontCharacterPalette:")), space, cmd | ctrl)
+    mac.release_obj(space)
+
+    let close_title = nsstring_or_empty("Close")
+    let mut_close = ShellServices.menu_index_of(window_menu, close_title)
+    if mut_close < 0 {
+        let cw = nsstring_or_empty("Close Window")
+        mut_close = ShellServices.menu_index_of(window_menu, cw)
+        mac.release_obj(cw)
+    }
+    mac.release_obj(close_title)
+    if mut_close >= 0 { ShellServices.menu_remove_at(window_menu, mut_close) }
+    menu_rule(window_menu)
+    add_menu_action(window_menu, nsstring_or_empty("Bring All to Front"), mac.sel_static(std.ffi.cstr_static("arrangeInFront:")), empty_key, 0)
+    mac.release_obj(empty_key)
+
+    let help_title = nsstring_or_empty("Help")
+    let help_menu = menu_submenu(bar, help_title)
+    defer mac.release_obj(help_menu)
+    mac.release_obj(help_title)
+    g.help_menu = mac.obj_raw(help_menu)
+    store_g(addr, g)
+    ShellServices.app_set_help_menu(app_obj, help_menu)
+}
+
+@export("dz_menu_state")
+pub fn dz_menu_state(caps: u32, handled: u32, closes_tab: bool) {
+    provide { std.Unsafe, mac.Runtime, ShellCommon } {
+        let addr = globals()
+        let g = load_g(addr)
+        g.caps = caps.to_u64()
+        g.handled = handled.to_u64()
+        g.closes_tab = if closes_tab { 1 } else { 0 }
+        store_g(addr, g)
+    }
+}
+
+@export("dz_menu_help")
+pub fn dz_menu_help(titles: u64, len: u64) {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let g = load_g(globals())
+        if g.help_menu == 0u64 { return }
+        let menu = mac.obj_from(g.help_menu)
+        ShellServices.menu_remove_all(menu)
+        let parts = split_utf8(titles, len)
+        let mut_tag: i64 = TAG_HELP
+        let key = nsstring_or_empty("")
+        defer mac.release_obj(key)
+        for title in parts {
+            let _ = add_menu_item(menu, title, key, 0, mut_tag, mac.obj_from(g.menu_target))
+            mut_tag += 1
+        }
+    }
+}
+
+priv fn find_item(menu: mac.Obj, title: mac.Obj) -> Option<mac.Obj> needs { mac.Runtime, mac.Foundation, ShellServices } {
+    let items = ShellServices.menu_items(menu)
+    let count = mac.nsarray_count(items)
+    let i: u64 = 0
+    while i < count {
+        let item = mac.nsarray_at(items, i)
+        let sub = ShellServices.item_submenu(item)
+        let t = ShellServices.item_title(item)
+        if sub is .None && mac.string_eq(t, title) { return .Some(item) }
+        if sub is .Some(s) {
+            if find_item(s, title) is .Some(inside) { return .Some(inside) }
+        }
+        i += 1
+    }
+    .None
+}
+
+@export("dz_test_menu")
+pub fn dz_test_menu(title: u64, len: u64) -> u32 {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices, ShellEvents } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let app = ns_app()
+        if app == 0u64 { return 0 }
+        let app_obj = mac.obj_from(app)
+        let bar = ShellServices.app_main_menu(app_obj) ?? { return 0 }
+        let text = string_of(title, len)
+        let found = find_item(bar, text)
+        mac.release_obj(text)
+        let item = found ?? { return 0 }
+        let g = load_g(globals())
+        let target_raw = match ShellServices.item_target(item) {
+            .Some(t) => mac.obj_raw(t),
+            .None => g.view,
+        }
+        if target_raw == 0u64 { return 1 }
+        let target = mac.obj_from(target_raw)
+        let action = ShellServices.item_action(item)
+        if !ShellServices.responds(target, mac.sel_from(action)) { return 1 }
+        let on = match ShellServices.item_target(item) {
+            .Some(_) => validate_menu_item(item),
+            .None => ShellEvents.view_validate_ui(target, item),
+        }
+        if !on { return 1 }
+        let _ = ShellServices.app_send_action(app_obj, action, target, item)
+        2
+    }
+}
+
+// File panels
+
+@export("dz_panel_show")
+pub fn dz_panel_show(kind: u32, multiple: bool, texts: u64, len: u64, filters: u64, filters_len: u64) -> bool {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices, objc.BlockSys, ShellBlocks } {
+        let addr = globals()
+        let g = load_g(addr)
+        if g.panel_open != 0u64 || g.window == 0u64 { return false }
+        if g.hidden != 0u64 {
+            let picked = mac.obj_from(g.picked)
+            note_later(native_event(DZ_PANEL, 0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0, 0, 0, text_keep(mac.retain_obj(picked))))
+            return true
+        }
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let panel = if kind == 1u32 {
+            ShellServices.save_panel(ShellServices.savepanel_cls())
+        } else {
+            ShellServices.open_panel(ShellServices.openpanel_cls())
+        } ?? { return false }
+        let panel = mac.retain_obj(panel)
+        if kind != 1u32 {
+            ShellServices.open_set_files(panel, kind == 0u32)
+            ShellServices.open_set_dirs(panel, kind == 2u32)
+            ShellServices.open_set_create(panel, kind == 2u32)
+            ShellServices.open_set_multiple(panel, multiple)
+        }
+        let parts = split_utf8(texts, len)
+        if parts.len() > 0u64 && mac.string_length(parts[0]) > 0u64 {
+            ShellServices.panel_set_title(panel, parts[0])
+            ShellServices.panel_set_message(panel, parts[0])
+        }
+        if parts.len() > 1u64 && mac.string_length(parts[1]) > 0u64 { ShellServices.panel_set_prompt(panel, parts[1]) }
+        if parts.len() > 2u64 && mac.string_length(parts[2]) > 0u64 {
+            let path = parts[2]
+            let folder = false
+            let exists = mac.Foundation.file_exists(
+                mac.Foundation.default_manager(mac.Foundation.file_manager_cls()), path, mut folder,
+            )
+            let dir_path = if exists && folder { path } else { ShellServices.string_parent(path) }
+            if mac.url_file(dir_path) is .Some(u) { ShellServices.panel_set_dir(panel, u) }
+            if kind == 1u32 && !folder { ShellServices.panel_set_name(panel, mac.string_last_component(path)) }
+        }
+        let filter_parts = split_utf8(filters, filters_len)
+        let types = mac.nsarray_new()
+        for ext in filter_parts {
+            if ShellServices.uttype_for(ShellServices.uttype_cls(), ext) is .Some(t) { mac.nsarray_add(types, t) }
+            mac.release_obj(ext)
+        }
+        if mac.nsarray_count(types) > 0u64 { ShellServices.panel_set_types(panel, types) }
+        mac.release_obj(types)
+        for part in parts { mac.release_obj(part) }
+
+        g.panel = mac.obj_raw(panel)
+        g.panel_open = 1
+        store_g(addr, g)
+
+        let panel_raw = mac.obj_raw(panel)
+        let block = ShellBlocks.make_panel_response() { response =>
+            panel_response(panel_raw, kind, response)
+        }
+        defer objc.block_release(block)
+        ShellServices.panel_begin(panel, mac.obj_from(g.window), block)
+        true
+    }
+}
+
+@export("dz_test_pick")
+pub fn dz_test_pick(paths: u64, len: u64) {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon } {
+        let addr = globals()
+        let g = load_g(addr)
+        let bytes = bytes_vec(paths, len)
+        let data = mac.nsdata_from_bytes(bytes)
+        if g.picked != 0u64 { mac.release_obj(mac.obj_from(g.picked)) }
+        g.picked = mac.obj_raw(data)
+        store_g(addr, g)
+    }
+}
+
+@export("dz_panel_is_open")
+pub fn dz_panel_is_open() -> bool {
+    provide { std.Unsafe, mac.Runtime, ShellCommon } { load_g(globals()).panel_open != 0u64 }
+}
+
+@export("dz_panel_cancel")
+pub fn dz_panel_cancel() {
+    provide { std.Unsafe, mac.Runtime, ShellCommon, ShellServices } {
+        let g = load_g(globals())
+        if g.panel != 0u64 && g.window != 0u64 {
+            ShellServices.window_end_sheet(mac.obj_from(g.window), mac.obj_from(g.panel), 0)
+        }
+    }
+}
+
+extern service ShellBlocks {
+    @objc_block("repeatable")
+    fn make_panel_response(f: (i64) -> ()) -> objc.ObjcBlock<fn(i64) -> ()>;
+    @objc_block("repeatable")
+    fn make_compose(f: () -> ()) -> objc.ObjcBlock<fn() -> ()>;
+}
+
+priv fn panel_response(panel_raw: u64, kind: u32, response: i64) needs { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+    let pool = mac.pool_push()
+    defer mac.pool_pop(pool)
+    let panel = mac.obj_from(panel_raw)
+    let urls = mac.nsarray_new()
+    if response == 1 {
+        if kind == 1u32 {
+            if ShellServices.panel_url(panel) is .Some(u) { mac.nsarray_add(urls, u) }
+        } else {
+            let list = ShellServices.panel_urls(panel)
+            let count = mac.nsarray_count(list)
+            let i: u64 = 0
+            while i < count { mac.nsarray_add(urls, mac.nsarray_at(list, i)); i += 1 }
+        }
+    }
+    let data = join_url_paths(urls)
+    mac.release_obj(urls)
+    let addr = globals()
+    let g = load_g(addr)
+    g.panel = 0
+    g.panel_open = 0
+    store_g(addr, g)
+    mac.release_obj(panel)
+    note_later(native_event(DZ_PANEL, 0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0, 0, 0, text_keep(data)))
+}
+
+// Clipboard
+
+priv fn board() -> mac.Obj needs { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+    let g = load_g(globals())
+    if g.board != 0u64 { return mac.obj_from(g.board) }
+    ShellServices.general_pasteboard(ShellServices.pasteboard_cls())
+}
+
+@export("dz_clip_private")
+pub fn dz_clip_private(on: bool) {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+        let addr = globals()
+        let g = load_g(addr)
+        if g.board != 0u64 {
+            ShellServices.pasteboard_release_globally(mac.obj_from(g.board))
+            mac.release_obj(mac.obj_from(g.board))
+            g.board = 0
+        }
+        if on {
+            if ShellServices.unique_pasteboard(ShellServices.pasteboard_cls()) is .Some(b) {
+                g.board = mac.obj_raw(mac.retain_obj(b))
+            }
+        }
+        store_g(addr, g)
+    }
+}
+
+@export("dz_clip_count")
+pub fn dz_clip_count() -> i64 {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        ShellServices.pasteboard_change_count(board())
+    }
+}
+
+@export("dz_clip_clear")
+pub fn dz_clip_clear() {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let _ = ShellServices.pasteboard_clear(board())
+    }
+}
+
+@export("dz_clip_add")
+pub fn dz_clip_add(kind: u64, kind_len: u64, bytes: u64, bytes_len: u64) -> bool {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let type_name = string_of(kind, kind_len)
+        defer mac.release_obj(type_name)
+        let data = mac.nsdata_from_bytes(bytes_vec(bytes, bytes_len))
+        defer mac.release_obj(data)
+        ShellServices.pasteboard_set_data(board(), data, type_name)
+    }
+}
+
+@export("dz_clip_read")
+pub fn dz_clip_read(kind: u64, kind_len: u64, out: u64, cap: u64) -> u64 {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let type_name = string_of(kind, kind_len)
+        defer mac.release_obj(type_name)
+        match ShellServices.pasteboard_data(board(), type_name) {
+            .Some(data) => copy_out(data, out, cap)
+            .None => 0,
+        }
+    }
+}
+
+@export("dz_clip_text")
+pub fn dz_clip_text(out: u64, cap: u64) -> u64 {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let b = board()
+        let string_type = mac.obj_from(global_u64(ShellServices.key_type_string()))
+        let mut_text: Option<mac.Obj> = ShellServices.pasteboard_string(b, string_type)
+        if mut_text is .None {
+            let html_type = mac.obj_from(global_u64(ShellServices.key_type_html()))
+            if ShellServices.pasteboard_data(b, html_type) is .Some(html) {
+                let options = mac.nsdict_new()
+                defer mac.release_obj(options)
+                mac.nsdict_set(options, mac.obj_from(global_u64(ShellServices.key_html_type())), mac.obj_from(global_u64(ShellServices.key_doc_type())))
+                mac.nsdict_set(options, mac.Foundation.number_uint(mac.Foundation.nsnumber_cls(), 4u32), mac.obj_from(global_u64(ShellServices.key_char_encoding())))
+                let alloc = mac.Foundation.alloc(ShellServices.attributed_cls())
+                let attrs = 0u64
+                if ShellServices.attributed_init_data(alloc, html, options, mut attrs, 0) is .Some(attributed) {
+                    defer mac.release_obj(attributed)
+                    let text = ShellServices.attributed_string(attributed)
+                    let data = mac.string_data_utf8(text) ?? { return 0 }
+                    return copy_out(data, out, cap)
+                }
+            }
+        }
+        let text = mut_text ?? { return 0 }
+        let data = mac.string_data_utf8(text) ?? { return 0 }
+        copy_out(data, out, cap)
+    }
+}
+
+priv fn join_url_paths(urls: mac.Obj) -> mac.Obj needs { mac.Runtime, mac.Foundation } {
+    let bytes = std.bytes.Bytes.new()
+    let count = mac.nsarray_count(urls)
+    let i: u64 = 0
+    while i < count {
+        if i > 0u64 { bytes.push_byte(0) }
+        if mac.url_path(mac.nsarray_at(urls, i)) is .Some(path) { bytes.push_bytes(mac.nsstring_utf8_bytes(path)) }
+        i += 1
+    }
+    mac.nsdata_from_bytes(bytes.view_of())
+}
+
+@export("dz_clip_files")
+pub fn dz_clip_files(out: u64, cap: u64) -> u64 {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let classes = mac.nsarray_new()
+        defer mac.release_obj(classes)
+        mac.nsarray_add(classes, mac.obj_from(mac.cls_raw(mac.Foundation.nsurl_cls())))
+        let options = mac.nsdict_new()
+        defer mac.release_obj(options)
+        mac.nsdict_set(options, mac.Foundation.number_bool(mac.Foundation.nsnumber_cls(), true), mac.obj_from(global_u64(ShellServices.key_read_file_urls())))
+        let urls = ShellServices.pasteboard_read_objects(board(), classes, .Some(options))
+        let data = join_url_paths(urls)
+        defer mac.release_obj(data)
+        copy_out(data, out, cap)
+    }
+}
+
+@export("dz_clip_write_files")
+pub fn dz_clip_write_files(paths: u64, len: u64) -> bool {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let parts = split_utf8(paths, len)
+        let urls = mac.nsarray_new()
+        defer mac.release_obj(urls)
+        for part in parts {
+            if mac.url_file(part) is .Some(url) { mac.nsarray_add(urls, url) }
+            mac.release_obj(part)
+        }
+        let b = board()
+        let _ = ShellServices.pasteboard_clear(b)
+        ShellServices.pasteboard_write_objects(b, urls)
+    }
+}
+
+// Drags out of the window
+
+priv fn text_image(text: mac.Obj) -> mac.Obj needs { std.Unsafe, mac.Runtime, mac.Foundation, ShellServices } {
+    let attrs = mac.nsdict_new()
+    defer mac.release_obj(attrs)
+    let font = ShellServices.system_font(ShellServices.nsfont_cls(), 13.0) ?? { return mac.obj_from(0) }
+    let color = ShellServices.label_color(ShellServices.nscolor_cls()) ?? { return mac.obj_from(0) }
+    mac.nsdict_set(attrs, font, mac.obj_from(global_u64(ShellServices.key_font_attr())))
+    mac.nsdict_set(attrs, color, mac.obj_from(global_u64(ShellServices.key_color_attr())))
+    let alloc = mac.Foundation.alloc(ShellServices.attributed_cls())
+    let shown = ShellServices.attributed_init_string(alloc, text, .Some(attrs)) ?? { return mac.obj_from(0) }
+    defer mac.release_obj(shown)
+    let size = ShellServices.attributed_size(shown)
+    let w = size.width.max(1.0).min(480.0)
+    let h = size.height.max(1.0)
+    let img_alloc = mac.Foundation.alloc(ShellServices.nsimage_cls())
+    let img = ShellServices.image_init_size(img_alloc, mac.NsSize { width: w, height: h })
+    ShellServices.image_lock_focus(img)
+    ShellServices.attributed_draw(shown, mac.NsRect { origin: mac.NsPoint { x: 0.0, y: 0.0 }, size: mac.NsSize { width: w, height: h } })
+    ShellServices.image_unlock_focus(img)
+    img
+}
+
+@export("dz_drag_out")
+pub fn dz_drag_out(paths: u64, paths_len: u64, text: u64, text_len: u64, png: u64, png_len: u64, rect: u64, rect_len: u64) -> bool {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let g = load_g(globals())
+        if g.view == 0u64 || rect_len != 4u64 { return false }
+        let preview: Option<mac.Obj> = if png_len > 0u64 {
+            let data = mac.nsdata_from_bytes(bytes_vec(png, png_len))
+            let alloc = mac.Foundation.alloc(ShellServices.nsimage_cls())
+            let img = ShellServices.image_init_data(alloc, data)
+            mac.release_obj(data)
+            img
+        } else { .None }
+        defer mac.release_obj(preview ?? mac.obj_from(0))
+        let items = mac.nsarray_new()
+        let rx = read_f32(rect).to_f64()
+        let ry = read_f32(rect + 4).to_f64()
+        let rw = read_f32(rect + 8).to_f64()
+        let rh = read_f32(rect + 12).to_f64()
+        let path_parts = split_utf8(paths, paths_len)
+        for path in path_parts {
+            if mac.url_file(path) is .Some(url) {
+                let item_alloc = mac.Foundation.alloc(ShellServices.dragging_item_cls())
+                if ShellServices.dragging_item_init(item_alloc, url) is .Some(item) {
+                    let image = match preview {
+                        .Some(p) => p,
+                        .None => ShellServices.workspace_icon(ShellServices.shared_workspace(ShellServices.workspace_cls()), path) ?? mac.obj_from(0),
+                    }
+                    let mut_frame = mac.NsRect { origin: mac.NsPoint { x: rx, y: ry }, size: mac.NsSize { width: rw, height: rh } }
+                    if preview is .None && !mac.obj_is_nil(image) { mut_frame.size = ShellServices.image_size(image) }
+                    if !mac.obj_is_nil(image) { ShellServices.dragging_item_frame(item, mut_frame, image) }
+                    mac.nsarray_add(items, item)
+                    mac.release_obj(item)
+                }
+            }
+            mac.release_obj(path)
+        }
+        if mac.nsarray_count(items) == 0u64 && text_len > 0u64 {
+            let shown = string_of(text, text_len)
+            let writer = ShellServices.new_obj(ShellServices.pasteboard_item_cls())
+            let string_type = mac.obj_from(global_u64(ShellServices.key_type_string()))
+            let _ = ShellServices.pasteboard_item_set_string(writer, shown, string_type)
+            let item_alloc = mac.Foundation.alloc(ShellServices.dragging_item_cls())
+            if ShellServices.dragging_item_init(item_alloc, writer) is .Some(item) {
+                let image = match preview {
+                    .Some(p) => p,
+                    .None => text_image(shown),
+                }
+                let size = match preview {
+                    .Some(_) => mac.NsSize { width: rw, height: rh },
+                    .None => if !mac.obj_is_nil(image) { ShellServices.image_size(image) } else { mac.NsSize { width: 1.0, height: 1.0 } },
+                }
+                if !mac.obj_is_nil(image) { ShellServices.dragging_item_frame(item, mac.NsRect { origin: mac.NsPoint { x: rx, y: ry }, size }, image) }
+                if preview is .None { mac.release_obj(image) }
+                mac.nsarray_add(items, item)
+                mac.release_obj(item)
+            }
+            mac.release_obj(writer)
+            mac.release_obj(shown)
+        }
+        if mac.nsarray_count(items) == 0u64 { mac.release_obj(items); return false }
+        let addr = globals()
+        let g2 = load_g(addr)
+        if g2.drag_items != 0u64 { mac.release_obj(mac.obj_from(g2.drag_items)) }
+        g2.drag_items = mac.obj_raw(items)
+        store_g(addr, g2)
+        if g.hidden != 0u64 { return true }
+
+        let app = ns_app()
+        let mut_event: Option<mac.Obj> = if app != 0u64 { ShellServices.app_current_event(mac.obj_from(app)) } else { .None }
+        let event = match mut_event {
+            .Some(e) => if ShellServices.event_type(e) == 6u64 { e } else { mac.obj_from(0) },
+            .None => mac.obj_from(0),
+        }
+        let ev = if mac.obj_is_nil(event) {
+            let window = mac.obj_from(g.window)
+            let loc = ShellServices.window_mouse_location(window)
+            ShellServices.mouse_event(
+                ShellServices.nsevent_cls(), 6, loc, 0, mac.system_uptime(), ShellServices.window_number(window),
+                .None, 0, 1, 1.0,
+            ) ?? { return false }
+        } else { event }
+        let source = if g.drag_source != 0u64 {
+            mac.obj_from(g.drag_source)
+        } else {
+            let made = ShellServices.new_obj(drag_source_class())
+            let g3 = load_g(addr)
+            g3.drag_source = mac.obj_raw(made)
+            store_g(addr, g3)
+            made
+        }
+        match ShellServices.view_begin_drag(mac.obj_from(g.view), items, ev, source) {
+            .Some(session) => {
+                ShellServices.session_set_animates(session, true)
+                true
+            }
+            .None => false,
+        }
+    }
+}
+
+@export("dz_test_drag_items")
+pub fn dz_test_drag_items(out: u64, cap: u64) -> u64 {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let g = load_g(globals())
+        let said = mac.nsarray_new()
+        defer mac.release_obj(said)
+        if g.drag_items != 0u64 {
+            let items = mac.obj_from(g.drag_items)
+            let count = mac.nsarray_count(items)
+            let i: u64 = 0
+            while i < count {
+                let item = mac.nsarray_at(items, i)
+                let writer = ShellServices.dragging_item_item(item)
+                let url_cls = mac.Foundation.nsurl_cls()
+                let value = if ShellServices.is_kind(writer, url_cls) {
+                    mac.url_path(writer) ?? mac.obj_from(0)
+                } else {
+                    ShellServices.pasteboard_item_string(writer, mac.obj_from(global_u64(ShellServices.key_type_string()))) ?? mac.obj_from(0)
+                }
+                if !mac.obj_is_nil(value) { mac.nsarray_add(said, value) }
+                i += 1
+            }
+        }
+        let data = join_nsstrings(said)
+        defer mac.release_obj(data)
+        copy_out(data, out, cap)
+    }
+}
+
+@export("dz_test_drop")
+pub fn dz_test_drop(step: u32, x: f32, y: f32, paths: u64, paths_len: u64, text: u64, text_len: u64) -> u32 {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let addr = globals()
+        let g = load_g(addr)
+        if g.view == 0u64 { return 0 }
+        let view = mac.obj_from(g.view)
+        let fresh = g.test_drag == 0u64
+        let drag = if fresh {
+            let made = ShellServices.new_obj(test_drag_class())
+            let g2 = load_g(addr)
+            g2.test_drag = mac.obj_raw(made)
+            store_g(addr, g2)
+            made
+        } else { mac.obj_from(g.test_drag) }
+        let local = ShellServices.view_convert_to(view, mac.NsPoint { x: x.to_f64(), y: y.to_f64() }, .None)
+        let drag_ptr = mac.obj_from(mac.obj_raw(drag))
+        let raw = std.ffi.Ptr.from_raw<u8>(mac.obj_raw(drag))
+        write_ivar_f64(raw, std.ffi.cstr_static("_locx"), local.x)
+        write_ivar_f64(raw, std.ffi.cstr_static("_locy"), local.y)
+        if fresh {
+            let board = ShellServices.unique_pasteboard(ShellServices.pasteboard_cls()) ?? { return 0 }
+            let things = mac.nsarray_new()
+            let path_parts = split_utf8(paths, paths_len)
+            for path in path_parts {
+                if mac.url_file(path) is .Some(url) { mac.nsarray_add(things, url) }
+                mac.release_obj(path)
+            }
+            if text_len > 0u64 {
+                let t = string_of(text, text_len)
+                mac.nsarray_add(things, t)
+                mac.release_obj(t)
+            }
+            let _ = ShellServices.pasteboard_clear(board)
+            let _ = ShellServices.pasteboard_write_objects(board, things)
+            mac.release_obj(things)
+            write_ivar_u64(raw, std.ffi.cstr_static("_pasteboard"), mac.obj_raw(board))
+        }
+        let _ = drag_ptr
+        let mut_result: u32 = 0
+        if step == 0u32 {
+            mut_result = if fresh { ShellServices.view_dragging_entered(view, drag) } else { ShellServices.view_dragging_updated(view, drag) }.to_u32()
+        } else {
+            if step == 1u32 { ShellServices.view_dragging_exited(view, drag) }
+            else { mut_result = if ShellServices.view_perform_drop(view, drag) { 1 } else { 0 } }
+            let braw = read_ivar_u64(raw, std.ffi.cstr_static("_pasteboard"))
+            if braw != 0u64 { ShellServices.pasteboard_release_globally(mac.obj_from(braw)) }
+            mac.release_obj(drag)
+            let g3 = load_g(addr)
+            g3.test_drag = 0
+            store_g(addr, g3)
+        }
+        mut_result
+    }
+}
+
+@export("dz_open_url")
+pub fn dz_open_url(url: u64, len: u64) -> bool {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let text = string_of(url, len)
+        defer mac.release_obj(text)
+        let parsed = mac.url_string(text) ?? { return false }
+        let g = load_g(globals())
+        if g.hidden != 0u64 { return false }
+        ShellServices.workspace_open_url(ShellServices.shared_workspace(ShellServices.workspace_cls()), parsed)
+    }
+}
+
+@export("dz_reveal")
+pub fn dz_reveal(path: u64, len: u64) {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let g = load_g(globals())
+        if g.hidden != 0u64 { return }
+        let text = string_of(path, len)
+        defer mac.release_obj(text)
+        if mac.url_file(text) is .Some(url) {
+            let urls = mac.nsarray_new()
+            defer mac.release_obj(urls)
+            mac.nsarray_add(urls, url)
+            ShellServices.workspace_reveal(ShellServices.shared_workspace(ShellServices.workspace_cls()), urls)
+        }
+    }
+}
+
+@export("dz_reduce_motion")
+pub fn dz_reduce_motion() -> bool {
+    provide { std.Unsafe, mac.Runtime, ShellCommon, ShellServices } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        ShellServices.workspace_reduce_motion(ShellServices.shared_workspace(ShellServices.workspace_cls()))
+    }
+}

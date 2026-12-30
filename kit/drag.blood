@@ -1,0 +1,392 @@
+namespace kit
+
+@derive(Copy, Eq)
+enum DragPhase { Idle, Armed, Active, Dropping }
+
+struct DragState {
+    phase: DragPhase = .Idle
+    /// The list or the kind of thing being dragged, and which one.
+    name: str = ""
+    item: u64 = 0
+    node: ui.Id = ui.Id.none()
+    /// Whether it's from a list that reorders.
+    list: bool = false
+    free: bool = false
+    cancel_outside: bool = false
+    cols: u64 = 1
+    threshold: f32 = 4.0
+    from_x: f32 = 0.0
+    from_y: f32 = 0.0
+    /// Where the thing was when taken.
+    rect: ui.Rect = ui.Rect.zero()
+    area: ui.Rect = ui.Rect.zero()
+    /// The items as laid out, in the order they're shown, and which place the dragged one has.
+    slots: Vec<(u64, ui.Rect)> = []
+    insert: u64 = 0
+    /// The target under the pointer.
+    over: ui.Id = ui.Id.none()
+    /// Frames since it was let go.
+    after: u64 = 0
+    stepped: u64 = 0
+}
+
+fn State.dragging_now(s: State) -> bool { s.drag.phase == .Active || s.drag.phase == .Dropping }
+
+/// Which item of the list or kind `name` is being dragged.
+pub fn State.dragged(s: State, name: str) -> Option<u64> {
+    if s.dragging_now() && s.drag.name == name { .Some(s.drag.item) } else { .None }
+}
+
+/// Whether what's dragged would be dropped on the node `id`: `v.scope_id().child(key)` for a box.
+pub fn State.drag_over(s: State, id: ui.Id) -> bool { s.dragging_now() && !id.is_none() && s.drag.over == id }
+
+pub struct Order {
+    pub gap: f32 = 0.0
+    /// More than one makes a grid, filled row by row.
+    pub cols: u64 = 1
+    pub threshold: f32 = 4.0
+    /// The dragged item follows the pointer anywhere, not only along the list.
+    pub free: bool = false
+    /// Letting go outside of the list leaves it as it was.
+    pub cancel_outside: bool = false
+    /// Draws a dashed outline where the item would go.
+    pub slot: bool = false
+}
+
+/// A list whose items are put in another order by dragging them. `item` draws the one with the
+/// number it's given. Draw the one under the pointer with `drag_preview`, with the same `name`.
+pub fn reorder<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, k: State, name: str, o: Order, count: u64, moved: |u64, u64| -> Msg, item: |mut ui.View<Msg>, u64| -> ()) {
+    let outer = v.open_stack(name, ui.Box { w: .Fill, h: .Hug })
+    note(mut v, LIST_MARK, "$count ${o.cols} ${o.threshold.to_u64()} ${if o.free { "f" } else { "-" }}${if o.cancel_outside { "c" } else { "-" }} $name")
+    let box = ui.Box { w: .Fill, h: .Hug, gap: o.gap }
+    let list = if o.cols > 1 {
+        let tracks: Vec<ui.GridTrack> = []
+        for i in 0..o.cols { tracks.push(.Fr { n: 1.0 }) }
+        v.open_grid("list", box, tracks)
+    } else { v.open_col("list", box) }
+    let dragged: Option<u64> = if k.drag.list { k.dragged(name) } else { .None }
+    for i in shown_order(count, dragged, k.drag.insert) {
+        let held = dragged == .Some(i)
+        let style = v.style(ui.Style { opacity: if held { 0.0 } else { 1.0 } })
+        let g = v.open_stack_at("item", i, ui.Box { w: .Fill, h: .Hug })
+        v.stack("body", ui.Box { w: .Fill, h: .Hug, style }) { mut v => item(mut v, i) }
+        if held && o.slot { drop_slot(mut v, k.drag.rect.w, k.drag.rect.h) }
+        v.end(move g)
+        // Letting go presses it for the message to come.
+        if held && k.drag.insert != i { v.on_click(moved(i, k.drag.insert)) }
+    }
+    v.end(move list)
+    v.end(move outer)
+}
+
+fn shown_order(count: u64, dragged: Option<u64>, insert: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..count {
+        if dragged != .Some(i) { out.push(i) }
+    }
+    if dragged is .Some(i) && i < count { out.insert(std.num.min(insert, out.len()), i) ?? {} }
+    out
+}
+
+priv fn drop_slot<Msg: std.Clone>(mut v: ui.View<Msg>, w: f32, h: f32) {
+    let style = v.style(ui.Style { bg: .Some(ink_over(theme.SURFACE, theme.FILL)), radius: 8.0 })
+    v.rect("slot", ui.Box { w: .Fill, h: .Fill, style })
+    let size = ui.Size { w, h }
+    v.canvas_static("dashes", size) { mut c => paint_dashed(mut c, ui.Rect.new(0.0 - 2.0, 0.0 - 2.0, w + 4.0, h + 4.0), theme.LINE_STRONG, 10.0, 2.0) }
+}
+
+/// A dashed outline along the inside of `r`.
+pub fn paint_dashed(mut c: ui.canvas.Ctx, r: ui.Rect, color: design.Color, radius: f32, width: f32) {
+    let st = ui.canvas.StrokeStyle { width, ink: ink(color) }
+    let x = r.x + width / 2.0
+    let y = r.y + width / 2.0
+    let w = r.w - width
+    let h = r.h - width
+    let q = (radius - width / 2.0).max(0.0)
+    let bend = q * PI / 2.0
+    let sides: [f32; 4] = [w - q * 2.0, h - q * 2.0, w - q * 2.0, h - q * 2.0]
+    let around = (sides[0] + sides[1] + bend * 2.0) * 2.0
+    let dash = width * 3.0
+    let pairs = std.f32.round(around / (dash * 2.0)).max(1.0).min(120.0)
+    let step = around / pairs / 2.0
+    for i in 0..pairs.to_u64() {
+        let from = i.to_f32() * step * 2.0
+        let to = from + step
+        let at: f32 = 0.0
+        for side in 0..4 {
+            let corner: [ui.canvas.Pt; 4] = [
+                ui.canvas.Pt { x: x + w - q, y: y + q }, ui.canvas.Pt { x: x + w - q, y: y + h - q },
+                ui.canvas.Pt { x: x + q, y: y + h - q }, ui.canvas.Pt { x: x + q, y: y + q },
+            ]
+            let start: [ui.canvas.Pt; 4] = [
+                ui.canvas.Pt { x: x + q, y }, ui.canvas.Pt { x: x + w, y: y + q },
+                ui.canvas.Pt { x: x + w - q, y: y + h }, ui.canvas.Pt { x, y: y + h - q },
+            ]
+            let dir: [ui.canvas.Pt; 4] = [
+                ui.canvas.Pt { x: 1.0, y: 0.0 }, ui.canvas.Pt { x: 0.0, y: 1.0 },
+                ui.canvas.Pt { x: 0.0 - 1.0, y: 0.0 }, ui.canvas.Pt { x: 0.0, y: 0.0 - 1.0 },
+            ]
+            let a = from.max(at) - at
+            let b = to.min(at + sides[side]) - at
+            if b > a {
+                c.line(ui.canvas.Pt { x: start[side].x + dir[side].x * a, y: start[side].y + dir[side].y * a },
+                    ui.canvas.Pt { x: start[side].x + dir[side].x * b, y: start[side].y + dir[side].y * b }, st)
+            }
+            at = at + sides[side]
+            let p = from.max(at) - at
+            let e = to.min(at + bend) - at
+            if e > p && q > 0.0 {
+                let turn = side.to_f32() * PI / 2.0 - PI / 2.0
+                c.arc(corner[side], q, turn + p / q, turn + e / q, st)
+            }
+            at = at + bend
+        }
+    }
+}
+
+/// Makes the box just closed something to drag: thing `item` of the kind `name`.
+pub fn draggable<Msg: std.Clone>(mut v: ui.View<Msg>, name: str, item: u64) { v.describe(0, "$DRAG_MARK$item $name") }
+
+/// Lets things of the kind `name` be dropped on the box just closed. `dropped` gets the thing's number.
+pub fn drops<Msg: std.Clone>(mut v: ui.View<Msg>, k: State, name: str, dropped: |u64| -> Msg) {
+    v.describe(0, "$DROP_MARK$name")
+    if k.dragged(name) is .Some(item) && k.drag.over == v.last_id() { v.on_click(dropped(item)) }
+}
+
+pub struct Preview {
+    pub style: ui.Style = ui.Style {}
+    /// Its shadow, on top of the style.
+    pub shadow: theme.Shadow = LIFT
+    /// How solid it is.
+    pub opacity: f32 = 1.0
+}
+
+pub const LIFT: theme.Shadow = theme.Shadow { offset: [0.0, 8.0], blur: 24.0, color: design.Color { r: 0, g: 0, b: 0, a: 90 } }
+
+/// What follows the pointer while an item of the list or kind `name` is dragged, as big as the
+/// item was. Give it straight inside `root`.
+pub fn drag_preview<Msg: std.Clone>(mut v: ui.View<Msg>, k: State, name: str, p: Preview, body: |mut ui.View<Msg>, u64| -> ()) {
+    let .Some(item) = k.dragged(name) else { return }
+    if k.drag.phase == .Dropping && k.drag.after > 0 { return }
+    let r = k.preview_rect()
+    let look = shadowed(p.style, p.shadow)
+    let style = v.style(ui.Style { overlay: true, blocks_input: false, opacity: p.opacity, ..look })
+    let g = open_layer_at(mut v, "drag:$name", r.x, r.y)
+    v.stack("preview", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style }) { mut v => body(mut v, item) }
+    v.decorative()
+    v.end(move g)
+}
+
+/// Where the thing under the pointer is drawn.
+pub fn State.preview_rect(s: State) -> ui.Rect {
+    let d = s.drag
+    let x = d.rect.x + s.x - d.from_x
+    let y = d.rect.y + s.y - d.from_y
+    if d.list && !d.free {
+        if d.cols <= 1 { x = d.rect.x }
+        x = x.min(d.area.x + d.area.w - d.rect.w).max(d.area.x)
+        y = y.min(d.area.y + d.area.h - d.rect.h).max(d.area.y)
+    }
+    ui.Rect.new(x, y, d.rect.w, d.rect.h)
+}
+
+/// Takes note of what a press could drag.
+fn State.drag_press<Msg>(mut s: State, w: ui.Scene<Msg>) {
+    s.drag = DragState {}
+    for f in field_marks(w) {
+        if w.rect_of(f.box) is .Some(r) && inside(r, s.x, s.y) { return }
+    }
+    let d = w.slab.v.decl
+    let shown = w.slab.shown
+    // The deepest one wins, which is declared last.
+    let best: u64 = 0
+    for m in marked(w, LIST_MARK) {
+        let outer = d.parent[m.node].to_u64()
+        let list = d.id[outer].child("list")
+        if m.node < best || !holds_press(w, outer, s.x, s.y) { continue }
+        let (count, rest) = cut_number(m.text)
+        let (cols, rest2) = cut_number(rest)
+        let (threshold, rest3) = cut_number(rest2)
+        let (flags, name) = cut_word(rest3)
+        for i in 0..count {
+            let id = list.child("item").index(i)
+            let .Some(r) = w.rect_of(id) else { continue }
+            if !inside(r, s.x, s.y) { continue }
+            best = m.node
+            s.drag = DragState {
+                phase: .Armed, name: name.clone(), item: i, insert: i, node: id, list: true, cols, threshold: threshold.to_f32()
+                free: flags.byte(0) == 'f', cancel_outside: flags.byte(1) == 'c', rect: r, area: w.rect_of(d.id[outer]) ?? r
+                from_x: s.x, from_y: s.y
+            }
+        }
+    }
+    for m in marked(w, DRAG_MARK) {
+        if m.node < best || !holds_press(w, m.node, s.x, s.y) { continue }
+        best = m.node
+        let (item, name) = cut_number(m.text)
+        s.drag = DragState { phase: .Armed, name, item, node: d.id[m.node], rect: shown.presented[m.node], from_x: s.x, from_y: s.y }
+    }
+}
+
+/// Whether a press at a point is on `node`, seen there and under nothing that blocks it.
+fn holds_press<Msg>(w: ui.Scene<Msg>, node: u64, x: f32, y: f32) -> bool {
+    let d = w.slab.v.decl
+    let shown = w.slab.shown
+    if !inside(shown.presented[node], x, y) || !in_clip(shown.clip[node], x, y) { return false }
+    for i in 0..d.id.len() {
+        let style = shown.style[i]
+        if !style.overlay || !style.blocks_input || !inside(shown.presented[i], x, y) { continue }
+        if !(i <= node && node < d.end[i].to_u64()) && i > node { return false }
+    }
+    true
+}
+
+/// An all-zero clip is none.
+fn in_clip(r: ui.Rect, x: f32, y: f32) -> bool { r == ui.Rect.zero() || inside(r, x, y) }
+
+fn State.drag_move<Msg>(mut s: State, w: ui.Scene<Msg>) -> bool {
+    if s.drag.phase == .Dropping { return true }
+    if s.drag.phase == .Armed {
+        let dx = s.x - s.drag.from_x
+        let dy = s.y - s.drag.from_y
+        if std.f32.sqrt(dx * dx + dy * dy) <= s.drag.threshold { return false }
+        s.drag.phase = .Active
+        s.stepped()
+        // The press isn't a click any more.
+        s.own_cancel = true
+        s.queue.push(.Cancel)
+    }
+    if s.drag.phase != .Active { return false }
+    s.drag_aim(w)
+    s.dirty = true
+    true
+}
+
+fn State.stepped(mut s: State) { s.drag.stepped = s.now }
+
+/// Works out where the dragged thing would go.
+fn State.drag_aim<Msg>(mut s: State, w: ui.Scene<Msg>) {
+    let was = s.drag.insert
+    let was_over = s.drag.over
+    if s.drag.list {
+        let n = s.drag.slots.len()
+        if s.drag.cancel_outside && !inside(s.drag.area, s.x, s.y) {
+            s.drag.insert = s.drag.item
+        } else if s.drag.cols > 1 {
+            let best = std.f32.MAX
+            let best_mid = std.f32.MAX
+            for i in 0..n {
+                let (_, r) = s.drag.slots[i]
+                let dx = s.x - s.x.min(r.x + r.w).max(r.x)
+                let dy = s.y - s.y.min(r.y + r.h).max(r.y)
+                let far = std.f32.sqrt(dx * dx + dy * dy)
+                let mx = s.x - r.x - r.w / 2.0
+                let my = s.y - r.y - r.h / 2.0
+                let mid = std.f32.sqrt(mx * mx + my * my)
+                if far < best || (far == best && mid < best_mid) {
+                    best = far
+                    best_mid = mid
+                    s.drag.insert = i
+                }
+            }
+        } else if n > 0 {
+            let at: u64 = 0
+            let slot: u64 = 0
+            for i in 0..n {
+                let (item, r) = s.drag.slots[i]
+                if item == s.drag.item { continue }
+                let mid = r.y + r.h / 2.0
+                if mid < s.y || (mid == s.y && slot >= s.drag.insert) { at = at + 1 }
+                slot = slot + 1
+            }
+            s.drag.insert = at
+        }
+    } else {
+        s.drag.over = ui.Id.none()
+        let d = w.slab.v.decl
+        for m in marked(w, DROP_MARK) {
+            if m.text == s.drag.name && d.id[m.node] != s.drag.node && holds_press(w, m.node, s.x, s.y) { s.drag.over = d.id[m.node] }
+        }
+    }
+    if was != s.drag.insert || was_over != s.drag.over { s.dirty = true }
+}
+
+fn State.drag_release(mut s: State) -> bool {
+    if s.drag.phase == .Active {
+        s.drag.phase = .Dropping
+        s.dirty = true
+        return true
+    }
+    if s.drag.phase == .Armed { s.drag = DragState {} }
+    false
+}
+
+/// Calls a drag off, so nothing moves.
+fn State.drag_cancel(mut s: State) {
+    if s.drag.phase != .Idle { s.dirty = true }
+    s.drag = DragState {}
+}
+
+fn State.read_drag<Msg>(mut s: State, w: ui.Scene<Msg>) {
+    if !s.dragging_now() { return }
+    let d = w.slab.v.decl
+    if s.drag.phase == .Dropping {
+        // The frame just made has the message on the item or the target.
+        let id = if s.drag.list { s.drag.node } else { s.drag.over }
+        if s.drag.after == 0 && !id.is_none() && (!s.drag.list || s.drag.insert != s.drag.item) { s.queue.push(.Activate { id }) }
+        s.drag.after = s.drag.after + 1
+        if s.drag.after > 1 { s.drag = DragState {} }
+        s.dirty = true
+        return
+    }
+    if s.drag.list {
+        let slots: Vec<(u64, ui.Rect)> = []
+        for m in marked(w, LIST_MARK) {
+            let (count, rest) = cut_number(m.text)
+            let (_, rest2) = cut_number(rest)
+            let (_, rest3) = cut_number(rest2)
+            let (_, name) = cut_word(rest3)
+            if name != s.drag.name { continue }
+            let outer = d.id[d.parent[m.node].to_u64()]
+            s.drag.area = w.rect_of(outer) ?? s.drag.area
+            let list = outer.child("list")
+            for i in shown_order(count, .Some(s.drag.item), s.drag.insert) {
+                slots.push((i, w.rect_of(list.child("item").index(i)) ?? ui.Rect.zero()))
+            }
+        }
+        // The list went away.
+        if slots.len() == 0 {
+            s.drag_cancel()
+            return
+        }
+        s.drag.slots = move slots
+    }
+    s.drag_aim(w)
+}
+
+const EDGE: f32 = 30.0
+const FRAME: u64 = 16 * MS
+
+/// Scrolls the area under the pointer when it's near an end of it.
+fn State.drag_tick<Msg>(mut s: State, mut w: ui.Scene<Msg>) {
+    if s.drag.phase != .Active { return }
+    let time = (s.now.saturating_sub(s.drag.stepped).to_f32() / 1e9).min(0.05)
+    s.stepped()
+    for i in 0..s.bars.len() {
+        let r = s.bars[i].rect
+        if s.x < r.x || s.x >= r.x + r.w { continue }
+        let zone = EDGE.min(r.h / 2.0)
+        let speed: f32 = 0.0
+        if s.y > r.y + r.h - zone { speed = ((s.y - (r.y + r.h - zone)) * 36.0).min(4000.0) }
+        else if s.y < r.y + zone { speed = 0.0 - ((r.y + zone - s.y) * 36.0).min(4000.0) }
+        if speed != 0.0 { let _ = s.bar_by(mut w, i, speed * time) }
+    }
+}
+
+fn State.drag_scrolls(s: State) -> bool {
+    if s.drag.phase != .Active { return false }
+    for b in s.bars {
+        if s.x >= b.rect.x && s.x < b.rect.x + b.rect.w && b.most > 0.0 && (s.y < b.rect.y + EDGE || s.y > b.rect.y + b.rect.h - EDGE) { return true }
+    }
+    false
+}

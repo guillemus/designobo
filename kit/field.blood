@@ -1,0 +1,362 @@
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub enum FieldStyle {
+    /// Only its text until the pointer or the focus is on it.
+    Ghost,
+    /// Dark with a line around it.
+    Boxed,
+    /// Only its text, always.
+    Bare,
+    /// Filled, for panels.
+    Filled,
+    /// Filled with a line and a glow, for dialogs.
+    Input,
+}
+
+pub struct Field {
+    pub style: FieldStyle = .Ghost
+    /// A letter or two before the text: "W".
+    pub prefix: str = ""
+    pub prefix_icon: look.Icon = .None
+    pub placeholder: str = ""
+    /// What a screen reader calls it.
+    pub label: str = ""
+    pub text: Text = Text {}
+    /// Wins over the style's fills.
+    pub fill: design.Color = CLEAR
+    pub pad: f32 = 8.0
+    pub align_right: bool = false
+    /// For `text_area`: how many lines it shows at least, how many it grows to, and the room over
+    /// and under them.
+    pub rows: u64 = 4
+    pub max_rows: u64 = 0
+    pub pad_y: f32 = 8.0
+    /// Takes the focus when it appears.
+    pub autofocus: bool = false
+    pub width: ui.Sizing = .Fill
+    pub height: f32 = 32.0
+    /// Change it when the value changed from outside: then the text being edited takes the new
+    /// value, unless it already says the same.
+    pub revision: u64 = 0
+    /// The colours of a style of one's own, over those of `style`.
+    pub look: Option<FieldLook> = .None
+    /// Which screen's fields this belongs to, for `State.editing_in` and `editing_value`.
+    pub scope: u64 = 0
+}
+
+@derive(Copy)
+pub struct FieldLook {
+    pub fill: design.Color = CLEAR
+    pub hover_fill: design.Color = CLEAR
+    pub focus_fill: design.Color = CLEAR
+    pub line: design.Color = CLEAR
+    pub hover_line: design.Color = CLEAR
+    pub focus_line: design.Color = CLEAR
+    pub border: f32 = 1.0
+    pub radius: f32 = theme.RADIUS_MD
+    pub glow: bool = false
+}
+
+/// The text being edited. Only one field is at a time.
+struct Edit {
+    id: ui.Id
+    f: ui.TextField
+    /// What the field had when it took the focus.
+    original: str
+    revision: u64
+    /// The scope of the field, from its `Field`.
+    scope: u64 = 0
+    /// Until the press that focused it is over, it keeps everything selected.
+    fresh: bool = false
+    /// It has been sent, or given up, so leaving sends nothing.
+    done: bool = false
+    /// What there is more of when it has several lines.
+    area: Option<AreaEdit> = .None
+}
+
+fn field_look(f: Field) -> FieldLook {
+    let look = f.look ?? match f.style {
+        .Ghost => FieldLook { focus_fill: theme.CANVAS, hover_fill: theme.SURFACE_RAISED, hover_line: theme.LINE, focus_line: theme.ACCENT }
+        .Boxed => FieldLook { fill: theme.CANVAS, line: theme.LINE, focus_line: theme.ACCENT }
+        .Bare => FieldLook { border: 0.0 }
+        .Filled => FieldLook { fill: theme.SURFACE_RAISED, hover_line: theme.LINE, focus_line: theme.ACCENT }
+        .Input => FieldLook { fill: theme.SURFACE_RAISED, line: theme.LINE, hover_line: theme.LINE_STRONG, focus_line: theme.ACCENT, glow: true }
+    }
+    if f.fill.a > 0 { FieldLook { fill: f.fill, hover_fill: CLEAR, focus_fill: CLEAR, ..look } } else { look }
+}
+
+priv fn first_of(a: design.Color, b: design.Color) -> design.Color { if a.a > 0 { a } else { b } }
+
+/// A one line field. `done` gets the text when Enter is pressed, and when the field is left with
+/// another text; Escape puts the old one back.
+@inline
+pub fn field<Msg: Host + std.Clone>(mut v: ui.View<Msg>, k: State, key: str, value: str, f: Field, done: |move str| -> Msg) {
+    let id = field_id(v, key)
+    let editing = k.edit is .Some(e) && e.id == id
+    let g = field_open(mut v, k, key, value, f, id)
+    v.text_field("text", field_name(f), field_state(k, id, value), field_spec(mut v, k, value, f, id)) { move change =>
+        Host.from_kit<Msg>(.Edit { field: id, value: value.clone(), revision: f.revision, change: move change })
+    }
+    v.on_input { move e =>
+        let sends = match e.kind {
+            .Key { key, .. } => key is .Enter && e.mods == (ui.Mods {}) && editing
+            .Blur => left_changed(k, id)
+            _ => false
+        }
+        if sends { .Send(done(edited(k, id, value))) } else { .Pass }
+    }
+    field_close(mut v, f, move g)
+}
+
+fn field_id<Msg>(v: ui.View<Msg>, key: str) -> ui.Id { v.scope_id().child(key).child("box").child("line").child("text") }
+
+/// ui has one text for what a field shows when it's empty and what a screen reader calls it.
+fn field_name(f: Field) -> str { if f.placeholder.len() > 0 { f.placeholder.clone() } else { f.label.clone() } }
+
+fn edited(k: State, id: ui.Id, value: str) -> str {
+    match k.edit { .Some(e) => if e.id == id { e.f.value.clone() } else { value.clone() }, .None => value.clone() }
+}
+
+fn left_changed(k: State, id: ui.Id) -> bool {
+    match k.edit { .Some(e) => e.id == id && !e.done && e.f.value != e.original, .None => false }
+}
+
+fn field_state(k: State, id: ui.Id, value: str) -> ui.TextField {
+    if k.edit is .Some(e) && e.id == id { return e.f.clone() }
+    let f = ui.TextField {}
+    f.set(value)
+    f
+}
+
+struct FieldGroups {
+    outer: ui.Group
+    box: ui.Group
+    line: ui.Group
+}
+
+fn field_box(look: FieldLook, focused: bool) -> ui.Style {
+    let fill = if focused { first_of(look.focus_fill, look.fill) } else { look.fill }
+    let line = if focused { look.focus_line } else { look.line }
+    let hover_fill = if focused { fill } else { first_of(look.hover_fill, look.fill) }
+    let hover_line = if focused { line } else { first_of(look.hover_line, look.line) }
+    ui.Style {
+        radius: look.radius
+        bg: some_ink(fill)
+        hover_bg: .Some(ink(hover_fill))
+        border_w: look.border
+        border: .Some(ink(line))
+        hover_border: .Some(ink(hover_line))
+        inherit_hover: true
+    }
+}
+
+fn field_open<Msg: std.Clone>(mut v: ui.View<Msg>, k: State, key: str, value: str, f: Field, id: ui.Id) -> FieldGroups {
+    let look = field_look(f)
+    let focused = k.edit is .Some(e) && e.id == id
+    let style = v.style(field_box(look, focused))
+    let prefixed = f.prefix.len() > 0 || f.prefix_icon != .None
+    let left = if prefixed { 8.0 } else if f.align_right { 0.0 } else { f.pad }
+    let h: ui.Sizing = .Fixed { pt: f.height }
+    let outer = v.open_stack(key, ui.Box { w: f.width, h })
+    note(mut v, FIELD_MARK, "${if f.autofocus { "a" } else { "-" }}${if look.glow { "g" } else { "-" }}-${f.revision}:${f.scope} $value")
+    let box = v.open_row("box", ui.Box { w: .Fill, h, gap: 8.0, pad: ui.Insets { left, right: f.pad }, align: .Center, style })
+    if f.prefix.len() > 0 {
+        v.row("prefix", ui.Box { w: .Hug, h: .Hug, min_w: 12.0, justify: .Center }) { mut v => label(mut v, f.prefix, Text { variant: .Label, weight: .Medium, tone: .Muted }) }
+    }
+    if f.prefix_icon != .None { icon(mut v, f.prefix_icon, 14.0, theme.MUTED) }
+    let line_box = v.open_row("line", ui.Box { w: .Fill, h: .Fixed { pt: text_line(f.text) } })
+    FieldGroups { outer: move outer, box: move box, line: move line_box }
+}
+
+fn field_close<Msg: std.Clone>(mut v: ui.View<Msg>, f: Field, move g: FieldGroups) {
+    v.end(move g.line)
+    v.end(move g.box)
+    v.end(move g.outer)
+    // The box lights up with the nearest ancestor that takes input, which would be the whole of a dialog.
+    v.on_input { move _ => .Pass }
+    v.describe(0, NO_FOCUS)
+    if f.label != "" { role(mut v, "field", f.label) }
+}
+
+fn field_spec<Msg: std.Clone>(mut v: ui.View<Msg>, k: State, value: str, f: Field, id: ui.Id) -> ui.FieldSpec {
+    let empty = edited(k, id, value).len() == 0
+    let color = ink(text_color(f.text))
+    let align: ui.TextAlign = if f.align_right { .Right } else { f.text.align }
+    let style = v.style(ui.Style {
+        pad: ui.Insets.zero()
+        font: ui.Font { align, ..text_font(f.text) }
+        text_align: .Some(align)
+        color: .Some(if empty { ink(theme.MUTED) } else { color })
+        caret_ink: .Some(color)
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(ui.Color.clear())
+        pressed_bg: .Some(ui.Color.clear())
+        border: .Some(ui.Color.clear())
+    })
+    ui.FieldSpec { w: .Fill, h: .Fixed { pt: text_line(f.text) }, style }
+}
+
+struct FieldMark {
+    id: ui.Id
+    value: str
+    revision: u64
+    scope: u64
+    autofocus: bool
+    glow: bool
+    many: bool
+    box: ui.Id
+}
+
+fn field_marks<Msg>(w: ui.Scene<Msg>) -> Vec<FieldMark> {
+    let out: Vec<FieldMark> = []
+    let d = w.slab.v.decl
+    for m in marked(w, FIELD_MARK) {
+        let (head, value) = cut_word(m.text)
+        let outer = d.id[d.parent[m.node].to_u64()]
+        let colon = head.find(":") ?? head.len()
+        let scope: u64 = if colon < head.len() { std.text.parse_u64(head[colon + 1..head.len()]) ?? 0 } else { 0 }
+        out.push(FieldMark {
+            id: outer.child("box").child("line").child("text")
+            value
+            revision: std.text.parse_u64(head[3..colon]) ?? 0
+            scope
+            autofocus: head.byte(0) == 'a'
+            glow: head.byte(1) == 'g'
+            many: head.byte(2) == 'm'
+            box: outer.child("box")
+        })
+    }
+    out
+}
+
+/// Starts and ends the edit as the focus comes and goes, and takes values changed from outside.
+fn State.read_field<Msg>(mut s: State, mut w: ui.Scene<Msg>) {
+    let marks = field_marks(w)
+    let focus = w.focused()
+    if s.edit is .Some(e) && e.id != focus {
+        s.edit = .None
+        s.dirty = true
+    }
+    let seen: Vec<ui.Id> = []
+    for m in marks {
+        if m.autofocus {
+            seen.push(m.id)
+            if !s.autofocused.contains(m.id) && m.id != focus { s.queue.push(.Focus { id: m.id }) }
+        }
+        if m.id != focus { continue }
+        if !m.many { tint_selection(mut w, m.box) }
+        match s.edit {
+            .None => {
+                s.edit = .Some(if m.many { new_area(m.id, m.value, m.revision, s.now, m.scope) } else { new_edit(m.id, m.value, m.revision, m.scope) })
+                if m.many { s.area_begin() }
+                s.dirty = true
+            }
+            .Some(e) => {
+                let revision_differs = e.revision != m.revision
+                let scope_differs = m.scope != 0 && e.scope != m.scope
+                if scope_differs {
+                    let x = s.edit.take() ?? { continue }
+                    x.scope = m.scope
+                    s.edit = .Some(move x)
+                    s.dirty = true
+                }
+                if revision_differs { s.take_value(m.value, m.revision) }
+            }
+        }
+    }
+    s.autofocused = move seen
+}
+
+/// `ui` has a selection colour of its own, and draws the caret next to a selection too.
+fn tint_selection<Msg>(mut w: ui.Scene<Msg>, box: ui.Id) {
+    let node = w.slab.v.decl.find(box) ?? return
+    let fill = selection_over(w.slab.v.decl.styles[w.slab.v.decl.style[node.to_u64()].to_u64()].bg)
+    let some = false
+    for i in 0..w.slab.shown.field_paints.len() {
+        if w.slab.shown.field_paints[i].caret_ink { continue }
+        w.slab.shown.field_paints[i].mark.fill = fill
+        some = true
+    }
+    if !some { return }
+    for i in 0..w.slab.shown.field_paints.len() {
+        if w.slab.shown.field_paints[i].caret_ink { w.slab.shown.field_paints[i].mark.fill = ui.Color.clear() }
+    }
+}
+
+fn selection_over(under: Option<ui.Color>) -> ui.Color {
+    if under is .Some(c) && c.a == 1.0 { return ui.Color.over_srgb(c, ink(alpha(theme.ACCENT_SOFT, 255)), theme.ACCENT_SOFT.a.to_f32() / 255.0) }
+    ink(theme.ACCENT_SOFT)
+}
+
+fn State.take_value(mut s: State, value: str, revision: u64) {
+    let e = s.edit.take() ?? { return }
+    e.revision = revision
+    let many = e.area is .Some(_)
+    if (if many { plain(e.f.value) } else { e.f.value.clone() }).trim() != value.trim() {
+        e.f.set(if many { stood_in(value) } else { value.clone() })
+        e.original = value.clone()
+    }
+    if e.area.take() is .Some(a) { e.area = .Some(AreaEdit { said: plain(e.f.value), seq: a.seq + 1, ..a }) }
+    s.edit = .Some(move e)
+    s.dirty = true
+}
+
+fn new_edit(id: ui.Id, value: str, revision: u64, scope: u64) -> Edit {
+    let f = ui.TextField {}
+    f.set(value)
+    f.select_all()
+    Edit { id, f: move f, original: value.clone(), revision, scope }
+}
+
+fn new_area(id: ui.Id, value: str, revision: u64, now: u64, scope: u64) -> Edit {
+    let f = ui.TextField {}
+    f.set(stood_in(value))
+    Edit { id, f: move f, original: value.clone(), revision, scope, area: .Some(AreaEdit { said: plain(stood_in(value)), blink_at: now }) }
+}
+
+/// Lands the press that gave an area the focus.
+fn State.area_begin(mut s: State) {
+    let .Some(aim) = s.area_aim else { return }
+    s.area_aim = .None
+    let grain = s.presses
+    s.with_area() { mut _, mut a =>
+        a.aim = .Some(aim)
+        a.held = true
+        a.grain = grain
+    }
+}
+
+fn State.edit_field(mut s: State, field: ui.Id, value: str, revision: u64, move change: ui.FieldChange) {
+    let same = s.edit is .Some(e) && e.id == field
+    if same && s.area_edit() is .Some(_) {
+        let paste = change.operation is .Paste
+        s.with_area() { mut f, mut a =>
+            a.goal = .None
+            if paste { a.pasted = true } else { let _ = f.apply_change(change) }
+        }
+        return
+    }
+    let x = if same { s.edit.take() ?? { return } } else { Edit { fresh: true, ..new_edit(field, value, revision, 0) } }
+    // The press that gives a field the focus selects all of it.
+    if !(x.fresh && change.operation is .Select) { let _ = x.f.apply_change(change) }
+    s.edit = .Some(move x)
+}
+
+fn State.field_release(mut s: State) {
+    let .Some(e) = s.edit.take() else { return }
+    e.fresh = false
+    s.edit = .Some(move e)
+}
+
+/// Enter sends the text and leaves the field; Escape only leaves it.
+fn State.field_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> bool {
+    if mods != (ui.Mods {}) || !(key is .Escape || key is .Enter) { return false }
+    if s.area_edit() is .Some(_) { return false }
+    let .Some(e) = s.edit.take() else { return false }
+    e.done = true
+    s.edit = .Some(move e)
+    s.queue.push(.Focus { id: ui.Id.none() })
+    s.escaped = key is .Escape
+    s.escaped
+}

@@ -1,0 +1,97 @@
+namespace theme
+
+pub const FONT: str = "Funnel Display"
+
+pub const WEIGHT_REGULAR: i32 = 400
+pub const WEIGHT_MEDIUM: i32 = 500
+pub const WEIGHT_SEMIBOLD: i32 = 600
+pub const WEIGHT_HEADING: i32 = 650
+pub const WEIGHT_BOLD: i32 = 700
+
+pub const TEXT_LABEL: f32 = 12.0
+pub const TEXT_UI: f32 = 14.0
+pub const TEXT_HEADING: f32 = 28.0
+
+pub const BLACK: design.Color = hex(0x000000)
+pub const WHITE: design.Color = hex(0xffffff)
+
+pub const BACKDROP: design.Color = hex(0x101215)
+pub const CANVAS: design.Color = hex(0x191a1d)
+pub const SURFACE: design.Color = hex(0x22252a)
+pub const SURFACE_RAISED: design.Color = hex(0x292d33)
+pub const SURFACE_PRESSED: design.Color = hex(0x33373d)
+pub const SELECTED: design.Color = hex(0x3d4148)
+pub const HUD: design.Color = hex(0x111214)
+pub const CHECKER: design.Color = hex(0xe5e7eb)
+
+pub const FILL: design.Color = clear(WHITE, 15)
+pub const FILL_STRONG: design.Color = clear(WHITE, 26)
+
+pub const LINE_SUBTLE: design.Color = hex(0x2b2e33)
+pub const LINE: design.Color = hex(0x363a42)
+pub const LINE_STRONG: design.Color = hex(0x4a4f59)
+
+pub const INK: design.Color = hex(0xf4f5f7)
+pub const INK_SECONDARY: design.Color = hex(0xb9bec8)
+pub const MUTED: design.Color = hex(0x858b96)
+pub const FAINT: design.Color = hex(0x5f656f)
+
+pub const ACCENT: design.Color = hex(0x0d99ff)
+pub const ACCENT_HOVER: design.Color = hex(0x35a9ff)
+pub const ACCENT_SOFT: design.Color = clear(ACCENT, 46)
+pub const BRAND: design.Color = hex(0xf27c5a)
+pub const COMPONENT: design.Color = hex(0xc4a3ff)
+pub const CHIP_INK: design.Color = hex(0x96caff)
+
+pub const AGENT_CLAUDE: design.Color = hex(0xd97757)
+pub const AGENT_YELLOW: design.Color = hex(0xf2c94c)
+pub const AGENT_PINK: design.Color = hex(0xef6f9c)
+pub const AVATAR_GREEN: design.Color = hex(0x17a673)
+pub const PRESENCE_RED: design.Color = hex(0xe5484d)
+
+pub const DANGER: design.Color = hex(0xf39a8b)
+pub const DANGER_FILL: design.Color = hex(0xe7000b)
+pub const DANGER_FILL_HOVER: design.Color = hex(0xfb2c36)
+pub const SUCCESS: design.Color = hex(0x00d492)
+pub const WARNING: design.Color = hex(0xffd230)
+
+pub const LOGO_BG: design.Color = BLACK
+pub const LOGO_INK: design.Color = WHITE
+
+@derive(Copy, Eq, Show)
+pub struct Type {
+    pub size: f32
+    pub line_height: f32
+}
+
+pub const TYPE_BODY: Type = Type { size: 14.0, line_height: 21.0 }
+pub const TYPE_META: Type = Type { size: 11.0, line_height: 16.0 }
+pub const TYPE_LABEL: Type = Type { size: 12.0, line_height: 18.0 }
+pub const TYPE_COMPACT: Type = Type { size: 13.0, line_height: 20.0 }
+pub const TYPE_EMPHASIS: Type = Type { size: 16.0, line_height: 24.0 }
+pub const TYPE_TITLE: Type = Type { size: 22.0, line_height: 28.0 }
+pub const TYPE_HEADING: Type = Type { size: 28.0, line_height: 34.0 }
+pub const TYPE_DISPLAY: Type = Type { size: 60.0, line_height: 60.0 }
+
+pub const RADIUS_SM: f32 = 4.0
+pub const RADIUS_MD: f32 = 6.0
+pub const RADIUS_LG: f32 = 8.0
+pub const RADIUS_XL: f32 = 12.0
+
+@derive(Copy, Eq, Show)
+pub struct Shadow {
+    pub offset: [f32; 2]
+    pub blur: f32
+    pub color: design.Color
+}
+
+pub const SHADOW_POPOVER: Shadow = Shadow { offset: [0.0, 12.0], blur: 32.0, color: clear(BLACK, 77) }
+pub const SHADOW_DIALOG: Shadow = Shadow { offset: [0.0, 12.0], blur: 40.0, color: clear(BLACK, 90) }
+pub const SHADOW_CARD: Shadow = Shadow { offset: [0.0, 12.0], blur: 32.0, color: clear(BLACK, 70) }
+pub const SHADOW_TOAST: Shadow = Shadow { offset: [0.0, 8.0], blur: 20.0, color: clear(BLACK, 90) }
+pub const SHADOW_TIP: Shadow = Shadow { offset: [0.0, 4.0], blur: 12.0, color: clear(BLACK, 90) }
+pub const SHADOW_LIFT: Shadow = Shadow { offset: [0.0, 8.0], blur: 20.0, color: clear(BLACK, 70) }
+
+priv fn hex(rgb: u32) -> design.Color { design.Color { r: (rgb >> 16).to_u8(), g: (rgb >> 8).to_u8(), b: rgb.to_u8(), a: 255 } }
+
+priv fn clear(color: design.Color, alpha: u8) -> design.Color { design.Color { a: alpha, ..color } }

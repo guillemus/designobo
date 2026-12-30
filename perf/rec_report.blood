@@ -1,0 +1,331 @@
+namespace perf
+
+// report.md: what a recording shows, for who reads it first.
+
+priv const BUSY_GAP_MS: f64 = 100.0
+/// What a zone may stick out of an interval and still count as inside.
+priv const ZONE_SLACK_NS: u64 = 50_000
+priv const BIGGEST_ZONES_SHOWN: u64 = 5
+priv const MEMORY_REPORT_MIN_BYTES: u64 = 524288
+priv const INPUTS_SHOWN: u64 = 300
+priv const TOP_FUNCTIONS_SHOWN: u64 = 40
+/// A frame more than this many refreshes after the one before was late enough to see.
+priv const LATE_REFRESHES: f64 = 2.0
+priv const LONG_GAP_MS: f64 = 50.0
+priv const GPU_PROCESSES_SHOWN: u64 = 8
+priv const GPU_BUSY_PERCENT: f64 = 80.0
+priv const WORK_FRAMES_SHOWN: u64 = 5
+
+/// Why a frame came late.
+@derive(Copy, Eq, Show)
+priv enum LateCause { MainBetween, MainWork, GpuSelf, GpuOthers, GpuWait }
+
+priv fn cause_name(cause: LateCause) -> str {
+    match cause {
+        .MainBetween => "Main_Between"
+        .MainWork => "Main_Work"
+        .GpuSelf => "Gpu_Self"
+        .GpuOthers => "Gpu_Others"
+        .GpuWait => "Gpu_Wait"
+    }
+}
+
+priv fn cause_text(cause: LateCause) -> str {
+    match cause {
+        .MainBetween => "the main thread was busy or asleep between frames (see the zones)"
+        .MainWork => "the main thread's work in the frame"
+        .GpuSelf => "waiting on the GPU, busy with this app's own drawing"
+        .GpuOthers => "waiting on the GPU, busy with other processes"
+        .GpuWait => "waiting on the GPU or vsync, with the GPU not busy"
+    }
+}
+
+/// The biggest of the interval's parts, and for a wait whether the GPU was full and with whom.
+priv fn late_cause(r: Recording, late: LateFrame, window: GpuWindow) -> LateCause {
+    let frame = r.session.frames[late.index]
+    let between = frame.time - frame_shown(r.session.frames[late.index - 1])
+    let work = frame_work(frame)
+    if between >= work && between >= frame.wait_ms { return .MainBetween }
+    if work >= frame.wait_ms { return .MainWork }
+    if percent_of(window.own_ms + window.other_ms, window.ms) < GPU_BUSY_PERCENT { return .GpuWait }
+    if window.other_ms > window.own_ms { .GpuOthers } else { .GpuSelf }
+}
+
+priv fn late_window(r: Recording, late: LateFrame) -> GpuWindow { gpu_window(r, frame_shown(r.session.frames[late.index - 1]), frame_shown(r.session.frames[late.index])) }
+
+/// The main thread's longest zones within from_ms..to_ms, without the frame zone that holds them.
+priv fn biggest_zones(r: Recording, from_ms: f64, to_ms: f64) -> str {
+    let from = r.session.start_ns + (from_ms.max(0.0) * 1e6).to_u64()
+    let to = r.session.start_ns + (to_ms.max(0.0) * 1e6).to_u64()
+    let inside: Vec<(str, u64)> = []
+    for track in r.zones {
+        if track.thread_id != r.session.main_thread { continue }
+        for event in track.events {
+            if event.start + ZONE_SLACK_NS < from || event.start + event.duration > to + ZONE_SLACK_NS || event.name == "frame" { continue }
+            inside.push((event.name.clone(), event.duration))
+        }
+    }
+    inside.sort_by({ a, b => falling(a.1.to_f64(), b.1.to_f64()) })
+    let words = ["${inside[i].0} ${fixed(inside[i].1.to_f64() / 1e6, 1)}" for i in 0..std.num.min(inside.len(), BIGGEST_ZONES_SHOWN)]
+    std.text.join(words, ", ")
+}
+
+/// `sorted` grows; `fraction` is 0 to 1.
+pub fn percentile(sorted: [f64], fraction: f64) -> f64 {
+    if sorted.len() == 0 { return 0.0 }
+    let last = sorted.len() - 1
+    sorted[std.num.min((last.to_f64() * fraction + 0.5).to_u64(), last)]
+}
+
+priv fn rising(move values: Vec<f64>) -> Vec<f64> {
+    values.sort_by({ a, b => falling(b, a) })
+    values
+}
+
+priv fn percentiles_row(name: str, sorted: [f64]) -> str { "| $name | ${fixed(percentile(sorted, 0.5), 2)} | ${fixed(percentile(sorted, 0.9), 2)} | ${fixed(percentile(sorted, 0.99), 2)} | ${fixed(percentile(sorted, 1.0), 2)} |\n" }
+
+/// `sampled` is what macOS's `sample` wrote.
+pub fn report(r: Recording, late: [LateFrame], stills: [str], has_video: bool, sampled: Option<str>) -> str {
+    let out = std.text.Builder.new()
+    let recording = gpu_window(r, 0.0, r.session.end_ms)
+    report_files(mut out, r, has_video)
+    report_summary(mut out, r, late, recording)
+    report_frames(mut out, r, late, stills)
+    report_gpu(mut out, r, recording)
+    report_zones(mut out, r)
+    report_resources(mut out, r)
+    report_memory(mut out, r)
+    report_inputs(mut out, r)
+    report_sampled(mut out, sampled)
+    out.finish()
+}
+
+priv fn report_files(mut out: std.text.Builder, r: Recording, has_video: bool) {
+    let s = r.session
+    out.push_str("# Perf trace ${s.stamp}\n\n")
+    out.push_str("${fixed(s.end_ms / 1000.0, 1)} s recorded in a ${fixed(s.size[0].to_f64(), 0)}x${fixed(s.size[1].to_f64(), 0)} pt window at ${fixed(s.density.to_f64(), 0)}x density, Blood build. Times are from the start of the recording; `video.mp4` runs on the same clock (frame k is at k/$REC_FPS s), give or take a frame.\n\n")
+    out.push_str("## Files\n\n- `report.md`: this summary.\n")
+    if has_video {
+        out.push_str("- `video.mp4`: the canvas at ${s.video[0]}x${s.video[1]}, without the panels and menus over it, $REC_FPS fps, ${r.video_frames} frames (${s.captured} captured). The dot is the mouse, red while pressed. `sheet.png` is 12 frames of it; `late-*.png` are the latest frames below.\n")
+        out.push_str("  A frame at a time: `ffmpeg -ss 12.34 -i video.mp4 -frames:v 1 out.png`.\n")
+    } else { out.push_str("- No video: ffmpeg was not found, or did not run.\n") }
+    out.push_str("- `frames.tsv`: one line per drawn frame: timing, mouse, and the renderer's counters.\n")
+    out.push_str("- `inputs.tsv`: keys, text, clicks, wheel, pinch, resizes and screen changes.\n")
+    out.push_str("- `trace.json`: timing zones per thread, counters and inputs, for https://ui.perfetto.dev or chrome://tracing.\n")
+    out.push_str("- `resources.tsv`, `threads.tsv`: every $REC_SAMPLE_MS ms: footprint, process CPU, Metal memory, GPU utilization (system-wide), GPU ms used by this app and by others, CPU per thread.\n")
+    out.push_str("- `memory.txt`: the app's memory by what holds it, at the start and the end.\n")
+    out.push_str("- `sample.txt`: macOS `sample` of every thread each 1 ms: a call tree and the functions on top of the stack.\n\n")
+}
+
+priv fn report_summary(mut out: std.text.Builder, r: Recording, late: [LateFrame], recording: GpuWindow) {
+    let late_ms = (r.session.period_ms * LATE_REFRESHES).max(1.0)
+    out.push_str("## Summary\n\n")
+    if late.len() == 0 { out.push_str("No input or camera motion while recording, so no frame counts as late.\n\n") } else {
+        let long = [one for one in late if one.interval > LONG_GAP_MS].len()
+        let causes = [late_cause(r, one, late_window(r, one)) for one in late if one.interval > late_ms]
+        out.push_str("While you were doing something, ${causes.len()} of ${late.len()} frames came over ${fixed(LATE_REFRESHES, 0)} refreshes (${fixed(late_ms, 0)} ms) after the one before, $long over ${fixed(LONG_GAP_MS, 0)} ms.\n")
+        for cause in [LateCause.MainBetween, LateCause.MainWork, LateCause.GpuSelf, LateCause.GpuOthers, LateCause.GpuWait] {
+            let count = [one for one in causes if one == cause].len()
+            if count > 0 { out.push_str("- $count late frames: ${cause_text(cause)}\n") }
+        }
+        out.push_str("\n")
+    }
+    if r.gpu_names.len() == 0 || recording.ms <= 0.0 { return }
+    let other = busiest_other(r, recording)
+    out.push_str("GPU: this app used it ${fixed(percent_of(recording.own_ms, recording.ms), 0)}% of the time, other processes ${fixed(percent_of(recording.other_ms, recording.ms), 0)}% (most: ${other.0}, ${fixed(percent_of(other.1, recording.ms), 0)}%). See GPU by process.\n\n")
+}
+
+priv fn report_frames(mut out: std.text.Builder, r: Recording, late: [LateFrame], stills: [str]) {
+    let frames = r.session.frames
+    let works = rising([frame_work(f) for f in frames])
+    let waits = rising([f.wait_ms for f in frames])
+    let intervals = rising([one.interval for one in late])
+
+    let busy_frames: u64 = 0
+    let busy_ms: f64 = 0.0
+    for i in 1..std.num.max(frames.len(), 1) {
+        let gap = frames[i].time - frames[i - 1].time
+        if gap > BUSY_GAP_MS { continue }
+        busy_frames += 1
+        busy_ms += gap
+    }
+    let fps = if busy_ms > 0.0 { busy_frames.to_f64() * 1000.0 / busy_ms } else { 0.0 }
+    out.push_str("## Frames\n\n${frames.len()} frames drawn; ${fixed(fps, 0)} fps while busy (frames under 100 ms apart, ${fixed(busy_ms / 1000.0, 1)} s of the ${fixed(r.session.end_ms / 1000.0, 1)} s). The display refreshes every ${fixed(r.session.period_ms, 1)} ms.\n\n")
+    out.push_str("Interval is the time from one frame reaching the screen to the next, for frames drawn while input arrived or the camera moved: what you feel. Work is the main thread's time for a frame without waiting on the GPU or vsync (`step` + `frame` - `wait` in frames.tsv).\n\n")
+    out.push_str("| | p50 | p90 | p99 | max |\n|---|---|---|---|---|\n")
+    if intervals.len() > 0 { out.push_str(percentiles_row("interval ms, while active", intervals)) }
+    out.push_str(percentiles_row("work ms", works))
+    out.push_str("${percentiles_row("GPU/vsync wait ms", waits)}\n")
+    let over_60 = [work for work in works if work > 16.7].len()
+    let over_30 = [work for work in works if work > 33.3].len()
+    out.push_str("$over_60 frames over 16.7 ms of work, $over_30 over 33.3 ms.\n\n")
+
+    out.push_str("### Latest frames\n\nThe longest intervals while active, split into the main thread's time between frames (`before`: the loop sleeping, or work outside the frame such as `load frames` and `outside changes`), its work in the frame and its wait on the GPU and vsync. GPU columns are the share of the GPU's time each used in the samples around the interval. Zones are the main thread's over the whole interval.\n\n")
+    if late.len() == 0 { out.push_str("None.\n\n") } else {
+        out.push_str("| t s | video s | interval ms | before ms | work ms | wait ms | GPU this app | GPU others | busiest other | likely cause | biggest zones |\n|---|---|---|---|---|---|---|---|---|---|---|\n")
+        for i in 0..std.num.min(late.len(), REC_SLOW) {
+            let frame = frames[late[i].index]
+            let before = frame_shown(frames[late[i].index - 1])
+            let window = late_window(r, late[i])
+            let other = busiest_other(r, window)
+            out.push_str("| ${fixed(frame.time / 1000.0, 3)} | ${fixed(frame_shown(frame) / 1000.0, 2)} | ${fixed(late[i].interval, 1)} | ${fixed(frame.time - before, 1)} | ${fixed(frame_work(frame), 2)} | ${fixed(frame.wait_ms, 2)}")
+            out.push_str(" | ${fixed(percent_of(window.own_ms, window.ms), 0)}% | ${fixed(percent_of(window.other_ms, window.ms), 0)}% | ${other.0} ${fixed(percent_of(other.1, window.ms), 0)}%")
+            out.push_str(" | ${cause_name(late_cause(r, late[i], window))} | ${biggest_zones(r, before, frame_shown(frame))} |\n")
+        }
+    }
+    if stills.len() > 0 { out.push_str("\n") }
+    for name in stills { out.push_str("![$name]($name)\n") }
+    out.push_str("\n### Most main-thread work\n\n| t s | video s | work ms | wait ms | nodes | inst | draws | glyph rasters | svg rasters | raster ms | biggest zones |\n|---|---|---|---|---|---|---|---|---|---|---|\n")
+    let slow = slowest(r)
+    for i in 0..std.num.min(slow.len(), WORK_FRAMES_SHOWN) {
+        let f = frames[slow[i]]
+        let s = f.stats
+        out.push_str("| ${fixed(f.time / 1000.0, 3)} | ${fixed(frame_shown(f) / 1000.0, 2)} | ${fixed(frame_work(f), 2)} | ${fixed(f.wait_ms, 2)} | ${s.nodes_visited} | ${s.instances} | ${s.draw_calls} | ${s.glyphs_rastered} | ${s.svgs_rastered} | ${fixed(s.raster_us.to_f64() / 1000.0, 1)} | ${biggest_zones(r, f.time, frame_shown(f))} |\n")
+    }
+    out.push_str("\n")
+}
+
+priv fn report_gpu(mut out: std.text.Builder, r: Recording, recording: GpuWindow) {
+    out.push_str("## GPU by process\n\n")
+    if r.gpu_names.len() == 0 || recording.ms <= 0.0 {
+        out.push_str("The GPU driver gave no per-process times on this Mac.\n\n")
+        return
+    }
+    out.push_str("GPU time each process used while recording, from the GPU driver's per-process counters (Activity Monitor's GPU column). Percent is of the recording's time; processes' GPU work can overlap.\n\n| process | GPU ms | % of the time |\n|---|---|---|\n")
+    let used: Vec<(i32, f64)> = []
+    for (pid, ms) in recording.by_pid.entries() { used.push((pid, ms)) }
+    used.sort_by({ a, b => falling(a.1, b.1) })
+    for i in 0..used.len() {
+        if i >= GPU_PROCESSES_SHOWN && used[i].0 != r.session.pid { continue }
+        out.push_str("| ${gpu_name(r, used[i].0)} | ${fixed(used[i].1, 1)} | ${fixed(percent_of(used[i].1, recording.ms), 1)} |\n")
+    }
+    if r.session.frames.len() > 0 { out.push_str("\nThis app: ${fixed(recording.own_ms / r.session.frames.len().to_f64(), 2)} ms of GPU per drawn frame on average, the recorder's video copies included.\n") }
+    out.push_str("\n")
+}
+
+priv struct ZoneTotal {
+    thread: str
+    name: str
+    total: u64 = 0
+    longest: u64 = 0
+    durations: Vec<f64> = []
+}
+
+priv fn report_zones(mut out: std.text.Builder, r: Recording) {
+    out.push_str("## Zones\n\nHand-placed timers (`prof.zone_begin` in the source), nested: `frame` holds most of the others. `wait for events` is the main loop sleeping, and `video capture` is this recorder's own cost (it never waits on the GPU).\n\n")
+    let totals: Vec<ZoneTotal> = []
+    for track in r.zones {
+        let thread = thread_name(r, track.thread_id)
+        for event in track.events {
+            if event.start < r.session.start_ns { continue }
+            let at = totals.find_index({ total => total.thread == thread && total.name == event.name }) ?? totals.len()
+            if at == totals.len() { totals.push(ZoneTotal { thread: thread.clone(), name: event.name.clone() }) }
+            totals[at].total += event.duration
+            totals[at].longest = std.num.max(totals[at].longest, event.duration)
+            totals[at].durations.push(event.duration.to_f64() / 1e6)
+        }
+    }
+    totals.sort_by({ a, b => falling(a.total.to_f64(), b.total.to_f64()) })
+    out.push_str("| thread | zone | count | total ms | % of time | mean ms | p95 ms | max ms |\n|---|---|---|---|---|---|---|---|\n")
+    for zone in totals {
+        let ms = zone.total.to_f64() / 1e6
+        let count = zone.durations.len()
+        out.push_str("| ${zone.thread} | ${zone.name} | $count | ${fixed(ms, 1)} | ${fixed(ms / r.session.end_ms.max(1.0) * 100.0, 1)} | ${fixed(ms / count.to_f64(), 3)} | ${fixed(percentile(rising(zone.durations.clone()), 0.95), 3)} | ${fixed(zone.longest.to_f64() / 1e6, 2)} |\n")
+    }
+    out.push_str("\n")
+}
+
+priv fn whole_mb(bytes: u64) -> str { fixed(megabytes(bytes), 0) }
+
+priv fn report_resources(mut out: std.text.Builder, r: Recording) {
+    out.push_str("## CPU, memory and GPU\n\n")
+    let samples = r.samples
+    if samples.len() < 2 { return }
+    let first = samples[0]
+    let last = samples[samples.len() - 1]
+    let footprint: u64 = 0
+    let metal: u64 = 0
+    let gpu_peak: i64 = 0
+    let gpu_sum: f64 = 0.0
+    let cpu_peak: f64 = 0.0
+    for i in 0..samples.len() {
+        footprint = std.num.max(footprint, samples[i].footprint)
+        metal = std.num.max(metal, samples[i].metal)
+        gpu_peak = std.num.max(gpu_peak, samples[i].gpu[0])
+        gpu_sum += samples[i].gpu[0].to_f64()
+        let start = window_start(samples, i)
+        if start < i { cpu_peak = cpu_peak.max(cpu_percent(samples[start], samples[i])) }
+    }
+    out.push_str("| | start | end | peak |\n|---|---|---|---|\n")
+    out.push_str("| footprint MB | ${whole_mb(first.footprint)} | ${whole_mb(last.footprint)} | ${whole_mb(footprint)} |\n")
+    out.push_str("| Metal allocated MB | ${whole_mb(first.metal)} | ${whole_mb(last.metal)} | ${whole_mb(metal)} |\n\n")
+
+    let ms = (last.time - first.time).max(1.0)
+    out.push_str("Process CPU: ${fixed((last.cpu_us - first.cpu_us).to_f64() / 10.0 / ms, 0)}% of one core on average, ${fixed(cpu_peak, 0)}% at most over a second (includes the recorder's own threads and `sample`'s pauses).\n")
+    out.push_str("GPU (whole machine, other apps included): ${fixed(gpu_sum / samples.len().to_f64(), 0)}% busy on average, $gpu_peak% at most.\n\n")
+    out.push_str("| thread | CPU ms | avg % of a core | peak % over 1 s |\n|---|---|---|---|\n")
+    for total in thread_totals(r) {
+        let cpu_ms = (total.last - total.first).to_f64() / 1e6
+        if cpu_ms < 1.0 { continue }
+        out.push_str("| ${thread_name(r, total.id)} | ${fixed(cpu_ms, 0)} | ${fixed(cpu_ms / ms * 100.0, 1)} | ${fixed(total.peak, 0)} |\n")
+    }
+    out.push_str("\n")
+}
+
+priv fn report_memory(mut out: std.text.Builder, r: Recording) {
+    out.push_str("### Memory by what holds it (memory.txt)\n\n| area | what | start MB | end MB |\n|---|---|---|---|\n")
+    for line in r.session.mem_end {
+        let before = mem_before(r, line)
+        if std.num.max(before, line.bytes) < MEMORY_REPORT_MIN_BYTES { continue }
+        out.push_str("| ${line.area} | ${line.name} | ${fixed(megabytes(before), 1)} | ${fixed(megabytes(line.bytes), 1)} |\n")
+    }
+    out.push_str("\n")
+}
+
+priv fn report_inputs(mut out: std.text.Builder, r: Recording) {
+    out.push_str("## Inputs\n\n")
+    let inputs = r.session.inputs
+    if inputs.len() == 0 { out.push_str("None.\n") }
+    let shown: u64 = 0
+    let wheels: u64 = 0
+    let pinches: u64 = 0
+    for input in inputs {
+        if input.kind == .Wheel { wheels += 1 } else if input.kind == .Pinch { pinches += 1 } else {
+            shown += 1
+            if shown == INPUTS_SHOWN + 1 { out.push_str("- … the rest is in inputs.tsv\n") }
+            if shown > INPUTS_SHOWN { continue }
+            out.push_str("- ${fixed(input.time / 1000.0, 2)} s: ${input_name(input.kind)} ${input_text(input)} at ${fixed(input.position[0].to_f64(), 0)},${fixed(input.position[1].to_f64(), 0)}\n")
+        }
+    }
+    if wheels + pinches > 0 { out.push_str("\n$wheels frames with wheel input and $pinches with pinches; inputs.tsv has each.\n") }
+    out.push_str("\n")
+}
+
+/// Functions a thread sleeps in.
+priv const SLEEPS: [str; 11] = ["__workq_kernreturn", "__ulock_wait", "__semwait_signal", "mach_msg2_trap", "__psynch_cvwait", "start_wqthread", "__select", "kevent", "__psynch_mutexwait", "semaphore_timedwait_trap", "semaphore_wait_trap"]
+
+priv fn report_sampled(mut out: std.text.Builder, sampled: Option<str>) {
+    out.push_str("## Where the CPU went (sample.txt)\n\n")
+    if sampled is .None { out.push_str("`sample` did not write its report.\n") }
+    let lines = top_functions(sampled ?? "")
+    if lines.len() == 0 { return }
+    out.push_str("Functions on top of the stack, in samples (1 ms each), all threads, without threads sleeping in the kernel:\n\n```\n${std.text.join(lines, "\n")}\n```\n")
+}
+
+/// The lines of what ran, from the list `sample` ends with.
+pub fn top_functions(sampled: str) -> Vec<str> {
+    let found: Vec<str> = []
+    let from = sampled.find("Sort by top of stack") ?? { return found }
+    let list = sampled[from..sampled.len()].clone()
+    let first = true
+    for line in list.split("\n") {
+        if first {
+            first = false
+            continue
+        }
+        if line.trim_view() == "" || found.len() == TOP_FUNCTIONS_SHOWN { break }
+        if SLEEPS.any({ name => line.contains(name) }) { continue }
+        found.push(line.clone())
+    }
+    found
+}

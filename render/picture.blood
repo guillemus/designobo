@@ -1,0 +1,93 @@
+namespace render
+
+// Pictures: a design drawn alone into an image of its own, outside the scene and whatever the window shows.
+// Screenshots and exports.
+
+/// The longest side drawn at once, in pixels: what opacity groups and blurs can draw into.
+pub const PICTURE_MAX: u64 = 8192
+
+pub struct Picture {
+    frame: Frame
+}
+
+@derive(Copy, Eq, Show)
+pub struct PictureSize {
+    pub w: f64
+    pub h: f64
+    /// The fonts it waits for can't change it any more.
+    pub settled: bool
+}
+
+/// Lays doc out, already expanded.
+pub fn picture_start(mut p: Painter, doc: design.Document) -> Picture needs { text.TextLib } {
+    let refs = FrameRefs {}
+    let frame = frame_from_document(mut refs, doc)
+    frame_refs_set(mut frame, refs_intern(mut p, refs))
+    layout_frame(mut frame, mut p.text)
+    picture_hold(mut p, frame, true)
+    Picture { frame: move frame }
+}
+
+/// Keeps what its frame shows from the canvas's sweep.
+priv fn picture_hold(mut p: Painter, frame: Frame, held: bool) {
+    for node in frame.nodes {
+        if node.image is .Some(image) { p.images.held[image.to_u64()] = held }
+        if node.svg is .Some(svg) { p.svgs.list[svg.to_u64()].held = held }
+    }
+    for fill in frame.fills { if fill.image is .Some(image) { p.images.held[image.to_u64()] = held } }
+}
+
+pub fn picture_stop(mut p: Painter, move picture: Picture) { picture_hold(mut p, picture.frame, false) }
+
+pub fn picture_size(mut p: Painter, mut picture: Picture) -> PictureSize needs { text.TextLib } {
+    layout_frame(mut picture.frame, mut p.text)
+    let box = picture.frame.nodes[0].box
+    PictureSize { w: box.w.to_f64(), h: box.h.to_f64(), settled: !picture.frame.text_pending && !fonts_requested(p) }
+}
+
+priv fn fonts_requested(p: Painter) -> bool { p.text.fonts.style_requests.len() > 0 || p.text.fonts.file_requests.len() > 0 }
+
+/// Draws w by h pixels of the design at a scale, from its pixel (x, y): straight RGBA. None while images,
+/// fonts or rasters are on their way, unless forced: call again once some came. Not while a frame is being
+/// drawn.
+pub fn picture_draw(mut p: Painter, mut picture: Picture, scale: f64, x: i64, y: i64, w: u64, h: u64, force: bool) -> Option<Vec<u8>> needs { gfx.Metal, media.Svg, text.TextLib } {
+    let target = gfx.target_create(mut p.gpu, w, h)
+    if target == 0 { return .None }
+
+    let pixel_ratio = p.pixel_ratio
+    let more_frames = p.more_frames
+    // Off, so nothing is put off to a later frame.
+    let scheduled = p.gpu.sched.on
+    p.gpu.sched.on = false
+    p.pixel_ratio = 1.0
+    painter_begin(mut p)
+
+    layout_frame(mut picture.frame, mut p.text)
+    let transform = Xform { offset_x: -x.to_f32(), offset_y: -y.to_f32(), scale: scale.to_f32(), scale_y: scale.to_f32() }
+    let view = Rect { x: 0.0, y: 0.0, w: w.to_f32(), h: h.to_f32() }
+    let unready = p.unready
+    p.picturing = true
+    draw_frame(mut p, picture.frame, transform, view, FrameDraw { clip: rect_array(view) })
+    p.picturing = false
+
+    let ready = !p.more_frames && p.unready == unready && !picture.frame.text_pending && !fonts_requested(p) && painter_pending(p) == 0
+    let background = rgba(p.background)
+    painter_flush(mut p, target, gfx.PassOptions { clear: .Some(background) })
+    media.image_cache_end_frame(mut p.images.cache)
+    images_release(mut p)
+
+    let pixels: Vec<u8> = []
+    let read: Option<[u64; 2]> = if ready || force { gfx.texture_read(mut p.gpu, target, mut pixels) } else { .None }
+    gfx.texture_destroy(mut p.gpu, target)
+    p.pixel_ratio = pixel_ratio
+    p.more_frames = more_frames
+    p.gpu.sched.on = scheduled
+    if read.is_some() { .Some(move pixels) } else { .None }
+}
+
+/// Font and image loads still in flight.
+pub fn painter_pending(p: Painter) -> u64 {
+    let pending = text.fonts_pending(p.text.fonts)
+    for image in p.images.cache.list { if image.state == .Loading || image.upgrading { pending += 1 } }
+    pending
+}

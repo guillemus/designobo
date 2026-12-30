@@ -1,0 +1,311 @@
+namespace render
+
+// The blurred text shadows of a live screen, each drawn and blurred once into a cell of one texture per
+// screen, and one quad each in the live recording. Without this every shadow is three passes on every
+// frame, and as many breaks in the scene's own.
+//
+// The cells are drawn at the zoom the screen is recorded at, where they are the same px the passes draw,
+// up to the scale past which a blur is smooth enough to stretch. A shadow without a cell is drawn as
+// always (draw_text_shadows).
+
+/// Blurred by less than this many device px a shadow looks as it does sharp.
+priv const SHADOW_SHARP_SIGMA: f32 = 0.3
+priv const SHADOW_MAX_AREA: u64 = 4 << 20
+priv const SHADOW_CELL_GAP: u64 = 2
+priv const SHADOW_SHEET_W: u64 = 2048
+priv const SHADOW_SHEET_H: u64 = 4096
+/// While zooming, cells are stretched up to this and shrunk to its inverse before they're drawn again.
+priv const SHADOW_ZOOM_REUSE: f32 = 2.0
+/// How far off its place in the px grid, in px, a cell still looks the same.
+priv const SHADOW_OFFSET_SLACK: f32 = 0.05
+
+@derive(Copy)
+priv struct ShadowCell {
+    node: u64
+    /// Among its text's shadows.
+    shadow: u64
+    /// In the texture.
+    x: u64 = 0
+    y: u64 = 0
+    w: u64
+    h: u64
+    /// The text's own transform when drawn, and the px of it the cell holds.
+    transform: Xform
+    rect: [f32; 4]
+}
+
+pub struct ShadowBake {
+    priv from: Option<Baking> = .None
+    priv loads: u64 = 0
+    pub incomplete: bool = false
+    pub retry: bool = false
+    /// The frame's transform the cells were drawn at, its offset a fraction of a px.
+    priv scale: f32 = 0.0
+    priv offset: [f32; 2] = [0.0, 0.0]
+    /// Every blurred shadow has a cell smooth enough to stretch.
+    priv smooth: bool = false
+    priv texture: u32 = 0
+    priv w: u64 = 0
+    priv h: u64 = 0
+    priv cells: Vec<ShadowCell> = []
+    /// The cells drawn so far: a frame draws only as many as it has room for (BAKE_FRAME_AREA).
+    priv drawn: u64 = 0
+    /// The drawn cell of a shadow, by shadow_key.
+    priv cell_of: Map<u64, u64> = Map.new()
+}
+
+/// Names a shadow of a frame.
+@inline
+priv fn shadow_key(node: u64, shadow: u64) -> u64 { node << 16 | shadow }
+
+priv fn shadow_bake_bytes(bake: ShadowBake) -> u64 { if bake.texture == 0 { 0 } else { bake.w * bake.h * 4 } }
+
+priv fn shadow_bake_clear(mut bake: ShadowBake) {
+    bake.cells.clear()
+    bake.cell_of.clear()
+    bake.drawn = 0
+}
+
+/// Brings the cells up to date for a recording of the frame at frame_transform, those in cover first.
+pub fn shadow_bake_update(mut p: Painter, frame: Frame, id: u64, transform: Xform, cover: Rect) needs { gfx.Metal, text.TextLib } {
+    let from: Option<Baking> = .Some(baking_of(frame))
+    if p.bakes.list[id].shadows.from != from {
+        // A screen being dragged or typed in changes on every frame: it gets its cells once it held still
+        // for one.
+        shadow_bake_clear(mut p.bakes.list[id].shadows)
+        let blurred = shadows_blurred(frame)
+        p.bakes.list[id].shadows.from = from
+        p.bakes.list[id].shadows.retry = blurred
+        p.bakes.list[id].shadows.incomplete = blurred
+        if blurred { p.more_frames = true } else { shadow_texture_free(mut p, id) }
+        return
+    }
+
+    let offset = [transform.offset_x - transform.offset_x.floor(), transform.offset_y - transform.offset_y.floor()]
+    let fits = shadow_cells_fit(p.bakes.list[id].shadows, transform.scale, offset, p.zooming)
+    let loaded = p.bakes.list[id].shadows.incomplete && p.bakes.list[id].shadows.loads != p.loads
+    if fits && !p.bakes.list[id].shadows.retry && !loaded { return }
+
+    if p.bakes.area >= BAKE_FRAME_AREA {
+        p.bakes.list[id].shadows.incomplete = true
+        p.bakes.list[id].shadows.retry = true
+        p.more_frames = true
+        return
+    }
+
+    let drawn = p.bakes.list[id].shadows.drawn
+    let goes_on = fits && !loaded && drawn > 0 && drawn < p.bakes.list[id].shadows.cells.len()
+    if !goes_on {
+        shadow_bake_clear(mut p.bakes.list[id].shadows)
+        p.bakes.list[id].shadows.scale = transform.scale
+        p.bakes.list[id].shadows.offset = offset
+        p.bakes.list[id].shadows.loads = p.loads
+
+        let sheet = shadow_cells_place(frame, mut p.bakes.list[id].shadows, transform, cover)
+        if p.bakes.list[id].shadows.cells.len() == 0 || !shadow_texture_fit(mut p, id, sheet.w, sheet.h) {
+            shadow_bake_clear(mut p.bakes.list[id].shadows)
+            shadow_texture_free(mut p, id)
+            p.bakes.list[id].shadows.incomplete = frame.text_pending
+            p.bakes.list[id].shadows.retry = false
+            return
+        }
+    }
+
+    p.bakes.list[id].shadows.incomplete = frame.text_pending
+    p.bakes.list[id].shadows.retry = false
+    shadow_cells_draw(mut p, frame, id)
+}
+
+priv fn shadow_texture_free(mut p: Painter, id: u64) {
+    gfx.texture_destroy(mut p.gpu, p.bakes.list[id].shadows.texture)
+    p.bakes.list[id].shadows.texture = 0
+    p.bakes.list[id].shadows.w = 0
+    p.bakes.list[id].shadows.h = 0
+}
+
+priv fn shadow_cells_fit(bake: ShadowBake, scale: f32, offset: [f32; 2], zooming: bool) -> bool {
+    if bake.scale == 0.0 { return false }
+
+    let ratio = scale / bake.scale
+    if bake.smooth && ratio >= 1.0 / SHADOW_ZOOM_REUSE { return true }
+    if zooming { return ratio <= SHADOW_ZOOM_REUSE && ratio >= 1.0 / SHADOW_ZOOM_REUSE }
+
+    (ratio - 1.0).abs() < 1e-4 && offset_near(offset[0], bake.offset[0]) && offset_near(offset[1], bake.offset[1])
+}
+
+/// Whether two fractions of a px are close, where 0.99 is next to 0.
+priv fn offset_near(a: f32, b: f32) -> bool {
+    let apart = (a - b).abs()
+    apart.min(1.0 - apart) < SHADOW_OFFSET_SLACK
+}
+
+priv fn shadows_blurred(frame: Frame) -> bool {
+    for block in frame.texts { for shadow in block.info.shadows { if shadow.blur > 0.0 { return true } } }
+    false
+}
+
+/// Gives the shadows worth it a cell, in rows; gives the texture they take.
+priv fn shadow_cells_place(frame: Frame, mut bake: ShadowBake, view: Xform, cover: Rect) -> ShadowSheet {
+    let sheet = ShadowSheet {}
+    // Inside a warp a text is drawn in a space of its own.
+    if frame.warps.len() > 0 { return sheet }
+
+    bake.smooth = true
+    for in_cover in [true, false] {
+        for idx in 0..frame.nodes.len() {
+            let node = frame.nodes[idx]
+            let .Some(block) = node.text else { continue }
+            if node.kind != .Text || node.cut || node.opacity <= 0.002 { continue }
+
+            let shadows = frame.texts[block].info.shadows
+            if shadows.len() == 0 || rect_overlaps(xform_rect(view, node.bounds), cover) != in_cover { continue }
+
+            if !xform_plain(node.xform) || node.xform.scale != node.xform.scale_y {
+                bake.smooth = false
+                continue
+            }
+            for at in 0..shadows.len() {
+                let shadow = shadows[at]
+                if shadow.blur <= 0.0 { continue }
+
+                let sigma = shadow.blur * 0.5 * node.xform.scale
+                let scale = bake.scale.min(BAKE_MIN_SIGMA / sigma)
+                if scale == bake.scale { bake.smooth = false }
+                if sigma * scale < SHADOW_SHARP_SIGMA { continue }
+
+                let offset = if scale == bake.scale { bake.offset } else { [0.0f32, 0.0] }
+                let transform = xform_mul(Xform { offset_x: offset[0], offset_y: offset[1], scale, scale_y: scale }, node.xform)
+                let lines = shadow_lines(frame, block, xform_rect(transform, node.box), shadow, transform.scale)
+                let rect = rect_whole_px(rect_expand(lines, 3.0 * sigma * scale))
+                if rect[2] <= 0.0 || rect[3] <= 0.0 { continue }
+
+                let cell = ShadowCell { node: idx, shadow: at, w: rect[2].to_u64(), h: rect[3].to_u64(), transform, rect }
+                if shadow_sheet_place(sheet, cell) is .Some((next, x, y)) {
+                    sheet = next
+                    bake.cells.push(ShadowCell { x, y, ..cell })
+                } else {
+                    bake.smooth = false
+                }
+            }
+        }
+    }
+    sheet
+}
+
+@derive(Copy)
+priv struct ShadowSheet {
+    w: u64 = 0
+    h: u64 = 0
+    /// Where the next cell goes.
+    x: u64 = 0
+    y: u64 = 0
+    row_h: u64 = 0
+}
+
+/// The sheet with a cell in its last row, or a new one, and where it is. None when it doesn't fit.
+priv fn shadow_sheet_place(sheet: ShadowSheet, cell: ShadowCell) -> Option<(ShadowSheet, u64, u64)> {
+    let next = sheet
+    if next.x > 0 && next.x + cell.w > SHADOW_SHEET_W {
+        next.x = 0
+        next.y += next.row_h + SHADOW_CELL_GAP
+        next.row_h = 0
+    }
+    let x = next.x
+    let y = next.y
+    next.w = std.num.max(next.w, x + cell.w)
+    next.h = std.num.max(next.h, y + cell.h)
+    next.x += cell.w + SHADOW_CELL_GAP
+    next.row_h = std.num.max(next.row_h, cell.h)
+    if next.w > SHADOW_SHEET_W || next.h > SHADOW_SHEET_H || next.w * next.h > SHADOW_MAX_AREA { return .None }
+
+    .Some((next, x, y))
+}
+
+priv fn shadow_texture_fit(mut p: Painter, id: u64, w: u64, h: u64) -> bool needs { gfx.Metal } {
+    let texture = p.bakes.list[id].shadows.texture
+    let held_w = p.bakes.list[id].shadows.w
+    let held_h = p.bakes.list[id].shadows.h
+    if texture != 0 && held_w >= w && held_h >= h && held_w * held_h <= 4 * w * h {
+        gfx.texture_bump(mut p.gpu, texture)
+        return true
+    }
+
+    shadow_texture_free(mut p, id)
+    let made = gfx.target_create(mut p.gpu, w, h)
+    if made == 0 { return false }
+
+    p.bakes.list[id].shadows.texture = made
+    p.bakes.list[id].shadows.w = w
+    p.bakes.list[id].shadows.h = h
+    true
+}
+
+/// Draws the cells left while the frame has room, and asks for another frame for the rest.
+priv fn shadow_cells_draw(mut p: Painter, frame: Frame, id: u64) needs { gfx.Metal, text.TextLib } {
+    let free_depth = p.free_depth
+    p.free_depth = 0
+    let before = bake_recording_begin(mut p)
+
+    let first = p.bakes.list[id].shadows.drawn
+    let texture = p.bakes.list[id].shadows.texture
+    let count = p.bakes.list[id].shadows.cells.len()
+    for at in first..count {
+        if p.bakes.area >= BAKE_FRAME_AREA { break }
+
+        let cell = p.bakes.list[id].shadows.cells[at]
+        p.bakes.list[id].shadows.drawn = at + 1
+        p.bakes.area += cell.w.to_f32() * cell.h.to_f32()
+        let node = frame.nodes[cell.node]
+        let .Some(block) = node.text else { continue }
+
+        p.batch.space = gfx.DEVICE_SPACE
+        let shadow = frame.texts[block].info.shadows[cell.shadow]
+        let box = xform_rect(cell.transform, node.box)
+        let (blurred, scale) = shadow_passes(mut p, frame, cell.node, cell.transform, box, shadow, ClipFrame {}, cell.rect, array_rect(cell.rect))
+        if blurred == 0 { continue }
+
+        let instance = layer_instance(mut p, blurred, cell.rect, LayerDraw { scale })
+        instance.rect[0] = cell.x.to_f32()
+        instance.rect[1] = cell.y.to_f32()
+        gfx.batch_push(mut p.batch, instance)
+        p.bakes.list[id].shadows.cell_of.insert(shadow_key(cell.node, cell.shadow), at)
+    }
+
+    let recorded = bake_recording_end(mut p, before)
+    p.free_depth = free_depth
+    let commands = p.bakes.scratch.commands.len()
+    bake_queue(mut p.bakes, commands, texture, first > 0)
+
+    // Cells drawn with stretched glyphs are all drawn again: a cell can't be cleared alone.
+    if recorded.retry { p.bakes.list[id].shadows.drawn = 0 }
+    let retry = recorded.retry || p.bakes.list[id].shadows.drawn < count
+    p.bakes.list[id].shadows.retry = retry
+    if retry || recorded.waits { p.bakes.list[id].shadows.incomplete = true }
+    if retry { p.more_frames = true }
+}
+
+/// Draws a shadow from its cell in the live recording being made, for a text at transform. False when it
+/// has none.
+priv fn shadow_cell_push(mut p: Painter, key: u64, transform: Xform, draw: BoxDraw, cull: Rect) -> bool {
+    let .Some(id) = p.bakes.baked else { return false }
+    if gfx.batch_rotated(p.batch) { return false }
+    let .Some(at) = p.bakes.list[id].shadows.cell_of.lookup(key) else { return false }
+
+    let cell = p.bakes.list[id].shadows.cells[at]
+    let drawn = cell.transform
+    let ratio = transform.scale / drawn.scale
+    let rect = [
+        transform.offset_x + (cell.rect[0] - drawn.offset_x) * ratio,
+        transform.offset_y + (cell.rect[1] - drawn.offset_y) * ratio,
+        cell.rect[2] * ratio,
+        cell.rect[3] * ratio,
+    ]
+    if (ratio - 1.0).abs() < 1e-4 { rect = [rect[0].round(), rect[1].round(), cell.rect[2], cell.rect[3]] }
+    if !rect_overlaps(array_rect(rect), cull) { return true }
+
+    let instance = clipped(layer_instance(mut p, p.bakes.list[id].shadows.texture, rect, LayerDraw {}), draw.clip)
+    instance.uv = [cell.x.to_f32(), cell.y.to_f32(), (cell.x + cell.w).to_f32(), (cell.y + cell.h).to_f32()]
+    instance.params[3] = draw.opacity
+    gfx.batch_push(mut p.batch, instance)
+    true
+}

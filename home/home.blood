@@ -1,0 +1,178 @@
+namespace home
+
+// The dashboard, the onboarding, the rules editor and the dialogs. README.md says what the window's loop does for them.
+
+pub enum Msg {
+    ShowTab(Tab)
+    Sort(db.ProjectSort)
+    Search
+    Settings
+    NewProject
+    NewTheme
+    Open(Card)
+    Star(Card)
+    MoveFavorite { from: u64, to: u64 }
+    Rename(Card)
+    Duplicate(Card)
+    Delete(Card)
+    /// The name typed in a dialog, and what its buttons say.
+    DialogName(str)
+    DialogOk
+    DialogCancel
+    DialogDiscard
+    RulesTab(Scope)
+    RulesText { scope: Scope, text: str }
+    RulesAbout { scope: Scope, text: str }
+    RulesClose
+    /// The welcome was pressed.
+    Tap
+    PickAgent(u64)
+    SetupGo
+    SetupSkip
+}
+
+/// The app's message, which holds these screens'.
+pub trait Host { fn from_home(move m: Msg) -> Self }
+
+pub struct State {
+    /// How much of the window's left the traffic lights take, which the window says.
+    pub leading: f32 = 79.0
+    /// The parts of the canvas's texture that `sheet_parts` says, as ui images.
+    pub covers: Vec<ui.ImageId> = []
+    board: Board = Board {}
+    sheet: Sheet = Sheet {}
+    asked: Option<Asked> = .None
+    rules: Rules = Rules {}
+    welcome: Welcome = Welcome {}
+    jobs: Vec<Job> = []
+    /// The page to delete, once its dialog said yes.
+    deleting: Option<i64> = .None
+    /// The pages of the tour, read only on the first run.
+    tour: Vec<str> = []
+    motion: anim.Motion = anim.motion_new()
+    /// The left button was held in the last turn.
+    held: bool = false
+}
+
+/// Works out what the drawing needs. Call it once a turn, before the canvas is drawn.
+pub fn tick(mut s: State, mut a: core.App, mut k: kit.State) needs { core.Host, library.Native } {
+    let pressed = a.over.pressed && !s.held
+    s.held = a.over.pressed
+    // One Escape leaves a field and what it's in. In Settings, that's for `settings`.
+    if !a.over.settings && std.mem.replace(mut k.escaped, false) { if s.asked.is_some() { dialog_close(mut s) } else { s.rules.open = false } }
+    asked_tick(mut s, mut a, k)
+    rules_tick(mut s, mut a, pressed)
+    match a.screen {
+        .Dashboard => {
+            // Let go of without opening it.
+            if !a.over.pressed { core.project_ahead_drop(mut a) }
+            board_tick(mut s, mut a, k)
+        }
+        .Welcome => welcome_tick(mut s, mut a)
+        .Editor => {}
+    }
+    if a.screen != .Dashboard { board_leave(mut s) }
+    a.over.dialog = s.asked.is_some()
+    a.over.rules = s.rules.open
+}
+
+/// A key nothing took: whether it's one of these screens'.
+pub fn key(mut s: State, mut a: core.App, mut k: kit.State, pressed: core.Shortcut) -> bool needs { core.Host } {
+    if s.asked.is_some() { return asked_key(mut s, mut a, pressed) }
+    if s.rules.open && pressed == core.shortcut_of(core.NO_MODS, .Escape) {
+        s.rules.open = false
+        return true
+    }
+    if a.screen == .Welcome { return welcome_key(mut s, mut a, pressed) }
+    false
+}
+
+pub fn draw<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    draw_with(s, a, k, mut v, { mut _ => }, { mut _ => })
+}
+
+/// The same with what other packages show on the dashboard: `top` at the right of its top bar, before the settings,
+/// and `banner` under its tabs.
+pub fn draw_with<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>, top: |mut ui.View<M>| -> (), banner: |mut ui.View<M>| -> ()) {
+    match a.screen {
+        .Dashboard => board_draw(s, a, k, mut v, top, banner)
+        .Welcome => welcome_draw(s, a, mut v)
+        .Editor => {}
+    }
+}
+
+/// Menus and dialogs, over every screen.
+pub fn draw_over<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    if a.screen == .Dashboard { board_over(s, a, k, mut v) }
+    rules_draw(s, k, mut v)
+    asked_draw(s, a, k, mut v)
+}
+
+pub fn on(mut s: State, mut a: core.App, mut k: kit.State, move m: Msg) needs { core.Host } {
+    match move m {
+        .ShowTab(tab) => s.board.tab = tab
+        .Sort(sort) => sort_set(mut a, sort)
+        .Search => core.ask(mut a, .Palette(.Everywhere))
+        .Settings => core.ask(mut a, .Settings(.License))
+        .NewProject => project_new(mut a)
+        .NewTheme => theme_new(s, mut a)
+        .Open(card) => card_open(s, mut a, card)
+        .Star(card) => card_star(mut s, mut a, card)
+        .MoveFavorite { from, to } => favorite_move(mut s, mut a, from, to)
+        .Rename(card) => card_ask(mut s, mut a, card, true)
+        .Duplicate(card) => card_duplicate(mut s, mut a, card)
+        .Delete(card) => card_ask(mut s, mut a, card, false)
+        .DialogName(name) => asked_name(mut s, name)
+        .DialogOk => asked_ok(mut s, mut a)
+        .DialogCancel => dialog_close(mut s)
+        .DialogDiscard => asked_discard(mut s, mut a)
+        .RulesTab(scope) => {
+            s.rules.tab = scope
+            s.rules.fresh = false
+        }
+        .RulesText { scope, text } => rules_save(mut s, mut a, scope, text)
+        .RulesAbout { scope, text } => about_save(mut s, mut a, scope, text)
+        .RulesClose => s.rules.open = false
+        .Tap => s.welcome.tap = true
+        .PickAgent(i) => agent_pick(mut s, i)
+        .SetupGo => s.welcome.go = true
+        .SetupSkip => s.welcome.skip = true
+    }
+}
+
+/// The page the dialog was told to delete since the last call, for `panels.delete_page`.
+pub fn page_delete_take(mut s: State) -> Option<i64> { std.mem.take(mut s.deleting) }
+
+/// Files picked in the file panel, for what `PicksFor.Other` said. These screens pick none.
+pub fn files_picked(mut s: State, mut a: core.App, what: str, paths: [str]) needs { core.Host } {}
+
+/// Whether a write to the database went well; says so if it didn't.
+fn saved(mut a: core.App, result: Result<(), db.Error>, what: str) -> bool needs { core.Host } {
+    let .Err(e) = result else { return true }
+    core.toast_failed(mut a, e, what)
+    false
+}
+
+/// Makes the box just closed act as it's pressed, or on Enter and Space.
+fn on_press<M: std.Clone + std.Storable>(mut v: ui.View<M>, move msg: M) {
+    v.on_input { move e => match e.kind {
+        .Down { button, .. } => if button is .Left { .Send(msg.clone()) } else { .Pass }
+        .Key { key, repeat } => if !repeat && (key is .Enter || key is .Space) { .Send(msg.clone()) } else { .Pass }
+        _ => .Pass
+    } }
+}
+
+fn pt(of: f32) -> ui.Sizing { .Fixed { pt: of } }
+
+fn gap<M>(mut v: ui.View<M>, key: str, h: f32) { v.spacer(key, .Fill, pt(h)) }
+
+/// An icon in one colour, and in another while the pointer is on the control it's in.
+fn icon_lit<M: std.Clone>(mut v: ui.View<M>, icon: look.Icon, size: f32, color: design.Color, hover: design.Color) {
+    let box = ui.Box { w: pt(size), h: pt(size) }
+    let plain = v.style(ui.Style { hover_opacity: .Some(0.0), pressed_opacity: .Some(0.0), inherit_hover: true })
+    let lit = v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), pressed_opacity: .Some(1.0), inherit_hover: true })
+    v.stack("icon", box) { mut v =>
+        v.stack("plain", ui.Box { style: plain, ..box }) { mut v => kit.icon(mut v, icon, size, color) }
+        v.stack("lit", ui.Box { style: lit, ..box }) { mut v => kit.icon(mut v, icon, size, hover) }
+    }
+}

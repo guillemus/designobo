@@ -1,0 +1,234 @@
+namespace cli
+
+priv const PRESET_GUIDELINES: str = "One primary button per screen. Everything else is secondary or ghost.\nCards sit on background with a border and the small shadow.\nAmounts and ids use the numbers font."
+
+/// The colours of a theme, which fixed colours in a design are matched with.
+priv const COLOR_TOKENS: [str; 32] = [
+    "primary", "primary-foreground", "secondary", "secondary-foreground", "accent", "accent-foreground",
+    "background", "foreground", "card", "card-foreground", "popover", "popover-foreground", "muted", "muted-foreground",
+    "border", "input", "ring", "destructive", "destructive-foreground",
+    "chart-1", "chart-2", "chart-3", "chart-4", "chart-5",
+    "sidebar", "sidebar-foreground", "sidebar-primary", "sidebar-primary-foreground", "sidebar-accent", "sidebar-accent-foreground",
+    "sidebar-border", "sidebar-ring",
+]
+
+priv fn cli_theme(mut s: Session, command: str, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    let needs: u64 = match command {
+        "theme list" => 0,
+        "theme show" | "theme new" | "theme import" | "theme guidelines" | "theme delete" => 1,
+        "theme set" => 3,
+        _ => 2,
+    }
+    cli_need(args, needs, command)?
+
+    match command {
+        "theme list" => theme_say_list(mut s),
+        "theme show" => theme_show(mut s, args.positional[0])?,
+        "theme new" => {
+            let neutral = library.theme_presets()[0].1.clone()
+            theme_make(mut s, args.words(0), design.theme_from_css(neutral)?, PRESET_GUIDELINES)?
+        }
+        "theme duplicate" => {
+            let (vars, guidelines) = theme_read(mut s, args.positional[0])?
+            theme_make(mut s, args.words(1), vars, guidelines)?
+        }
+        "theme import" => {
+            let css = stdin_text()?
+            theme_make(mut s, args.words(0), design.theme_from_css(css)?, "")?
+        }
+        "theme use" => theme_use(mut s, args)?,
+        _ => theme_change(mut s, command, args)?,
+    }
+}
+
+priv fn theme_say_list(mut s: Session) needs { App } {
+    for theme in db.theme_list(mut s.c) ?? [] { say("theme ${theme.row.id} ${design.quoted(theme.row.name)}") }
+    for preset in library.theme_presets() { say("preset ${design.quoted(preset.0)}") }
+}
+
+priv fn theme_show(mut s: Session, wanted: str) needs { App } fails { design.Error, db.Error } {
+    let (vars, guidelines) = theme_read(mut s, wanted)?
+    print(design.theme_css(design.Theme { vars: move vars }))
+    if guidelines.is_empty() { return }
+
+    say("\n/* Guidelines")
+    for line in split_lines(guidelines) { if !design.trim_text(line).is_empty() { say("   - ${design.trim_text(line)}") } }
+    say("*/")
+}
+
+/// Changes one of the user's themes.
+priv fn theme_change(mut s: Session, command: str, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    let theme = theme_of(mut s, args.positional[0])?
+    match command {
+        "theme set" => theme_set(mut s, theme.id, args)?,
+        "theme remove" => db.theme_delete_var(mut s.c, theme.id, var_name(args.positional[1]))?,
+        "theme rename" => {
+            let name = design.trim_text(args.words(1)).to_owned()
+            theme_name_free(mut s, name, theme.id)?
+            db.theme_rename(mut s.c, theme.id, name)?
+        }
+        "theme guidelines" => {
+            let text = args.words(1)
+            if text == "" || text == "-" { text = stdin_text()? }
+            db.theme_set_guidelines(mut s.c, theme.id, clean_guidelines(text))?
+        }
+        _ => db.theme_delete(mut s.c, theme.id)?,
+    }
+}
+
+priv fn var_name(text: str) -> str { if text.starts_with("--") { text[2..text.len()].clone() } else { text.clone() } }
+
+priv fn theme_set(mut s: Session, theme: i64, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    let value = db.ThemeVar { name: var_name(args.positional[1]), light: design.trim_text(args.words(2)).to_owned(), dark: "" }
+    if args.flags.lookup("dark") is .Some(dark) {
+        value.dark = design.trim_text(dark).to_owned()
+    } else {
+        for old in db.theme_vars(mut s.c, theme)? { if old.name == value.name { value.dark = old.dark.clone() } }
+    }
+    theme_value_check(value)?
+    db.theme_set_var(mut s.c, theme, value)?
+}
+
+priv fn theme_use(mut s: Session, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    let project = cli_known_project(mut s, args.positional[0])?
+    let wanted = args.words(1)
+    let theme: i64 = 0
+    if !design.equal_fold(wanted, "none") {
+        theme = if theme_find(mut s, wanted) is .Some(row) { row.id } else { theme_from_preset(mut s, wanted)? }
+    }
+    db.project_set_theme(mut s.c, project, theme)?
+    db.project_touch(mut s.c, project)?
+}
+
+/// Makes a theme of the preset of that name.
+priv fn theme_from_preset(mut s: Session, wanted: str) -> i64 needs { App } fails { design.Error, db.Error } {
+    let (name, css) = theme_preset(wanted) ?? { fail no_theme(wanted) }
+    let id = db.theme_create(mut s.c, name, db_vars(design.theme_from_css(css)?), PRESET_GUIDELINES)?
+    say("theme $id ${design.quoted(name)}")
+    id
+}
+
+priv fn no_theme(wanted: str) -> design.Error { bad("no theme ${design.quoted(wanted)} (theme list lists them)") }
+
+priv fn theme_find(mut s: Session, wanted: str) -> Option<db.ThemeRow> needs { App } {
+    let name = design.trim_text(wanted).to_owned()
+    if library.parse_id(name) is .Some(id) { return theme_row(mut s, id) }
+    try { .Some(db.theme_named(mut s.c, name)?) } catch {
+        db.Error.NoRows => .None
+        e => theme_unread(name, e)
+    }
+}
+
+/// The theme with this id, if there's one.
+priv fn theme_row(mut s: Session, id: i64) -> Option<db.ThemeRow> needs { App } {
+    try { .Some(db.theme_get(mut s.c, id)?) } catch {
+        db.Error.NoRows => .None
+        e => theme_unread("$id", e)
+    }
+}
+
+/// Logs why a theme can't be read; the command goes on as if there were none.
+priv fn theme_unread(wanted: str, error: db.Error) -> Option<db.ThemeRow> needs { App } {
+    std.Log.warn("theme $wanted not read: ${library.error_name(error)}")
+    .None
+}
+
+priv fn theme_preset(wanted: str) -> Option<(str, str)> needs { App } {
+    let name = design.trim_text(wanted).to_owned()
+    for preset in library.theme_presets() { if design.equal_fold(preset.0, name) { return .Some(preset.clone()) } }
+    .None
+}
+
+/// One of the user's themes, to change it.
+priv fn theme_of(mut s: Session, wanted: str) -> db.ThemeRow needs { App } fails { design.Error } {
+    if theme_find(mut s, wanted) is .Some(theme) { return theme }
+    if theme_preset(wanted).is_some() { fail bad("$wanted is a preset: theme duplicate $wanted NAME makes a theme to change") }
+    fail no_theme(wanted)
+}
+
+/// The variables and guidelines of a theme or preset.
+priv fn theme_read(mut s: Session, wanted: str) -> (Map<str, design.ThemeVar>, str) needs { App } fails { design.Error, db.Error } {
+    if theme_find(mut s, wanted) is .Some(theme) {
+        let vars: Map<str, design.ThemeVar> = Map.new()
+        for value in db.theme_vars(mut s.c, theme.id)? { vars.insert(value.name.clone(), design.ThemeVar { light: value.light.clone(), dark: value.dark.clone() }) }
+        return (vars, theme.guidelines.clone())
+    }
+    let (_, css) = theme_preset(wanted) ?? { fail no_theme(wanted) }
+    (design.theme_from_css(css)?, PRESET_GUIDELINES)
+}
+
+priv fn theme_make(mut s: Session, wanted: str, vars: Map<str, design.ThemeVar>, guidelines: str) needs { App } fails { design.Error, db.Error } {
+    let name = design.trim_text(wanted).to_owned()
+    theme_name_free(mut s, name, 0)?
+    let values = db_vars(vars)
+    for value in values { theme_value_check(value)? }
+    let id = db.theme_create(mut s.c, name, values, guidelines)?
+    say("theme $id ${design.quoted(name)}")
+}
+
+/// Fails when another theme, or a preset, has the name. `own` is the theme that takes it.
+priv fn theme_name_free(mut s: Session, name: str, own: i64) needs { App } fails { design.Error } {
+    if name.is_empty() { fail bad("a theme needs a name") }
+    if design.equal_fold(name, "none") { fail bad("none means no theme: pick another name") }
+    if (try db.theme_named(mut s.c, name)) is .Ok(other) {
+        if other.id != own { fail bad("theme ${other.id} is already called ${design.quoted(other.name)}") }
+    }
+    if theme_preset(name).is_none() { return }
+
+    // A theme made from a preset has its name, and may change its case.
+    let keeps = if theme_row(mut s, own) is .Some(was) { design.equal_fold(was.name, name) } else { false }
+    if !keeps { fail bad("$name is a preset's name: pick another") }
+}
+
+priv fn theme_value_check(value: db.ThemeVar) fails { design.Error } {
+    if value.name.is_empty() || holds_any(value.name, " :;{}()") { fail bad("${design.quoted(value.name)} is not a variable name, such as primary or radius") }
+    if value.light.is_empty() { fail bad("--${value.name} needs a value") }
+    if holds_any(value.light, ";{}") || holds_any(value.dark, ";{}") { fail bad("--${value.name}: a value can't hold ; { or }") }
+}
+
+priv fn holds_any(text: str, bytes: str) -> bool {
+    for byte in std.bytes.of_str(bytes) { if std.bytes.of_str(text).contains(byte) { return true } }
+    false
+}
+
+priv fn db_vars(vars: Map<str, design.ThemeVar>) -> Vec<db.ThemeVar> {
+    [db.ThemeVar { name: name.clone(), light: value.light.clone(), dark: value.dark.clone() } for (name, value) in vars.entries()]
+}
+
+// Fixed colours
+
+/// Says which colours of what was written the theme has a name for.
+priv fn cli_warn_fixed_colours(styles: Vec<str>, designs: library.Designs, dark: bool) needs { App } {
+    if designs.env.theme.is_none() { return }
+
+    let found: Vec<str> = []
+    let tokens: Vec<str> = []
+    for style in styles {
+        for literal in design.colour_literals(style) {
+            let text = literal.to_owned()
+            let color = design.parse_color(text) ?? { continue }
+            if found.contains(text) || color.a == 0 { continue }
+            found.push(text)
+            tokens.push("var(--${nearest_token(designs.env, color, dark)})")
+        }
+    }
+    if found.len() == 0 { return }
+    say("warning: ${found.len()} fixed colour${if found.len() == 1 { "" } else { "s" }}, ${cli_and(found)}: use ${cli_and(tokens)}")
+}
+
+priv fn nearest_token(env: design.Env, color: design.Color, dark: bool) -> str {
+    let best = ""
+    let best_distance = std.i64.MAX
+    for name in COLOR_TOKENS {
+        let token = design.theme_color(env.theme, name, dark) ?? { continue }
+        let red = token.r.to_i64() - color.r.to_i64()
+        let green = token.g.to_i64() - color.g.to_i64()
+        let blue = token.b.to_i64() - color.b.to_i64()
+        let distance = red * red + green * green + blue * blue
+        if distance < best_distance {
+            best_distance = distance
+            best = name.clone()
+        }
+    }
+    best
+}

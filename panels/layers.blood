@@ -1,0 +1,274 @@
+namespace panels
+
+// The sidebar's Layers: every frame of the page, the top one first, and the layers of those unfolded. A page can have
+// thousands, so a row only says where its layer is, the list is built again only when the tree changes, and only the
+// rows in view are drawn.
+
+const LAYER_STEP: f32 = 30.0
+const LAYER_SELECTED: design.Color = design.Color { r: 0x0d, g: 0x99, b: 0xff, a: 41 }
+/// Of a frame's own row.
+const WHOLE: u64 = std.u64.MAX
+
+/// Where a row's layer is.
+@derive(Copy, Eq)
+struct RowRef {
+    frame: i64
+    /// The frame's place in the canvas and the layer's in it, or `WHOLE`.
+    slot: u64 = WHOLE
+    node: u64 = WHOLE
+    depth: u64 = 0
+}
+
+/// What the rows were built from.
+@derive(Eq)
+struct RowsKey {
+    scene: u64 = std.u64.MAX
+    expanded: u64 = 0
+    frames: Vec<i64> = []
+}
+
+struct Layers {
+    rows: Vec<RowRef> = []
+    rows_key: RowsKey = RowsKey {}
+    expanded: Map<str, bool> = Map.new()
+    expanded_version: u64 = 0
+    /// The frames that other frames place, and what they were worked out from.
+    placed: Map<i64, bool> = Map.new()
+    placed_key: u64 = 0
+    /// The selection whose parents are unfolded.
+    seen: Vec<str> = []
+}
+
+/// A row as it's drawn.
+@derive(Eq, Show)
+struct LayerRow {
+    id: str
+    name: str
+    icon: look.Icon
+    color: design.Color = theme.MUTED
+    depth: u64 = 0
+    children: bool = false
+}
+
+fn layers_tick(mut l: Layers, mut a: core.App, k: kit.State) {
+    if a.selection != l.seen {
+        let all = true
+        for id in a.selection { if !expand_to(mut l, a, id) { all = false } }
+        if all { l.seen = a.selection.clone() }
+    }
+    // Which frames a frame places is known once it's read, after the rows are built.
+    let key = uses_key(a)
+    if key != l.placed_key {
+        l.placed = core.placed_files(a)
+        l.placed_key = key
+    }
+    if rows_stale(l, a) {
+        l.rows = layer_rows(l, a)
+        l.rows_key = rows_key(l, a)
+    }
+    let hovered = hovered_row(l, a, k) ?? { return }
+    let row = layer_row_of(l, a, l.rows[hovered]) ?? { return }
+    if !core.is_selected(a, row.id) && a.c.marks.hover != [row.id.clone()] { render.set_hover(mut a.c, [row.id.clone()]) }
+}
+
+/// Changes with which frames the project's frames place.
+fn uses_key(a: core.App) -> u64 {
+    let key: u64 = 1
+    for frame in a.designs.frames { for file in frame.uses { key = (key.rotate_left(5) ^ file.to_u64()).wrapping_mul(0x517c_c1b7_2722_0a95) } }
+    key
+}
+
+fn rows_key(l: Layers, a: core.App) -> RowsKey { RowsKey { scene: a.c.still_gen(), expanded: l.expanded_version, frames: a.frames.clone() } }
+
+fn rows_stale(l: Layers, a: core.App) -> bool {
+    l.rows_key.scene != a.c.still_gen() || l.rows_key.expanded != l.expanded_version || l.rows_key.frames != a.frames
+}
+
+fn hovered_row(l: Layers, a: core.App, k: kit.State) -> Option<u64> { list_row(a, k, LAYERS, l.rows.len()) }
+
+/// The row under the pointer in a list with rows as high as the layers', whatever is in the row.
+fn list_row(a: core.App, k: kit.State, list: str, count: u64) -> Option<u64> {
+    let over = a.over
+    if k.any_open() || over.dialog || over.rules || over.palette || over.theme_editor || over.settings { return .None }
+    let r = k.scroll_rect(list)?
+    let x = a.pointer[0] - r.x
+    let y = a.pointer[1] - r.y
+    if x < LIST_PAD || x >= r.w - LIST_PAD || y < 0.0 || y >= r.h { return .None }
+    row_at(y + k.scroll_y(list) - LIST_PAD, count)
+}
+
+/// The row at this height of the list, or none between two.
+fn row_at(y: f32, count: u64) -> Option<u64> {
+    if y < 0.0 { return .None }
+    let at = (y / LAYER_STEP).to_u64()
+    if at < count && y - at.to_f32() * LAYER_STEP < core.ROW_H { .Some(at) } else { .None }
+}
+
+fn is_expanded(l: Layers, id: str) -> bool { l.expanded.lookup(id) ?? false }
+
+fn set_expanded(mut l: Layers, id: str, open: bool) {
+    if is_expanded(l, id) == open { return }
+    l.expanded_version += 1
+    if open { l.expanded.insert(id.clone(), true) } else { let _ = l.expanded.remove(id) }
+}
+
+/// Unfolds what a layer is in; false when it isn't on the canvas yet.
+fn expand_to(mut l: Layers, a: core.App, id: str) -> bool {
+    let at = a.c.node_ref(id) ?? { return false }
+    let nodes = a.c.frames[at.frame].nodes
+    if at.node == 0 { set_expanded(mut l, nodes[0].id, true) }
+    // By what each one spans: their `parent` is only known once they're laid out.
+    for i in 0..at.node { if nodes[i].end > at.node { set_expanded(mut l, nodes[i].id, true) } }
+    true
+}
+
+fn layer_rows(l: Layers, a: core.App) -> Vec<RowRef> {
+    let rows: Vec<RowRef> = []
+    let i = a.frames.len()
+    while i > 0 {
+        i -= 1
+        let id = a.frames[i]
+        rows.push(RowRef { frame: id })
+        let key = core.frame_key(id)
+        if !is_expanded(l, key) { continue }
+        if a.c.frame_slot(key) is .Some(slot) { child_rows(l, a.c.frames[slot].nodes, RowRef { frame: id, slot, node: 0, depth: 1 }, mut rows) }
+    }
+    rows
+}
+
+/// The layers right inside `parent.node`, the top one first, and what's in those unfolded.
+fn child_rows(l: Layers, nodes: [render.Node], parent: RowRef, mut rows: Vec<RowRef>) {
+    let children: Vec<u64> = []
+    let at = parent.node + 1
+    while at < nodes[parent.node].end {
+        if nodes[at].marker == .None && !nodes[at].part { children.push(at) }
+        at = nodes[at].end
+    }
+    let i = children.len()
+    while i > 0 {
+        i -= 1
+        let node = children[i]
+        rows.push(RowRef { node, ..parent })
+        if nodes[node].end > node + 1 && is_expanded(l, nodes[node].id) { child_rows(l, nodes, RowRef { node, depth: parent.depth + 1, ..parent }, mut rows) }
+    }
+}
+
+fn layer_row_of(l: Layers, a: core.App, at: RowRef) -> Option<LayerRow> {
+    if at.node == WHOLE {
+        let frame = a.designs.frames[core.design_at(a, at.frame)?]
+        let id = core.frame_key(at.frame)
+        let children = frame_has_children(a, at.frame, id)
+        let row = LayerRow { id, name: frame.name.clone(), icon: .Frame, children }
+        if l.placed.contains(at.frame) {
+            row.icon = .Component
+            row.color = theme.COMPONENT
+        }
+        return .Some(row)
+    }
+    if at.slot >= a.c.frames.len() || at.node >= a.c.frames[at.slot].nodes.len() { return .None }
+    let nodes = a.c.frames[at.slot].nodes
+    let node = nodes[at.node]
+    let children = node.end > at.node + 1
+    let instance = children && node.kind == .Box && node.video == "" && nodes[at.node + 1].id.starts_with("${node.id}/")
+    .Some(LayerRow {
+        id: node.id.clone()
+        name: if node.name == "" { node.kind.name() } else { node.name.replace("\n", " ") }
+        icon: if instance { .Component } else { node_icon(node) }
+        color: if instance { theme.COMPONENT } else { theme.MUTED }
+        depth: at.depth
+        children
+    })
+}
+
+fn frame_has_children(a: core.App, id: i64, key: str) -> bool {
+    if core.design_at(a, id) is .Some(at) && a.designs.frames[at].read == .Read { return a.designs.doc(at).root.children.len() > 0 }
+    let slot = a.c.frame_slot(key) ?? { return false }
+    if a.c.frames[slot].stub { a.c.frames[slot].stub_kids } else { a.c.frames[slot].nodes.len() > 1 }
+}
+
+fn node_icon(node: render.Node) -> look.Icon {
+    if node.video != "" { return .Video }
+    match node.kind {
+        .Text => .Text
+        .Image => .Image
+        .Svg => .Shapes
+        .Rect => .Rect
+        .Box => if node.layout == .Row { .Row } else { .Column }
+    }
+}
+
+fn layers_list<M: Host + kit.Host + std.Clone + std.Storable>(l: Layers, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    if a.frames.len() == 0 {
+        v.col("none", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(LIST_PAD) }) { mut v =>
+            v.row("text", ui.Box { w: .Fill, h: .Fixed { pt: core.ROW_H }, pad: ui.Insets.xy(8.0, 0.0), align: .Center }) { mut v =>
+                kit.label(mut v, "No layers yet", kit.Text { variant: .Compact, tone: .Muted })
+            }
+        }
+        return
+    }
+    // What the canvas loaded after `layers_tick` moved the layers: a row must not name another.
+    if rows_stale(l, a) { rows_list(l, layer_rows(l, a), a, k, mut v) } else { rows_list(l, l.rows, a, k, mut v) }
+}
+
+fn rows_list<M: Host + kit.Host + std.Clone + std.Storable>(l: Layers, rows: [RowRef], a: core.App, k: kit.State, mut v: ui.View<M>) {
+    // The last row's gap counts too.
+    let pad = ui.Insets { left: LIST_PAD, top: LIST_PAD, right: LIST_PAD, bottom: LIST_PAD + LAYER_STEP - core.ROW_H }
+    kit.scroll(mut v, k, LAYERS, ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+        kit.rows(mut v, k, LAYERS, kit.Rows { count: rows.len(), height: core.ROW_H, gap: LAYER_STEP - core.ROW_H }) { mut v, i =>
+            if layer_row_of(l, a, rows[i]) is .Some(row) { layer_row(l, a, mut v, row) }
+        }
+    }
+}
+
+fn layer_row<M: Host + kit.Host + std.Clone + std.Storable>(l: Layers, a: core.App, mut v: ui.View<M>, row: LayerRow) {
+    let selected = core.is_selected(a, row.id)
+    let blue = kit.ink_over(theme.SURFACE, LAYER_SELECTED)
+    let style = v.style(ui.Style {
+        radius: theme.RADIUS_MD
+        bg: if selected { .Some(blue) } else { .None }
+        hover_bg: .Some(if selected { blue } else { kit.ink(theme.SURFACE_RAISED) })
+    })
+    let pad = ui.Insets { left: 6.0 + row.depth.to_f32() * 16.0, right: 8.0 }
+    v.row(row.id, ui.Box { w: .Fill, h: .Fixed { pt: core.ROW_H }, pad, gap: 4.0, align: .Center, style }) { mut v =>
+        let chevron = ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center }
+        if row.children {
+            let open = is_expanded(l, row.id)
+            v.row("unfold", chevron) { mut v => kit.icon(mut v, if open { .ChevronDown } else { .ChevronRight }, 14.0, if open { theme.MUTED } else { theme.FAINT }) }
+            on_press(mut v, Host.from_panels<M>(.Unfold { id: row.id.clone(), open: !open }))
+            kit.role(mut v, "button", "${if open { "Collapse" } else { "Expand" }} ${row.name}")
+        } else { v.spacer("unfold", chevron.w, chevron.h) }
+        kit.icon(mut v, row.icon, 16.0, row.color)
+        v.spacer("gap", .Fixed { pt: 2.0 }, .Fixed { pt: 1.0 })
+        // What's inside a placed component is less present.
+        let tone: look.Tone = if row.id.contains("/") && !selected { .Secondary } else { .Ink }
+        kit.label(mut v, row.name, kit.Text { variant: .Compact, tone, width: .Fill })
+    }
+    layer_presses(mut v, row.id)
+    kit.role(mut v, "layer", row.name)
+}
+
+fn layer_presses<M: Host + std.Clone + std.Storable>(mut v: ui.View<M>, row: str) {
+    let id = row.clone()
+    v.on_input { move e => match e.kind {
+        .Down { button, .. } => {
+            if button is .Left { .Send(Host.from_panels<M>(.PickLayer { id: id.clone(), toggle: e.mods.shift })) }
+            else if button is .Right { .Send(Host.from_panels<M>(.LayerMenu { id: id.clone(), x: e.rect.x + e.x, y: e.rect.y + e.y })) }
+            else { .Pass }
+        }
+        _ => .Pass
+    } }
+}
+
+fn pick_layer(mut a: core.App, id: str, toggle: bool) needs { core.Host } {
+    if toggle { core.toggle_selected(mut a, id) } else {
+        core.select_only(mut a, [id.clone()])
+        core.center_frame(mut a, core.frame_of_node(a, id))
+    }
+    if a.c.text_edit.active { core.end_text_edit(mut a) }
+}
+
+fn layer_menu<M: Host + kit.Host + std.Clone + std.Storable>(k: kit.State, mut v: ui.View<M>) {
+    kit.menu(mut v, k, TOP_LAYER, kit.MenuBox { width: 200.0 }) { mut m =>
+        m.item("Copy reference", kit.Item { icon: .Copy, shortcut: "⌘C" }, Host.from_panels<M>(.CopyLayers))
+    }
+}

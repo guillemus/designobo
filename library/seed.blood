@@ -1,0 +1,36 @@
+namespace library
+
+priv const FIXTURES: str = "tests/fixtures"
+
+/// Fills the database with the test designs in tests/fixtures: seed.sql, ten projects as the database
+/// stores them, and the images they show, in images/ named by their SHA-256. Says what it did.
+pub fn seed(mut c: db.Conn) -> str needs { Data } fails { design.Error } {
+    let sql = std.sys.Fs.read_text("$FIXTURES/seed.sql") ?? { fail failure("no fixtures in $FIXTURES") }
+    let images = [entry.name.clone() for entry in std.sys.Fs.list("$FIXTURES/images") ?? []]
+    try {
+        db.begin(mut c)?
+        for sha in images {
+            let bytes = std.sys.Fs.read("$FIXTURES/images/$sha") ?? { continue }
+            db.image_hold(mut c, sha, bytes)?
+        }
+        db.exec_script(mut c, sql)?
+        db.images_index(mut c)?
+        db.links_index(mut c)?
+        db.pref_set(mut c, "onboarded", "1")?
+        db.commit(mut c)?
+    } catch {
+        e => {
+            let message = cli_db_error(c, e)
+            let _ = try db.rollback(mut c)
+            fail failure(message)
+        },
+    }
+
+    let projects: u64 = 0
+    let from: u64 = 0
+    while (sql.find_from("INSERT INTO projects", from) ?? sql.len()) < sql.len() {
+        from = (sql.find_from("INSERT INTO projects", from) ?? sql.len()) + 1
+        projects += 1
+    }
+    "seeded $projects projects with ${images.len()} images from $FIXTURES"
+}

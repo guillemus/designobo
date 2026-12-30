@@ -1,0 +1,38 @@
+namespace anim
+
+@derive(Copy, Eq, Show)
+pub enum Drawing { WelcomeC, WelcomeD, WelcomeE, WelcomeF, WelcomeG }
+
+pub struct Scene {
+    pub name: str
+    pub group: str
+    pub title: str
+    pub w: f32
+    pub h: f32
+    pub duration: f32
+    pub draw: Drawing
+}
+
+pub const SCENES: [Scene; 5] = [
+    Scene { name: "welcome-c", group: "Welcome", title: "C · The mark assembles", w: 1440.0, h: 900.0, duration: WELCOME_LENGTH, draw: .WelcomeC },
+    Scene { name: "welcome-d", group: "Welcome", title: "D · Tucks under", w: 1440.0, h: 900.0, duration: WELCOME_LENGTH, draw: .WelcomeD },
+    Scene { name: "welcome-e", group: "Welcome", title: "E · Turns to light", w: 1440.0, h: 900.0, duration: WELCOME_LENGTH, draw: .WelcomeE },
+    Scene { name: "welcome-f", group: "Welcome", title: "F · Beads and jelly", w: 1440.0, h: 900.0, duration: WELCOME_LENGTH, draw: .WelcomeF },
+    Scene { name: "welcome-g", group: "Welcome", title: "G · Tap to start", w: 1440.0, h: 900.0, duration: TAP_AT + WELCOME_LENGTH, draw: .WelcomeG },
+]
+
+pub fn find_scene(name: str) -> Option<u64> {
+    for at in 0..SCENES.len() { if SCENES[at].name == name { return .Some(at) } }
+    .None
+}
+
+pub fn draw_scene(mut m: Motion, mut p: render.Painter, scene: Scene, t: f32, x: f32, y: f32, scale: f32, pixel_ratio: f32) needs { gfx.Metal, media.Svg, text.TextLib } {
+    set_view(mut m, x, y, scale, pixel_ratio, scene.w, scene.h)
+    match scene.draw {
+        .WelcomeC => welcome_c(mut m, mut p, t),
+        .WelcomeD => welcome_d(mut m, mut p, t),
+        .WelcomeE => welcome_e(mut m, mut p, t),
+        .WelcomeF => welcome_f(mut m, mut p, t),
+        .WelcomeG => welcome_g(mut m, mut p, t),
+    }
+}

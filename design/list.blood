@@ -1,0 +1,99 @@
+namespace design
+
+pub fn marker_symbol(kind: MarkerKind) -> bool { kind == .Disc || kind == .Circle || kind == .Square }
+
+pub fn marker_kind(name: str) -> Option<MarkerKind> {
+    if name == "lower-latin" { return .Some(.LowerAlpha) }
+    if name == "upper-latin" { return .Some(.UpperAlpha) }
+    for known in MARKERS { if known.1 == name { return .Some(known.0) } }
+    .None
+}
+
+pub fn marker_name(kind: MarkerKind) -> str {
+    for known in MARKERS { if known.0 == kind { return known.1.clone() } }
+    ""
+}
+
+/// A numbered marker as it reads, with the space after it.
+pub fn marker_text(marker: Marker) -> str {
+    let number = marker.number
+    let label = match marker.kind {
+        .LowerAlpha => alphabetic(number),
+        .UpperAlpha => std.text.ascii_upper_str(alphabetic(number)),
+        .LowerRoman => roman(number),
+        .UpperRoman => std.text.ascii_upper_str(roman(number)),
+        // Padded to 2 with the minus sign counted, as CSS Counter Styles pads: -2, not -02.
+        .DecimalLeadingZero => if number >= 0 && number < 10 { "0$number" } else { "$number" },
+        _ => "",
+    }
+    if label.is_empty() { label = "$number" }
+    label.push(".\u{a0}")
+    move label
+}
+
+/// Counts a, b, … z, aa; empty below 1, which reads in digits.
+pub fn alphabetic(number: i64) -> str {
+    let letters: Vec<u8> = []
+    let left = number
+    while left > 0 {
+        letters.push((97 + (left - 1) % 26).to_u8())
+        left = (left - 1) / 26
+    }
+    let out = ""
+    letters.reverse()
+    // a to z are ASCII already: the mask proves it to push_byte.
+    for letter in letters { out.push_byte(letter & 127) }
+    move out
+}
+
+const ROMAN: [(str, i64); 13] = [
+    ("m", 1000),
+    ("cm", 900),
+    ("d", 500),
+    ("cd", 400),
+    ("c", 100),
+    ("xc", 90),
+    ("l", 50),
+    ("xl", 40),
+    ("x", 10),
+    ("ix", 9),
+    ("v", 5),
+    ("iv", 4),
+    ("i", 1),
+]
+
+pub fn roman(number: i64) -> str {
+    if number < 1 || number > 3999 { return "" }
+    let left = number
+    let out = ""
+    for numeral in ROMAN {
+        while left >= numeral.1 {
+            out.push(numeral.0)
+            left -= numeral.1
+        }
+    }
+    move out
+}
+
+/// The item's text style without what a marker doesn't take.
+pub fn marker_typography(kind: MarkerKind, move item: Typography) -> Typography {
+    item.decoration = Decoration {}
+    item.text_align = .Left
+    if !marker_symbol(kind) {
+        if features_with_numeric(item.font_features, "tabular-nums") is .Some(features) { item.font_features = features.clone() }
+    }
+    move item
+}
+
+/// The list-style-type an ol or li type attribute asks for.
+pub fn list_type(value: str) -> Option<str> {
+    match value {
+        "1" => .Some("decimal"),
+        "a" => .Some("lower-alpha"),
+        "A" => .Some("upper-alpha"),
+        "i" => .Some("lower-roman"),
+        "I" => .Some("upper-roman"),
+        "disc" | "circle" | "square" => .Some(value.clone()),
+        _ => .None,
+    }
+}

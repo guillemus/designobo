@@ -1,0 +1,214 @@
+namespace core
+
+// The app's logic on a database of its own, as the canvas and panels use it.
+
+priv bundle Mac = { Host, library.Native }
+
+priv const HELLO: str = "<div style=\"width:400px;height:300px;background:#ffffff\"><p>Hello</p></div>"
+
+/// An app on `file` with a project of two frames, on its first page.
+priv fn open_app(file: str) -> App needs { Host } fails { db.Error, db.SchemaError, design.Error } {
+    let conn = db.open_at(file)?
+    let env = design.Env.new()
+    if (db.project_list(mut conn)?).len() == 0 {
+        let made = db.project_create(mut conn, "Shop")?
+        let designs = library.load_designs(mut conn, env, made.0)
+        for name in ["Home", "Cart"] {
+            let x: f64 = if name == "Home" { 0.0 } else { 600.0 }
+            let at = library.new_design(mut designs, mut conn, made.1, name, x, 0.0, library.NewDesign { styles: [("width", "400px"), ("height", "300px")].to_vec() })?
+            library.save_designs(mut designs, mut conn, [at])?
+        }
+    }
+    let project = db.project_list(mut conn)?[0].row.id
+    let painter = render.painter_new(gfx.offscreen_init() ?? gfx.Renderer {}, 2.0)
+    let a = app_new(config.Config {}, move conn, render.canvas_new(move painter, 1440.0, 900.0), move env, library.FontFiles {})
+    clock_tick(mut a, 1.0)
+    prefs_load(mut a)
+    open_project(mut a, project)
+    a
+}
+
+/// A frame of the app going by, as its window does it.
+priv fn step(mut a: App) needs { Host } {
+    clock_tick(mut a, a.clock.time + 0.016)
+    cam_glide_step(mut a)
+    load_frames(mut a)
+}
+
+priv fn frame_x(a: App, id: i64) -> f64 { a.designs.frames[design_at(a, id) ?? 0].x }
+
+priv fn html_of(mut a: App, id: i64) -> str needs { Host } { db.frame_html(mut a.db, id) ?? "" }
+
+test "opening a project shows its frames and fits them" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app(":memory:")?
+        assert a.screen == .Editor
+        assert a.frames.len() == 2
+        assert a.c.frames.len() == 2
+        assert a.c.camera.zoom > 0.1
+        for _ in 0..30 { step(mut a) }
+        let canvas = canvas_rect(a)
+        for id in a.frames.clone() {
+            let rect = render.node_world_rect(mut a.c, frame_key(id)) ?? [0.0, 0.0, 0.0, 0.0]
+            assert rect[2] == 400.0
+            let at = screen_of(a, rect[0], rect[1])
+            assert at[0] > canvas.x && at[0] < canvas.x + canvas.w
+        }
+    }
+}
+
+test "moving, undoing and redoing" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app(":memory:")?
+        let id = a.frames[0]
+        let key = frame_key(id)
+        move_frames_by(mut a, [key.clone()], 30.0, 12.0)
+        assert frame_x(a, id) == 30.0
+        assert a.undo.len() == 1
+        undo(mut a)
+        assert frame_x(a, id) == 0.0
+        assert a.undo.len() == 0 && a.redo.len() == 1
+        redo(mut a)
+        assert frame_x(a, id) == 30.0
+        assert a.selection.len() == 0
+
+        // A no-op is no step.
+        move_frames_by(mut a, [key.clone()], 0.0, 0.0)
+        tx_begin(mut a)
+        tx_touch(mut a, id)
+        tx_commit(mut a)
+        assert a.undo.len() == 1
+    }
+}
+
+test "styles, renames, copies and deletes are saved and undone" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app(":memory:")?
+        let id = a.frames[0]
+        let key = frame_key(id)
+        set_styles(mut a, key, [("background", "#ff0000")])
+        assert html_of(mut a, id).contains("ff0000") || html_of(mut a, id).contains("red")
+        undo(mut a)
+        assert !html_of(mut a, id).contains("ff0000") && !html_of(mut a, id).contains("red")
+        redo(mut a)
+
+        rename_node(mut a, key, "Landing")
+        assert a.designs.frames[design_at(a, id) ?? 0].name == "Landing"
+
+        select_only(mut a, [key.clone()])
+        duplicate_selection(mut a)
+        assert a.frames.len() == 3
+        assert a.selection.len() == 1 && a.selection[0] != key
+        let copy = key_frame(a.selection[0])
+        assert frame_x(a, copy) == 440.0
+        assert html_of(mut a, copy) != ""
+
+        delete_selection(mut a)
+        assert a.frames.len() == 2 && design_at(a, copy).is_none()
+        assert a.c.frame_slot(frame_key(copy)).is_none()
+        undo(mut a)
+        assert a.frames.len() == 3 && a.c.frame_slot(frame_key(copy)).is_some()
+        assert a.selection == [frame_key(copy)]
+    }
+}
+
+test "components are drawn, retagged by a rename and detached by a delete" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app(":memory:")?
+        let button = a.frames[0]
+        let page = a.frames[1]
+        rename_node(mut a, frame_key(button), "Button")
+        set_styles(mut a, frame_key(button), [("background", "#00ff00")])
+
+        tx_begin(mut a)
+        let at = editing(mut a, page) ?? 0
+        library.components_read(mut a.designs, mut a.db, "<button></button><x-button of=\"${frame_key(button)}\"></x-button><Button/>")
+        let made: Result<design.Document, design.Error> = try insert_doc(a, at, "<Button/>")
+        assert edited(mut a, at, move made)
+        tx_commit(mut a)
+        assert html_of(mut a, page).contains("of=\"${frame_key(button)}\"")
+        let nodes = a.c.frames[a.c.frame_slot(frame_key(page)) ?? 0].nodes.len()
+        assert nodes > 1
+
+        rename_node(mut a, frame_key(button), "Pill")
+        assert html_of(mut a, page).contains("Pill") || html_of(mut a, page).contains("pill")
+
+        select_only(mut a, [frame_key(button)])
+        delete_selection(mut a)
+        assert design_at(a, button).is_none()
+        assert !html_of(mut a, page).contains("of=\"")
+        undo(mut a)
+        assert design_at(a, button).is_some()
+        assert html_of(mut a, page).contains("of=\"")
+    }
+}
+
+priv fn insert_doc(a: App, at: u64, html: str) -> design.Document fails { design.Error } {
+    design.insert_html(a.designs.env, a.designs.library, a.designs.doc(at), .Into(a.designs.doc(at).root.base.id.clone(), .None), html)?.doc.clone()
+}
+
+test "what another process writes is shown, and drops the undo of what it touched" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let dir = std.r#test.TempDir.with_prefix("designobo-core-test-")?
+        defer std.r#test.TempDir.close(move dir)?
+        let file = dir.join("app.db")?
+        let a = open_app(file)?
+        assert outside_changes(mut a) == .None
+        let first = a.frames[0]
+        let second = a.frames[1]
+        move_frames_by(mut a, [frame_key(first)], 10.0, 0.0)
+        move_frames_by(mut a, [frame_key(second)], 10.0, 0.0)
+        assert outside_changes(mut a) == .None
+
+        let other = db.open_at(file)?
+        let env = design.Env.new()
+        let found = library.designs_of_frame(mut other, env, second)?
+        let designs = found.0.clone()
+        library.set_name(mut designs, found.1, "Basket")
+        designs.frames[found.1].x = 900.0
+        library.save_designs(mut designs, mut other, [found.1])?
+
+        assert outside_changes(mut a) == .Changed
+        assert a.designs.frames[design_at(a, second) ?? 0].name == "Basket"
+        assert frame_x(a, second) == 900.0
+        assert a.undo.len() == 1
+        undo(mut a)
+        assert frame_x(a, first) == 0.0
+
+        // An edit that starts before the screen caught up is of what's there now.
+        designs.frames[found.1].x = 950.0
+        library.save_designs(mut designs, mut other, [found.1])?
+        move_frames_by(mut a, [frame_key(second)], 1.0, 0.0)
+        assert frame_x(a, second) == 951.0
+
+        db.frame_delete(mut other, first)?
+        assert outside_changes(mut a) == .Changed
+        assert a.frames == [second]
+        db.close(move other)?
+    }
+}
+
+test "back and forward" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app(":memory:")?
+        let project = a.project.id
+        select_only(mut a, [frame_key(a.frames[1])])
+        zoom_center(mut a, 2.0)
+        for _ in 0..30 { step(mut a) }
+        let camera = a.c.camera
+        open_dashboard(mut a)
+        assert a.screen == .Dashboard && a.projects.len() == 1
+        assert a.c.frames.len() == 1
+        nav_back(mut a)
+        assert a.screen == .Editor && a.project.id == project
+        assert a.c.camera == camera
+        assert a.selection == [frame_key(a.frames[1])]
+        nav_forward(mut a)
+        assert a.screen == .Dashboard
+        open_link(mut a, "designobo://projects/shop?frames=${key_frame("2-0")}")
+        assert a.screen == .Editor
+        assert a.selection == ["2-0"]
+        open_link(mut a, "designobo://projects/nothing")
+        assert a.toast == "That project isn't here"
+    }
+}

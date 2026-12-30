@@ -1,0 +1,509 @@
+namespace render
+
+// Editing a text node in place, like Figma: the text, caret, selection and what an IME composes are drawn here,
+// while the app feeds keys and input and saves what text_edit_spans returns, also while typing goes on. Each
+// change rewrites the node's text and spans, one per run, so the frame lays out again. design.edit_text merges
+// runs written alike; the saved document draws the same because layout shapes and decorates by font and
+// decoration, not by span.
+//
+// A change is one step of the text's own undo, but typing joins the step of the word it's in.
+//
+// Offsets are bytes of the text as written: while it's edited, a text-transform isn't applied.
+
+/// The runs of a text in one format, up to `end`.
+@derive(Copy, Eq, Show)
+pub struct EditRun {
+    pub end: u64
+    pub format: u64
+}
+
+/// How a run is drawn, and the formatting its element writes for it, relative to TextEdit.base.
+priv struct EditFormat {
+    span: text.Span = text.Span {}
+    style: design.Span = design.Span {}
+}
+
+/// The text as it was before a change, to undo it.
+priv struct EditStep {
+    text: str
+    runs: Vec<EditRun>
+    caret: u64
+    anchor: u64
+    typing: Option<u64>
+}
+
+@derive(Copy, Eq)
+priv enum StepKind { Typing, Deleting, Other }
+
+/// What the last press took, which a drag extends by the same unit: 1 for characters, 2 words, 3 paragraphs.
+@derive(Copy)
+priv struct Press {
+    from: u64
+    to: u64
+    unit: u64
+}
+
+pub struct TextEdit {
+    pub active: bool = false
+    pub id: str = ""
+    /// Its formatting can change; not that of a text drawn from a component.
+    pub rich: bool = false
+    /// A note's text, where lines are headings and list items.
+    pub blocks: bool = false
+    pub base: design.Typography = design.Typography {}
+    priv base_span: text.Span = text.Span {}
+    pub text: str = ""
+    pub runs: Vec<EditRun> = []
+    priv formats: Vec<EditFormat> = []
+    /// Goes up with every change of the text or its formatting.
+    pub version: u64 = 0
+    pub caret: u64 = 0
+    pub anchor: u64 = 0
+    /// A caret at a soft wrap shows at the end of the line above.
+    priv upstream: bool = false
+    /// Where the caret goes on the lines it moves up and down to.
+    priv goal_x: Option<f32> = .None
+    /// The format the next typed text takes, when it isn't the one around the caret.
+    priv typing: Option<u64> = .None
+    /// What an IME is composing, from one byte to another.
+    pub composing: Option<[u64; 2]> = .None
+    pub caret_on: bool = false
+    /// None once the text changed under it.
+    priv press: Option<Press> = .None
+    priv undo: Vec<EditStep> = []
+    priv redo: Vec<EditStep> = []
+    /// What the next change of the same kind joins.
+    priv last_step: Option<StepKind> = .None
+}
+
+/// Undo keeps this much, and always the last step.
+priv const STEPS_MAX_BYTES: u64 = 8 << 20
+priv const EDIT_RUN_BYTES: u64 = 16
+
+/// The edited node, while the canvas has it.
+priv fn edited_ref(c: Canvas) -> Option<NodeRef> {
+    if !c.text_edit.active { return .None }
+    let ref = c.node_ref(c.text_edit.id) ?? { return .None }
+    if c.frames[ref.frame].nodes[ref.node].text.is_some() { .Some(ref) } else { .None }
+}
+
+priv fn edited_dirty(mut c: Canvas) {
+    if edited_ref(c) is .Some(ref) { c.frames[ref.frame].dirty = true }
+    scene_moved(mut c)
+}
+
+/// Before a frame is laid out: where its edited text, if it's there, has its characters is to be recorded.
+priv fn text_edit_capture(mut c: Canvas, slot: u64) {
+    let ref = edited_ref(c) ?? { return }
+    if ref.frame != slot { return }
+
+    c.p.text.edit.node = .Some(ref.node)
+    c.p.text.edit.typing = .None
+    if c.text_edit.caret != c.text_edit.anchor { return }
+    if c.text_edit.typing is .Some(format) { c.p.text.edit.typing = .Some((c.text_edit.caret, c.text_edit.formats[format].span)) }
+}
+
+/// Starts editing a text, with the caret at its end. False when the canvas doesn't have it.
+/// base: its element's formatting. styles: over base, one for each span it draws; without them only its
+/// characters can change. blocks: it's a note's text, with headings and lists.
+pub fn text_edit_begin(mut c: Canvas, id: str, base: design.Typography = design.Typography {}, styles: Vec<design.Span> = [], blocks: bool = false) -> bool needs { text.TextLib } {
+    text_edit_stop(mut c)
+    c.text_edit = TextEdit { active: true, id: id.clone(), version: c.text_edit.version, caret_on: true }
+    let ref = edited_ref(c) ?? {
+        c.text_edit.active = false
+        return false
+    }
+
+    let block = c.frames[ref.frame].nodes[ref.node].text ?? 0
+    let info = c.frames[ref.frame].texts[block].info.clone()
+    let color = c.frames[ref.frame].nodes[ref.node].fill
+    let source = if info.source.is_empty() { info.text.clone() } else { info.source.clone() }
+
+    let rich = styles.len() == std.num.max(info.spans.len(), 1)
+    if rich {
+        c.text_edit.rich = true
+        c.text_edit.blocks = blocks
+        c.text_edit.base = base.clone()
+        c.text_edit.base_span = edit_span(mut c, design.Span {})
+    }
+
+    if info.spans.is_empty() {
+        let span = text.Span { font: info.font, decoration: info.decoration, color, features: info.features, size: info.font_size }
+        c.text_edit.formats.push(EditFormat { span })
+        c.text_edit.runs.push(EditRun { end: source.len(), format: 0 })
+    } else {
+        // Spans end at bytes of the text as drawn; the source has as many characters before each.
+        let source_at: u64 = 0
+        let drawn_at: u64 = 0
+        for i in 0..info.spans.len() {
+            let end = info.spans[i].end.to_u64()
+            for _ in 0..info.text[drawn_at..end].char_count() {
+                if source_at < source.len() { source_at += source.decode_char(source_at).len }
+            }
+            drawn_at = end
+            c.text_edit.formats.push(EditFormat { span: info.spans[i] })
+            c.text_edit.runs.push(EditRun { end: source_at, format: i })
+        }
+        c.text_edit.runs[info.spans.len() - 1].end = source.len()
+    }
+    if rich { for i in 0..styles.len() { c.text_edit.formats[i].style = design.Span { text: "", ..styles[i].clone() } } }
+
+    c.text_edit.caret = source.len()
+    c.text_edit.anchor = source.len()
+    c.text_edit.text = move source
+    edited_dirty(mut c)
+    true
+}
+
+/// Puts the edited text back in its node after the app put the frame again.
+pub fn text_edit_redrawn(mut c: Canvas) { if c.text_edit.active { edit_commit(mut c) } }
+
+pub fn text_edit_stop(mut c: Canvas) {
+    if !c.text_edit.active { return }
+
+    c.text_edit = TextEdit { version: c.text_edit.version }
+    c.p.text.edit.stops.clear()
+    c.p.text.edit.lines.clear()
+    scene_moved(mut c)
+}
+
+/// The text and where its runs end, "end\tformat,..." on a line before it: equal while nothing changed.
+pub fn text_edit_state(c: Canvas) -> str {
+    let runs: Vec<str> = ["${run.end}\t${run.format}" for run in c.text_edit.runs]
+    "${std.text.join(runs, ",")}\n${c.text_edit.text}"
+}
+
+/// The runs of a rich text with the formatting each writes, for design.edit_text.
+pub fn text_edit_spans(c: Canvas) -> Vec<design.Span> {
+    let edit = c.text_edit
+    let spans: Vec<design.Span> = []
+    if !edit.rich { return spans }
+
+    let from: u64 = 0
+    for run in edit.runs {
+        spans.push(design.Span { text: edit.text[from..run.end].clone(), ..edit.formats[run.format].style.clone() })
+        from = run.end
+    }
+    spans
+}
+
+/// The selected text, to copy.
+pub fn text_edit_selection(c: Canvas) -> str {
+    let (from, to) = edit_selected(c.text_edit)
+    c.text_edit.text[from..to].clone()
+}
+
+// Changing it
+
+/// Writes the edited text into its node, as design.edit_text would store it.
+priv fn edit_commit(mut c: Canvas) {
+    let ref = edited_ref(c) ?? { return }
+    let block = c.frames[ref.frame].nodes[ref.node].text ?? { return }
+    let edit = c.text_edit
+    let info = c.frames[ref.frame].texts[block].info.clone()
+    info.text = edit.text.clone()
+    info.source = ""
+
+    let first = edit.formats[edit.runs[0].format]
+    let whole = edit.runs.len() == 1 && (!edit.rich || span_folds(first.style))
+    info.spans.clear()
+    if !whole {
+        let start: u64 = 0
+        for run in edit.runs {
+            info.spans.push(text.Span { start: start.to_u32(), end: run.end.to_u32(), ..edit.formats[run.format].span })
+            start = run.end
+        }
+    }
+
+    let fill = c.frames[ref.frame].nodes[ref.node].fill
+    if edit.rich {
+        let own = if whole { first.span } else { edit.base_span }
+        info.font = own.font
+        info.decoration = own.decoration
+        info.features = own.features
+        info.color = own.color
+        fill = own.color
+    }
+
+    if edit.rich { c.frames[ref.frame].nodes[ref.node].fill_kind = .Solid }
+    c.frames[ref.frame].nodes[ref.node].fill = fill
+    c.frames[ref.frame].texts[block].info = move info
+    c.frames[ref.frame].dirty = true
+    scene_moved(mut c)
+}
+
+/// Whether a format all of a text has can be the node's own.
+priv fn span_folds(style: design.Span) -> bool { style.font_size.is_none() && style.shift.is_none() && style.align.is_none() && style.box == 0 }
+
+priv fn edit_selected(edit: TextEdit) -> (u64, u64) { (std.num.min(edit.caret, edit.anchor), std.num.max(edit.caret, edit.anchor)) }
+
+/// Puts text in place of from..to, in a format, and the caret after it.
+priv fn edit_replace(mut c: Canvas, from: u64, to: u64, inserted: str, format: u64) {
+    edit_put(mut c.text_edit, from, to, inserted, format)
+    c.text_edit.caret = from + inserted.len()
+    c.text_edit.anchor = c.text_edit.caret
+    caret_settle(mut c.text_edit)
+    c.text_edit.typing = .None
+    edit_commit(mut c)
+}
+
+/// The same with the caret staying where it was in the rest, and nothing written into the node.
+priv fn edit_splice(mut edit: TextEdit, from: u64, to: u64, inserted: str, format: u64) {
+    edit_put(mut edit, from, to, inserted, format)
+    edit.caret = spliced_offset(edit.caret, from, to, inserted.len())
+    edit.anchor = spliced_offset(edit.anchor, from, to, inserted.len())
+}
+
+priv fn spliced_offset(offset: u64, from: u64, to: u64, inserted: u64) -> u64 {
+    if offset >= to { return offset - (to - from) + inserted }
+    if offset > from { from + inserted } else { offset }
+}
+
+priv fn edit_put(mut edit: TextEdit, from: u64, to: u64, inserted: str, format: u64) {
+    let pieces = runs_between(edit.runs, 0, from)
+    pieces.push(EditRun { end: inserted.len(), format })
+    for run in runs_between(edit.runs, to, edit.text.len()) { pieces.push(run) }
+    edit.runs = runs_joined(pieces, format)
+    edit.text = "${edit.text[0..from]}$inserted${edit.text[to..edit.text.len()]}"
+}
+
+/// The caret is where it was put, not where it was going up or down to.
+priv fn caret_settle(mut edit: TextEdit) {
+    edit.goal_x = .None
+    edit.upstream = false
+}
+
+/// The parts of runs in from..to, with their lengths as ends.
+priv fn runs_between(runs: [EditRun], from: u64, to: u64) -> Vec<EditRun> {
+    let pieces: Vec<EditRun> = []
+    let start: u64 = 0
+    for run in runs {
+        let first = std.num.max(start, from)
+        let last = std.num.min(run.end, to)
+        if last > first { pieces.push(EditRun { end: last - first, format: run.format }) }
+        start = run.end
+    }
+    pieces
+}
+
+/// The runs of pieces, whose ends are their lengths. Typed text joins the run it took its format from, so typing
+/// never splits a run.
+priv fn runs_joined(pieces: [EditRun], empty_format: u64) -> Vec<EditRun> {
+    let runs: Vec<EditRun> = []
+    let end: u64 = 0
+    for piece in pieces {
+        if piece.end == 0 { continue }
+
+        end += piece.end
+        let last = runs.len()
+        if last > 0 && runs[last - 1].format == piece.format { runs[last - 1].end = end } else { runs.push(EditRun { end, format: piece.format }) }
+    }
+    if runs.is_empty() { runs.push(EditRun { end: 0, format: empty_format }) }
+    runs
+}
+
+/// The text or its formatting changed.
+priv fn edit_changed(mut edit: TextEdit) {
+    edit.caret_on = true
+    edit.version += 1
+    edit.press = .None
+}
+
+/// Inserts text at the caret, in place of the selection (typing, paste, Enter). typed: from the keyboard, so a
+/// line's shortcuts work.
+pub fn text_edit_insert(mut c: Canvas, inserted: str, typed: bool) needs { text.TextLib } {
+    if !c.text_edit.active { return }
+    let (from, to) = edit_selected(c.text_edit)
+    if inserted.is_empty() && from == to { return }
+
+    let step = StepKind.Other
+    if from == to && inserted != "\n" && inserted.char_count() == 1 {
+        step = .Typing
+        let starts_word = from > 0 && is_blank(c.text_edit.text.byte(from - 1)) && !is_blank(inserted.byte(0))
+        if starts_word { c.text_edit.last_step = .None }
+    }
+    // The step of composed text is from before it was composed.
+    if c.text_edit.composing.is_none() { step_push(mut c.text_edit, step) }
+
+    c.text_edit.composing = .None
+    let format = format_at(mut c, from, to)
+    edit_replace(mut c, from, to, inserted, format)
+    if typed && c.text_edit.blocks && inserted.ends_with(" ") { line_shortcut(mut c) }
+    edit_changed(mut c.text_edit)
+}
+
+priv fn is_blank(byte: u8) -> bool { byte == ' ' || byte == '\n' || byte == '\t' }
+
+@derive(Copy, Eq, Show)
+pub enum TeDelete { Back, Forward, WordBack, WordForward, LineBack, LineForward }
+
+/// Deletes the selection, or without one what op says.
+pub fn text_edit_delete(mut c: Canvas, op: TeDelete) needs { text.TextLib } {
+    if !c.text_edit.active { return }
+    let (from, to) = edit_selected(c.text_edit)
+    let step = StepKind.Other
+    if from == to {
+        step = .Deleting
+        if op == .Back && c.text_edit.blocks && line_unformat(mut c) {
+            edit_changed(mut c.text_edit)
+            return
+        }
+        match op {
+            .Back => from = prev_grapheme(c.text_edit.text, to),
+            .Forward => to = next_grapheme(c.text_edit.text, from),
+            .WordBack => from = word_left(c.text_edit.text, to),
+            .WordForward => to = word_right(c.text_edit.text, from),
+            .LineBack => {
+                from = move_target(mut c, .LineStart, to).0
+                if from == to { from = prev_grapheme(c.text_edit.text, to) }
+            }
+            .LineForward => {
+                to = move_target(mut c, .LineEnd, from).0
+                if from == to { to = next_grapheme(c.text_edit.text, from) }
+            }
+        }
+    }
+    if from == to { return }
+
+    step_push(mut c.text_edit, step)
+    let format = format_at(mut c, from, to)
+    c.text_edit.composing = .None
+    edit_replace(mut c, from, to, "", format)
+    // A line emptied keeps its format for what is typed next.
+    let (line_from, line_to) = para_bounds(c.text_edit.text, from)
+    if line_from == line_to { c.text_edit.typing = .Some(format) }
+    edit_changed(mut c.text_edit)
+}
+
+// Composing
+
+/// What an IME needs of the edited text besides itself.
+@derive(Copy, Eq)
+pub struct EditIme {
+    /// Bytes of the text: the anchor, then the caret.
+    pub selection: [u64; 2]
+    pub marked: Option<[u64; 2]>
+    /// In CSS px. None until the text is laid out.
+    pub caret: Option<Rect>
+}
+
+pub fn text_edit_ime(mut c: Canvas) -> EditIme {
+    let marked: Option<[u64; 2]> = c.text_edit.composing
+    let ime = EditIme { selection: [c.text_edit.anchor, c.text_edit.caret], marked, caret: .None }
+    let ref = edited_ref(c) ?? { return ime }
+    let line = line_of(c, c.text_edit.caret) ?? { return ime }
+
+    let over = node_overlay(mut c, ref)
+    c.p.batch.space = gfx.DEVICE_SPACE
+    let at = c.p.text.edit.lines[line]
+    let x = caret_x(c.p.text.edit, at, c.text_edit.caret)
+    let ratio = c.p.pixel_ratio
+    ime.caret = .Some(Rect { x: (over.rect[0] + x * over.scale) / ratio, y: (over.rect[1] + at.y * over.scale) / ratio, w: 1.0, h: at.h * over.scale / ratio })
+    ime
+}
+
+/// Selects from..to of the text, the caret at to.
+pub fn text_edit_select(mut c: Canvas, from: u64, to: u64) {
+    let anchor = c.text_edit.text.floor_char_boundary(from)
+    let caret = c.text_edit.text.floor_char_boundary(to)
+    if anchor == c.text_edit.anchor && caret == c.text_edit.caret { return }
+
+    c.text_edit.anchor = anchor
+    c.text_edit.caret = caret
+    c.text_edit.typing = .None
+    c.text_edit.last_step = .None
+    caret_settle(mut c.text_edit)
+}
+
+/// Whether an IME is composing text.
+pub fn text_edit_composing(c: Canvas) -> bool { c.text_edit.composing.is_some() }
+
+/// An IME's text in place of first..last, marked, with a part of it selected. Empty text removes what was marked.
+pub fn text_edit_mark(mut c: Canvas, marked: str, first: u64, last: u64, selected: [u64; 2]) needs { text.TextLib } {
+    if !c.text_edit.active { return }
+    let from = c.text_edit.text.floor_char_boundary(std.num.min(first, last))
+    let to = c.text_edit.text.floor_char_boundary(std.num.max(first, last))
+    if c.text_edit.composing.is_none() { step_push(mut c.text_edit, .Other) }
+
+    let format = format_at(mut c, from, to)
+    edit_put(mut c.text_edit, from, to, marked, format)
+    c.text_edit.typing = .None
+    c.text_edit.anchor = from + marked.floor_char_boundary(std.num.min(selected[0], selected[1]))
+    c.text_edit.caret = from + marked.floor_char_boundary(std.num.max(selected[0], selected[1]))
+    c.text_edit.composing = if marked.is_empty() { .None } else { .Some([from, from + marked.len()]) }
+    caret_settle(mut c.text_edit)
+    edit_commit(mut c)
+    edit_changed(mut c.text_edit)
+}
+
+/// Keeps the composed text as typed.
+pub fn text_edit_unmark(mut c: Canvas) {
+    c.text_edit.composing = .None
+    scene_moved(mut c)
+}
+
+// Undo of the edited text
+
+priv fn step_bytes(steps: [EditStep]) -> u64 {
+    let bytes: u64 = 0
+    for step in steps { bytes += step.text.len() + step.runs.len() * EDIT_RUN_BYTES }
+    bytes
+}
+
+priv fn step_take(edit: TextEdit) -> EditStep {
+    EditStep { text: edit.text.clone(), runs: edit.runs.clone(), caret: edit.caret, anchor: edit.anchor, typing: edit.typing }
+}
+
+/// Remembers the text before a change of a kind, unless it goes on with the last one.
+priv fn step_push(mut edit: TextEdit, kind: StepKind) {
+    edit.redo.clear()
+    let joins = kind != .Other && edit.last_step == .Some(kind) && edit.caret == edit.anchor
+    edit.last_step = .Some(kind)
+    if joins { return }
+
+    edit.undo.push(step_take(edit))
+    while edit.undo.len() > 1 && step_bytes(edit.undo) > STEPS_MAX_BYTES { let _ = edit.undo.remove(0) ?? { return } }
+}
+
+/// The last of steps that isn't the text as it is.
+priv fn step_pop(edit: TextEdit, mut steps: Vec<EditStep>) -> Option<EditStep> {
+    while !steps.is_empty() {
+        let step = steps.pop() ?? { return .None }
+        if step.text != edit.text || step.runs != edit.runs { return .Some(move step) }
+    }
+    .None
+}
+
+priv fn step_set(mut c: Canvas, move step: EditStep) {
+    let EditStep { text, runs, caret, anchor, typing } = move step
+    c.text_edit.text = move text
+    c.text_edit.runs = move runs
+    c.text_edit.caret = caret
+    c.text_edit.anchor = anchor
+    c.text_edit.typing = typing
+    c.text_edit.last_step = .None
+    c.text_edit.composing = .None
+    caret_settle(mut c.text_edit)
+    edit_commit(mut c)
+    edit_changed(mut c.text_edit)
+}
+
+pub fn text_edit_undo(mut c: Canvas) {
+    let steps = std.mem.take(mut c.text_edit.undo)
+    let step = step_pop(c.text_edit, mut steps)
+    c.text_edit.undo = move steps
+    if move step is .Some(was) {
+        c.text_edit.redo.push(step_take(c.text_edit))
+        step_set(mut c, move was)
+    }
+}
+
+pub fn text_edit_redo(mut c: Canvas) {
+    let steps = std.mem.take(mut c.text_edit.redo)
+    let step = step_pop(c.text_edit, mut steps)
+    c.text_edit.redo = move steps
+    if move step is .Some(was) {
+        c.text_edit.undo.push(step_take(c.text_edit))
+        step_set(mut c, move was)
+    }
+}

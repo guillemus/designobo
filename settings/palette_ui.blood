@@ -1,0 +1,223 @@
+namespace settings
+
+// What the palette shows, and its keys.
+
+const PALETTE_ROW_H: f32 = 40.0
+const PALETTE_HEADING_H: f32 = 32.0
+const PALETTE_PAD: f32 = 6.0
+const PALETTE_FADE_S: f64 = 0.12
+/// Its layer and its list.
+const PALETTE: str = "palette"
+
+/// The scope whose shortcut was pressed. The dashboard has no frames to search, so no ⌘F.
+fn palette_shortcut(a: core.App, pressed: core.Shortcut) -> Option<core.PaletteScope> {
+    match core.shortcut_command(a, pressed) {
+        .Search => .Some(.Everywhere)
+        .SearchFrames => if a.screen == .Editor { .Some(.Frames) } else { .None }
+        _ => .None
+    }
+}
+
+/// Whether a key is the palette's, before the field, which takes every plain key typed into it.
+fn palette_takes(a: core.App, k: kit.State, pressed: core.Shortcut) -> bool {
+    // An input method that's composing has its own use for these.
+    if k.edit is .Some(e) && e.f.marked_line != "" { return false }
+    let plain = pressed.mods == core.NO_MODS && (pressed.key == .Escape || pressed.key == .Enter || pressed.key == .Down || pressed.key == .Up)
+    plain || palette_shortcut(a, pressed).is_some()
+}
+
+fn palette_key(mut s: State, mut a: core.App, k: kit.State, pressed: core.Shortcut) needs { core.Host } {
+    // What was just typed counts.
+    palette_typed(mut s, mut a, k)
+    let count = s.palette.shown.len()
+    if pressed == key_alone(.Escape) { palette_shut(mut s, mut a) }
+    else if pressed == key_alone(.Enter) { palette_go(mut s, mut a, s.palette.selected) }
+    else if pressed == key_alone(.Down) || pressed == key_alone(.Up) {
+        if count == 0 { return }
+        s.palette.selected = (s.palette.selected + if pressed.key == .Down { 1 } else { count - 1 }) % count
+        s.palette.reveal = true
+    } else if palette_shortcut(a, pressed) is .Some(scope) {
+        // Its own shortcut closes it, the other one goes to the other scope.
+        let mode: PaletteMode = match scope { .Everywhere => .Everywhere, .Frames => .Frames }
+        if mode == s.palette.mode { palette_shut(mut s, mut a) } else { palette_open(mut s, mut a, scope) }
+    }
+}
+
+/// The id of its field.
+fn palette_field() -> ui.Id { field_id([PALETTE, "panel", "header"], "query") }
+
+/// Whether it's still coming in.
+fn palette_fades(p: Palette, a: core.App) -> bool { a.clock.time - p.opened_at < PALETTE_FADE_S }
+
+/// Takes what's typed since.
+fn palette_typed(mut s: State, mut a: core.App, k: kit.State) needs { core.Host } {
+    let typed = live_text(k, palette_field(), s.palette.revision) ?? { return }
+    if typed == s.palette.query { return }
+    s.palette.query = typed.clone()
+    if typed.trim().len() > 0 { palette_read_notes(mut s.palette, mut a) }
+    palette_filter(mut s.palette, typed)
+}
+
+fn palette_tick(mut s: State, mut a: core.App, mut k: kit.State) needs { core.Host } {
+    if !s.palette.open { return }
+    palette_typed(mut s, mut a, k)
+    if palette_fades(s.palette, a) { a.clock.animating = true }
+
+    let tops = palette_tops(s.palette)
+    let moved = a.pointer != s.palette.mouse
+    s.palette.mouse = a.pointer
+    if moved && k.scroll_rect(PALETTE) is .Some(list) && list.contains(a.pointer[0], a.pointer[1]) {
+        let y = a.pointer[1] - list.y - PALETTE_PAD + k.scroll_y(PALETTE)
+        for row in 0..tops.len() { if y >= tops[row] && y < tops[row] + PALETTE_ROW_H { s.palette.selected = row } }
+    }
+    if s.palette.reveal && s.palette.selected < tops.len() {
+        // The first row brings its heading into view with it.
+        let y = if s.palette.selected == 0 { 0.0 } else { tops[s.palette.selected] + PALETTE_PAD }
+        k.reveal(PALETTE, y, PALETTE_ROW_H)
+    }
+    s.palette.reveal = false
+}
+
+/// Where each row starts in the list, its padding aside.
+fn palette_tops(p: Palette) -> Vec<f32> {
+    let y: f32 = 0.0
+    let tops: Vec<f32> = []
+    for row in 0..p.shown.len() {
+        if starts_section(p, row) { y += PALETTE_HEADING_H }
+        tops.push(y)
+        y += PALETTE_ROW_H
+    }
+    tops
+}
+
+fn palette_draw<M: Host + kit.Host + std.Clone + std.Storable>(p: Palette, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    let view = v.vp()
+    let appear = ((a.clock.time - p.opened_at) / PALETTE_FADE_S).max(0.0).min(1.0).to_f32()
+    let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(kit.ink(kit.alpha(theme.BLACK, (110.0 * appear).to_u8()))) })
+    v.col("palette_scrim", ui.Box { w: .Fill, h: .Fill, style: scrim }) { mut _ => }
+    v.on_input { move e => match e.kind {
+        .Down { button: .Left, .. } => .Send(Host.from_settings<M>(.PaletteClose))
+        _ => .Pass
+    } }
+
+    let width = (view.w - 48.0).min(640.0)
+    let rows = std.num.max(p.shown.len(), 1).to_f32() * PALETTE_ROW_H + PALETTE_PAD * 2.0
+    for row in 0..p.shown.len() { if starts_section(p, row) { rows += PALETTE_HEADING_H } }
+    let list_h = rows.min(view.h * 0.75)
+    let back = kit.surface(.Dialog)
+    let style = v.style(ui.Style {
+        radius: 12.0
+        bg: .Some(kit.ink(theme.SURFACE_RAISED))
+        border_w: 1.0
+        border: .Some(kit.ink(theme.LINE))
+        shadow_dy: 24.0
+        shadow_blur: 64.0
+        // 130 of 255, in the linear light ui blends in.
+        shadow_alpha: 0.62
+        ..back
+    })
+    let at = ui.Rect.new((view.w - width) / 2.0, view.h * 0.14 - (1.0 - appear) * 8.0, width, 0.0)
+    kit.layer(mut v, PALETTE, at, ui.Box { w: .Fixed { pt: width }, h: .Hug, style }) { mut v =>
+        let head = ui.Box { w: .Fill, h: .Fixed { pt: 56.0 }, gap: 6.0, pad: ui.Insets { left: 18.0, right: 16.0 }, align: .Center }
+        v.row("header", head) { mut v =>
+            kit.icon(mut v, .Search, 16.0, theme.MUTED)
+            if p.mode == .Frames { page_chip(a, mut v) }
+            kit.field(mut v, k, "query", p.query, kit.Field {
+                label: "Palette"
+                style: .Bare
+                height: 36.0
+                pad: 10.0
+                placeholder: match p.mode {
+                    .Everywhere => "Search projects, pages and notes"
+                    .Frames => "Search frames"
+                    .Link => "Link to a frame, a new note or an address"
+                }
+                autofocus: true
+                revision: p.revision
+                text: kit.Text { variant: .Emphasis }
+            }) { move _ => Host.from_settings<M>(.Nothing) }
+        }
+        kit.rule(mut v, theme.LINE)
+        kit.scroll(mut v, k, PALETTE, ui.Box { w: .Fill, h: .Fixed { pt: list_h - 1.0 }, pad: ui.Insets.all(PALETTE_PAD) }) { mut v =>
+            if p.shown.len() == 0 {
+                v.col("nothing", ui.Box { h: .Fixed { pt: 40.0 }, pad: ui.Insets { left: 14.0 }, justify: .Center }) { mut v =>
+                    kit.label(mut v, if p.query == "" { "No frames on this page." } else { "Nothing matches." }, kit.Text { tone: .Muted })
+                }
+            }
+            for row in 0..p.shown.len() {
+                if starts_section(p, row) { palette_heading(p, row, mut v) }
+                palette_row(p, a, row, width, mut v)
+            }
+        }
+    }
+}
+
+/// Where ⌘F looks: the open page's name, before the field.
+priv fn page_chip<M: std.Storable + std.Clone>(a: core.App, mut v: ui.View<M>) {
+    let name = ""
+    for page in a.pages { if page.row.id == a.page { name = page.row.name.clone() } }
+    let style = v.style(ui.Style { radius: theme.RADIUS_MD, bg: .Some(kit.ink(theme.SELECTED)) })
+    v.row("page", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, max_w: 258.0, pad: ui.Insets.xy(9.0, 0.0), align: .Center, style }) { mut v =>
+        cut_label(mut v, name, 240.0, kit.Text { weight: .Medium })
+    }
+}
+
+/// A label as wide as its text, cut at `most`.
+priv fn cut_label<M: std.Storable + std.Clone>(mut v: ui.View<M>, text: str, most: f32, t: kit.Text) {
+    let w = kit.text_width(mut v, text, t)
+    kit.label(mut v, text, if w > most { kit.Text { width: .Fixed { pt: most }, ..t } } else { t })
+}
+
+priv fn palette_heading<M: std.Storable + std.Clone>(p: Palette, row: u64, mut v: ui.View<M>) {
+    let title = match p.items[p.shown[row]].kind {
+        .Project => "Projects"
+        .Page => if p.query == "" { "Recent pages" } else { "Pages" }
+        .Frame => "Frames"
+        .Note => "Notes"
+        .Action => "Commands"
+        .Address | .NewNote | .Unlink => ""
+    }
+    v.col_at("heading", row, ui.Box { w: .Fill, h: .Fixed { pt: PALETTE_HEADING_H }, pad: ui.Insets { left: 10.0, bottom: 6.0 }, justify: .End }) { mut v =>
+        kit.label(mut v, title, kit.Text { variant: .Label, weight: .Semibold, tone: .Muted })
+    }
+}
+
+priv fn palette_row<M: Host + std.Clone + std.Storable>(p: Palette, a: core.App, row: u64, width: f32, mut v: ui.View<M>) {
+    let item = p.items[p.shown[row]]
+    let on = row == p.selected
+    let style = v.style(ui.Style { radius: 8.0, bg: if on { .Some(kit.ink(theme.ACCENT_SOFT)) } else { .None } })
+    let box = ui.Box { w: .Fill, h: .Fixed { pt: PALETTE_ROW_H }, gap: 12.0, pad: ui.Insets { left: 10.0, right: 12.0 }, align: .Center, style }
+    let icon: look.Icon = match item.kind {
+        .Project => .Grid
+        .Page => .Folder
+        .Frame => .Frame
+        .Note => .Text
+        .Address => .Link
+        .NewNote => .Plus
+        .Unlink => .Close
+        .Action => .ChevronRight
+    }
+    let name = kit.Text { weight: .Medium, tone: if on { .Ink } else { .Secondary } }
+    let most = width * 0.45
+    v.row_at("row", row, box) { mut v =>
+        kit.icon(mut v, icon, 16.0, if on { theme.INK } else { theme.MUTED })
+        if item.kind == .Page {
+            v.row("page", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                cut_label(mut v, item.detail, most, kit.Text { tone: .Muted })
+                kit.label(mut v, "/", kit.Text { tone: .Muted })
+                kit.label(mut v, item.label, name)
+            }
+        } else { kit.label(mut v, item.label, name) }
+
+        // A lone page's name only matters when it's what matched.
+        let detail = if item.found != "" { item.found.clone() } else { item.detail.clone() }
+        let shows = match item.kind { .Action | .Page => false, .Project => p.query != "", _ => true }
+        if shows && detail != "" { cut_label(mut v, detail, most, kit.Text { variant: .Label, tone: .Muted }) }
+        v.spacer("room", .Fill, .Fixed { pt: 1.0 })
+        if item.kind == .Project { kit.label(mut v, if item.pages == 1 { "1 page" } else { "${item.pages} pages" }, kit.Text { variant: .Label, tone: .Muted }) }
+        let keys = core.shortcut_text(a, item.command)
+        if keys != "" { kit.kbd(mut v, keys) }
+    }
+    v.on_click(Host.from_settings<M>(.PaletteGo(row)))
+    kit.role(mut v, "option", item.label)
+}

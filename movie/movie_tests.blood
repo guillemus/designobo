@@ -1,0 +1,61 @@
+namespace movie
+
+priv const VIDEO: str = "tests/fixtures/video/colours.mp4"
+
+test "the first frame of a video as a JPEG" {
+    provide { std.sys.Host, AvFoundation, std.Log.Null } {
+        let still = still_take(VIDEO)?
+        assert still.jpeg[0] == 0xFF && still.jpeg[1] == 0xD8
+        assert still.w > 0 && still.h > 0
+    }
+}
+
+test "a file that isn't there, or isn't a video" {
+    provide { std.sys.Host, AvFoundation, std.Log.Null } {
+        assert (try { still_take("/nowhere.mp4")?; "" } catch { e => "$e" }) == "Error.Missing"
+        assert (try { still_take("movie/package.blood")?; "" } catch { e => "$e" }) == "Error.WrongType"
+    }
+}
+
+test "a bookmark finds its file after a rename" {
+    provide { std.sys.Host, AvFoundation, std.Log.Null } {
+        let dir = std.r#test.TempDir.with_prefix("movie")?
+        defer dir.close_quiet()
+        let before = "${dir.path()}/before.mp4"
+        let after = "${dir.path()}/after.mp4"
+        std.sys.Fs.write(before, [1, 2, 3])?
+        let bookmark = bookmark_make(before)
+        std.sys.Fs.rename(before, after)?
+        assert bookmark_path(bookmark).ends_with("/after.mp4")
+        std.sys.Fs.remove(after)?
+        assert bookmark_path(bookmark) == ""
+        assert bookmark_path([1, 2]) == ""
+    }
+}
+
+test "a movie plays, stops and gives its frames as textures" {
+    provide { std.sys.Host, AvFoundation, gfx.Metal, std.Log.Null } {
+        let device = gfx.Metal.device_new()
+        let movie = movie_open(VIDEO, device)?
+        defer { movie_close(move movie) }
+        assert movie.seconds > 0.0
+        movie_mute(movie, true)
+        movie_play(movie)
+        assert movie_playing(movie)
+
+        let texture: Option<u64> = .None
+        for _ in 0..200 {
+            texture = movie_frame(mut movie)
+            if texture.is_some() { break }
+            movie_pump(0.01)
+        }
+        assert texture.is_some() && movie.w > 0 && movie.h > 0
+        movie_pause(movie)
+        assert !movie_playing(movie) && !movie_failed(movie)
+    }
+}
+
+test "videos by their extension" {
+    assert path_is_video("/a/B.MOV") && path_is_video("x.webm")
+    assert !path_is_video("/a.mp4/b") && !path_is_video("a.png")
+}

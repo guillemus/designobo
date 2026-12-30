@@ -1,0 +1,84 @@
+namespace render
+
+// Bugs the app had, by their number.
+
+/// Gives the fonts asked for; whether any were.
+priv fn bug_fonts_poll(mut fonts: text.FontStore, files: [std.bytes.Bytes]) -> bool needs { text.TextLib } {
+    let arrived = false
+    while fonts.style_requests.len() > 0 || fonts.file_requests.len() > 0 {
+        arrived = true
+        for request in move std.mem.take(mut fonts.style_requests) {
+            let source: Option<text.FamilyFile> = if text.family_has_source(request.family) { .Some(.Unknown) } else { .None }
+            match text.families_resolve(request, source) {
+                .Some(words) => text.on_font_style(mut fonts, request.style, words),
+                .None => text.font_loading(mut fonts, request.style),
+            }
+        }
+        for file in move std.mem.take(mut fonts.file_requests) { let _ = text.on_font_file(mut fonts, file, files[file].view_of()) }
+    }
+    arrived
+}
+
+/// A canvas with a frame that holds only a text cut after its first line, laid out, with the caret at its end.
+priv fn editing_cut_text() -> Canvas needs { std.sys.Fs, text.TextLib, std.test.Asserts } fails { design.Error, std.sys.IoError } {
+    let files: Vec<std.bytes.Bytes> = []
+    for name in ["InterVariable", "InterVariable-Italic", "NotoColorEmoji-COLRv1", "FunnelDisplay-Variable"] {
+        files.push(std.sys.Fs.read_regular_bounded("assets/fonts/${name}.ttf", 1 << 26)?)
+    }
+
+    let env = design.Env.new()
+    let made = design.new_document(env, design.Library {}, 1, "Frame", [("width", "400px"), ("height", "300px")])?
+    let html = "<p style=\"margin: 0; width: 200px; font: 20px Inter; white-space: nowrap; overflow: hidden; text-overflow: ellipsis\">One line<br>and another</p>"
+    let out = design.insert_html(env, design.Library {}, made.doc, .Into("1-0", .None), html)?
+    assert out.warnings.is_empty()
+
+    let c = canvas_new(painter_new(gfx.Renderer {}, 2.0), 1200.0, 900.0)
+    let slot = put_frame(mut c, out.doc, FrameRoot { id: "1-0" })
+    layout_one(mut c, slot)
+    while bug_fonts_poll(mut c.p.text.fonts, files) { layout_dirty_frames(mut c) }
+    assert text_edit_begin(mut c, "1-1")
+    layout_dirty_frames(mut c)
+    assert c.p.text.edit.lines.len() > 0
+    move c
+}
+
+test "bug 02: deleting to the line's end past the cut deletes nothing" {
+    provide { std.sys.Host, text.TextLib } {
+        let c = editing_cut_text()?
+        text_edit_delete(mut c, .LineForward)
+        std.test.assert_eq_str("text", c.text_edit.text, "One line\nand another")
+        text.text_free(mut c.p.text)
+    }
+}
+
+test "bug 02: deleting to the line's start past the cut keeps the first line" {
+    provide { std.sys.Host, text.TextLib } {
+        let c = editing_cut_text()?
+        text_edit_delete(mut c, .LineBack)
+        if !c.text_edit.text.starts_with("One line") { std.test.fail_msg("deleting a line left \"${c.text_edit.text}\"") }
+        text.text_free(mut c.p.text)
+    }
+}
+
+/// Where no scheduler runs, as in the css test and the CLI, nothing starts the sweep's count over.
+test "bug 19: a sweep ends after a slow step" {
+    provide { text.TextLib, gfx.Metal, media.Svg } {
+        let c = canvas_new(painter_new(gfx.Renderer {}, 2.0), 1200.0, 900.0)
+        let doc = design.new_document(design.Env.new(), design.Library {}, 1, "Frame", [])?.doc
+        let slot = put_frame(mut c, doc, FrameRoot { id: "1-0" })
+        layout_one(mut c, slot)
+
+        assert !c.p.gpu.sched.on
+        c.p.gpu.sched.spent_by[c.units.sweep.index] = SWEEP_FRAME_MS + 0.1
+        sweep_start(mut c)
+        assert c.sweep_index.is_some()
+        let frames: u64 = 0
+        while frames < 1000 {
+            canvas_begin(mut c)
+            frames += 1
+            if !c.p.more_frames { break }
+        }
+        assert frames < 1000 && c.sweep_index.is_none()
+        text.text_free(mut c.p.text)
+    }
+}

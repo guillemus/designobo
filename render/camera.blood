@@ -1,0 +1,225 @@
+namespace render
+
+pub const MIN_ZOOM: f64 = 0.02
+pub const MAX_ZOOM: f64 = 64.0
+
+/// Screen (CSS px) = (world - {x, y}) * zoom. Kept in f64: world coordinates of far-away frames times a
+/// 64x zoom would lose sub-pixel precision in f32.
+@derive(Copy, Eq)
+pub struct Camera {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub zoom: f64 = 1.0
+}
+
+@derive(Copy)
+priv struct CameraSnap {
+    on: bool = false
+    exact: Camera = Camera {}
+    snapped: Camera = Camera {}
+}
+
+/// A frame's units to device px.
+pub fn frame_xform(frame: Frame, camera: Camera, pixel_ratio: f32) -> Xform {
+    let scale = camera.zoom * pixel_ratio.to_f64()
+    Xform {
+        offset_x: ((frame.x - camera.x) * scale).to_f32()
+        offset_y: ((frame.y - camera.y) * scale).to_f32()
+        scale: scale.to_f32()
+        scale_y: scale.to_f32()
+    }
+}
+
+/// A frame's units to device px, as the camera is now.
+@inline
+pub fn Canvas.xform(c: Canvas, slot: u64) -> Xform { frame_xform(c.frames[slot], c.camera, c.p.pixel_ratio) }
+
+/// Where a frame's root paints, in device px.
+@inline
+pub fn Canvas.root_rect(c: Canvas, slot: u64) -> Rect { xform_rect(c.xform(slot), c.frames[slot].nodes[0].bounds) }
+
+/// The canvas in device px.
+@inline
+pub fn Canvas.device(c: Canvas) -> Rect { Rect { x: 0.0, y: 0.0, w: c.css_w * c.p.pixel_ratio, h: c.css_h * c.p.pixel_ratio } }
+
+/// For one app frame: the camera on whole device pixels, so a pan moves everything by the same whole pixels
+/// and the scene layer can move its last pixels (layer.blood). Before canvas_begin.
+pub fn camera_snap(mut c: Canvas) {
+    let scale = c.camera.zoom * c.p.pixel_ratio.to_f64()
+    if scale <= 0.0 || !std.f64.is_finite(c.camera.x) || !std.f64.is_finite(c.camera.y) { return }
+
+    let exact = c.camera
+    c.camera.x = (exact.x * scale).round() / scale
+    c.camera.y = (exact.y * scale).round() / scale
+    c.snap = CameraSnap { on: true, exact, snapped: c.camera }
+}
+
+/// After the frame and before the app runs again: the camera as the app set it, unless something moved it
+/// meanwhile.
+pub fn camera_unsnap(mut c: Canvas) {
+    if !c.snap.on { return }
+
+    if c.camera == c.snap.snapped { c.camera = c.snap.exact }
+    c.snap.on = false
+}
+
+/// A move made after camera_snap stays as set: camera_unsnap would otherwise put back the old camera when
+/// the move lands on the snapped one, as a glide's first step does.
+priv fn camera_move(mut c: Canvas, camera: Camera) {
+    c.camera = camera
+    c.snap.on = false
+    c.dirty = true
+}
+
+pub fn camera_set_view(mut c: Canvas, x: f64, y: f64, zoom: f64) { camera_move(mut c, Camera { x, y, zoom: std.f64.clamp(zoom, MIN_ZOOM, MAX_ZOOM) }) }
+
+pub fn camera_pan_by(mut c: Canvas, dx: f64, dy: f64) {
+    let now = c.camera
+    camera_move(mut c, Camera { x: now.x - dx / now.zoom, y: now.y - dy / now.zoom, zoom: now.zoom })
+}
+
+/// Zooms by a factor, the point at screen_x, screen_y staying where it is.
+pub fn camera_zoom(mut c: Canvas, factor: f64, screen_x: f64, screen_y: f64) {
+    let now = c.camera
+    let world_x = now.x + screen_x / now.zoom
+    let world_y = now.y + screen_y / now.zoom
+    let zoom = std.f64.clamp(now.zoom * factor, MIN_ZOOM, MAX_ZOOM)
+    camera_move(mut c, Camera { x: world_x - screen_x / zoom, y: world_y - screen_y / zoom, zoom })
+}
+
+pub fn camera_fit_all(mut c: Canvas, margin: f64) needs { text.TextLib } {
+    layout_dirty_frames(mut c)
+    if c.frames.len() == 0 { return }
+
+    let all = Span4 { x0: std.f64.MAX, y0: std.f64.MAX, x1: -std.f64.MAX, y1: -std.f64.MAX }
+    for frame in c.frames {
+        let box = frame.nodes[0].box
+        // Leaves room for the name label above each frame.
+        let span = Span4 {
+            x0: frame.x + box.x.to_f64()
+            y0: frame.y + box.y.to_f64() - 24.0
+            x1: frame.x + (box.x + box.w).to_f64()
+            y1: frame.y + (box.y + box.h).to_f64()
+        }
+        if span_finite(span) { all = span_union(all, span) }
+    }
+    camera_fit_box(mut c, all, margin)
+}
+
+pub fn camera_fit_box(mut c: Canvas, span: Span4, margin: f64) {
+    if !span_finite(span) { return }
+
+    let view_w = (c.css_w.to_f64() - 2.0 * margin).max(1.0)
+    let view_h = (c.css_h.to_f64() - 2.0 * margin).max(1.0)
+    let zoom = std.f64.clamp((view_w / (span.x1 - span.x0)).min(view_h / (span.y1 - span.y0)), MIN_ZOOM, MAX_ZOOM)
+    let camera = Camera {
+        x: (span.x0 + span.x1) * 0.5 - c.css_w.to_f64() * 0.5 / zoom
+        y: (span.y0 + span.y1) * 0.5 - c.css_h.to_f64() * 0.5 / zoom
+        zoom
+    }
+    if !std.f64.is_finite(camera.x) || !std.f64.is_finite(camera.y) { return }
+
+    c.camera = camera
+    c.dirty = true
+}
+
+/// World to device px.
+@inline
+pub fn Canvas.device_x(c: Canvas, x: f64) -> f32 { ((x - c.camera.x) * c.camera.zoom * c.p.pixel_ratio.to_f64()).to_f32() }
+
+@inline
+pub fn Canvas.device_y(c: Canvas, y: f64) -> f32 { ((y - c.camera.y) * c.camera.zoom * c.p.pixel_ratio.to_f64()).to_f32() }
+
+pub fn Canvas.device_rect(c: Canvas, span: Span4) -> Rect {
+    let x = c.device_x(span.x0)
+    let y = c.device_y(span.y0)
+    Rect { x, y, w: c.device_x(span.x1) - x, h: c.device_y(span.y1) - y }
+}
+
+// World rectangles
+
+/// A world rectangle as edges.
+@derive(Copy, Eq)
+pub struct Span4 {
+    pub x0: f64 = 0.0
+    pub y0: f64 = 0.0
+    pub x1: f64 = 0.0
+    pub y1: f64 = 0.0
+}
+
+pub fn span_union(a: Span4, b: Span4) -> Span4 { Span4 { x0: a.x0.min(b.x0), y0: a.y0.min(b.y0), x1: a.x1.max(b.x1), y1: a.y1.max(b.y1) } }
+
+@inline
+priv fn span_finite(span: Span4) -> bool {
+    std.f64.is_finite(span.x0) && std.f64.is_finite(span.y0) && std.f64.is_finite(span.x1) && std.f64.is_finite(span.y1)
+}
+
+/// A rect of the canvas in device px, with room px around it, in world units.
+pub fn Canvas.world_span(c: Canvas, rect: Rect, room: f32) -> Span4 {
+    let scale = c.camera.zoom * c.p.pixel_ratio.to_f64()
+    Span4 {
+        x0: c.camera.x + (rect.x - room).to_f64() / scale
+        y0: c.camera.y + (rect.y - room).to_f64() / scale
+        x1: c.camera.x + (rect.x + rect.w + room).to_f64() / scale
+        y1: c.camera.y + (rect.y + rect.h + room).to_f64() / scale
+    }
+}
+
+// Where nodes paint
+
+/// Where a node's box paints, in frame units: its bounding box when rotated or tilted.
+pub fn paint_box(frame: Frame, idx: u64) -> Rect {
+    let node = frame.nodes[idx]
+    let .Some(projection) = node.projection else { return xform_rect(node.xform, node.box) }
+
+    let corners = rect_corners(node.box)
+    for i in 0..4 { corners[i] = xform_point(node.xform, corners[i].x, corners[i].y) }
+    warp_bounds(frame.warps[projection].projection, corners) ?? Rect {}
+}
+
+/// Whether the frame point (x, y) is on the node's box where it paints.
+pub fn node_contains(frame: Frame, idx: u64, x: f32, y: f32) -> bool {
+    let node = frame.nodes[idx]
+    let .Some(point) = unproject(frame, node.projection, x, y) else { return false }
+    if xform_plain(node.xform) { return rect_contains(xform_rect(node.xform, node.box), point.x, point.y) }
+
+    let .Some(inverse) = xform_inverse(node.xform) else { return false }
+    let at = xform_point(inverse, point.x, point.y)
+    rect_contains(node.box, at.x, at.y)
+}
+
+/// Whether the frame point (x, y) is in the node's bounds, which are in its parent's space.
+pub fn bounds_contain(frame: Frame, idx: u64, x: f32, y: f32) -> bool {
+    let node = frame.nodes[idx]
+    let space = node.projection
+    if node.warp is .Some(at) {
+        let warp = frame.warps[at]
+        if warp.hidden { return false }
+        space = warp.above
+    }
+
+    let .Some(point) = unproject(frame, space, x, y) else { return false }
+    rect_contains(node.bounds, point.x, point.y)
+}
+
+/// A node's box in world units.
+pub fn node_span(frame: Frame, idx: u64) -> Span4 {
+    let box = paint_box(frame, idx)
+    let x = frame.x + box.x.to_f64()
+    let y = frame.y + box.y.to_f64()
+    Span4 { x0: x, y0: y, x1: x + box.w.to_f64(), y1: y + box.h.to_f64() }
+}
+
+pub fn Canvas.id_span(c: Canvas, id: str) -> Option<Span4> {
+    let .Some(ref) = c.node_ref(id) else { return .None }
+    .Some(node_span(c.frames[ref.frame], ref.node))
+}
+
+/// A node's x, y, w and h in the world.
+pub fn node_world_rect(mut c: Canvas, id: str) -> Option<[f64; 4]> needs { text.TextLib } {
+    let .Some(ref) = c.node_ref(id) else { return .None }
+    layout_dirty_frames(mut c)
+    let frame = c.frames[ref.frame]
+    let box = paint_box(frame, ref.node)
+    .Some([frame.x + box.x.to_f64(), frame.y + box.y.to_f64(), box.w.to_f64(), box.h.to_f64()])
+}

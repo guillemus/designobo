@@ -1,0 +1,67 @@
+put 1 frames/testdata/scenes-pages/edit.html 0 0
+put 2 tests/bench/designs/table.html 1600 30
+settle
+camera -186 30 2.5
+edit @1.t32 note
+frame
+range 24 44
+delete 1
+frame
+lines
+spans
+type \n\n
+go 3 0
+frame
+spans
+list 0
+go 10 0
+level 2
+type https://a.b
+frame
+endedit
+edit @2.t21 note
+frame
+range 11 10
+redo
+delete 4
+frame
+link 17 384 https://x.y/z
+go 7 0
+spans
+redo
+spans
+level 4
+spans
+go 4 0
+redo
+undo
+go 10 1
+type a
+lines
+type 12
+frame
+at 0.403 0.251
+type é
+frame
+lines
+spans
+linkin 219 56 👩‍👩‍👧‍👦 https://x.y/z
+type é
+delete 5
+delete 2
+type 👩‍👩‍👧‍👦
+bold
+frame
+at 0.658 0.444
+frame
+compose 日本 1 0
+compose a_longer_text_that_will_wrap_over_some_lines_of_it 0 2
+unmark
+frame
+frame
+lines
+spans
+save
+frame
+endedit
+settle

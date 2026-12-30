@@ -1,0 +1,31 @@
+namespace pickers
+
+// Work that waits: downloading fonts. `desktop` runs it on its threads.
+
+pub enum Job {
+    /// Downloads a font, or some letters of one.
+    Fetch { key: str, family: str, url: str }
+}
+
+pub enum Done { Fetched { key: str, family: str, bytes: Option<Vec<u8>> } }
+
+pub fn jobs_take(mut s: State) -> Vec<Job> { std.mem.take(mut s.jobs) }
+
+pub fn job_run(job: Job) -> Done needs { library.Native } {
+    match job {
+        .Fetch { key, family, url } => .Fetched { key: key.clone(), family: family.clone(), bytes: download(url) }
+    }
+}
+
+priv fn download(url: str) -> Option<Vec<u8>> needs { library.Native } {
+    let http = library.http_open() ?? { return .None }
+    let bytes = library.fetch_google_face(http, url)
+    library.http_close(move http)
+    bytes
+}
+
+pub fn job_done(mut s: State, mut a: core.App, move done: Done) needs { core.Host } {
+    match move done {
+        .Fetched { key, family, bytes } => fetched(mut s, mut a, key, family, bytes)
+    }
+}

@@ -1,0 +1,36 @@
+namespace design
+
+/// The declarations of the styles in some HTML, shorthands apart.
+priv fn declared_in(html: str) -> Vec<Decl> {
+    let out: Vec<Decl> = []
+    let parts = html.split("style=\"")
+    for i in 1..parts.len() {
+        let end = index_byte(parts[i], '"') ?? { continue }
+        let style: str = parts[i][0..end].clone()
+        for decl in expand(parse_style_attr(style.replace("&quot;", "\"")), mut discard_scope()) { out.push(decl.clone()) }
+    }
+    move out
+}
+
+/// The CSS test draws tests/css through the app and in Chrome and compares. It says nothing of component instances: `css` has
+/// a case for each property on one.
+test "every property the engine takes is in a fixture of tests/css" {
+    provide { std.sys.Host } {
+        let used: Set<str> = Set.new()
+        for group in ["layout", "paint", "effects", "text", "elements"] {
+            for entry in std.sys.Fs.list("tests/css/$group")? {
+                if !entry.name.ends_with(".html") { continue }
+                for decl in declared_in(std.sys.Fs.read_text("tests/css/$group/${entry.name}")?) { used.insert(decl.prop.clone()) }
+            }
+        }
+
+        let supported: Vec<str> = [prop.clone() for prop in BOX_PROPS]
+        for prop in TEXT_PROPS { supported.push(prop.clone()) }
+        for side in SIDES { for part in ["width", "style", "color"] { supported.push("border-${side}-${part}") } }
+        for corner in CORNERS { supported.push("border-${corner}-radius") }
+
+        let missing: Vec<str> = [prop.clone() for prop in supported if !used.contains(prop)]
+        missing.sort()
+        std.test.assert_eq_str("no fixture in tests/css uses", std.text.join(missing, ", "), "")
+    }
+}

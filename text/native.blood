@@ -1,0 +1,137 @@
+namespace text
+
+/// What native/text.c does with FreeType, HarfBuzz, SheenBidi and libunibreak, one call each.
+/// Handles are 0 for none, and each is freed by its owner. FreeType's calls (the library, faces,
+/// outlines and paints) are for the fonts' owner; a shaper is its thread's own, and threads may shape
+/// with the same faces, which text.c lets one do at a time: whatever else calls dui's HarfBuzz or
+/// SheenBidi has to do it between shaping_begin and shaping_end too.
+pub shareable extern service TextLib {
+    fn library_new() -> u64 = "dz_text_library_new"
+    fn library_free(library: u64) -> () = "dz_text_library_free"
+    fn file_new(bytes: [u8]) -> u64 = "dz_text_file_new"
+    fn file_free(file: u64) -> () = "dz_text_file_free"
+    fn file_size(file: u64) -> u64 = "dz_text_file_size"
+    fn file_read(file: u64, mut out: [u8]) -> () = "dz_text_file_read"
+    fn face_new(library: u64, file: u64, wght: f32, synth_italic: u32, mut metrics: FaceMetrics) -> u64 = "dz_text_face_new"
+    fn face_free(face: u64) -> () = "dz_text_face_free"
+    fn face_has(face: u64, codepoint: u32) -> u32 = "dz_text_face_has"
+    fn face_info(bytes: [u8], index: u32, mut info: FaceInfo, mut name: [u8]) -> u32 = "dz_text_face_info"
+    fn file_face_info(path: [u8], index: u32, mut info: FaceInfo, mut name: [u8]) -> u32 = "dz_text_file_face_info"
+
+    fn outline(face: u64, glyph: u32) -> u64 = "dz_text_outline"
+    fn outline_read(face: u64, mut out: [Segment]) -> () = "dz_text_outline_read"
+    fn points(face: u64, glyph: u32) -> u64 = "dz_text_points"
+    fn points_read(face: u64, @ptr mut xy: [i32], @ptr mut tags: [u8], @ptr mut contours: [u16]) -> () = "dz_text_points_read"
+    fn raster(library: u64, face: u64, scale: f32, shift_x: f32, @ptr cell: [i32], at: u64, pitch: u32, mut pixels: [u8]) -> () = "dz_text_raster"
+
+    fn shaping_begin() -> () = "dz_text_shaping_begin"
+    fn shaping_end() -> () = "dz_text_shaping_end"
+    /// The same for a maker's thread, which lets the main one through first.
+    fn maker_shaping_begin() -> () = "dz_text_maker_shaping_begin"
+    fn maker_shaping_end() -> () = "dz_text_maker_shaping_end"
+    fn shaper_new() -> u64 = "dz_text_shaper_new"
+    fn shaper_free(shaper: u64) -> () = "dz_text_shaper_free"
+    fn linebreaks(text: [u8], mut breaks: [u8]) -> () = "dz_text_linebreaks"
+    fn graphemebreaks(text: [u8], mut breaks: [u8]) -> () = "dz_text_graphemebreaks"
+    fn wordbreaks(text: [u8], mut breaks: [u8]) -> () = "dz_text_wordbreaks"
+    fn bidi(text: [u8], base_level: u32, mut levels: [u8]) -> u32 = "dz_text_bidi"
+    fn scripts(shaper: u64, text: [u8], mut scripts: [u32]) -> () = "dz_text_scripts"
+    fn shape(shaper: u64, face: u64, text: [u8], from: u64, to: u64, rtl: u32, script: u32, features: [Feature]) -> u64 = "dz_text_shape"
+    fn shaped(shaper: u64, rtl: u32, em_per_unit: f32, font: u32, level: u32, mut out: [ShapedGlyph]) -> () = "dz_text_shaped"
+
+    fn paint_root(face: u64, glyph: u32, mut out: PaintRef) -> u32 = "dz_text_paint_root"
+    fn palette_select(face: u64) -> u32 = "dz_text_palette_select"
+    fn palette_color(face: u64, index: u32) -> u32 = "dz_text_palette_color"
+    fn clip_box(face: u64, glyph: u32, mut out: [i64]) -> u32 = "dz_text_clip_box"
+    fn paint(face: u64, at: PaintRef, mut out: PaintNode) -> u32 = "dz_text_paint"
+    fn paint_layer(face: u64, @ptr mut iterator: [u64], mut out: PaintRef) -> u32 = "dz_text_paint_layer"
+    fn paint_stop(face: u64, @ptr mut iterator: [u64], mut out: PaintStop) -> u32 = "dz_text_paint_stop"
+}
+
+/// A face's metrics in font units, y up. x_top and cap_top are -1 without the glyph.
+@repr(C)
+@derive(Copy)
+priv struct FaceMetrics {
+    units_per_em: u32 = 0
+    colr: u32 = 0
+    ascender: i32 = 0
+    descender: i32 = 0
+    height: i32 = 0
+    space_advance: i32 = 0
+    x_top: i32 = -1
+    cap_top: i32 = -1
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FaceInfo {
+    faces: u32 = 0
+    units_per_em: u32 = 0
+    style_flags: u32 = 0
+    /// How much of os2, the head of the OS/2 table, was read.
+    os2_size: u32 = 0
+    os2: [u8; 8] = [0; 8]
+    variable: u32 = 0
+    wght_min: f32 = 0.0
+    wght_default: f32 = 0.0
+    wght_max: f32 = 0.0
+    name_size: u32 = 0
+}
+
+/// A part of an outline, in font units: kind 0 moves to a point, 1 is a line to it, 2 a quadratic
+/// curve (control, end), 3 a cubic (two controls, end).
+@repr(C)
+@derive(Copy)
+priv struct Segment {
+    kind: u32 = 0
+    a: Point = Point {}
+    b: Point = Point {}
+    c: Point = Point {}
+}
+
+/// An OpenType feature over a range of the paragraph's bytes, as HarfBuzz takes it.
+@repr(C)
+@derive(Copy, Eq)
+pub struct Feature {
+    pub tag: u32 = 0
+    pub value: u32 = 0
+    pub start: u32 = 0
+    pub end: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct PaintRef {
+    at: u64 = 0
+    root: u64 = 0
+}
+
+/// A node of a color glyph's paint graph. What each format has in it is in native/text.c.
+@repr(C)
+@derive(Copy)
+priv struct PaintNode {
+    format: i32 = 0
+    extend: i32 = 0
+    mode: u32 = 0
+    glyph: u32 = 0
+    palette_index: u32 = 0
+    alpha: i32 = 0
+    child: PaintRef = PaintRef {}
+    backdrop: PaintRef = PaintRef {}
+    iterator: [u64; 4] = [0; 4]
+    values: [i64; 6] = [0; 6]
+}
+
+@repr(C)
+@derive(Copy)
+priv struct PaintStop {
+    offset: i64 = 0
+    palette_index: u32 = 0
+    alpha: i32 = 0
+}
+
+/// An OpenType tag's number: "wght", "liga".
+pub fn tag_of(tag: str) -> u32 requires tag.len() == 4 {
+    let b: [u8] = tag
+    b[0].to_u32() << 24 | b[1].to_u32() << 16 | b[2].to_u32() << 8 | b[3].to_u32()
+}

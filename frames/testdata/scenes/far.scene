@@ -1,0 +1,27 @@
+screens 100
+put 1 tests/bench/designs/article.html 0 0 lazy
+put 2 tests/bench/designs/charts.html 1400 0 lazy
+put 3 tests/bench/designs/form.html 2800 0 lazy
+put 4 tests/bench/designs/chat.html 0 1200 lazy
+put 5 tests/bench/designs/icons.html 1400 1200 lazy
+put 6 tests/bench/designs/effects.html 2800 1200 lazy
+stub 7 1200 900 0 2400 1 #336699
+stub 8 1200 900 1400 2400 0 -
+camera -100 -100 0.1
+settle
+tints
+wanted
+camera -100 -100 0.3
+settle
+wanted
+pan 100 40
+settle
+put 7 tests/bench/designs/glass.html 0 2400 lazy
+settle
+tints
+camera -100 2300 1
+settle
+remove f2
+settle
+closed
+settle

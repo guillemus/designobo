@@ -1,0 +1,144 @@
+namespace design
+
+/// A node in a tree summary. Sizes are present only when they are fixed px: nothing here runs
+/// layout.
+pub struct Summary {
+    pub id: str
+    pub name: str
+    pub kind: str
+    /// Previews a text node's content.
+    pub text: str = ""
+    pub w: Option<f64> = .None
+    pub h: Option<f64> = .None
+    pub children: Vec<Summary> = []
+    /// The number of children, listed or not.
+    pub child_count: u64 = 0
+    /// An instance's component and props.
+    pub instance: str = ""
+    /// The layer's component marks, such as prop label.
+    pub marks: Vec<str> = []
+}
+
+priv const TEXT_PREVIEW_LENGTH: u64 = 40
+
+/// Describes a subtree to `depth` levels below the node (0 is the node alone). Instances are listed
+/// expanded, their layers with derived ids. Hidden layers are listed, marked.
+pub fn tree_summary(env: Env, library: Library, doc: Document, id: str, depth: u64) -> Summary fails { Error } {
+    let described: Map<str, str> = Map.new()
+    describe_instances(mut described, doc.root, library)
+    let levels = std.num.min(depth, MAX_TREE_DEPTH)
+    if described.len() == 0 { return summarize(located_node(doc.root, tree_find(doc, id)?), levels, described) }
+
+    let expander = Expander { env, library }
+    let expanded = Document { root: expander_frame(mut expander, doc.root.clone(), doc.dark), next_id: doc.next_id }
+    summarize(located_node(expanded.root, tree_find(expanded, id)?), levels, described)
+}
+
+priv fn describe_instances(mut out: Map<str, str>, node: Node, library: Library) {
+    if node.kind is .Instance(instance) { out.insert(node.base.id.clone(), describe(instance, library)) }
+    for child in node.children { describe_instances(mut out, child, library) }
+}
+
+/// `described` has what the instances say by id.
+pub fn summarize(node: Node, depth: u64, described: Map<str, str>) -> Summary {
+    let base = node.base
+    let summary = Summary { id: base.id.clone(), name: base.name.clone(), kind: type_of(node), child_count: node.children.len() }
+    if !base.prop.is_empty() { summary.marks.push("prop ${base.prop}") }
+    if node.kind is .Box(box) { if box.slot is .Some(slot) { summary.marks.push("slot $slot".trim_view().to_owned()) } }
+    if base.hidden { summary.marks.push("hidden") }
+    if !base.to.is_empty() { summary.marks.push("to ${base.to}") }
+    if described.lookup_str(base.id) is .Some(instance) {
+        summary.kind = "instance"
+        summary.instance = instance.clone()
+    }
+    if base.w.mode == .Fixed { summary.w = .Some(base.w.px) }
+    if base.h.mode == .Fixed { summary.h = .Some(base.h.px) }
+    if node.kind is .Text(text) { summary.text = preview(plain_text(text), TEXT_PREVIEW_LENGTH) }
+    if depth > 0 { for child in node.children { summary.children.push(summarize(child, depth - 1, described)) } }
+    summary
+}
+
+/// The summary as indented lines, one node each.
+pub fn summary_string(summary: Summary) -> str {
+    let out = ""
+    write_summary(mut out, summary, 0)
+    out
+}
+
+priv fn write_summary(mut out: str, summary: Summary, indent: u64) {
+    for _ in 0..indent { out.push("  ") }
+    out.push("${summary.kind} ${summary.id} ${quoted(summary.name)}")
+    if summary.w.is_some() || summary.h.is_some() { out.push(" ${summary_size(summary.w)}×${summary_size(summary.h)}") }
+    if !summary.text.is_empty() && summary.text != summary.name { out.push(" ${quoted(summary.text)}") }
+    if !summary.instance.is_empty() { out.push(" → ${summary.instance}") }
+    if summary.marks.len() > 0 { out.push(" [${std.text.join(summary.marks, ", ")}]") }
+    if summary.children.len() == 0 {
+        if summary.child_count == 1 { out.push(" (1 child)") }
+        if summary.child_count > 1 { out.push(" (${summary.child_count} children)") }
+    }
+    out.push("\n")
+    for child in summary.children { write_summary(mut out, child, indent + 1) }
+}
+
+pub fn summary_size(size: Option<f64>) -> str { if size is .Some(px) { css_format_number(px) } else { "?" } }
+
+pub struct NodeRef { pub id: str, pub name: str, pub kind: str }
+
+pub fn ref_of(node: Node) -> NodeRef { NodeRef { id: node.base.id.clone(), name: node.base.name.clone(), kind: type_of(node) } }
+
+/// The nodes around a located one, from the frame root to the parent; none for the root.
+pub fn ancestors_of(doc: Document, located: Located) -> Vec<NodeRef> { [ref_of(ancestor(doc.root, located, depth)) for depth in 0..located.path.len()] }
+
+/// A font the renderer loads.
+@derive(Eq)
+pub struct FontFace { pub family: str, pub weight: i64, pub italic: bool }
+
+/// The faces a document's text uses, sorted.
+pub fn fonts(doc: Document) -> Vec<FontFace> {
+    let faces: Vec<FontFace> = []
+    collect_fonts(mut faces, doc.root)
+    faces.sort_by({ a, b =>
+        let family = a.family.cmp(b.family)
+        if family != .Equal { family } else if a.weight != b.weight { a.weight.cmp(b.weight) } else { a.italic.cmp(b.italic) }
+    })
+    faces
+}
+
+priv fn add_face(mut faces: Vec<FontFace>, move face: FontFace) { if !faces.contains(face) { faces.push(move face) } }
+
+priv fn collect_fonts(mut faces: Vec<FontFace>, node: Node) {
+    if node.kind is .Text(text) {
+        let typo = text.typography
+        if text.spans.len() == 0 { add_face(mut faces, FontFace { family: typo.font_family.clone(), weight: typo.font_weight, italic: typo.italic }) }
+        for span in text.spans {
+            let family: str = span.font_family.clone() ?? typo.font_family.clone()
+            add_face(mut faces, FontFace { family: move family, weight: span.font_weight ?? typo.font_weight, italic: span.italic ?? typo.italic })
+        }
+    }
+    for child in node.children { collect_fonts(mut faces, child) }
+}
+
+/// The images a document paints, in document order.
+pub fn image_urls(doc: Document) -> Vec<str> {
+    let urls: Vec<str> = []
+    collect_urls(mut urls, doc.root)
+    urls
+}
+
+priv fn add_url(mut urls: Vec<str>, url: str) { if !url.is_empty() && !urls.contains(url) { urls.push(url.clone()) } }
+
+priv fn add_paint_urls(mut urls: Vec<str>, paint: Paint) {
+    if paint.fill is .Image(image) { add_url(mut urls, image.src) }
+    for layer in paint.layers { if layer is .Image(image) { add_url(mut urls, image.src) } }
+}
+
+priv fn collect_urls(mut urls: Vec<str>, node: Node) {
+    match node.kind {
+        .Image(image) => add_url(mut urls, image.src),
+        .Box(box) => add_paint_urls(mut urls, box.paint),
+        .Rect(rect) => add_paint_urls(mut urls, rect.paint),
+        .Text(text) => { for around in text.boxes { add_paint_urls(mut urls, around.paint) } },
+        _ => {},
+    }
+    for child in node.children { collect_urls(mut urls, child) }
+}

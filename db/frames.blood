@@ -1,0 +1,293 @@
+namespace db
+
+@derive(dsql.Read, Eq, Show)
+pub struct Frame {
+    pub id: i64
+    pub page: i64
+    pub name: str
+    pub x: f64
+    pub y: f64
+    pub position: i64
+    pub rev: i64
+    pub next_id: i64
+    pub kind: str
+    pub parent: i64
+}
+
+pub fn frame_list(mut c: Conn, project: i64) -> Vec<Frame> needs { Sql } fails { Error } {
+    let query = "
+        SELECT f.id, f.page, f.name, f.x, f.y, f.position, f.rev, f.next_id, f.kind,
+            coalesce(f.parent, 0) AS parent
+        FROM frames f
+        JOIN pages g ON g.id = f.page
+        WHERE g.project = ?
+        ORDER BY g.position, f.position, f.id"
+    c.sql.select<Frame>(query, [.Int(project)])?
+}
+
+/// The frames of `project` whose stored HTML holds `text`, such as of="12-0".
+pub fn frame_list_placing(mut c: Conn, project: i64, text: str) -> Vec<i64> needs { Sql } fails { Error } {
+    let query = "
+        SELECT f.id
+        FROM frames f
+        JOIN pages g ON g.id = f.page
+        WHERE g.project = ? AND instr(f.html, ?) > 0"
+    c.sql.select<i64>(query, [.Int(project), .Text(text)])?
+}
+
+@derive(dsql.Read)
+priv struct FrameHtml { id: i64, html: str }
+
+/// Calls `visit` with the id and stored HTML of each frame of `project` that holds `text`: one pass
+/// over the project, a frame at a time, however much it holds.
+pub fn frame_each_html(mut c: Conn, project: i64, text: str, visit: (i64, str) -> ()) needs { Sql } fails { Error } {
+    let query = "
+        SELECT f.id, f.html
+        FROM frames f
+        JOIN pages g ON g.id = f.page
+        WHERE g.project = ? AND instr(f.html, ?) > 0"
+    c.sql.each<FrameHtml>(query, [.Int(project), .Text(text)]) { move frame => visit(frame.id, frame.html) }?
+}
+
+pub fn frame_html(mut c: Conn, id: i64) -> str needs { Sql } fails { Error } {
+    let query = "
+        SELECT html
+        FROM frames
+        WHERE id = ?"
+    c.sql.get<str>(query, [.Int(id)])?
+}
+
+@derive(dsql.Read, Eq, Show)
+pub struct FrameStored {
+    pub html: str
+    pub next_id: i64
+    pub rev: i64
+    pub name: str
+}
+
+pub fn frame_stored(mut c: Conn, id: i64) -> FrameStored needs { Sql } fails { Error } {
+    let query = "
+        SELECT html, next_id, rev, name
+        FROM frames
+        WHERE id = ?"
+    c.sql.get<FrameStored>(query, [.Int(id)])?
+}
+
+/// The first `max_bytes` bytes of frame `id`'s HTML, read without the rest, less a character they
+/// cut in two.
+pub fn frame_head(c: Conn, id: i64, max_bytes: u64) -> str needs { Sql } fails { Error } {
+    let head = c.sql.blob_read(c"frames", c"html", id, max_bytes)?
+    let end = head.len()
+    if end == max_bytes {
+        // A character's first byte tells how many it takes.
+        let start = end
+        while start > 0 && end - start < 4 {
+            start -= 1
+            if head[start] & 0xc0 != 0x80 { break }
+        }
+        if start < end {
+            let first = head[start]
+            let size: u64 = if first >= 0xf0 { 4 } else if first >= 0xe0 { 3 } else if first >= 0xc0 { 2 } else { 1 }
+            if start + size > end { end = start }
+        }
+    }
+    dsql.text_of(head[0..end])
+}
+
+@derive(Copy, dsql.Read)
+priv struct FramePlace { project: i64, page: i64 }
+
+/// The project and page of a frame.
+pub fn frame_place(mut c: Conn, id: i64) -> (i64, i64) needs { Sql } fails { Error } {
+    let query = "
+        SELECT g.project, f.page
+        FROM frames f
+        JOIN pages g ON g.id = f.page
+        WHERE f.id = ?"
+    let place = c.sql.get<FramePlace>(query, [.Int(id)])?
+    (place.project, place.page)
+}
+
+@derive(Copy, dsql.Read)
+priv struct FrameInserted { id: i64, position: i64 }
+
+pub fn frame_insert(mut c: Conn, page: i64, name: str, x: f64, y: f64, kind: str = "design", parent: i64 = 0) -> Frame needs { Sql, std.sys.Clock } fails { Error } {
+    let query = "
+        INSERT INTO frames (page, name, x, y, position, html, next_id, updated_at, rev, kind, parent)
+        VALUES (?, ?, ?, ?, (SELECT coalesce(max(position), -1) + 1 FROM frames WHERE page = ?), '', 1, ?, ?, ?, nullif(?, 0))
+        RETURNING id, position"
+    let rev = next_rev(mut c)?
+    let inserted = c.sql.get<FrameInserted>(query, [
+        .Int(page), .Text(name), .Real(x), .Real(y), .Int(page), .Int(now_unix()), .Int(rev), .Text(kind), .Int(parent),
+    ])?
+    Frame {
+        id: inserted.id, page, name: name.clone(), x, y, position: inserted.position, rev, next_id: 1,
+        kind: kind.clone(), parent,
+    }
+}
+
+/// Writes `frame` with its HTML and gives its rev, a new one if what it stands for changed.
+pub fn frame_write(mut c: Conn, frame: Frame, html: str) -> i64 needs { Sql, std.sys.Clock } fails { Error } {
+    let same = "
+        SELECT rev
+        FROM frames
+        WHERE id = ? AND html = ? AND name = ? AND next_id = ? AND kind = ? AND coalesce(parent, 0) = ?"
+    let upsert = "
+        INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at, rev, kind, parent)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, nullif(?, 0))
+        ON CONFLICT (id) DO UPDATE
+        SET page = excluded.page, name = excluded.name, x = excluded.x, y = excluded.y,
+            position = excluded.position, html = excluded.html, next_id = excluded.next_id,
+            updated_at = excluded.updated_at, rev = excluded.rev, kind = excluded.kind,
+            parent = excluded.parent"
+
+    let kind = if frame.kind == "" { "design" } else { frame.kind.clone() }
+
+    let opened = begin_unless_open(mut c)?
+    errdefer rollback_if(mut c, opened)
+
+    let same_args: [dsql.Arg; 6] = [
+        .Int(frame.id), .Text(html), .Text(frame.name), .Int(frame.next_id), .Text(kind), .Int(frame.parent),
+    ]
+    let rev = try { c.sql.get<i64>(same, same_args)? } catch { Error.NoRows => next_rev(mut c)?, _ => ? }
+
+    c.sql.exec(upsert, [
+        .Int(frame.id), .Int(frame.page), .Text(frame.name), .Real(frame.x), .Real(frame.y), .Int(frame.position),
+        .Text(html), .Int(frame.next_id), .Int(now_unix()), .Int(rev), .Text(kind), .Int(frame.parent),
+    ])?
+    frame_set_images(mut c, frame.id, html)?
+    frame_set_links(mut c, frame.id, html)?
+    frame_set_videos(mut c, frame.id, html)?
+
+    if opened { commit(mut c)? }
+    rev
+}
+
+pub fn frame_rev(mut c: Conn, id: i64) -> i64 needs { Sql } fails { Error } {
+    let query = "
+        SELECT rev
+        FROM frames
+        WHERE id = ?"
+    c.sql.get<i64>(query, [.Int(id)])?
+}
+
+pub fn frame_delete(mut c: Conn, id: i64) needs { Sql } fails { Error } {
+    let query = "
+        DELETE FROM frames
+        WHERE id = ?"
+
+    let opened = begin_unless_open(mut c)?
+    errdefer rollback_if(mut c, opened)
+
+    frame_drop_images(mut c, id)?
+    frame_drop_links(mut c, id)?
+    frame_drop_videos(mut c, id)?
+    c.sql.exec(query, [.Int(id)])?
+
+    if opened { commit(mut c)? }
+}
+
+/// The words of every note, lowercase, by frame.
+pub fn note_list_text(mut c: Conn) -> Map<i64, str> needs { Sql } fails { Error } {
+    let query = "
+        SELECT id, html
+        FROM frames
+        WHERE id IN (SELECT id FROM frames WHERE kind = 'note')"
+    let texts: Map<i64, str> = Map.new()
+    c.sql.each<FrameHtml>(query, []) { move note => texts.insert(note.id, html_words(note.html)) }?
+    move texts
+}
+
+/// The text of `html`, lowercase, a space for each run of tags and white space.
+pub fn html_words(html: str) -> str {
+    let b: [u8] = html
+    let words = std.bytes.Bytes.with_capacity(b.len())
+    let blank = false
+    let in_tag = false
+    let quote: u8 = 0
+
+    let i: u64 = 0
+    while i < b.len() {
+        let char = b[i]
+        i += 1
+        if in_tag {
+            if quote != 0 {
+                if char == quote { quote = 0 }
+            } else if char == '"' || char == '\'' {
+                quote = char
+            } else {
+                in_tag = char != '>'
+            }
+            continue
+        }
+        if char == '<' {
+            in_tag = true
+            // Formatting doesn't split a word.
+            if is_inline_tag(b, if i < b.len() && b[i] == '/' { i + 1 } else { i }) { continue }
+            char = ' '
+        } else if char == '&' {
+            if html_entity(html, i - 1) is .Some((entity, length)) {
+                char = entity
+                i += length - 1
+            }
+        }
+
+        if char == ' ' || char == '\n' || char == '\t' || char == '\r' {
+            if words.len() == 0 || blank { continue }
+            char = ' '
+        }
+        blank = char == ' '
+        words.push_byte(char)
+    }
+
+    let text = dsql.text_of(words)
+    std.text.lower(trim_space(text).to_owned())
+}
+
+/// Whether a tag, whose name starts at `at`, formats the text it is in.
+priv fn is_inline_tag(b: [u8], at: u64) -> bool {
+    let end = at
+    while end < b.len() && std.bytes.find_byte(b" \t\r\n/>", 0, 6, b[end]) == 6 { end += 1 }
+    if end == b.len() { return false }
+    for name in ["a", "b", "code", "del", "em", "i", "ins", "mark", "s", "small", "span", "strike", "strong", "sub", "sup", "u"] {
+        if std.bytes.eq_ignore_ascii_case(b, at, end, name) { return true }
+    }
+    false
+}
+
+/// The character the entity at `at` stands for, and the entity's length.
+priv fn html_entity(html: str, at: u64) -> Option<(u8, u64)> {
+    let entities: [(str, u8); 7] = [
+        ("&amp;", '&'), ("&lt;", '<'), ("&gt;", '>'), ("&quot;", '"'), ("&#34;", '"'), ("&#39;", '\''), ("&nbsp;", ' '),
+    ]
+    for entity in entities {
+        if html.matches_at(at, entity.0) { return .Some((entity.1, entity.0.len())) }
+    }
+    .None
+}
+
+@derive(dsql.Read, Eq, Show)
+pub struct FrameFind {
+    pub frame: i64
+    pub page: i64
+    pub project: i64
+    pub name: str
+    pub page_name: str
+    pub project_name: str
+    pub kind: str
+    pub edited: i64
+    pub pages: i64
+}
+
+pub fn frame_find(mut c: Conn) -> Vec<FrameFind> needs { Sql } fails { Error } {
+    let query = "
+        SELECT f.id AS frame, f.name AS name, f.kind AS kind, g.id AS page, g.name AS page_name, p.id AS project,
+            coalesce(nullif(p.name, ''), 'Untitled project') AS project_name,
+            p.updated_at AS edited,
+            (SELECT count(*) FROM pages h WHERE h.project = p.id) AS pages
+        FROM frames f
+        JOIN pages g ON g.id = f.page
+        JOIN projects p ON p.id = g.project
+        ORDER BY p.updated_at DESC, g.position, f.position, f.id"
+    c.sql.select<FrameFind>(query, [])?
+}

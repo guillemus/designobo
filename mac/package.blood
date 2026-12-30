@@ -1,0 +1,50 @@
+/// Shared Objective-C runtime handles, geometry, strings and helpers for Designobo's native layer.
+Package {
+    name: "mac"
+    caps: []
+    test_caps: [.Stdio, .Fs, .Env, .Clock]
+    deps: [Dep { name: "objc", source: .Path { path: "../objc" }, allow_ffi: true }]
+    ffi: Ffi {
+        symbols: [
+            "write",
+            "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "objc_retain", "objc_release",
+            "sel_registerName", "objc_getClass", "objc_getProtocol",
+            "class_getSuperclass", "class_getName", "class_getInstanceSize",
+            "object_getClass", "object_setClass",
+            "objc_allocateClassPair", "objc_registerClassPair", "objc_disposeClassPair",
+            "class_addMethod", "class_replaceMethod", "class_getInstanceMethod", "class_getClassMethod",
+            "method_getImplementation", "method_setImplementation", "method_getTypeEncoding",
+            "class_addIvar", "class_getInstanceVariable", "ivar_getOffset",
+            "class_addProtocol", "class_conformsToProtocol",
+            "objc_setAssociatedObject", "objc_getAssociatedObject", "objc_removeAssociatedObjects",
+            "objc_sync_enter", "objc_sync_exit",
+            "NSObject", "alloc", "init", "new", "isKindOfClass:",
+            "NSBundle", "mainBundle", "bundleWithPath:", "infoDictionary",
+            "NSString", "stringWithUTF8String:", "initWithBytes:length:encoding:", "stringWithBytes:length:encoding:",
+            "UTF8String", "length", "characterAtIndex:", "dataUsingEncoding:", "stringByAppendingString:",
+            "stringByAppendingPathComponent:", "lastPathComponent", "pathExtension", "lowercaseString",
+            "hasPrefix:", "isEqualToString:", "componentsSeparatedByString:", "integerValue", "doubleValue",
+            "NSData", "dataWithBytes:length:", "initWithBytes:length:", "bytes", "getBytes:length:",
+            "NSMutableData", "dataWithCapacity:", "mutableBytes", "appendBytes:length:", "setLength:",
+            "NSURL", "fileURLWithPath:", "URLWithString:", "path", "absoluteString", "isFileURL",
+            "NSArray", "array", "count", "objectAtIndex:", "firstObject", "containsObject:",
+            "NSMutableArray", "addObject:", "removeAllObjects", "removeObjectAtIndex:", "arrayWithArray:",
+            "NSDictionary", "dictionary", "objectForKey:", "NSMutableDictionary", "setObject:forKey:",
+            "NSNumber", "numberWithInt:", "numberWithUnsignedInt:", "numberWithUnsignedLongLong:",
+            "numberWithDouble:", "numberWithBool:", "numberWithLongLong:", "intValue", "unsignedIntValue",
+            "unsignedLongLongValue", "longLongValue", "boolValue",
+            "NSProcessInfo", "processInfo", "systemUptime", "NSTemporaryDirectory", "getpid",
+            "NSError", "localizedDescription", "code", "domain",
+            "NSFileManager", "defaultManager", "fileExistsAtPath:isDirectory:",
+            "NSValue", "valueWithPointer:", "pointerValue",
+            "NSException", "name", "reason",
+        ]
+        macos: Link {
+            frameworks: [
+                "Foundation", "AppKit", "CoreFoundation", "CoreGraphics", "CoreText",
+                "CoreMedia", "CoreVideo", "AVFoundation", "Metal", "QuartzCore", "Accelerate",
+                "ImageIO", "IOKit", "UniformTypeIdentifiers",
+            ]
+        }
+    }
+}

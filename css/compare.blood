@@ -1,0 +1,123 @@
+namespace css
+
+// What differs between two pictures.
+
+/// A pixel differs when a channel is further apart than this.
+priv const TOLERANCE: i64 = 24
+/// Text is never the same pixels as Chrome's, only the same ink: the difference averaged over this many device px around
+/// each pixel cancels out antialiasing, and what is left over SHAPE_TOLERANCE is another shape, colour or place.
+priv const SHAPE_REACH: u64 = 3
+priv const SHAPE_TOLERANCE: i32 = 28
+priv const PIXEL: u8 = 1
+priv const SHAPE: u8 = 2
+priv const SHEET_GAP: u64 = 16
+priv const SHEET_GRAY: u8 = 136
+
+/// The pixels where a channel differs by more than TOLERANCE, and those that differ in shape.
+priv fn marks_of(a: pagemap.Pixels, b: pagemap.Pixels) -> Vec<u8> {
+    let marks: Vec<u8> = Vec.filled(a.w * a.h, 0u8)
+    for channel in 0..3u64 { mark_shapes(a, b, channel, mut marks) }
+    for at in 0..marks.len() {
+        for c in 0..3u64 {
+            if (a.bytes[at * 4 + c].to_i64() - b.bytes[at * 4 + c].to_i64()).abs() > TOLERANCE { marks[at] = marks[at] | PIXEL }
+        }
+    }
+    marks
+}
+
+/// Marks where a channel still differs once averaged over the pixels around.
+priv fn mark_shapes(a: pagemap.Pixels, b: pagemap.Pixels, channel: u64, mut marks: Vec<u8>) {
+    let w = a.w
+    let h = a.h
+    let stride = w + 1
+    let sums: Vec<i32> = Vec.filled(stride * (h + 1), 0i32)
+    for y in 0..h {
+        let row: i32 = 0
+        for x in 0..w {
+            let i = (y * w + x) * 4 + channel
+            row += a.bytes[i].to_i32() - b.bytes[i].to_i32()
+            sums[(y + 1) * stride + x + 1] = sums[y * stride + x + 1] + row
+        }
+    }
+    for y in 0..h {
+        let first = y.saturating_sub(SHAPE_REACH)
+        let last = std.num.min(y + SHAPE_REACH + 1, h)
+        let top = first * stride
+        let bottom = last * stride
+        for x in 0..w {
+            let left = x.saturating_sub(SHAPE_REACH)
+            let right = std.num.min(x + SHAPE_REACH + 1, w)
+            let sum = sums[bottom + right] - sums[bottom + left] - sums[top + right] + sums[top + left]
+            if sum.abs() > SHAPE_TOLERANCE * ((last - first) * (right - left)).to_i32() { marks[y * w + x] = marks[y * w + x] | SHAPE }
+        }
+    }
+}
+
+/// A faded copy of a picture with its marks: red the shapes, orange the rest.
+priv fn marks_image(a: pagemap.Pixels, marks: [u8]) -> pagemap.Pixels {
+    let bytes: Vec<u8> = Vec.filled(a.bytes.len(), 255u8)
+    for at in 0..marks.len() {
+        let i = at * 4
+        for c in 0..3u64 { bytes[i + c] = 128 + a.bytes[i + c] / 2 }
+        if marks[at] == 0 { continue }
+        let color: [u8; 3] = if marks[at] & SHAPE != 0 { [255, 0, 0] } else { [255, 170, 60] }
+        for c in 0..3u64 { bytes[i + c] = color[c] }
+    }
+    pagemap.Pixels { w: a.w, h: a.h, bytes: move bytes }
+}
+
+/// How much differs inside a box, in device px.
+priv fn marks_count(marks: [u8], w: u64, box: [i64; 4]) -> Off {
+    let off = Off {}
+    let h = marks.len() / w
+    let x0 = std.num.max(box[0], 0).to_u64()
+    let y0 = std.num.max(box[1], 0).to_u64()
+    let x1 = std.num.min(std.num.max(box[0] + box[2], 0).to_u64(), w)
+    let y1 = std.num.min(std.num.max(box[1] + box[3], 0).to_u64(), h)
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let mark = marks[y * w + x]
+            if mark & PIXEL != 0 { off.pixels += 1 }
+            if mark & SHAPE != 0 { off.shape += 1 }
+        }
+    }
+    off
+}
+
+priv fn png_load(path: str) -> Option<pagemap.Pixels> needs { std.sys.Fs, media.ImageIo, media.Svg } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, FILE_MAX) ?? { return .None }
+    let read = media.image_decode(bytes.view_of(), 1 << 14, false)?
+    let w = read.w.to_u64()
+    let h = read.h.to_u64()
+    let pixels = read.pixels[0..w * h * 4].to_vec()
+    for at in 0..w * h { pixels[at * 4 + 3] = 255 }
+    .Some(pagemap.Pixels { w, h, bytes: move pixels })
+}
+
+/// Writes canvas, chrome and diff side by side to build/css/out/<name>.png.
+priv fn save_sheet(name: str, images: [pagemap.Pixels]) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let w: u64 = 0
+    let h: u64 = 0
+    for part in images {
+        w += part.w + SHEET_GAP
+        h = std.num.max(h, part.h)
+    }
+    w -= SHEET_GAP
+    let bytes: Vec<u8> = Vec.filled(w * h * 4, SHEET_GRAY)
+    let x: u64 = 0
+    for part in images {
+        for y in 0..part.h { bytes.copy_from_slice((y * w + x) * 4, part.bytes, y * part.w * 4, part.w * 4) }
+        x += part.w + SHEET_GAP
+    }
+    let path = "$OUT_DIR/${name.replace("/", "_")}.png"
+    std.sys.Fs.make_dir_all(OUT_DIR)?
+    std.sys.Fs.write(path, pagemap.png_bytes(pagemap.Pixels { w, h, bytes: move bytes }))?
+    path
+}
+
+/// Layers named like this, a c and a number, are cells of a generated fixture, judged one by one.
+priv fn is_cell(name: str) -> bool {
+    if name.len() < 2 || !name.starts_with("c") { return false }
+    for letter in std.bytes.of_str(name)[1..name.len()] { if letter < '0' || letter > '9' { return false } }
+    true
+}

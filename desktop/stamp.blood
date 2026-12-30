@@ -1,0 +1,261 @@
+namespace desktop
+
+// Building ui's widgets costs more than the rest of a turn, and most turns change none: the pointer moves, the canvas is
+// panned, it settles. So `draw` only runs again when something it reads changed. What it reads in the plain editor, on the
+// dashboard and with the palette open over them is in `UiStamp`; anywhere else, such as with a dialog open, it runs each turn as if
+// there were no stamps. Whoever makes `draw` read something new puts it here.
+//
+// The canvas isn't a reason: `Shell.present` shows its new texture without laying ui out. Neither is what the pointer is on: ui
+// paints the hover styles of the widgets it has. What the app itself works out from the pointer, such as the palette's row, is here.
+
+/// What `draw` reads.
+@derive(Eq)
+struct UiStamp {
+    dashboard: Option<DashboardStamp>
+    palette: Option<PaletteStamp>
+    window: core.WindowSize
+    size: [f32; 2]
+    canvas: ui.ImageId
+    project: i64
+    page: i64
+    /// The project's name and the pages', in their order.
+    names: u64
+    /// The page's frames, in their order.
+    frames: u64
+    /// The zoom as it's written.
+    zoom: u64
+    tool: core.Tool
+    focus: bool
+    sidebar_hidden: bool
+    selection: u64
+    /// What's on the canvas. In the editor, not where: a drag moves its frames and the marquee without changing a widget.
+    scene: u64
+    has_theme: bool
+    theme: i64
+    theme_changes: u64
+    db: i64
+    background: design.Color
+    tab: panels.Tab
+    page_over: i64
+    expanded: u64
+    placed: u64
+    rows: u64
+    summary: core.ExportSummary
+    export_scale: u64
+    exporting: bool
+    hidden_fills: u64
+    linked: (i64, i64, u64)
+    faces: u64
+    perf: u64
+}
+
+/// What the dashboard reads besides. Which projects have a cover goes with `UiStamp.scene`.
+@derive(Eq)
+struct DashboardStamp {
+    leading: f32
+    tab: home.Tab
+    sort: db.ProjectSort
+    /// Cards say how many days ago they were edited.
+    today: i64
+    /// How many times the lists were read.
+    loads: u64
+    dragged: Option<home.Card>
+    /// The card each cell of the sheet has, and its picture.
+    covers: u64
+    pill: Option<panels.Finish>
+    pill_image: ui.ImageId
+    pill_press: f32
+    banner: bool
+    updates: bool
+    update: settings.UpdateState
+    /// The newest release, how much of it came and what went wrong.
+    release: u64
+}
+
+/// What the palette reads. Its field's edits come as messages.
+@derive(Eq)
+struct PaletteStamp {
+    opened_at: f64
+    mode: settings.PaletteMode
+    revision: u64
+    query: u64
+    items: u64
+    shown: u64
+    selected: u64
+    editing: bool
+}
+
+/// None when `draw` may read more than a stamp has: it has to run.
+fn ui_stamp(d: Desk) -> Option<UiStamp> {
+    let a = d.a
+    let searching = palette_edited(d)
+    if a.screen == .Welcome || a.c.text_edit.active || something_over(d, searching) || something_timed(d) || kit_busy(d.kit, searching) { return .None }
+    let dashboard: Option<DashboardStamp> = .None
+    if a.screen == .Dashboard {
+        // They're read again in the next tick.
+        if !home.projects_same(d.home.board.seen, a.projects) { return .None }
+        dashboard = .Some(dashboard_stamp(d))
+    }
+    let layers = d.panels.tab == .Layers && core.sidebar_shown(a)
+    // Frames say if they have layers inside as they're read.
+    if layers && (a.c.pending_loads() > 0 || core.loader_pending(a)) { return .None }
+
+    let names = text_mixed(1, a.project.name)
+    for page in a.pages { names = text_mixed(mixed(names, page.row.id.to_u64()), page.row.name) }
+    let selection: u64 = 1
+    for id in a.selection { selection = text_mixed(selection, id) }
+    let frames: u64 = 1
+    for id in a.frames { frames = mixed(frames, id.to_u64()) }
+    let faces: u64 = 1
+    for want in inspector.faces(d.inspector) { faces = mixed(faces, pickers.face(d.pickers, want.family, want.weight).to_u64()) }
+    let linked = d.inspector.linked
+    .Some(UiStamp {
+        dashboard
+        palette: if d.settings.palette.open { .Some(palette_stamp(d.settings.palette, searching)) } else { .None }
+        window: a.window
+        size: [d.info.w, d.info.h]
+        canvas: d.canvas
+        project: a.project.id
+        page: a.page
+        names
+        frames
+        zoom: (a.c.camera.zoom * 100.0 + 0.5).to_u64()
+        tool: a.tool
+        focus: a.focus
+        sidebar_hidden: a.sidebar_hidden
+        selection
+        scene: if a.screen == .Dashboard { a.c.scene_gen } else { a.c.still_gen() }
+        has_theme: a.designs.env.theme.is_some()
+        theme: a.designs.theme_rev
+        theme_changes: core.theme_change_count(a)
+        db: a.db_version
+        background: a.c.p.background
+        tab: d.panels.tab
+        page_over: d.panels.page_over
+        expanded: d.panels.layers.expanded_version
+        placed: d.panels.layers.placed_key
+        rows: d.panels.layers.rows.len()
+        summary: d.panels.summary
+        export_scale: d.panels.export_scale
+        exporting: core.export_running(a)
+        hidden_fills: d.inspector.hidden.len()
+        linked: (linked.frame, linked.db, linked.frames.len())
+        faces
+        perf: perf.stamp(d.perf)
+    })
+}
+
+priv fn dashboard_stamp(d: Desk) -> DashboardStamp {
+    let covers: u64 = 1
+    for cell in d.home.sheet.cells {
+        covers = match cell {
+            .Some(.Project(id)) => mixed(mixed(covers, 1), id.to_u64())
+            .Some(.Theme(id)) => mixed(mixed(covers, 2), id.to_u64())
+            .Some(.Preset(i)) => mixed(mixed(covers, 3), i)
+            .None => mixed(covers, 4)
+        }
+    }
+    for image in d.home.covers { covers = mixed(covers, image.raw.to_u64()) }
+    let u = d.settings.update
+    let release = text_mixed(mixed(1, u.latest.build.cast_unsigned()), u.latest.version)
+    release = text_mixed(mixed(mixed(release, u.now.cast_unsigned()), u.total.cast_unsigned()), u.error)
+    DashboardStamp {
+        leading: d.home.leading
+        tab: d.home.board.tab
+        sort: d.a.sort
+        today: d.home.board.now / 86400
+        loads: d.home.board.loads
+        dragged: d.home.board.dragged
+        covers
+        pill: match d.panels.pill.look { .Some(look) => .Some(look.finish), .None => .None }
+        pill_image: d.panels.pill.image
+        pill_press: d.panels.pill.press
+        banner: settings.work_banner_due(d.settings)
+        updates: u.enabled
+        update: u.state
+        release
+    }
+}
+
+priv fn palette_stamp(p: settings.Palette, editing: bool) -> PaletteStamp {
+    let shown: u64 = 1
+    for i in p.shown { shown = mixed(shown, i) }
+    PaletteStamp { opened_at: p.opened_at, mode: p.mode, revision: p.revision, query: text_mixed(1, p.query), items: p.items.len(), shown, selected: p.selected, editing }
+}
+
+/// Whether the field being edited, if any, is the palette's.
+priv fn palette_edited(d: Desk) -> bool {
+    d.settings.palette.open && d.kit.edit is .Some(e) && e.id == settings.palette_field()
+}
+
+/// Something is open over the screen, or a field is edited. The palette is when it's still fading in; `searching`: its own
+/// field is the one edited.
+priv fn something_over(d: Desk, searching: bool) -> bool {
+    let over = d.a.over
+    let fading = d.settings.palette.open && settings.palette_fades(d.settings.palette, d.a)
+    (over.typing && !searching) || fading || over.palette != d.settings.palette.open
+        || over.dialog || over.rules || over.theme_editor || over.settings || over.menu || over.picking
+        || d.settings.window.open || d.home.asked.is_some() || d.home.rules.open || pickers.is_open(d.pickers)
+        || d.themes.editor.open || d.themes.pop.is_some() || d.themes.naming != .No || themes.on_tab(d.themes)
+        || d.panels.renaming || d.panels.page_renaming != 0 || d.panels.empty.shown
+}
+
+/// Something shows that changes by itself: the toast, the badge of what was copied or a video's controls.
+priv fn something_timed(d: Desk) -> bool {
+    let now = d.a.clock.time
+    let toast = d.a.toast != "" && !(now - d.a.toast_shown_at > TOAST_S)
+    let badge = d.a.copied.shown_at >= 0.0 && !(core.COPIED_BADGE_SECONDS - (now - d.a.copied.shown_at) < 0.0)
+    toast || badge || d.player.controls.len() > 0
+}
+
+/// The widgets are in the middle of something, other than `searching`.
+priv fn kit_busy(k: kit.State, searching: bool) -> bool {
+    k.any_open() || (k.editing() && !searching) || k.any_sliding() || k.dirty || k.drag.phase != .Idle || k.wishes.len() > 0 || k.area_aim.is_some()
+        || k.toast != "" || k.spin_at > 0
+}
+
+priv fn mixed(key: u64, more: u64) -> u64 { (key.rotate_left(5) ^ more).wrapping_mul(0x517c_c1b7_2722_0a95) }
+
+priv fn text_mixed(key: u64, words: str) -> u64 {
+    let all = mixed(key, words.len())
+    for i in 0..words.len() { all = mixed(all, words.byte(i).to_u64()) }
+    all
+}
+
+/// Whether a gesture changes the widgets only through what a stamp has: panning, moving frames, whose place no widget says, and
+/// the marquee, by what it selects. A resize changes the size the inspector shows, and the others start or edit something.
+fn on_canvas_only(kind: core.GestureKind) -> bool { kind == .Pan || kind == .Frames || kind == .Marquee }
+
+/// Whether what the user did can only change the widgets through what a stamp has: the pointer moves with nothing held or in a
+/// gesture that's `on_canvas_only`, or the canvas is panned or zoomed. A press, a drop or a key never does.
+fn leaves_ui(events: [shell.Event], held: bool, canvas_only: bool) -> bool {
+    if held && !canvas_only { return false }
+    for event in events {
+        match event {
+            .Move { over, .. } => if held && !over { return false }
+            .Wheel { over: true, .. } | .Pinch { over: true, .. } => if held { return false }
+            _ => return false
+        }
+    }
+    true
+}
+
+/// Remembers what the last frame's ui was drawn from.
+struct UiSeen {
+    /// As of the end of the ticks, whose work the panels show, and of the frame's end, which `draw` reads.
+    stamps: [Option<UiStamp>; 2] = [.None, .None]
+    /// Messages of the widgets heard.
+    heard: u64 = 0
+    /// The last turn had a reason of its own, which some widgets only follow in the next.
+    again: bool = true
+}
+
+/// Whether ui may look different from the last frame. `reason`: something happened that a stamp may not have.
+fn ui_changed(mut seen: UiSeen, d: Desk, move ticked: Option<UiStamp>, reason: bool) -> bool {
+    let stamps = [move ticked, ui_stamp(d)]
+    let because = reason || d.heard != seen.heard
+    let same = stamps[0].is_some() && stamps[1].is_some() && stamps == seen.stamps
+    let changed = because || seen.again || !same
+    seen = UiSeen { stamps: move stamps, heard: d.heard, again: because }
+    changed
+}

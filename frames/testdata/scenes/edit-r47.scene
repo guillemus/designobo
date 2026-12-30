@@ -1,0 +1,114 @@
+put 1 frames/testdata/scenes-pages/note.html 0 0
+settle
+camera -69 324 0.25
+edit @1.t26 note
+frame
+edit @1.t0 note
+enter 0
+type ###_
+go 8 1
+list 1
+enter 0
+type item
+frame
+go 10 0
+delete 0
+compose שלום 1 4
+compose \n 0 3
+unmark
+press 0.154 0.985 1 0
+press 0.547 0.652 0 1
+press 0.914 0.577 0 1
+press 0.994 -0.062 0 1
+enter 0
+type -_
+frame
+bold
+press 0.011 0.338 1 1
+press 0.231 0.535 0 1
+spans
+press 0.354 0.064 3 0
+press 0.966 0.784 0 1
+press 0.448 0.459 0 1
+press 0.638 0.963 0 1
+go 6 0
+delete 0
+go 6 0
+delete 0
+go 1 1
+redo
+compose \t 2 3
+compose - 0 1
+type -_
+go 11 0
+enter 0
+type z
+all
+frame
+go 9 1
+compose ffi 0 1
+compose _ 3 3
+unmark
+italic
+bold
+lines
+press 0.904 0.094 3 0
+press 0.483 0.649 0 1
+lines
+go 10 0
+delete 0
+bold
+go 10 1
+go 10 0
+type -_
+list 0
+enter 0
+type item
+undo
+frame
+spans
+go 11 0
+enter 0
+type z
+at 0.728 0.938
+undo
+go 7 1
+range 43 382
+frame
+edit @1.t35 rich
+frame
+range 3 154
+go 6 0
+spans
+compose 1._ 1 2
+frame
+unmark
+spans
+endedit
+edit @1.t4 note
+range 7 14
+go 11 0
+enter 0
+type z
+delete 4
+enter 0
+type #_
+go 7 0
+frame
+go 0 0
+spans
+go 11 0
+redo
+spans
+compose ... 1 1
+compose -_ 3 3
+frame
+go 7 0
+spans
+frame
+lines
+spans
+save
+frame
+endedit
+settle

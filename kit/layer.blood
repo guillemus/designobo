@@ -1,0 +1,238 @@
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub enum Side { Top, Right, Bottom, Left }
+
+@derive(Copy, Eq, Show)
+pub enum Align { Start, Center, End }
+
+/// What a layer does when it doesn't fit on its side: go to the other one, slide along, or both.
+@derive(Copy, Eq, Show)
+pub enum Collide { Flip, FlipShift, Shift }
+
+@derive(Copy)
+pub struct Place {
+    pub side: Side = .Bottom
+    pub align: Align = .Start
+    pub offset: f32 = 0.0
+    /// Moves it along the side it's on.
+    pub cross: f32 = 0.0
+    pub collide: Collide = .Flip
+}
+
+const LAYER_MARGIN: f32 = 8.0
+const LAYER_MIN_HEIGHT: f32 = 40.0
+
+priv fn aligned(from: f32, span: f32, size: f32, align: Align) -> f32 {
+    match align { .Start => from, .Center => from + (span - size) / 2.0, .End => from + span - size }
+}
+
+/// Where a layer of `size` goes next to `anchor` in a window of `view`.
+pub fn place(anchor: ui.Rect, size: ui.Size, view: ui.Size, p: Place) -> ui.Rect {
+    let w = size.w.min(view.w - LAYER_MARGIN * 2.0)
+    let h = size.h
+    let side = p.side
+    if side == .Top || side == .Bottom {
+        let above = anchor.y - p.offset - LAYER_MARGIN
+        let below = view.h - (anchor.y + anchor.h) - p.offset - LAYER_MARGIN
+        let room = if side == .Top { above } else { below }
+        let other = if side == .Top { below } else { above }
+        let flip = match p.collide {
+            .Flip => h > room && other > room
+            .FlipShift => h > room && h <= other
+            .Shift => false
+        }
+        if flip {
+            side = if side == .Top { .Bottom } else { .Top }
+            room = other
+        }
+        h = if p.collide == .Flip { h.min(room.max(LAYER_MIN_HEIGHT)) } else { h.min(view.h - LAYER_MARGIN * 2.0) }
+    } else {
+        let left = anchor.x - p.offset - LAYER_MARGIN
+        let right = view.w - (anchor.x + anchor.w) - p.offset - LAYER_MARGIN
+        let room = if side == .Left { left } else { right }
+        let other = if side == .Left { right } else { left }
+        let flip = match p.collide {
+            .Flip => w > room && other > room
+            .FlipShift => w > room && w <= other
+            .Shift => false
+        }
+        if flip { side = if side == .Left { .Right } else { .Left } }
+        h = h.min(view.h - LAYER_MARGIN * 2.0)
+    }
+    let x = match side {
+        .Left => anchor.x - p.offset - w
+        .Right => anchor.x + anchor.w + p.offset
+        _ => aligned(anchor.x, anchor.w, w, p.align) + p.cross
+    }
+    let y = match side {
+        .Top => anchor.y - p.offset - h
+        .Bottom => anchor.y + anchor.h + p.offset
+        _ => aligned(anchor.y, anchor.h, h, p.align) + p.cross
+    }
+    ui.Rect.new(
+        x.min(view.w - LAYER_MARGIN - w).max(LAYER_MARGIN),
+        y.min(view.h - LAYER_MARGIN - h).max(LAYER_MARGIN),
+        w, h)
+}
+
+/// The window's outermost box: the screen first, then its menus, popovers and dialogs, straight
+/// inside it. Tooltips, toasts and the focus ring come on top by themselves.
+pub fn root<Msg: Host + std.Clone>(mut v: ui.View<Msg>, k: State, body: |mut ui.View<Msg>| -> ()) {
+    let _ = v.width()
+    v.stack(ROOT, ui.Box.fill()) { mut v =>
+        body(mut v)
+        toast_layer(mut v, k)
+        ring_layer(mut v, k)
+        tip_layer(mut v, k)
+    }
+}
+
+/// Opens a box over everything at `x`, `y`, clear of the clipping of what's under it.
+/// Close it with `end_layer`.
+fn open_layer_at<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, x: f32, y: f32) -> ui.Group {
+    let style = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.open_stack(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y }, style })
+}
+
+/// A panel of the app's own over the screen, at a place it works out (`place` helps).
+/// It stays until the app stops drawing it.
+pub fn layer<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, at: ui.Rect, box: ui.Box, body: |mut ui.View<Msg>| -> ()) {
+    let g = open_layer_at(mut v, key, at.x, at.y)
+    let over = v.lookup_style(box.style)
+    let style = v.style(ui.Style { overlay: true, blocks_input: true, ..over })
+    v.col("panel", ui.Box { style, ..box }) { mut v => body(mut v) }
+    v.end(move g)
+}
+
+pub struct Popover {
+    pub place: Place = Place { offset: 6.0 }
+    pub width: ui.Sizing = .Hug
+    pub pad: ui.Insets = ui.Insets.all(16.0)
+    pub gap: f32 = 8.0
+}
+
+/// A panel next to what opened it. It's drawn only while `k` has it open: `opens` on a box opens
+/// it, and so does `State.open`. It closes on Escape and on a press anywhere else.
+pub fn popover<Msg: std.Clone>(mut v: ui.View<Msg>, k: State, name: str, p: Popover, body: |mut ui.View<Msg>| -> ()) {
+    let .Some(ix) = k.layer_ix(name) else { return }
+    let view = v.vp()
+    let size = k.layers[ix].size
+    let at = place(k.layers[ix].at, size ?? ui.Size { w: 0.0, h: 0.0 }, view, p.place)
+    let look = surface(.Popover)
+    let style = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        opacity: if size is .None { 0.0 } else { 1.0 }
+        radius: theme.RADIUS_MD
+        shadow_blur: 16.0
+        shadow_dy: 4.0
+        shadow_alpha: shadow_alpha(90.0 / 255.0)
+        ..look
+    })
+    let g = open_layer_at(mut v, "layer:$name", at.x, at.y)
+    v.col("popover", ui.Box { w: p.width, h: .Hug, max_h: view.h - LAYER_MARGIN * 2.0, pad: p.pad, gap: p.gap, style }) { mut v => body(mut v) }
+    v.end(move g)
+}
+
+pub struct Dialog {
+    pub title: str = ""
+    pub text: str = ""
+    pub width: f32 = 440.0
+    pub pad: ui.Insets = ui.Insets.all(24.0)
+    pub gap: f32 = 0.0
+}
+
+/// A panel in the middle of a dimmed window. The app draws it while it's open, and closes it when
+/// `close` comes, from Escape. Give it after the screen, straight inside `root`.
+pub fn dialog<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, d: Dialog, move close: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let view = v.vp()
+    let width = d.width.min(view.w - 32.0)
+    let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ink(alpha(theme.BLACK, 140))) })
+    let look = surface(.Dialog)
+    let style = v.style(ui.Style { overlay: true, blocks_input: true, clip_children: false, ..look })
+    v.col("dialog:$key", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(16.0), style: scrim }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed { pt: width }, h: .Hug, max_h: view.h - 32.0, pad: d.pad, gap: d.gap, style }) { mut v =>
+            if d.title.len() > 0 { label(mut v, d.title, Text { weight: .Semibold, line: 24.0 }) }
+            if d.text.len() > 0 {
+                if d.title.len() > 0 { v.spacer("between", .Fill, .Fixed { pt: 8.0 }) }
+                text(mut v, d.text, width - d.pad.left - d.pad.right, Text { tone: .Muted })
+            }
+            body(mut v)
+        }
+        v.key(.Escape, ui.Mods {}, move close)
+    }
+}
+
+/// Makes the box just closed open the menu or popover called `name` when it's pressed, or when
+/// Enter or Space is pressed on it (and the down arrow, for menus).
+pub fn opens<Msg: Host>(mut v: ui.View<Msg>, name: str) {
+    v.on_input { move e => match e.kind {
+        .Down { button, .. } => if button is .Left { .Send(Host.from_kit<Msg>(.Toggle { name: name.clone(), at: e.rect, how: .Pointer })) } else { .Pass }
+        .Key { key, repeat } => {
+            let how: Option<Opening> = match key {
+                .Enter | .Space | .Down => .Some(.Key)
+                .Up => .Some(.KeyFromEnd)
+                _ => .None
+            }
+            if how is .Some(h) && !repeat { .Send(Host.from_kit<Msg>(.Toggle { name: name.clone(), at: e.rect, how: h })) } else { .Pass }
+        }
+        _ => .Pass
+    } }
+}
+
+/// A button that opens the menu or popover called `name`.
+pub fn menu_button<Msg: Host + std.Clone>(mut v: ui.View<Msg>, key: str, text: str, b: Button, name: str) {
+    button_face(mut v, key, text, b)
+    opens(mut v, name)
+}
+
+/// An icon button that opens the menu or popover called `name`.
+pub fn menu_icon_button<Msg: Host + std.Clone>(mut v: ui.View<Msg>, key: str, i: look.Icon, b: IconButton, name: str) {
+    icon_button_face(mut v, key, i, b)
+    opens(mut v, name)
+    icon_button_tip(mut v, b)
+}
+
+fn ring_layer<Msg: std.Clone>(mut v: ui.View<Msg>, k: State) {
+    let .Some(r) = k.ring else { return }
+    let out = r.offset + r.width
+    let style = v.style(ui.Style { radius: r.radius + out, border_w: r.width, border: .Some(ink(r.color)) })
+    // Boxes the size of the clip, so a ring scrolls out of sight with its widget.
+    let view = v.vp()
+    let clip = if r.clip.w > 0.0 && r.clip.w < view.w * 4.0 { r.clip } else { ui.Rect.new(0.0, 0.0, view.w, view.h) }
+    let g = open_layer_at(mut v, "ring", clip.x, clip.y)
+    let hole = v.style(ui.Style { clip_children: true })
+    // Centred in a box twice as far as its middle, because it may start before the clip does.
+    let mid = ui.Box { w: .Fixed { pt: (r.rect.x + r.rect.w / 2.0 - clip.x) * 2.0 }, h: .Fixed { pt: (r.rect.y + r.rect.h / 2.0 - clip.y) * 2.0 }, align: .Center, justify: .Center }
+    v.stack("clip", ui.Box { w: .Fixed { pt: clip.w }, h: .Fixed { pt: clip.h }, style: hole }) { mut v =>
+        v.row("mid", mid) { mut v =>
+            v.rect("ring", ui.Box { w: .Fixed { pt: r.rect.w + out * 2.0 }, h: .Fixed { pt: r.rect.h + out * 2.0 }, style })
+        }
+    }
+    v.end(move g)
+}
+
+fn toast_layer<Msg: std.Clone>(mut v: ui.View<Msg>, k: State) {
+    if k.toast.len() == 0 { return }
+    let look = surface(.Toast)
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let style = v.style(ui.Style { overlay: true, blocks_input: false, ..look })
+    v.col("toast", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 84.0 }, style: over }) { mut v =>
+        v.row("toast", ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, align: .Center, pad: ui.Insets.xy(16.0, 0.0), style }) { mut v => label(mut v, k.toast, Text {}) }
+    }
+}
+
+fn tip_layer<Msg: std.Clone>(mut v: ui.View<Msg>, k: State) {
+    if k.tip.phase != .Shown { return }
+    let t = Text { variant: .Label }
+    let size = ui.Size { w: text_width(mut v, k.tip.text, t) + 16.0, h: text_line(t) + 8.0 }
+    let at = place(k.tip.rect, size, v.vp(), Place { side: if k.tip.above { .Top } else { .Bottom }, align: .Center, offset: 6.0 })
+    let look = surface(.Tip)
+    let style = v.style(ui.Style { overlay: true, blocks_input: false, ..look })
+    let g = open_layer_at(mut v, "tip", at.x, at.y)
+    v.row("tip", ui.Box { w: .Fixed { pt: at.w }, h: .Hug, pad: ui.Insets.xy(8.0, 4.0), style }) { mut v =>
+        label(mut v, k.tip.text, Text { width: .Fill, ..t })
+    }
+    v.end(move g)
+}

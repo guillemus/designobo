@@ -1,7 +1,7 @@
 # Triage of bug-hunt failures
 
-Designobo draws HTML/CSS with its own layout engine (`src/render/layout.odin`, `src/render/grid.odin`;
-CSS is parsed into nodes in `src/design/`). A test draws each fixture in Designobo and in Chrome
+Designobo draws HTML/CSS with its own layout engine (`render/layout.blood`, `render/grid.blood`;
+CSS is parsed into nodes in `design/`). A test draws each fixture in Designobo and in Chrome
 and compares the box of every `data-name` element. Chrome is right by definition.
 
 Repo (a git worktree; stay inside it): `/Users/guillem/projects/designobo/.claude/worktrees/spill-bug`
@@ -44,9 +44,9 @@ Then list the fixtures you judged unsupported or noise, one line each with the r
 ## Root causes already known (skip a fixture when one of these fully explains it; say which)
 
 1. justify-content center/end clamp negative free space (fixed in this worktree).
-2. Flex columns never apply flex-shrink (layout.odin column branch of `place`).
+2. Flex columns never apply flex-shrink (layout.blood column branch of `place`).
 3. Flex column items have no automatic min-height (min-height: auto = content height).
-4. `box-sizing: content-box` silently ignored (compute.odin IGNORED_PROPS).
+4. `box-sizing: content-box` silently ignored (compute.blood IGNORED_PROPS).
 5. Absolute child % width/height uses the parent's border box, not padding box.
 6. Absolute child % insets use the parent's content box, not padding box.
 7. Absolute child with no insets ignores parent padding and flex/grid alignment (static position).

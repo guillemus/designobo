@@ -1,0 +1,193 @@
+namespace db
+
+/// Traps on anything logged: an expected miss isn't worth a log line.
+priv layer LogRefused: std.Log {
+    fn enabled(_level: std.log.Level, _target: str) -> bool { true }
+    fn emit(_level: std.log.Level, _target: str, _ctx: Option<std.log.SpanContext>, _msg: str, _fields: [std.log.Field]) { assert false }
+    fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
+    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) {
+        let _ = std.log.SpanOpen.into_parts(move open)
+    }
+}
+
+test "get finds its row" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_filled()?
+        defer close(move c)?
+        assert project_get(mut c, 1)?.name == "p"
+        assert frame_place(mut c, 3)? == (1, 2)
+    }
+}
+
+test "get without a row is no rows" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_filled()?
+        defer close(move c)?
+        assert try { let _ = project_get(mut c, 99)?; false } catch { e => e == .NoRows }
+        assert try { let _ = page_get(mut c, 99)?; false } catch { e => e == .NoRows }
+        assert try { let _ = frame_place(mut c, 99)?; false } catch { e => e == .NoRows }
+        assert try { let _ = frame_html(mut c, 99)?; false } catch { e => e == .NoRows }
+        assert try { let _ = frame_head(c, 99, 10)?; false } catch { e => e == .NoRows }
+        assert try { let _ = frame_stored(mut c, 99)?; false } catch { e => e == .NoRows }
+        assert try { let _ = frame_rev(mut c, 99)?; false } catch { e => e == .NoRows }
+        assert try { let _ = theme_get(mut c, 99)?; false } catch { e => e == .NoRows }
+        assert try { let _ = theme_named(mut c, "nope")?; false } catch { e => e == .NoRows }
+        assert try { let _ = arrow_get(mut c, 99)?; false } catch { e => e == .NoRows }
+        assert try { let _ = font_bytes(mut c, "nope")?; false } catch { e => e == .NoRows }
+        assert try { let _ = image_bytes(mut c, "image:nope")?; false } catch { e => e == .NoRows }
+        assert try { let _ = arrow_delete(mut c, 99)?; false } catch { e => e == .NoRows }
+    }
+}
+
+test "no rows is not logged" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, LogRefused } {
+        let c = open_filled()?
+        defer close(move c)?
+        assert try { let _ = project_get(mut c, 99)?; false } catch { e => e == .NoRows }
+    }
+}
+
+test "list without rows is empty, not an error" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_filled()?
+        defer close(move c)?
+        assert page_list(mut c, 99)?.len() == 0
+    }
+}
+
+test "write that matches nothing is not an error" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_filled()?
+        defer close(move c)?
+        page_rename(mut c, 99, "x")?
+    }
+}
+
+test "frame on a gone page is foreign key" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_filled()?
+        defer close(move c)?
+        assert try { let _ = frame_insert(mut c, 99, "A", 0.0, 0.0)?; false } catch { e => e == .ForeignKey }
+        assert error_message(c).contains("FOREIGN KEY constraint failed")
+    }
+}
+
+test "deleting a parent before its children is foreign key" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_filled()?
+        defer close(move c)?
+        assert try { let _ = c.sql.exec("DELETE FROM pages WHERE id = 2", [])?; false } catch { e => e == .ForeignKey }
+    }
+}
+
+test "taken id is unique" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_filled()?
+        defer close(move c)?
+        let query = "INSERT INTO pages (id, project, name, position) VALUES (2, 1, 'again', 1)"
+        assert try { let _ = c.sql.insert(query, [])?; false } catch { e => e == .Unique }
+        assert error_message(c).contains("UNIQUE constraint failed: pages.id")
+    }
+}
+
+test "missing value is constraint" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_filled()?
+        defer close(move c)?
+        let query = "INSERT INTO pages (project, name, position) VALUES (1, NULL, 1)"
+        assert try { let _ = c.sql.exec(query, [])?; false } catch { e => e == .Constraint }
+        assert error_message(c).contains("NOT NULL constraint failed: pages.name")
+    }
+}
+
+test "write on a read only connection is read only" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_filled()?
+        defer close(move c)?
+        c.sql.exec("PRAGMA query_only = ON", [])?
+        assert try { let _ = page_rename(mut c, 2, "x")?; false } catch { e => e == .ReadOnly }
+    }
+}
+
+test "a reader sees commits and can't write" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let dir = std.r#test.TempDir.with_prefix("designobo-db-test-")?
+        defer std.r#test.TempDir.close(move dir)?
+        let c = open_at(dir.join("shared.db")?)?
+        defer close(move c)?
+        assert can_share(c)
+        let (project, _) = project_create(mut c, "before")?
+
+        let reader = open_reader(file(c))?
+        defer close(move reader)?
+        assert project_get(mut reader, project)?.name == "before"
+        let version = data_version(mut reader)?
+        project_rename(mut c, project, "after")?
+        assert data_version(mut reader)? != version
+        assert project_get(mut reader, project)?.name == "after"
+        assert try { let _ = project_rename(mut reader, project, "x")?; false } catch { e => e == .ReadOnly }
+    }
+}
+
+test "held lock is busy" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let dir = std.r#test.TempDir.with_prefix("designobo-db-test-")?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("busy.db")?
+        let c = open_at(path)?
+        defer close(move c)?
+        let (_, page) = project_create(mut c, "p")?
+
+        let other = dsql.open(path, .{ busy_ms: 0 })?
+        defer other.close()?
+        other.exec("BEGIN IMMEDIATE", [])?
+        assert try { let _ = page_rename(mut c, page, "x")?; false } catch { e => e == .Busy }
+        assert error_message(c).contains("database is locked")
+        other.exec("ROLLBACK", [])?
+        page_rename(mut c, page, "x")?
+    }
+}
+
+test "missing table is sql" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_filled()?
+        defer close(move c)?
+        c.sql.exec("DROP TABLE arrows", [])?
+        assert try { let _ = arrow_list(mut c, 2)?; false } catch { e => e == .Sql }
+        assert error_message(c).contains("no such table: arrows")
+    }
+}
+
+test "row that doesn't fit is scan" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_filled()?
+        defer close(move c)?
+        c.sql.exec("UPDATE frames SET next_id = 'many' WHERE id = 3", [])?
+        assert try { let _ = frame_stored(mut c, 3)?; false } catch { e => e == .Scan }
+    }
+}
+
+priv fn rename_twice(mut c: Conn, project: i64) needs { Sql } fails { Error } {
+    project_rename(mut c, project, "a")?
+    let _ = project_get(mut c, project)?
+    project_rename(mut c, project, "b")?
+}
+
+test "? passes on and stops on errors" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_filled()?
+        defer close(move c)?
+        rename_twice(mut c, 1)?
+        assert try { let _ = rename_twice(mut c, 99)?; false } catch { e => e == .NoRows }
+    }
+}
+
+test "failed delete leaves the project" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_filled()?
+        defer close(move c)?
+        c.sql.exec("CREATE TRIGGER refuse BEFORE DELETE ON projects BEGIN SELECT RAISE(ABORT, 'refused'); END", [])?
+        assert try { let _ = project_delete(mut c, 1)?; false } catch { e => e == .Constraint }
+        assert count(mut c, "SELECT count(*) FROM frames")? == 1
+    }
+}

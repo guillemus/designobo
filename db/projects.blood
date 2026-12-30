@@ -1,0 +1,200 @@
+namespace db
+
+/// A project's row with what the projects page shows about it.
+@derive(dsql.Read, Eq, Show)
+pub struct Project {
+    pub row: ProjectRow
+    pub frames: i64
+    /// The chosen frame, else the first of the first page, 0 for none.
+    pub cover: i64
+    pub favorite: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum ProjectSort { Edited, Name }
+
+/// Projects by `sort`; `favorites_only` gives the starred ones in their dragged order.
+pub fn project_list(mut c: Conn, sort: ProjectSort = .Edited, favorites_only: bool = false) -> Vec<Project> needs { Sql } fails { Error } {
+    let order = if favorites_only {
+        "v.position"
+    } else if sort is .Name {
+        "p.name COLLATE NOCASE, p.id"
+    } else {
+        "p.updated_at DESC, p.id DESC"
+    }
+    let favorites_join = if favorites_only { "" } else { "LEFT" }
+
+    let query = "
+        SELECT p.id, p.name, p.created_at, p.updated_at, p.page, p.cover_frame, p.theme, p.rules,
+            p.description,
+            (SELECT count(*) FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = p.id) AS frames,
+            coalesce((SELECT f.id FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = p.id
+                AND f.id = p.cover_frame), (SELECT f.id FROM frames f JOIN pages g ON g.id = f.page
+                WHERE g.project = p.id ORDER BY g.position, f.position, f.id LIMIT 1), 0) AS cover,
+            v.project IS NOT NULL AS favorite
+        FROM projects p
+        ${favorites_join} JOIN favorites v ON v.project = p.id
+        ORDER BY ${order}"
+    c.sql.select<Project>(query, [])?
+}
+
+pub fn project_get(mut c: Conn, id: i64) -> ProjectRow needs { Sql } fails { Error } {
+    let query = "
+        SELECT id, name, created_at, updated_at, page, cover_frame, theme, rules, description
+        FROM projects
+        WHERE id = ?"
+    c.sql.get<ProjectRow>(query, [.Int(id)])?
+}
+
+/// A new project and its first page.
+pub fn project_create(mut c: Conn, name: str) -> (i64, i64) needs { Sql, std.sys.Clock } fails { Error } {
+    let insert_project = "
+        INSERT INTO projects (name, created_at, updated_at, page)
+        VALUES (?, ?, ?, 0)"
+    let insert_page = "
+        INSERT INTO pages (project, name, position)
+        VALUES (?, 'Page 1', 0)"
+    let set_page = "
+        UPDATE projects
+        SET page = ?
+        WHERE id = ?"
+
+    let now = now_unix()
+    let project = c.sql.insert(insert_project, [.Text(name), .Int(now), .Int(now)])?
+    let page = c.sql.insert(insert_page, [.Int(project)])?
+    c.sql.exec(set_page, [.Int(page), .Int(project)])?
+    (project, page)
+}
+
+/// A copy of project `id` with its pages but not their frames, and the new page of each old one.
+pub fn project_copy(mut c: Conn, id: i64) -> (i64, Map<i64, i64>) needs { Sql, std.sys.Clock } fails { Error } {
+    let insert_project = "
+        INSERT INTO projects (name, created_at, updated_at, page, theme, rules, description)
+        SELECT name || ' copy', ?, ?, 0, theme, rules, description
+        FROM projects
+        WHERE id = ?"
+    let insert_page = "
+        INSERT INTO pages (project, name, position, cam_x, cam_y, zoom, rules, description)
+        SELECT ?, name, position, cam_x, cam_y, zoom, rules, description
+        FROM pages
+        WHERE id = ?"
+
+    let _ = project_get(mut c, id)?
+
+    let now = now_unix()
+    let project = c.sql.insert(insert_project, [.Int(now), .Int(now), .Int(id)])?
+    let pages: Map<i64, i64> = Map.new()
+    for source in page_list(mut c, id)? {
+        pages.insert(source.row.id, c.sql.insert(insert_page, [.Int(project), .Int(source.row.id)])?)
+    }
+    (project, move pages)
+}
+
+pub fn project_set_cover(mut c: Conn, project: i64, frame: i64) needs { Sql } fails { Error } {
+    let query = "
+        UPDATE projects
+        SET cover_frame = ?
+        WHERE id = ?"
+    c.sql.exec(query, [.Int(frame), .Int(project)])?
+}
+
+pub fn project_delete(mut c: Conn, id: i64) needs { Sql } fails { Error } {
+    let delete_frames = "
+        DELETE FROM frames
+        WHERE page IN (SELECT id FROM pages WHERE project = ?)"
+    let delete_arrows = "
+        DELETE FROM arrows
+        WHERE page IN (SELECT id FROM pages WHERE project = ?)"
+    let delete_pages = "
+        DELETE FROM pages
+        WHERE project = ?"
+    let delete_favorite = "
+        DELETE FROM favorites
+        WHERE project = ?"
+    let delete_project = "
+        DELETE FROM projects
+        WHERE id = ?"
+
+    begin(mut c)?
+    errdefer rollback_if(mut c, true)
+
+    for page in page_list(mut c, id)? {
+        page_drop_images(mut c, page.row.id)?
+        page_drop_links(mut c, page.row.id)?
+        page_drop_videos(mut c, page.row.id)?
+    }
+
+    c.sql.exec(delete_frames, [.Int(id)])?
+    c.sql.exec(delete_arrows, [.Int(id)])?
+    c.sql.exec(delete_pages, [.Int(id)])?
+    c.sql.exec(delete_favorite, [.Int(id)])?
+    c.sql.exec(delete_project, [.Int(id)])?
+    commit(mut c)?
+}
+
+pub fn project_rename(mut c: Conn, id: i64, name: str) needs { Sql } fails { Error } {
+    let query = "
+        UPDATE projects
+        SET name = ?
+        WHERE id = ?"
+    c.sql.exec(query, [.Text(name), .Int(id)])?
+}
+
+pub fn project_set_page(mut c: Conn, project: i64, page: i64) needs { Sql } fails { Error } {
+    let query = "
+        UPDATE projects
+        SET page = ?
+        WHERE id = ?"
+    c.sql.exec(query, [.Int(page), .Int(project)])?
+}
+
+pub fn project_touch(mut c: Conn, project: i64) needs { Sql, std.sys.Clock } fails { Error } {
+    let query = "
+        UPDATE projects
+        SET updated_at = ?
+        WHERE id = ?"
+    c.sql.exec(query, [.Int(now_unix()), .Int(project)])?
+}
+
+pub fn project_set_favorite(mut c: Conn, project: i64, on: bool) needs { Sql } fails { Error } {
+    set_in_order(mut c, "favorites", "project", project, on)?
+}
+
+priv fn set_in_order(mut c: Conn, table: str, column: str, id: i64, on: bool) needs { Sql } fails { Error } {
+    let query = if on {
+        "
+        INSERT OR IGNORE INTO ${table} (${column}, position)
+        SELECT ?, coalesce(max(position) + 1, 0)
+        FROM ${table}"
+    } else {
+        "
+        DELETE FROM ${table}
+        WHERE ${column} = ?"
+    }
+    c.sql.exec(query, [.Int(id)])?
+}
+
+/// Puts favorite `project` at index `to_index` among the favorites.
+pub fn project_move_favorite(mut c: Conn, project: i64, to_index: i64) needs { Sql } fails { Error } {
+    move_in_order(mut c, "favorites", "project", project, to_index)?
+}
+
+priv fn move_in_order(mut c: Conn, table: str, column: str, id: i64, to_index: i64) needs { Sql } fails { Error } {
+    let others = "
+        SELECT ${column}
+        FROM ${table}
+        WHERE ${column} != ?
+        ORDER BY position"
+    let set_position = "
+        UPDATE ${table}
+        SET position = ?
+        WHERE ${column} = ?"
+
+    let ids = c.sql.select<i64>(others, [.Int(id)])?
+    insert_clamped(mut ids, to_index, id)
+
+    begin(mut c)?
+    errdefer rollback_if(mut c, true)
+    for position in 0..ids.len() { c.sql.exec(set_position, [.Int(position.to_i64()), .Int(ids[position])])? }
+    commit(mut c)?
+}

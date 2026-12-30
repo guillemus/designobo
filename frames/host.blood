@@ -1,0 +1,41 @@
+namespace frames
+
+/// The app around the fonts: the bundled ones, and one family it can load.
+pub struct Host {
+    files: Vec<std.bytes.Bytes> = []
+}
+
+pub fn Host.open(dir: str) -> Host needs { std.sys.Fs } fails { std.sys.IoError } {
+    let host = Host {}
+    for name in ["InterVariable", "InterVariable-Italic", "NotoColorEmoji-COLRv1", "FunnelDisplay-Variable"] {
+        host.files.push(std.sys.Fs.read_regular_bounded("$dir/${name}.ttf", 1 << 26)?)
+    }
+    // Noto Sans Mono, as far as the golden fixtures are concerned.
+    host.files.push(host.files[3].clone())
+    host
+}
+
+/// Answers what the fonts asked for; whether they had.
+pub fn host_poll(mut fonts: text.FontStore, host: Host) -> bool needs { text.TextLib } {
+    let arrived = false
+    while fonts.style_requests.len() > 0 || fonts.file_requests.len() > 0 {
+        arrived = true
+        let styles = std.mem.take(mut fonts.style_requests)
+        for request in styles {
+            let source: Option<text.FamilyFile> = if !text.family_has_source(request.family) {
+                .None
+            } else if request.family == "Noto Sans Mono" {
+                .Some(.File { id: 4, synth_italic: request.italic })
+            } else {
+                .Some(.Unknown)
+            }
+            match text.families_resolve(request, source) {
+                .Some(words) => text.on_font_style(mut fonts, request.style, words),
+                .None => text.font_loading(mut fonts, request.style),
+            }
+        }
+        let files = std.mem.take(mut fonts.file_requests)
+        for file in files { let _ = text.on_font_file(mut fonts, file, host.files[file].view_of()) }
+    }
+    arrived
+}

@@ -1,0 +1,133 @@
+namespace core
+
+// What the window tells the canvas each frame, and what the canvas asks of it.
+
+@derive(Copy, Eq, Show)
+pub struct Mods {
+    pub cmd: bool = false
+    pub shift: bool = false
+    pub alt: bool = false
+    pub ctrl: bool = false
+}
+
+pub const NO_MODS: Mods = Mods {}
+pub const CMD: Mods = Mods { cmd: true }
+pub const SHIFT: Mods = Mods { shift: true }
+pub const ALT: Mods = Mods { alt: true }
+pub const CTRL: Mods = Mods { ctrl: true }
+pub const CMD_SHIFT: Mods = Mods { cmd: true, shift: true }
+pub const CMD_ALT: Mods = Mods { cmd: true, alt: true }
+pub const CMD_CTRL: Mods = Mods { cmd: true, ctrl: true }
+
+@derive(Copy, Eq, Show)
+pub enum Key {
+    None, A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z
+    N0, N1, N2, N3, N4, N5, N6, N7, N8, N9
+    Enter, Escape, Tab, Backspace, Delete, Space, Left, Right, Up, Down, Home, End, PageUp, PageDown
+    F2, F6, F10, Comma, Period, Slash, Minus, Equals, LeftBracket, RightBracket, Menu, Insert, Alt
+}
+
+@derive(Copy, Eq, Show)
+pub enum Cursor { Default, Pointer, Text, Grab, Grabbing, ResizeEw, ResizeNs, ResizeNwse, ResizeNesw }
+
+@derive(Copy, Eq)
+pub struct Buttons {
+    pub left: bool = false
+    pub right: bool = false
+    pub middle: bool = false
+}
+
+/// What reaches the canvas in a frame. Points are of the window.
+pub struct CanvasInput {
+    pub mouse: [f32; 2] = [0.0, 0.0]
+    /// The pointer is over the canvas, not over a panel.
+    pub inside: bool = false
+    pub mods: Mods = NO_MODS
+    pub wheel: [f32; 2] = [0.0, 0.0]
+    /// How much a pinch zoomed.
+    pub pinch: f64 = 1.0
+    pub pressed: Buttons = Buttons {}
+    pub released: Buttons = Buttons {}
+    pub held: Buttons = Buttons {}
+    /// The presses in a row where the last one was.
+    pub clicks: u64 = 0
+    pub space: bool = false
+    /// The canvas has the keyboard, so `keys` are its own.
+    pub focused: bool = false
+    pub keys: Vec<Shortcut> = []
+    pub escape: bool = false
+    /// Typed, composed and committed text, for the text being edited.
+    pub typed: Vec<Typed> = []
+}
+
+/// What an input method does to the edited text. Ranges are bytes of it.
+pub enum Typed {
+    Insert { text: str, from: u64, to: u64 }
+    /// Text being composed, and what's selected in it.
+    Mark { text: str, from: u64, to: u64, selected: [u64; 2] }
+    Unmark
+}
+
+/// What only the window or another screen can do.
+pub enum Ask {
+    /// The menu of what's selected, at a point.
+    CanvasMenu { x: f32, y: f32 }
+    OpenUrl(str)
+    OpenFolder(str)
+    Copy(str)
+    /// Whatever is on the clipboard, given back to `paste`.
+    Paste
+    ClosePickers
+    /// The palette, to link `from` to `to` of the edited text.
+    PickLink(LinkPick)
+    /// Asks before moving frames out of another project, which detaches them there.
+    MoveFrames { project: i64, names: str, users: u64 }
+    // What screens ask of each other and of the window.
+    Dialog(Dialog)
+    CloseDialog
+    /// The rules editor.
+    Rules
+    Palette(PaletteScope)
+    ClosePalette
+    Settings(SettingsSection)
+    /// The theme editor on a theme of the library.
+    EditTheme(i64)
+    /// The theme editor on a theme that isn't saved yet.
+    NewTheme { from: design.Theme, name: str, guidelines: str }
+    Onboarding
+    Update
+    /// A file panel. Its answer goes to the `files_picked` of whom `to` names.
+    PickFiles(PickFiles)
+    RevealFile(str)
+    CloseWindow
+}
+
+pub enum DialogKind { Rename, Delete, RenameTheme, DeleteTheme, DeletePage, MoveFrames, LeaveTheme }
+
+pub struct Dialog {
+    pub kind: DialogKind
+    pub id: i64 = 0
+    pub name: str = ""
+    pub uses: u64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum PaletteScope { Everywhere, Frames }
+
+@derive(Copy, Eq, Show)
+pub enum SettingsSection { License, Shortcuts, About }
+
+pub enum PicksFor { Images, Fonts, ExportFolder, Video(str), Other(str) }
+
+pub struct PickFiles {
+    pub to: PicksFor
+    pub multiple: bool = false
+    pub folder: bool = false
+    /// Extensions, such as "png"; empty for any file.
+    pub filters: Vec<str> = []
+}
+
+pub fn ask(mut a: App, move what: Ask) { a.asks.push(move what) }
+
+/// Takes what was asked since.
+pub fn asks_take(mut a: App) -> Vec<Ask> { std.mem.take(mut a.asks) }

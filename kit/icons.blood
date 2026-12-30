@@ -1,0 +1,363 @@
+namespace kit
+
+priv enum Seg {
+    Line { a: ui.canvas.Pt, b: ui.canvas.Pt }
+    Curve { a: ui.canvas.Pt, c1: ui.canvas.Pt, c2: ui.canvas.Pt, b: ui.canvas.Pt }
+    Arc { center: ui.canvas.Pt, radius: f32, from: f32, to: f32, a: ui.canvas.Pt, b: ui.canvas.Pt }
+}
+
+priv struct Shape {
+    segs: Vec<Seg> = []
+    filled: bool = false
+}
+
+priv const PI: f32 = 3.14159265
+
+/// One of Designobo's icons, `size` points square.
+pub fn icon<Msg: std.Clone>(mut v: ui.View<Msg>, icon: look.Icon, size: f32, color: design.Color) {
+    icon_ink(mut v, icon, size, ink(color), .Always)
+}
+
+/// An icon in one colour, and in another while the pointer is on the control it's in.
+fn icon_hover<Msg: std.Clone>(mut v: ui.View<Msg>, icon: look.Icon, size: f32, color: design.Color, hover: design.Color) {
+    if color == hover {
+        kit.icon(mut v, icon, size, color)
+        return
+    }
+    v.zstack_box(ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
+        icon_ink(mut v, icon, size, ink(color), .Off)
+        icon_ink(mut v, icon, size, ink(hover), .On)
+    }
+}
+
+/// How an icon shows: always, or only while the pointer is off or on the control it's in.
+@derive(Copy, Hash)
+priv enum Shows { Always, Off, On }
+
+fn icon_ink<Msg: std.Clone>(mut v: ui.View<Msg>, icon: look.Icon, size: f32, color: ui.Color, shows: Shows) {
+    let g = v.open_stack_ix(auto_ix(v), ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } })
+    // Reading an icon's drawing and filling its shapes costs more than the rest of its control: only once.
+    let stamp = ui.Stamp.stamp((icon.hash(), size, color, shows.hash()))
+    if v.begin_memo("ink", stamp) is .Some(group) {
+        icon_drawing(mut v, icon, size, color, shows)
+        v.end_memo(move group)
+    }
+    v.end(move g)
+    v.decorative()
+}
+
+priv fn icon_drawing<Msg: std.Clone>(mut v: ui.View<Msg>, icon: look.Icon, size: f32, color: ui.Color, shows: Shows) {
+    let slot = v.style(match shows {
+        .Always => ui.Style {}
+        .Off => ui.Style { hover_opacity: .Some(0.0), pressed_opacity: .Some(0.0), inherit_hover: true }
+        .On => ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), pressed_opacity: .Some(1.0), inherit_hover: true }
+    })
+    let area = ui.Size { w: size, h: size }
+    if icon == .Logo {
+        // Its two shapes, each filled and then outlined: too many lines for one canvas.
+        for part in 0..4 {
+            v.stack_ix(part, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
+                v.canvas_static_styled("logo", area, slot) { mut c => paint_logo(mut c, size, color, part) }
+            }
+        }
+    } else if icon != .None {
+        v.canvas_static_styled("icon", area, slot) { mut c => paint_icon(mut c, icon, size, color) }
+    }
+}
+
+priv fn auto_ix<Msg>(v: ui.View<Msg>) -> u64 { 1_000_000 + v.node_count() }
+
+priv fn paint_icon(mut c: ui.canvas.Ctx, icon: look.Icon, size: f32, color: ui.Color) {
+    let scale = size / 24.0
+    let width: f32 = if icon == .Refresh { 1.8 * scale } else { 2.0 * scale }
+    let st = ui.canvas.StrokeStyle { width, ink: color, caps: ui.CAP_ROUND }
+    let solid = icon == .StarFilled || icon == .Play || icon == .Pause
+    for shape in icon_shapes(look.icon_svg(icon), scale) {
+        if solid || shape.filled { fill_shape(mut c, flat(shape, 8), size, color) }
+        for seg in shape.segs {
+            match seg {
+                .Line { a, b } => c.line(a, b, st)
+                .Curve { a, c1, c2, b } => c.cubic_bezier(a, c1, c2, b, st)
+                .Arc { center, radius, from, to, .. } => c.arc(center, radius, from, to, st)
+            }
+        }
+    }
+}
+
+priv fn paint_logo(mut c: ui.canvas.Ctx, size: f32, color: ui.Color, part: u64) {
+    let shapes = icon_shapes(look.icon_svg(.Logo), size / 1024.0)
+    let points = flat(shapes[part / 2], 4)
+    let area: f32 = 0.0
+    for i in 0..points.len() {
+        let p = points[i]
+        let q = points[(i + 1) % points.len()]
+        area = area + p.x * q.y - q.x * p.y
+    }
+    // The outline runs inside the edge, so it smooths it without making the shape fatter.
+    let turn: f32 = if area < 0.0 { 0.0 - 0.25 } else { 0.25 }
+    let inner: Vec<ui.canvas.Pt> = []
+    for i in 0..points.len() {
+        let p = points[(i + points.len() - 1) % points.len()]
+        let q = points[(i + 1) % points.len()]
+        let dx = q.x - p.x
+        let dy = q.y - p.y
+        let d = std.f32.sqrt(dx * dx + dy * dy).max(0.0001)
+        inner.push(ui.canvas.Pt { x: points[i].x - dy / d * turn, y: points[i].y + dx / d * turn })
+    }
+    if part % 2 == 0 {
+        fill_shape(mut c, inner, size, color)
+        return
+    }
+    let st = ui.canvas.StrokeStyle { width: 0.5, ink: color, caps: ui.CAP_ROUND }
+    for i in 0..inner.len() { c.line(inner[i], inner[(i + 1) % inner.len()], st) }
+}
+
+priv fn icon_shapes(markup: str, scale: f32) -> Vec<Shape> {
+    let out: Vec<Shape> = []
+    let bytes = std.bytes.of_str(markup)
+    let s = bytes.view_of()
+    let at: u64 = 0
+    while at < s.len() {
+        if s[at] != '<' {
+            at = at + 1
+            continue
+        }
+        let end = at
+        while end < s.len() && s[end] != '>' { end = end + 1 }
+        let tag = s[at + 1..end]
+        let first = tag[0]
+        if first == 'p' {
+            path_shapes(tag, scale, mut out)
+        } else if first == 'l' {
+            let a = pt(attr(tag, " x1="), attr(tag, " y1="), scale)
+            let b = pt(attr(tag, " x2="), attr(tag, " y2="), scale)
+            out.push(Shape { segs: [.Line { a, b }] })
+        } else if first == 'c' {
+            let center = pt(attr(tag, " cx="), attr(tag, " cy="), scale)
+            let r = attr(tag, " r=") * scale
+            let a = ui.canvas.Pt { x: center.x + r, y: center.y }
+            let half = ui.canvas.Pt { x: center.x - r, y: center.y }
+            out.push(Shape {
+                segs: [
+                    .Arc { center, radius: r, from: 0.0, to: PI, a, b: half },
+                    .Arc { center, radius: r, from: PI, to: 2.0 * PI, a: half, b: a },
+                ]
+                filled: contains(tag, "fill=")
+            })
+        } else if first == 'r' {
+            out.push(rect_shape(attr(tag, " x="), attr(tag, " y="), attr(tag, " width="), attr(tag, " height="), attr(tag, " rx="), scale))
+        }
+        at = end
+    }
+    out
+}
+
+priv fn pt(x: f32, y: f32, scale: f32) -> ui.canvas.Pt { ui.canvas.Pt { x: x * scale, y: y * scale } }
+
+priv fn rect_shape(x: f32, y: f32, w: f32, h: f32, r: f32, k: f32) -> Shape {
+    let q = PI / 2.0
+    let segs: Vec<Seg> = []
+    segs.push(.Line { a: pt(x + r, y, k), b: pt(x + w - r, y, k) })
+    if r > 0.0 { segs.push(.Arc { center: pt(x + w - r, y + r, k), radius: r * k, from: 0.0 - q, to: 0.0, a: pt(x + w - r, y, k), b: pt(x + w, y + r, k) }) }
+    segs.push(.Line { a: pt(x + w, y + r, k), b: pt(x + w, y + h - r, k) })
+    if r > 0.0 { segs.push(.Arc { center: pt(x + w - r, y + h - r, k), radius: r * k, from: 0.0, to: q, a: pt(x + w, y + h - r, k), b: pt(x + w - r, y + h, k) }) }
+    segs.push(.Line { a: pt(x + w - r, y + h, k), b: pt(x + r, y + h, k) })
+    if r > 0.0 { segs.push(.Arc { center: pt(x + r, y + h - r, k), radius: r * k, from: q, to: PI, a: pt(x + r, y + h, k), b: pt(x, y + h - r, k) }) }
+    segs.push(.Line { a: pt(x, y + h - r, k), b: pt(x, y + r, k) })
+    if r > 0.0 { segs.push(.Arc { center: pt(x + r, y + r, k), radius: r * k, from: PI, to: PI + q, a: pt(x, y + r, k), b: pt(x + r, y, k) }) }
+    Shape { segs }
+}
+
+priv fn contains(s: [u8], what: str) -> bool { find(s, what) is .Some(_) }
+
+priv fn find(s: [u8], what: str) -> Option<u64> {
+    let at: u64 = 0
+    while at + what.len() <= s.len() {
+        let same = for i in 0..what.len() { if s[at + i] != what.byte(i) { break false } } else { true }
+        if same { return .Some(at) }
+        at = at + 1
+    }
+    .None
+}
+
+priv fn attr(tag: [u8], name: str) -> f32 {
+    let .Some(found) = find(tag, name) else { return 0.0 }
+    let at = found + name.len() + 1
+    read_number(tag, mut at) ?? 0.0
+}
+
+/// Reads the number at `at`, past any spaces and commas.
+priv fn read_number(s: [u8], mut at: u64) -> Option<f32> {
+    while at < s.len() && (s[at] == ' ' || s[at] == ',') { at = at + 1 }
+    let sign: f64 = 1.0
+    if at < s.len() && s[at] == '-' {
+        sign = 0.0 - 1.0
+        at = at + 1
+    }
+    let value: f64 = 0.0
+    let step: f64 = 1.0
+    let dot = false
+    let any = false
+    while at < s.len() {
+        let c = s[at]
+        if c == '.' && !dot {
+            dot = true
+        } else if c >= '0' && c <= '9' {
+            any = true
+            if dot {
+                step = step / 10.0
+                value = value + (c - '0').to_f64() * step
+            } else {
+                value = value * 10.0 + (c - '0').to_f64()
+            }
+        } else { break }
+        at = at + 1
+    }
+    if any { .Some((value * sign).to_f32()) } else { .None }
+}
+
+/// An arc's flag is one digit, often with nothing after it.
+priv fn read_flag(s: [u8], mut at: u64) -> bool {
+    while at < s.len() && (s[at] == ' ' || s[at] == ',') { at = at + 1 }
+    let on = at < s.len() && s[at] == '1'
+    at = at + 1
+    on
+}
+
+priv fn path_shapes(tag: [u8], k: f32, mut out: Vec<Shape>) {
+    let .Some(found) = find(tag, " d=") else { return }
+    let at = found + 4
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    let sx: f32 = 0.0
+    let sy: f32 = 0.0
+    let verb: u8 = 'M'
+    let segs: Vec<Seg> = []
+    while at < tag.len() && tag[at] != '"' {
+        let c = tag[at]
+        if c == ' ' || c == ',' {
+            at = at + 1
+            continue
+        }
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+            verb = c
+            at = at + 1
+            if c == 'z' || c == 'Z' {
+                if x != sx || y != sy { segs.push(.Line { a: pt(x, y, k), b: pt(sx, sy, k) }) }
+                x = sx
+                y = sy
+            }
+            continue
+        }
+        let rel = verb >= 'a'
+        let kind = if rel { verb - 32 } else { verb }
+        let ox = if rel { x } else { 0.0f32 }
+        let oy = if rel { y } else { 0.0f32 }
+        let from = pt(x, y, k)
+        if kind == 'M' {
+            if segs.len() > 0 { out.push(Shape { segs: std.mem.take(mut segs) }) }
+            x = ox + (read_number(tag, mut at) ?? 0.0)
+            y = oy + (read_number(tag, mut at) ?? 0.0)
+            sx = x
+            sy = y
+            verb = if rel { 'l' } else { 'L' }
+        } else if kind == 'L' {
+            x = ox + (read_number(tag, mut at) ?? 0.0)
+            y = oy + (read_number(tag, mut at) ?? 0.0)
+            segs.push(.Line { a: from, b: pt(x, y, k) })
+        } else if kind == 'H' {
+            x = ox + (read_number(tag, mut at) ?? 0.0)
+            segs.push(.Line { a: from, b: pt(x, y, k) })
+        } else if kind == 'V' {
+            y = oy + (read_number(tag, mut at) ?? 0.0)
+            segs.push(.Line { a: from, b: pt(x, y, k) })
+        } else if kind == 'C' {
+            let x1 = ox + (read_number(tag, mut at) ?? 0.0)
+            let y1 = oy + (read_number(tag, mut at) ?? 0.0)
+            let x2 = ox + (read_number(tag, mut at) ?? 0.0)
+            let y2 = oy + (read_number(tag, mut at) ?? 0.0)
+            x = ox + (read_number(tag, mut at) ?? 0.0)
+            y = oy + (read_number(tag, mut at) ?? 0.0)
+            segs.push(.Curve { a: from, c1: pt(x1, y1, k), c2: pt(x2, y2, k), b: pt(x, y, k) })
+        } else if kind == 'A' {
+            let r = read_number(tag, mut at) ?? 0.0
+            let _ = read_number(tag, mut at)
+            let _ = read_number(tag, mut at)
+            let large = read_flag(tag, mut at)
+            let sweep = read_flag(tag, mut at)
+            x = ox + (read_number(tag, mut at) ?? 0.0)
+            y = oy + (read_number(tag, mut at) ?? 0.0)
+            segs.push(arc_seg(from, pt(x, y, k), r * k, large, sweep))
+        } else { break }
+    }
+    if segs.len() > 0 { out.push(Shape { segs }) }
+}
+
+priv fn arc_seg(a: ui.canvas.Pt, b: ui.canvas.Pt, r: f32, large: bool, sweep: bool) -> Seg {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let dist = std.f32.sqrt(dx * dx + dy * dy)
+    if dist < 0.0001 { return .Line { a, b } }
+    let radius = r.max(dist / 2.0)
+    let up = std.f32.sqrt((radius * radius - dist * dist / 4.0).max(0.0))
+    let side: f32 = if large != sweep { 1.0 } else { 0.0 - 1.0 }
+    let center = ui.canvas.Pt {
+        x: (a.x + b.x) / 2.0 - side * up * dy / dist
+        y: (a.y + b.y) / 2.0 + side * up * dx / dist
+    }
+    let from = std.f32.atan2(a.y - center.y, a.x - center.x)
+    let to = std.f32.atan2(b.y - center.y, b.x - center.x)
+    if sweep && to < from { to = to + 2.0 * PI }
+    if !sweep && to > from { to = to - 2.0 * PI }
+    .Arc { center, radius, from, to, a, b }
+}
+
+priv fn cubic_at(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
+    let u = 1.0 - t
+    u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d
+}
+
+priv fn flat(shape: Shape, steps: u64) -> Vec<ui.canvas.Pt> {
+    let out: Vec<ui.canvas.Pt> = []
+    for seg in shape.segs {
+        match seg {
+            .Line { b, .. } => out.push(b)
+            .Curve { a, c1, c2, b } => {
+                for i in 1..steps + 1 {
+                    let t = i.to_f32() / steps.to_f32()
+                    out.push(ui.canvas.Pt { x: cubic_at(a.x, c1.x, c2.x, b.x, t), y: cubic_at(a.y, c1.y, c2.y, b.y, t) })
+                }
+            }
+            .Arc { center, radius, from, to, .. } => {
+                for i in 1..5 {
+                    let t = from + (to - from) * i.to_f32() / 4.0
+                    out.push(ui.canvas.Pt { x: center.x + radius * std.f32.cos(t), y: center.y + radius * std.f32.sin(t) })
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Fills a closed shape with lines half a point apart, a pixel each on a Retina screen.
+/// `ui` smooths each triangle's edges, which would leave seams between them.
+priv fn fill_shape(mut c: ui.canvas.Ctx, points: Vec<ui.canvas.Pt>, size: f32, color: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 0.54, ink: color }
+    let rows = (size * 2.0).to_u64()
+    for row in 0..rows {
+        let y = (row.to_f32() + 0.5) * 0.5
+        let hits: Vec<f32> = []
+        for i in 0..points.len() {
+            let p = points[i]
+            let q = points[(i + 1) % points.len()]
+            if (p.y <= y) == (q.y <= y) { continue }
+            hits.push(p.x + (y - p.y) / (q.y - p.y) * (q.x - p.x))
+        }
+        hits.sort_by { a, b => if a < b { std.Ordering.Less } else if a > b { std.Ordering.Greater } else { std.Ordering.Equal } }
+        let i: u64 = 0
+        while i + 1 < hits.len() {
+            c.line(ui.canvas.Pt { x: hits[i], y }, ui.canvas.Pt { x: hits[i + 1], y }, st)
+            i = i + 2
+        }
+    }
+}

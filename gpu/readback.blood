@@ -1,0 +1,132 @@
+namespace gfx
+
+/// A read on its way: `texture_read_later`'s, whose pixels the GPU writes into a buffer of its own.
+@derive(Copy)
+pub struct Readback {
+    pub id: u64 = 0
+    pub buffer: u64 = 0
+    pub w: u32 = 0
+    pub h: u32 = 0
+    pub serial: u64 = 0
+}
+
+/// A finished `texture_read_later`: straight RGBA, or empty when the device went away.
+pub struct TextureRead {
+    pub id: u64
+    pub w: u64
+    pub h: u64
+    pub pixels: Vec<u8>
+}
+
+/// Reads a texture back as straight RGBA into `pixels`, which it resizes, after sending the frame
+/// and waiting for the GPU. Returns its size, or None for an `R8` or missing texture.
+pub fn texture_read(mut r: Renderer, texture: u32, mut pixels: Vec<u8>) -> Option<[u64; 2]> needs { Metal } {
+    let buffer = r.read_buffer
+    r.read_buffer = 0
+    let read = download(mut r, texture, [0, 0, 0, 0], buffer)
+    r.read_buffer = read.buffer
+    let serial = r.serial
+    commit(mut r)
+    wait_serial(mut r, serial)
+    release_doomed(mut r)
+    if read.w == 0 { return .None }
+
+    download_pixels(read, mut pixels)
+    .Some([read.w.to_u64(), read.h.to_u64()])
+}
+
+/// `texture_read` without the wait: copies the texture, or its `rect` (x, y, w, h) when given, as it
+/// stands after the passes recorded so far. `texture_read_poll` returns its pixels, under this id,
+/// once the GPU is through. Not inside a pass.
+pub fn texture_read_later(mut r: Renderer, texture: u32, rect: [u32; 4]) -> Option<u64> needs { Metal } {
+    if r.pass != 0 { return .None }
+
+    let read = download(mut r, texture, rect, r.read_spares.try_pop() ?? 0)
+    if read.w == 0 {
+        Metal.release(read.buffer)
+        return .None
+    }
+    read.id = r.next_read
+    r.next_read += 1
+    r.readbacks.push(read)
+    .Some(read.id)
+}
+
+/// The reads the GPU finished, sending the recorded ones to it first. wait: until all are done.
+pub fn texture_read_poll(mut r: Renderer, wait: bool) -> Vec<TextureRead> needs { Metal } {
+    readbacks_send(mut r)
+    poll_completed(mut r)
+    if wait {
+        let last: u64 = 0
+        for read in r.readbacks { last = std.num.max(last, read.serial) }
+        wait_serial(mut r, last)
+    }
+
+    let done: Vec<TextureRead> = []
+    let waiting: Vec<Readback> = []
+    for read in std.mem.take(mut r.readbacks) {
+        if read.serial > r.completed && !r.lost {
+            waiting.push(read)
+            continue
+        }
+        let pixels: Vec<u8> = []
+        if read.serial <= r.completed { download_pixels(read, mut pixels) }
+        r.read_spares.push(read.buffer)
+        done.push(TextureRead { id: read.id, w: read.w.to_u64(), h: read.h.to_u64(), pixels: move pixels })
+    }
+    r.readbacks = move waiting
+    move done
+}
+
+/// Sends the reads recorded in the open command buffer.
+priv fn readbacks_send(mut r: Renderer) needs { Metal } {
+    let count = r.readbacks.len()
+    if r.pass != 0 || r.commands == 0 || count == 0 { return }
+    if r.readbacks[count - 1].serial == r.serial { commit(mut r) }
+}
+
+/// Records the copy of a texture's rect, all of it when empty, into buffer, or a new one when that's
+/// too small. A width of 0 is a failure.
+priv fn download(mut r: Renderer, texture: u32, rect: [u32; 4], buffer: u64) -> Readback needs { Metal } {
+    let failed = Readback { buffer }
+    if !ensure_commands(mut r) { return failed }
+    flush_uploads(mut r)
+    let .Some(source) = texture_at(r, texture) else { return failed }
+    if r.lost || source.format == .R8 { return failed }
+
+    let part: [u32; 4] = if rect[2] > 0 && rect[3] > 0 { rect } else { [0, 0, source.w, source.h] }
+    if part[0] >= source.w || part[1] >= source.h { return failed }
+    part[2] = std.num.min(part[2], source.w - part[0])
+    part[3] = std.num.min(part[3], source.h - part[1])
+    r.textures[texture.to_u64()].bound_serial = r.serial
+
+    let size = part[2].to_u64() * part[3].to_u64() * 4
+    let into = buffer
+    if into != 0 && Metal.buffer_size(into) < size {
+        Metal.release(into)
+        into = 0
+    }
+    if into == 0 { into = Metal.buffer_new(r.device, size) }
+    if into == 0 { return Readback {} }
+    Metal.download(r.commands, r.pipelines.download, source.texture, into, part)
+    Readback { buffer: into, w: part[2], h: part[3], serial: r.serial }
+}
+
+priv fn download_pixels(read: Readback, mut pixels: Vec<u8>) needs { Metal } {
+    std.Vec.resize_u8(mut pixels, read.w.to_u64() * read.h.to_u64() * 4, 0)
+    Metal.buffer_read(read.buffer, mut pixels)
+    unpremultiply(mut pixels)
+}
+
+/// Premultiplied RGBA to straight, in place.
+priv fn unpremultiply(mut pixels: [u8]) {
+    let at: u64 = 0
+    let size = pixels.len()
+    while at + 4 <= size {
+        let alpha = pixels[at + 3].to_u32()
+        if alpha > 0 && alpha < 255 {
+            for i in at..at + 3 { pixels[i] = std.num.min(pixels[i].to_u32() * 255 / alpha, 255).to_u8() }
+        }
+        at += 4
+    }
+}

@@ -1,0 +1,87 @@
+namespace desktop
+
+// What goes on besides the frames: saving exported pictures, hearing of other processes' writes, and giving disk space back.
+
+/// A picture to save.
+pub struct SaveJob { path: str, pixels: pagemap.Pixels }
+
+/// Saves pictures until the channel closes.
+fn save_worker(t: Threads) needs { prof.Prof, std.sys.Fs, shell.Waker } {
+    prof.thread_label("export")
+    while true {
+        let job = t.saves.recv() ?? { break }
+        let saved = try std.sys.Fs.write(job.path, pagemap.png_bytes(job.pixels))
+        let _ = t.saved.send(saved.is_ok())
+        shell.Waker.wake()
+    }
+}
+
+/// Goes on with the export: gives the picture that's drawn to the thread that saves it, and hears of those saved.
+fn export_poll(mut a: core.App, t: Threads) -> bool {
+    let came = false
+    while true {
+        let ok = match t.saved.try_recv() {
+            .Ok(ok) => ok
+            .Err(_) => break
+        }
+        core.export_saved(mut a, ok)
+        came = true
+    }
+    if core.export_file(mut a) is .Some(file) { let _ = t.saves.send(SaveJob { path: file.0.clone(), pixels: file.1.clone() }) }
+    came
+}
+
+/// Hears of the commands that write to the app's database, until `notify_stop`.
+fn notify_worker(t: Threads, move listener: std.os.Fd, env: config.Config, file: str) needs { prof.Prof, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, shell.Waker } {
+    defer std.sys.Net.close_quiet(move listener)
+    prof.thread_label("notify")
+    let db_file = library.notify_db_file(file)
+    while !t.stopping.load(.Acquire) {
+        if !library.notify_next(listener, db_file) { continue }
+        let _ = t.notified.send(())
+        shell.Waker.wake()
+    }
+}
+
+/// Ends `notify_worker`, which only looks up when a message comes.
+fn notify_stop(t: Threads, env: config.Config, file: str) needs { std.sys.Fs, std.sys.Net } {
+    t.stopping.store(true, .Release)
+    library.notify_post(env, file)
+}
+
+/// Whether a command said it wrote since the last call.
+fn notified(t: Threads) -> bool {
+    let came = false
+    while t.notified.try_recv() is .Ok(_) { came = true }
+    came
+}
+
+const RECLAIM_MIN_PAGES: i64 = 256
+const RECLAIM_EVERY_S: f64 = 0.2
+const RECLAIM_SLICE_MS: f64 = 40.0
+const RECLAIM_AFTER_INPUT_S: f64 = 1.0
+
+struct Reclaim {
+    active: bool = false
+    at: f64 = 0.0
+    last_input: f64 = 0.0
+}
+
+/// Gives the space of deleted things back to the disk, a slice at a time while nothing else goes on. Not on a thread of
+/// its own: a write from another connection would look like an agent's.
+fn reclaim_space(mut r: Reclaim, mut a: core.App) needs { core.Host } {
+    let now = a.clock.time
+    if now - r.at < RECLAIM_EVERY_S || a.change_depth > 0 || now - r.last_input < RECLAIM_AFTER_INPUT_S { return }
+    r.at = now
+    let free = db.free_pages(mut a.db) ?? { return }
+    if free >= RECLAIM_MIN_PAGES { r.active = true }
+    if free == 0 { r.active = false }
+    if !r.active { return }
+
+    core.wake_in(mut a, RECLAIM_EVERY_S)
+    let start = gfx.real_ms()
+    while gfx.real_ms() - start < RECLAIM_SLICE_MS {
+        db.reclaim(mut a.db) ?? { return }
+        if (db.free_pages(mut a.db) ?? 0) == 0 { return }
+    }
+}

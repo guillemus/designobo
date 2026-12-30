@@ -1,0 +1,187 @@
+namespace render
+
+// Frames made off the main thread. A worker has a Maker: frame_make_from flattens a document and lays it out there,
+// and the main thread only puts the result on the canvas (put_made).
+//
+//     let fonts = render.maker_fonts_new()
+//     // in a worker
+//     let maker = render.maker_new()
+//     let made = render.frame_make_from(mut maker, fonts, doc)
+//     // on the main thread, with each made frame
+//     render.maker_fonts_publish(fonts, c.p.text.fonts)
+//     if render.made_wants_maker(mut c, mut made) { /* publish, then frame_make_again in a worker */ }
+//     else { let slot = render.put_made(mut c, move made, root) }
+//
+// Fonts belong to the main thread, which publishes a copy whenever they changed. Makers lay out with the last one and
+// never wait for the main thread, nor it for them, but for the lock around HarfBuzz (native/text.c). A frame that needs
+// a font nobody asked for comes back without its layout; once the main thread has asked, a maker lays it out again.
+
+/// Glyphs a maker keeps shaped.
+priv const MAKER_POOL_MAX: u64 = 100_000
+priv const MADE_TRIES_MAX: u64 = 4
+
+/// The main thread's fonts as it last published them.
+pub struct MakerFonts { priv published: std.sync.Mutex<Option<std.sync.Shared<text.FontStore>>> }
+
+pub fn maker_fonts_new() -> std.sync.Shared<MakerFonts> { std.sync.Shared.new(MakerFonts { published: std.sync.Mutex.new(Option.None) }) }
+
+/// Gives back a share of them. After the last, no maker may work.
+pub fn maker_fonts_free(move fonts: std.sync.Shared<MakerFonts>) {
+    std.sync.Shared.release_with(move fonts) { move last =>
+        let MakerFonts { published } = move last
+        published_free(std.sync.Mutex.into_inner(move published))
+    }
+}
+
+priv fn published_free(move store: Option<std.sync.Shared<text.FontStore>>) {
+    match move store {
+        .Some(shared) => std.sync.Shared.release(move shared),
+        .None => {}
+    }
+}
+
+/// Lets makers see the fonts as they are now. Costs nothing when they didn't change.
+pub fn maker_fonts_publish(fonts: std.sync.Shared<MakerFonts>, store: text.FontStore) {
+    fonts.with { slot =>
+        let same = slot.published.with { mut published => if published is .Some(last) { last.with { was => was.known == store.known } } else { false } }
+        if !same {
+            let next = Option.Some(std.sync.Shared.new(text.fonts_for_maker(store)))
+            published_free(slot.published.with { mut published => std.mem.replace(mut published, move next) })
+        }
+    }
+}
+
+/// What a worker needs to make frames. Freed with maker_free.
+pub struct Maker { priv t: text.Text = text.Text {} }
+
+pub fn maker_new() -> Maker {
+    let maker = Maker {}
+    maker.t.fonts.maker = true
+    move maker
+}
+
+pub fn maker_free(mut maker: Maker) needs { text.TextLib } { text.text_free(mut maker.t) }
+
+pub struct MadeFrame {
+    pub frame: Frame
+    priv refs: FrameRefs
+    /// The nodes with an image or an SVG, which are refs' places until put_made.
+    priv assets: Vec<u64>
+    /// The FontStore.gen, arrived and known it was laid out with.
+    priv gen: u64 = 0
+    priv arrived: u64 = 0
+    priv known: u64 = 0
+    /// The frame has the store's ids of its fonts, not refs' places.
+    priv fonts_found: bool = false
+    pub laid_out: bool = false
+    priv tries: u64 = 0
+}
+
+/// Makes the frame of doc, already expanded, in a worker.
+pub fn frame_make_from(mut maker: Maker, fonts: std.sync.Shared<MakerFonts>, doc: design.Document) -> MadeFrame needs { text.TextLib } {
+    let refs = FrameRefs {}
+    let frame = frame_from_document(mut refs, doc)
+    let assets: Vec<u64> = []
+    for i in 0..frame.nodes.len() { if frame.nodes[i].image.is_some() || frame.nodes[i].svg.is_some() { assets.push(i) } }
+
+    let made = MadeFrame { frame: move frame, refs: move refs, assets: move assets }
+    made_layout(mut maker, fonts, mut made)
+    move made
+}
+
+/// Lays out a made frame again in a worker, now that the main thread knows its fonts.
+pub fn frame_make_again(mut maker: Maker, fonts: std.sync.Shared<MakerFonts>, mut made: MadeFrame) needs { text.TextLib } { made_layout(mut maker, fonts, mut made) }
+
+priv fn made_layout(mut maker: Maker, fonts: std.sync.Shared<MakerFonts>, mut made: MadeFrame) needs { text.TextLib } {
+    maker_fonts_take(mut maker, fonts)
+    if maker.t.shaper.pool.len() > MAKER_POOL_MAX { text.shape_cache_clear(mut maker.t.shaper) }
+
+    made.gen = maker.t.fonts.gen
+    made.arrived = maker.t.fonts.arrived
+    made.known = maker.t.fonts.known
+    made.tries += 1
+    made.laid_out = false
+
+    maker.t.fonts.needs_main = false
+    if !made.fonts_found {
+        let ids = text.font_refs_intern(mut maker.t.fonts, made.refs.fonts)
+        if maker.t.fonts.needs_main { return }
+        made_fonts_set(mut made, ids)
+    }
+
+    layout_frame(mut made.frame, mut maker.t)
+    made.laid_out = !maker.t.fonts.needs_main
+    if made.laid_out { return }
+
+    made.frame.laid = text.TextOutput {}
+    made.frame.warps = []
+    made.frame.paint = []
+    made.frame.paint_pos = []
+    made.frame.grid = []
+    made.frame.text_pending = false
+    // The next frame with these paragraphs has to ask for their fonts too.
+    text.shaper_forget_pending(mut maker.t.shaper)
+}
+
+/// Takes in the fonts published since the maker's last frame.
+priv fn maker_fonts_take(mut maker: Maker, fonts: std.sync.Shared<MakerFonts>) {
+    let known = maker.t.fonts.known
+    let newer = fonts.with { slot =>
+        slot.published.with { mut published =>
+            if published is .Some(last) && (last.with { store => store.known != known }) { Option.Some(last.share()) } else { Option.None }
+        }
+    }
+    match move newer {
+        .Some(shared) => {
+            maker.t.fonts = shared.with { store => store.clone() }
+            std.sync.Shared.release(move shared)
+        }
+        .None => {}
+    }
+}
+
+priv fn made_fonts_set(mut made: MadeFrame, ids: text.FontIds) {
+    for block in mut made.frame.texts { text.text_fonts_set(mut block.info, ids) }
+    made.fonts_found = true
+}
+
+/// Whether the layout a maker gave the frame is still good.
+pub fn made_stands(c: Canvas, made: MadeFrame) -> bool {
+    let fonts = c.p.text.fonts
+    made.laid_out && made.gen == fonts.gen && (!made.frame.text_pending || made.arrived == fonts.arrived)
+}
+
+/// Asks for the fonts a made frame lacks, and says whether a maker can lay it out again with what is known now, after
+/// maker_fonts_publish.
+pub fn made_wants_maker(mut c: Canvas, mut made: MadeFrame) -> bool needs { text.TextLib } {
+    if made_stands(c, made) || made.tries >= MADE_TRIES_MAX { return false }
+
+    if !made.fonts_found {
+        made_fonts_set(mut made, text.font_refs_intern(mut c.p.text.fonts, made.refs.fonts))
+        return true
+    }
+    made.known != c.p.text.fonts.known
+}
+
+/// Puts a made frame on the canvas as root, like put_frame. One the maker couldn't lay out, or whose fonts changed
+/// since, is left dirty for layout_one.
+pub fn put_made(mut c: Canvas, move new: MadeFrame, root: FrameRoot) -> u64 needs { text.TextLib } {
+    let made = move new
+    // The layout of a text being typed in also places its caret, which only the main thread does.
+    let stands = made_stands(c, made) && !c.text_edit.active
+    if !made.fonts_found { made_fonts_set(mut made, text.font_refs_intern(mut c.p.text.fonts, made.refs.fonts)) }
+
+    let images: Vec<u32> = [image_intern(mut c.p.images, url).to_u32() for url in made.refs.images]
+    let svgs: Vec<u32> = [svg_intern(mut c.p.svgs, svg.markup, svg.color).to_u32() for svg in made.refs.svgs]
+    let MadeFrame { frame, assets, .. } = move made
+    for at in assets {
+        if frame.nodes[at].image is .Some(image) { frame.nodes[at].image = .Some(images[image.to_u64()]) }
+        if frame.nodes[at].svg is .Some(svg) { frame.nodes[at].svg = .Some(svgs[svg.to_u64()]) }
+    }
+    for fill in mut frame.fills { if fill.image is .Some(image) { fill.image = .Some(images[image.to_u64()]) } }
+
+    frame.dirty = !stands
+    if stands { frame.gen = 1 }
+    frame_root_set(mut frame, root)
+    install_frame(mut c, move frame)
+}

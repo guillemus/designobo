@@ -1,0 +1,310 @@
+namespace core
+
+// Writes from outside: the command line, run by an agent, on the same database.
+
+pub struct OutsideDiff {
+    files: Map<i64, bool> = Map.new()
+    content: Map<i64, bool> = Map.new()
+    order: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum OutsideNews {
+    None
+    /// Something was asked to open: the window comes forward.
+    Opened
+    /// The database changed, and the screen shows it.
+    Changed
+    ChangedAndOpened
+}
+
+/// Draws what the database holds now if another process wrote it, unless an edit is under way.
+pub fn outside_changes(mut a: App) -> OutsideNews needs { Host } {
+    let version = db.data_version(mut a.db) ?? { return .None }
+    if a.db_version == 0 { a.db_version = version }
+    if version == a.db_version { return if open_asked(mut a) { .Opened } else { .None } }
+
+    open_take(mut a)
+    if user_busy(a) { return .None }
+
+    a.db_version = version
+    video_files_forget(mut a)
+    match a.screen {
+        .Dashboard => open_dashboard(mut a),
+        // What an edit took in before may have changed what names find.
+        .Editor => {
+            let keep = a.outside.files.len() == 0
+            reload_page_rows(mut a, keep)
+        },
+        .Welcome => {},
+    }
+    a.outside = OutsideDiff {}
+
+    let opened = open_asked(mut a)
+    render.scene_changed(mut a.c)
+    if opened { .ChangedAndOpened } else { .Changed }
+}
+
+/// Whether a frame changing under the user would get in their way.
+pub fn user_busy(a: App) -> bool { a.over.typing || a.c.text_edit.active || a.change_depth > 0 || a.over.pressed || a.over.dialog || a.over.rules }
+
+/// Leaves a frame's old drawing up until the threads have read its new form, as reading a big one here would
+/// hold the app up.
+priv fn redraw_later(mut a: App, id: i64, flash: bool) -> bool needs { Host } {
+    if a.c.frame_slot(frame_key(id)).is_none() || !loader_can_parse(a, id) { return false }
+    a.redraws.insert(id, flash)
+    true
+}
+
+fn redraw_now(mut a: App, id: i64) needs { Host } {
+    a.c.marks.flash_armed = a.redraws.lookup(id) ?? false
+    draw_frame(mut a, id)
+    a.c.marks.flash_armed = false
+    let _ = a.redraws.shift_remove(id)
+    prune_selection(mut a)
+}
+
+/// The frames of `redraws` to read; the ones that can't be are drawn or dropped.
+fn redraws_due(mut a: App) -> Vec<i64> needs { Host } {
+    if a.redraws.len() == 0 || user_busy(a) { return [] }
+    let due: Vec<i64> = []
+    for id in a.redraws.keys() {
+        if !on_page(a, id) || a.c.frame_slot(frame_key(id)).is_none() {
+            let _ = a.redraws.shift_remove(id)
+        } else if loader_can_parse(a, id) {
+            due.push(id)
+        } else {
+            redraw_now(mut a, id)
+        }
+    }
+    due
+}
+
+/// Whether the open page was deleted, and if so shows another.
+pub fn shown_page_gone(mut a: App) -> bool needs { Host } {
+    if page_in_project(mut a, a.page, a.project.id) { return false }
+    reload_page(mut a)
+    toast(mut a, "The page you were on was deleted")
+    true
+}
+
+pub fn reload_pages(mut a: App) needs { Host } { a.pages = db.page_list(mut a.db, a.project.id) ?? [] }
+
+const CANT_READ: str = "Can't read the database; try again"
+
+/// Shows the open page as the database has it, reading its frames again.
+pub fn reload_page(mut a: App) needs { Host } { reload_page_rows(mut a, false) }
+
+/// `reload_page`, which with `keep` doesn't read again what nothing changed in.
+priv fn reload_page_rows(mut a: App, keep: bool) needs { Host } {
+    let name = try { db.project_get(mut a.db, a.project.id)?.name.clone() } catch {
+        db.Error.NoRows => {
+            open_dashboard(mut a)
+            return
+        },
+        e => {
+            std.Log.warn("project ${a.project.id} not read again: ${library.error_name(e)}")
+            toast(mut a, CANT_READ)
+            return
+        },
+    }
+    let page_project = try { db.page_get(mut a.db, a.page)?.project } catch {
+        db.Error.NoRows => 0,
+        e => {
+            std.Log.warn("page ${a.page} not read again: ${library.error_name(e)}")
+            toast(mut a, CANT_READ)
+            return
+        },
+    }
+    if page_project != a.project.id {
+        open_project(mut a, a.project.id)
+        return
+    }
+    let rows = db.frame_list(mut a.db, a.project.id) ?? {
+        toast(mut a, CANT_READ)
+        return
+    }
+
+    a.project.name = move name
+    reload_pages(mut a)
+    let diff = outside_diff(a, rows)
+    for id in a.outside.files.keys() { diff.files.insert(id, true) }
+    for id in a.outside.content.keys() { diff.content.insert(id, true) }
+    diff.order = diff.order || a.outside.order
+    for id in a.redraws.keys() {
+        diff.files.insert(id, true)
+        diff.content.insert(id, true)
+    }
+    a.redraws = Map.new()
+
+    let drawn_before: Map<i64, FrameView> = Map.new()
+    for id in a.frames {
+        let drawn = FrameView {}
+        if a.views.get_view(id) is .Some(view) {
+            // One still loading is asked for again.
+            if view.card_wait && a.c.frame_slot(frame_key(id)).is_none() { continue }
+            drawn.deps = view.deps.clone()
+            drawn.names = view.names
+        }
+        drawn_before.insert(id, move drawn)
+    }
+    let was_empty = a.frames.len() == 0
+    let theme_before = (a.designs.theme_rev, a.designs.env.theme.is_some())
+
+    reload_project_designs(mut a, rows, keep, diff.content.keys())
+    if (a.designs.theme_rev, a.designs.env.theme.is_some()) != theme_before { for id in a.frames { diff.content.insert(id, true) } }
+
+    for id in diff.files.keys() { if !a.frames.contains(id) { let _ = render.remove_frames(mut a.c, [frame_key(id)]) } }
+
+    let unplaced = false
+    if diff.order { clear_scene(mut a) }
+    for id in a.frames.clone() {
+        let before: Option<FrameView> = if diff.order { .None } else { drawn_before.lookup(id) }
+        let .Some(drawn) = before else {
+            place_frame(mut a, id)
+            if a.c.frame_slot(frame_key(id)).is_none() { unplaced = true }
+            continue
+        }
+        view_edit(mut a, id) { mut view =>
+            view.deps = drawn.deps.clone()
+            view.names = drawn.names
+        }
+
+        let content_changed = diff.content.contains(id) || drawn.deps.find_index({ dep => diff.content.contains(dep) }).is_some()
+        let names_differ = drawn.names != 0 && drawn.names != names_hash(mut a)
+        let edited = diff.files.contains(id) || content_changed
+        if !edited && !names_differ { continue }
+        if (content_changed || names_differ) && redraw_later(mut a, id, edited) { continue }
+
+        a.c.marks.flash_armed = edited
+        draw_frame(mut a, id)
+        a.c.marks.flash_armed = false
+    }
+
+    if unplaced { cards_request(mut a, true) }
+    prune_history(mut a, diff)
+    prune_selection(mut a)
+    if was_empty && a.frames.len() > 0 {
+        a.fit_pending = true
+        a.camera_before_fit = a.c.camera
+    }
+}
+
+priv fn outside_diff(a: App, rows: Vec<db.Frame>) -> OutsideDiff {
+    let diff = OutsideDiff {}
+    let seen: Map<i64, bool> = Map.new()
+    for row in rows {
+        seen.insert(row.id, true)
+        let at = design_at(a, row.id) ?? {
+            diff.files.insert(row.id, true)
+            diff.content.insert(row.id, true)
+            continue
+        }
+        row_diff(mut diff, a.designs.frames[at], row)
+    }
+    for frame in a.designs.frames {
+        if seen.contains(frame.id) { continue }
+        diff.files.insert(frame.id, true)
+        diff.content.insert(frame.id, true)
+    }
+    diff
+}
+
+priv fn row_diff(mut diff: OutsideDiff, frame: library.Design, row: db.Frame) {
+    if frame.rev != row.rev {
+        diff.files.insert(row.id, true)
+        diff.content.insert(row.id, true)
+    }
+    if frame.page != row.page || frame.x != row.x || frame.y != row.y { diff.files.insert(row.id, true) }
+    if frame.position != row.position || frame.page != row.page { diff.order = true }
+}
+
+fn outside_note(mut a: App, id: i64, content: bool) {
+    a.outside.files.insert(id, true)
+    if content { a.outside.content.insert(id, true) }
+}
+
+/// Reads the rows another process wrote, before an edit starts from them. The canvas shows them later.
+pub fn outside_refresh(mut a: App) needs { Host } {
+    if a.screen != .Editor || a.designs.project == 0 { return }
+    let version = db.data_version(mut a.db) ?? { return }
+    if version == a.db_version || version == a.outside_version { return }
+
+    // A failed read would look like every frame deleted; try again next time instead.
+    let rows = db.frame_list(mut a.db, a.project.id) ?? { return }
+    a.outside_version = version
+    let diff = outside_diff(a, rows)
+    if diff.files.len() == 0 { return }
+    a.outside.order = a.outside.order || diff.order
+
+    let seen: Map<i64, bool> = Map.new()
+    for row in rows {
+        seen.insert(row.id, true)
+        if !diff.files.contains(row.id) { continue }
+        let content_changed = diff.content.contains(row.id)
+        outside_note(mut a, row.id, content_changed)
+
+        if content_changed {
+            let _ = design_put(mut a, library.Design {
+                id: row.id,
+                page: row.page,
+                name: design.cap_name(row.name),
+                x: row.x,
+                y: row.y,
+                position: row.position,
+                rev: row.rev,
+                kind: row.kind.clone(),
+                parent: row.parent,
+                stored: design.StoredFrame { next_id: row.next_id },
+            })
+            continue
+        }
+        let at = design_at(a, row.id) ?? { continue }
+        a.designs.frames[at].page = row.page
+        a.designs.frames[at].x = row.x
+        a.designs.frames[at].y = row.y
+        a.designs.frames[at].position = row.position
+        a.designs.frames[at].kind = row.kind.clone()
+        a.designs.frames[at].parent = row.parent
+    }
+
+    let gone = [frame.id for frame in a.designs.frames if !seen.contains(frame.id)]
+    for id in gone {
+        outside_note(mut a, id, true)
+        library.drop_design(mut a.designs, id)
+    }
+
+    unread_placing(mut a, diff)
+    names_changed(mut a)
+    page_frames(mut a)
+    prune_history(mut a, diff)
+}
+
+/// Reads again what places the frames that changed, however far up.
+priv fn unread_placing(mut a: App, diff: OutsideDiff) {
+    let stale = diff.content.clone()
+    let spreading = true
+    while spreading {
+        spreading = false
+        for i in 0..a.designs.frames.len() {
+            let id = a.designs.frames[i].id
+            if stale.contains(id) || a.designs.frames[i].uses.find_index({ used => stale.contains(used) }).is_none() { continue }
+            stale.insert(id, true)
+            spreading = true
+            if a.designs.frames[i].read == .Read {
+                a.designs.frames[i].read = .Unread
+                a.designs.frames[i].clear_doc()
+            }
+        }
+    }
+}
+
+/// Drops the changes that touched frames written since.
+priv fn prune_history(mut a: App, diff: OutsideDiff) {
+    a.undo.retain({ change => !change_touches(change, diff) })
+    a.redo.retain({ change => !change_touches(change, diff) })
+}
+
+priv fn change_touches(change: Change, diff: OutsideDiff) -> bool {
+    change.before.find_index({ snap => diff.files.contains(snap.id) }).is_some() || change.after.find_index({ snap => diff.files.contains(snap.id) }).is_some()
+}

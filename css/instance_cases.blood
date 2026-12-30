@@ -1,0 +1,261 @@
+namespace css
+
+// What the instance tests draw: styles written on an instance, by property.
+
+priv const ROW: str = "display: flex; flex-direction: row"
+priv const COLUMN: str = "display: flex; flex-direction: column"
+priv const BLOCK: str = "display: block"
+priv const GRID: str = "display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 40px 40px"
+priv const SIZED: str = "width: 60px; height: 40px"
+priv const WIDE: str = "width: 100px; height: 40px"
+priv const TALL: str = "width: 60px; height: 70px"
+priv const FITS: str = "width: fit-content; height: fit-content"
+priv const DOT: str = "<div style=\"width: 20px; height: 10px; background: #ef4444\"></div>"
+priv const DOTS: str = "${DOT}${DOT}${DOT}"
+priv const LONG: str = "<div style=\"flex-shrink: 0; width: 130px; height: 80px; background: #ef4444\"></div>"
+priv const MARK: str = "<div style=\"width: 10px; height: 20px; background: #facc15\"></div>"
+priv const WORDS: str = "<p>Some words that wrap here</p>"
+priv const TURNED: str = "<div style=\"width: 30px; height: 30px; background: #ef4444; transform: rotateY(50deg)\"></div>"
+priv const UNDER: str = "<div style=\"position: absolute; z-index: -1; left: -10px; top: 5px; width: 50px; height: 20px; background: #ef4444\"></div>"
+priv const PIECE: str = "<div style=\"display: inline-block; width: 20px; height: 10px; background: #ef4444\"></div>"
+priv const PIECES: str = "\n\t${PIECE}\n\t${PIECE}\n"
+priv const TABLE: str = "display: table; border-spacing: 4px"
+priv const CELL: str = "<div style=\"display: table-cell; background: #facc15\">Cell</div>"
+priv const CELLS: str = "${CELL}${CELL}"
+priv const CELL_ROWS: str = "<div style=\"display: table-row\">${CELLS}</div><div style=\"display: table-row\">${CELL}</div>"
+priv const BOTTOM_ROW: str = "display: table-row; vertical-align: bottom; height: 90px"
+priv const PASSED_BOTTOM: str = "display: table-cell; vertical-align: bottom; display: table-row; height: 90px"
+priv const STATIC: str = "position: static"
+priv const PIN: str = "<div style=\"position: absolute; inset: 10px 20px 30px 40px; background: #ef4444\"></div>"
+priv const PIN_CELL: str = "<div style=\"display: table-cell\">Cell<div>${PIN}</div></div>"
+priv const PIN_ROW: str = "<div style=\"display: table-row\">${PIN_CELL}</div>"
+priv const LAYERED: str = "<div style=\"position: absolute; left: 10px; top: 5px; width: 90px; height: 60px; background: #ef4444\"></div>"
+priv const ITEM: str = "<div style=\"display: list-item; margin-left: 40px\">Item</div>"
+priv const MASK: str = "mask-image: linear-gradient(90deg, #000, transparent)"
+priv const MASK_TILE: str = "${MASK}; mask-size: 20px 20px; mask-repeat: no-repeat"
+
+/// A style written on an instance, in a parent beside two more components. `component` and `content` are the component's root
+/// style and content.
+priv struct Case { prop: str, style: str, parent: str, component: str, content: str }
+
+/// One for every property the engine supports, but those of NO_CASE.
+priv fn prop_cases() -> Vec<Case> {
+    let c: Vec<Case> = []
+    case_add(mut c, "display", "display: grid; grid-template-columns: 1fr 1fr", ROW, WIDE, DOTS)
+    case_add(mut c, "flex-direction", "flex-direction: row", ROW, WIDE, DOTS)
+    case_add(mut c, "flex-wrap", "flex-direction: row; flex-wrap: wrap", ROW, SIZED, "${DOTS}${DOT}")
+    case_add(mut c, "row-gap", "row-gap: 5px", ROW, SIZED, DOTS)
+    case_add(mut c, "column-gap", "flex-direction: row; column-gap: 5px", ROW, WIDE, DOTS)
+    case_add(mut c, "align-items", "align-items: flex-end", ROW, SIZED, DOT)
+    case_add(mut c, "align-self", "align-self: flex-end", ROW, SIZED, DOT)
+    case_add(mut c, "justify-content", "justify-content: flex-end", ROW, SIZED, DOT)
+    case_add(mut c, "justify-items", "display: grid; justify-items: end", ROW, SIZED, DOT)
+    case_add(mut c, "justify-self", "justify-self: end", GRID, SIZED, DOT)
+    case_add(mut c, "align-content", "flex-direction: row; flex-wrap: wrap; align-content: flex-end", ROW, "width: 50px; height: 60px", DOTS)
+    case_add(mut c, "grid-template-columns", "display: grid; grid-template-columns: 30px 1fr", ROW, WIDE, DOTS)
+    case_add(mut c, "grid-template-rows", "display: grid; grid-template-rows: 15px 10px", ROW, SIZED, DOTS)
+    case_add(mut c, "grid-auto-rows", "display: grid; grid-auto-rows: 13px", ROW, SIZED, DOTS)
+    case_add(mut c, "grid-auto-columns", "display: grid; grid-auto-flow: column; grid-auto-columns: 25px", ROW, WIDE, DOTS)
+    case_add(mut c, "grid-auto-flow", "display: grid; grid-auto-flow: column", ROW, WIDE, DOTS)
+    case_add(mut c, "grid-template-areas", "display: grid; grid-template-areas: 'a b'; grid-template-columns: 40px 40px", ROW, WIDE, "<div style=\"grid-area: b; height: 10px; background: #ef4444\"></div>")
+    case_add(mut c, "grid-column-start", "grid-column-start: 2", GRID, SIZED, DOT)
+    case_add(mut c, "grid-column-end", "grid-column-end: 3", GRID, SIZED, DOT)
+    case_add(mut c, "grid-row-start", "grid-row-start: 2", GRID, SIZED, DOT)
+    case_add(mut c, "grid-row-end", "grid-row-end: 3", GRID, SIZED, DOT)
+    case_add(mut c, "flex-grow", "flex-grow: 0.5", ROW, SIZED, DOT)
+    case_add(mut c, "flex-shrink", "flex-shrink: 0", ROW, WIDE, DOT)
+    case_add(mut c, "flex-basis", "flex-basis: 100px", ROW, "width: 40px; height: 40px", DOT)
+    case_add(mut c, "width", "width: 50%", ROW, "width: 20px; height: 40px", DOT)
+    case_add(mut c, "height", "height: 50%", ROW, SIZED, DOT)
+    case_add(mut c, "min-width", "min-width: 50%", ROW, SIZED, DOT)
+    case_add(mut c, "max-width", "max-width: 10%", ROW, SIZED, DOT)
+    case_add(mut c, "min-height", "min-height: 60px", ROW, SIZED, DOT)
+    case_add(mut c, "max-height", "max-height: 30px", ROW, SIZED, DOT)
+    case_add(mut c, "aspect-ratio", "aspect-ratio: 2", COLUMN, "width: 60px; height: fit-content", DOT)
+    case_add(mut c, "position", "position: absolute; left: 30px; top: 20px", ROW, SIZED, DOT)
+    case_add(mut c, "left", "position: relative; left: 15px", ROW, SIZED, DOT)
+    case_add(mut c, "right", "position: absolute; right: 15px", ROW, SIZED, DOT)
+    case_add(mut c, "top", "position: relative; top: 15px", ROW, SIZED, DOT)
+    case_add(mut c, "bottom", "position: absolute; bottom: 15px", ROW, SIZED, DOT)
+    case_add(mut c, "padding-top", "padding-top: 7px", ROW, SIZED, DOT)
+    case_add(mut c, "padding-right", "padding-right: 7px", ROW, "width: fit-content; height: 40px", DOT)
+    case_add(mut c, "padding-bottom", "padding-bottom: 7px", COLUMN, "width: 60px; height: fit-content", DOT)
+    case_add(mut c, "padding-left", "padding-left: 7px", ROW, SIZED, DOT)
+    case_add(mut c, "margin-top", "margin-top: 7px", ROW, SIZED, DOT)
+    case_add(mut c, "margin-right", "margin-right: 7px", ROW, "width: 40px; height: 40px", DOT)
+    case_add(mut c, "margin-bottom", "margin-bottom: 7px", COLUMN, "width: 60px; height: 20px", DOT)
+    case_add(mut c, "margin-left", "margin-left: auto", ROW, "width: 40px; height: 40px", DOT)
+    case_add(mut c, "transform", "transform: rotate(20deg)", ROW, SIZED, DOT)
+    case_add(mut c, "translate", "translate: 10px 20px", ROW, SIZED, DOT)
+    case_add(mut c, "rotate", "rotate: 20deg", ROW, SIZED, DOT)
+    case_add(mut c, "scale", "scale: 1.5", ROW, SIZED, DOT)
+    case_add(mut c, "transform-origin", "transform: rotate(20deg); transform-origin: 0 0", ROW, SIZED, DOT)
+    case_add(mut c, "perspective", "perspective: 60px", ROW, SIZED, TURNED)
+    case_add(mut c, "perspective-origin", "perspective: 60px; perspective-origin: 0 0", ROW, SIZED, TURNED)
+    case_add(mut c, "backface-visibility", "transform: rotateY(180deg); backface-visibility: hidden", ROW, SIZED, DOT)
+    case_add(mut c, "isolation", "isolation: isolate", ROW, "width: 60px; height: 40px; background: none", "<div style=\"position: relative; z-index: -1; left: 30px; width: 60px; height: 30px; background: #ef4444\"></div>")
+    case_add(mut c, "visibility", "visibility: hidden", ROW, SIZED, DOT)
+    case_add(mut c, "box-sizing", "box-sizing: content-box; padding: 5px; width: 40px; height: 20px", ROW, SIZED, DOT)
+    case_add(mut c, "z-index", "position: relative; left: 30px; z-index: 2", ROW, SIZED, DOT)
+    case_add(mut c, "background-color", "background-color: #22c55e", ROW, SIZED, DOT)
+    case_add(mut c, "background-image", "background-image: linear-gradient(#000, #fff)", ROW, SIZED, DOT)
+    case_add(mut c, "background-size", "background-image: linear-gradient(#000, #fff); background-size: 10px 10px", ROW, SIZED, DOT)
+    case_add(mut c, "background-position", "background-image: linear-gradient(#000, #fff); background-size: 30px 20px; background-repeat: no-repeat; background-position: 20px 10px", ROW, SIZED, DOT)
+    case_add(mut c, "background-position-x", "background-image: linear-gradient(#000, #fff); background-size: 20px 10px; background-repeat: no-repeat; background-position-x: 15px", ROW, SIZED, DOT)
+    case_add(mut c, "background-position-y", "background-image: linear-gradient(#000, #fff); background-size: 20px 10px; background-repeat: no-repeat; background-position-y: 15px", ROW, SIZED, DOT)
+    case_add(mut c, "background-repeat", "background-image: linear-gradient(#000, #fff); background-size: 30px 30px; background-repeat: no-repeat", ROW, SIZED, DOT)
+    case_add(mut c, "background-clip", "border: 5px solid rgba(0, 0, 0, 0.2); background-clip: padding-box", ROW, SIZED, DOT)
+    case_add(mut c, "background-origin", "border: 5px solid rgba(0, 0, 0, 0.2); background-image: linear-gradient(90deg, #ef4444, #3b82f6); background-origin: border-box", ROW, SIZED, DOT)
+    case_add(mut c, "-webkit-background-clip", "color: transparent; -webkit-background-clip: text", ROW, SIZED, WORDS)
+    case_add(mut c, "box-shadow", "box-shadow: 0 4px 8px #000", ROW, SIZED, DOT)
+    case_add(mut c, "opacity", "opacity: 0.4", ROW, SIZED, DOT)
+    case_add(mut c, "filter", "filter: blur(4px)", ROW, SIZED, DOT)
+    case_add(mut c, "backdrop-filter", "position: absolute; left: 30px; backdrop-filter: invert(1)", ROW, "width: 60px; height: 40px; background: rgba(255, 0, 0, 0.2)", DOT)
+    case_add(mut c, "-webkit-backdrop-filter", "position: absolute; left: 30px; -webkit-backdrop-filter: invert(1)", ROW, "width: 60px; height: 40px; background: rgba(255, 0, 0, 0.2)", DOT)
+    case_add(mut c, "mix-blend-mode", "mix-blend-mode: multiply", ROW, SIZED, DOT)
+    case_add(mut c, "clip-path", "clip-path: circle(12px)", ROW, SIZED, DOT)
+    case_add(mut c, "mask", "mask: linear-gradient(90deg, #000, transparent)", ROW, SIZED, DOT)
+    case_add(mut c, "-webkit-mask", "-webkit-mask: linear-gradient(90deg, #000, transparent)", ROW, SIZED, DOT)
+    case_add(mut c, "mask-image", "mask-image: linear-gradient(90deg, #000, transparent)", ROW, SIZED, DOT)
+    case_add(mut c, "-webkit-mask-image", "-webkit-mask-image: linear-gradient(90deg, #000, transparent)", ROW, SIZED, DOT)
+    case_add(mut c, "mask-size", "${MASK}; mask-size: 20px 20px", ROW, SIZED, DOT)
+    case_add(mut c, "-webkit-mask-size", "${MASK}; -webkit-mask-size: 20px 20px", ROW, SIZED, DOT)
+    case_add(mut c, "mask-position", "${MASK_TILE}; mask-position: 15px 10px", ROW, SIZED, DOT)
+    case_add(mut c, "-webkit-mask-position", "${MASK_TILE}; -webkit-mask-position: 15px 10px", ROW, SIZED, DOT)
+    case_add(mut c, "mask-repeat", MASK_TILE, ROW, SIZED, DOT)
+    case_add(mut c, "-webkit-mask-repeat", "${MASK}; mask-size: 20px 20px; -webkit-mask-repeat: no-repeat", ROW, SIZED, DOT)
+    case_add(mut c, "overflow-x", "position: relative; overflow-x: hidden", ROW, SIZED, LAYERED)
+    case_add(mut c, "overflow-y", "position: relative; overflow-y: hidden", ROW, SIZED, LAYERED)
+    case_add(mut c, "list-style-type", "list-style-type: square", ROW, WIDE, ITEM)
+    case_add(mut c, "outline-width", "outline: 3px solid #000; outline-width: 6px", ROW, SIZED, DOT)
+    case_add(mut c, "outline-style", "outline: 3px solid #000; outline-style: dashed", ROW, SIZED, DOT)
+    case_add(mut c, "outline-color", "outline: 3px solid #000; outline-color: #22c55e", ROW, SIZED, DOT)
+    case_add(mut c, "outline-offset", "outline: 3px solid #000; outline-offset: 4px", ROW, SIZED, DOT)
+    case_add(mut c, "color", "color: #22c55e", ROW, SIZED, WORDS)
+    case_add(mut c, "font-family", "font-family: Funnel Display", ROW, SIZED, WORDS)
+    case_add(mut c, "font-size", "font-size: 11px", ROW, SIZED, WORDS)
+    case_add(mut c, "font-weight", "font-weight: 800", ROW, SIZED, WORDS)
+    case_add(mut c, "font-style", "font-style: italic", ROW, SIZED, WORDS)
+    case_add(mut c, "line-height", "line-height: 12px", ROW, SIZED, WORDS)
+    case_add(mut c, "letter-spacing", "letter-spacing: 2px", ROW, SIZED, WORDS)
+    case_add(mut c, "word-spacing", "word-spacing: 9px", ROW, WIDE, WORDS)
+    case_add(mut c, "text-indent", "text-indent: 9px", ROW, SIZED, WORDS)
+    case_add(mut c, "text-align", "text-align: right", ROW, SIZED, WORDS)
+    case_add(mut c, "text-align-last", "text-align-last: right", ROW, SIZED, WORDS)
+    case_add(mut c, "text-decoration-line", "text-decoration-line: underline", ROW, SIZED, WORDS)
+    case_add(mut c, "text-decoration-style", "text-decoration: underline; text-decoration-style: dotted", ROW, SIZED, WORDS)
+    case_add(mut c, "text-decoration-color", "text-decoration: underline; text-decoration-color: #ef4444", ROW, SIZED, WORDS)
+    case_add(mut c, "text-decoration-thickness", "text-decoration: underline; text-decoration-thickness: 4px", ROW, SIZED, WORDS)
+    case_add(mut c, "text-decoration-skip-ink", "text-decoration: underline; text-underline-offset: 0; text-decoration-skip-ink: none", ROW, SIZED, "Jumpy gypsy")
+    case_add(mut c, "text-underline-offset", "text-decoration: underline; text-underline-offset: 4px", ROW, SIZED, WORDS)
+    case_add(mut c, "text-transform", "text-transform: uppercase", ROW, SIZED, WORDS)
+    case_add(mut c, "text-shadow", "text-shadow: 2px 2px 0 #ef4444", ROW, SIZED, WORDS)
+    case_add(mut c, "white-space", "white-space: nowrap", ROW, SIZED, WORDS)
+    case_add(mut c, "word-break", "word-break: break-all", ROW, "width: 30px; height: 40px", WORDS)
+    case_add(mut c, "overflow-wrap", "overflow-wrap: anywhere", ROW, "width: 30px; height: 40px", WORDS)
+    case_add(mut c, "word-wrap", "word-wrap: break-word", ROW, "width: 30px; height: 40px", WORDS)
+    case_add(mut c, "text-wrap", "text-wrap: nowrap", ROW, SIZED, WORDS)
+    case_add(mut c, "text-wrap-mode", "text-wrap-mode: nowrap", ROW, SIZED, WORDS)
+    case_add(mut c, "text-wrap-style", "text-wrap-style: balance", ROW, "width: 120px; height: 40px", WORDS)
+    case_add(mut c, "font-variant-numeric", "font-variant-numeric: tabular-nums", ROW, WIDE, "<p>1111 0101</p>")
+    case_add(mut c, "font-feature-settings", "font-feature-settings: 'zero' 1", ROW, WIDE, "<p>1000 0101</p>")
+    case_add(mut c, "font-variation-settings", "font-variation-settings: 'wght' 800", ROW, SIZED, WORDS)
+    case_add(mut c, "-webkit-text-stroke-width", "-webkit-text-stroke-width: 2px; -webkit-text-stroke-color: #ef4444", ROW, SIZED, WORDS)
+    case_add(mut c, "-webkit-text-stroke-color", "-webkit-text-stroke: 2px #ef4444; -webkit-text-stroke-color: #3b82f6", ROW, SIZED, WORDS)
+    case_add(mut c, "text-box-trim", "display: block; line-height: 2; text-box-trim: trim-both", BLOCK, SIZED, WORDS)
+    case_add(mut c, "text-box-edge", "display: block; text-box-trim: trim-both; text-box-edge: cap alphabetic", BLOCK, SIZED, WORDS)
+    c
+}
+
+priv fn case_add(mut all: Vec<Case>, prop: str, style: str, parent: str, component: str, content: str) {
+    all.push(Case { prop: prop.clone(), style: style.clone(), parent: parent.clone(), component: component.clone(), content: content.clone() })
+}
+
+/// Other values and places that once drew an instance unlike its div.
+priv fn more_cases() -> Vec<Case> {
+    let c: Vec<Case> = []
+    case_add(mut c, "", "", ROW, WIDE, DOT)
+    case_add(mut c, "", "", BLOCK, SIZED, DOT)
+    case_add(mut c, "", "", BLOCK, "width: 60px; height: fit-content; overflow: hidden", "${DOTS}${DOTS}")
+    case_add(mut c, "", "", GRID, SIZED, DOT)
+    case_add(mut c, "", "flex-shrink: 0", COLUMN, TALL, DOT)
+    case_add(mut c, "", "flex-shrink: 3", ROW, WIDE, DOT)
+    case_add(mut c, "", "flex: none", ROW, WIDE, DOT)
+    case_add(mut c, "", "flex: 1", ROW, SIZED, DOT)
+    case_add(mut c, "", "flex: 1", COLUMN, SIZED, DOT)
+    case_add(mut c, "", "flex: 1", ROW, "width: 90px; height: 40px", LONG)
+    case_add(mut c, "", "flex: 1", COLUMN, "width: 60px; height: 50px", LONG)
+    case_add(mut c, "", "flex-grow: 1", ROW, "width: 90px; height: 40px", LONG)
+    case_add(mut c, "", "flex: 1", ROW, FITS, DOT)
+    case_add(mut c, "", "flex-grow: 1", ROW, FITS, DOT)
+    case_add(mut c, "", "flex-grow: 1", COLUMN, "width: 60px; height: 20px", DOT)
+    case_add(mut c, "", "flex: 0 0 80px", ROW, WIDE, DOT)
+    case_add(mut c, "", "flex: 1 1 120px", ROW, SIZED, DOT)
+    case_add(mut c, "", "flex-basis: 50%", ROW, "width: 20px; height: 40px", DOT)
+    case_add(mut c, "", "max-width: calc(10% + 10px)", ROW, SIZED, DOT)
+    case_add(mut c, "", "min-width: calc(10% + 60px)", ROW, SIZED, DOT)
+    case_add(mut c, "", "margin: 0 auto", BLOCK, "width: 60px; height: 20px", DOT)
+    case_add(mut c, "", "width: 100%; height: auto; aspect-ratio: 4", COLUMN, SIZED, DOT)
+    case_add(mut c, "", "width: 80px; aspect-ratio: 2", COLUMN, "width: 60px; height: fit-content", DOT)
+    case_add(mut c, "", "width: min-content", ROW, SIZED, WORDS)
+    case_add(mut c, "", "width: auto", COLUMN, SIZED, DOT)
+    case_add(mut c, "", "width: fit-content", COLUMN, SIZED, DOT)
+    case_add(mut c, "", "height: auto", ROW, SIZED, DOT)
+    case_add(mut c, "", "width: 100%; height: 100%", ROW, SIZED, DOT)
+    case_add(mut c, "", "display: none", ROW, SIZED, DOT)
+    case_add(mut c, "", "position: absolute; inset: 10px; width: auto; height: auto", ROW, SIZED, DOT)
+    // What the component's root sets itself, alone and undone by the instance.
+    case_add(mut c, "", "", ROW, "${WIDE}; flex-shrink: 0", DOT)
+    case_add(mut c, "", "", ROW, "${WIDE}; flex: none", DOT)
+    case_add(mut c, "", "flex-shrink: 1", ROW, "${WIDE}; flex-shrink: 0", DOT)
+    case_add(mut c, "", "", COLUMN, "width: 60px; height: fit-content; aspect-ratio: 2", DOT)
+    case_add(mut c, "", "width: 80px", COLUMN, "width: 60px; height: fit-content; aspect-ratio: 2", DOT)
+    case_add(mut c, "", "opacity: 1", ROW, "${SIZED}; opacity: 0.4", DOT)
+    case_add(mut c, "", "filter: none", ROW, "${SIZED}; filter: blur(4px)", DOT)
+    case_add(mut c, "", "", ROW, "${SIZED}; filter: blur(4px)", DOT)
+    case_add(mut c, "", "opacity: 0.5", ROW, "${SIZED}; filter: blur(4px)", DOT)
+    case_add(mut c, "", "mix-blend-mode: normal", ROW, "${SIZED}; mix-blend-mode: multiply", DOT)
+    // A layer under the content of the root goes under the root itself, unless that is isolated.
+    case_add(mut c, "", "position: relative", BLOCK, SIZED, UNDER)
+    case_add(mut c, "", "position: relative; isolation: isolate", BLOCK, SIZED, UNDER)
+    case_add(mut c, "", "", BLOCK, "${SIZED}; position: relative; isolation: isolate", UNDER)
+    // The line breaks between inline layers are spaces.
+    case_add(mut c, "", "display: block", BLOCK, "width: 100px; height: fit-content", PIECES)
+    case_add(mut c, "", "", BLOCK, "width: 100px; height: fit-content; display: block; text-align: center", PIECES)
+    // Parts of a table.
+    case_add(mut c, "", "display: table-cell; vertical-align: bottom", TABLE, FITS, WORDS)
+    case_add(mut c, "", "", TABLE, "${FITS}; display: table-cell; padding: 5px", WORDS)
+    case_add(mut c, "", "display: table-row", TABLE, FITS, CELLS)
+    case_add(mut c, "", "", TABLE, "${FITS}; display: table-row", CELLS)
+    case_add(mut c, "", "display: table-row-group", TABLE, FITS, CELL_ROWS)
+    case_add(mut c, "", "", TABLE, "${FITS}; display: table-row-group", CELL_ROWS)
+    // A cell takes the alignment around it only where the same div does, and its own over it.
+    case_add(mut c, "", "display: table-cell", BOTTOM_ROW, FITS, WORDS)
+    case_add(mut c, "", "display: table-cell; vertical-align: top", BOTTOM_ROW, FITS, WORDS)
+    case_add(mut c, "", "", BOTTOM_ROW, "${FITS}; display: table-cell; vertical-align: middle", WORDS)
+    case_add(mut c, "", "display: table-cell", PASSED_BOTTOM, FITS, WORDS)
+    case_add(mut c, "", "display: table-cell; vertical-align: top", PASSED_BOTTOM, FITS, WORDS)
+    // Without a box that can hold them, absolute layers go against the one around the parent.
+    case_add(mut c, "", "display: contents", STATIC, FITS, "${WORDS}${PIN}")
+    case_add(mut c, "", "", STATIC, "${FITS}; display: contents", "<div>${WORDS}${PIN}</div>")
+    case_add(mut c, "", "display: contents", BLOCK, FITS, "${WORDS}${PIN}")
+    case_add(mut c, "", "display: table", STATIC, FITS, PIN_ROW)
+    case_add(mut c, "", "display: table-row", "${STATIC}; ${TABLE}", FITS, "${PIN_CELL}${CELL}")
+    case_add(mut c, "", "display: table-row-group", "${STATIC}; ${TABLE}", FITS, "${PIN_ROW}${CELL_ROWS}")
+    case_add(mut c, "", "display: table-cell", "${STATIC}; ${TABLE}", "${FITS}; position: relative", "${WORDS}${PIN}")
+    c
+}
+
+/// The properties that do nothing on an instance, which is a box, and why.
+priv const NO_CASE: [(str, str); 10] = [
+    ("object-fit", "only for images"),
+    ("object-position", "only for images"),
+    ("fill", "only for svgs"),
+    ("stroke", "only for svgs"),
+    ("line-clamp", "only for elements that hold just text"),
+    ("text-overflow", "only for elements that hold just text"),
+    ("list-style-position", "markers are always outside"),
+    ("list-style-image", "markers are never images"),
+    ("transform-style", "3D transforms are always flat"),
+    ("vertical-align", "an instance is never inline"),
+]

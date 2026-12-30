@@ -1,0 +1,49 @@
+namespace core
+
+pub fn clear_selection(mut a: App) { select_only(mut a, []) }
+
+pub fn select_only(mut a: App, move ids: Vec<str>) {
+    a.selection = move ids
+    sync_selection(mut a)
+}
+
+pub fn toggle_selected(mut a: App, id: str) {
+    if a.selection.find_index({ selected => selected == id }) is .Some(i) { let _ = a.selection.remove(i) ?? "" } else { a.selection.push(id.clone()) }
+    sync_selection(mut a)
+}
+
+pub fn is_selected(a: App, id: str) -> bool { a.selection.contains(id) }
+
+pub fn first_selected(a: App) -> str { if a.selection.len() > 0 { a.selection[0].clone() } else { "" } }
+
+fn sync_selection(mut a: App) {
+    render.set_selection(mut a.c, a.selection.clone())
+    sync_around(mut a)
+}
+
+priv const PARENT_DEPTH_MAX: u64 = 16
+
+/// The sections holding the selection stay outlined. Hovering doesn't outline sections: it blinked on and off as
+/// the pointer crossed a section's frames and the gaps between them.
+pub fn sync_around(mut a: App) {
+    let sections: Vec<str> = []
+    for id in a.selection {
+        let file = frame_of_node(a, id)
+        // Through what a caption, marker or pointer is attached to, up to its section.
+        for _ in 0..PARENT_DEPTH_MAX {
+            let at = design_at(a, file) ?? { break }
+            let parent = a.designs.frames[at].parent
+            if parent == 0 || parent == file { break }
+            file = parent
+            let key = frame_key(file)
+            if frame_is_section(a, file) && !sections.contains(key) { sections.push(move key) }
+        }
+    }
+    if a.c.marks.around != sections { render.set_around(mut a.c, move sections) }
+}
+
+/// Drops the selected ids the scene no longer has.
+pub fn prune_selection(mut a: App) {
+    let there = [id.clone() for id in a.selection if a.c.node_ref(id).is_some()]
+    select_only(mut a, move there)
+}

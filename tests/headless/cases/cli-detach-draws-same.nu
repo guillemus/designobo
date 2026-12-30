@@ -5,7 +5,7 @@ use ../lib.nu *
 # Only the CLI draws here, so the app leaves the GPU alone.
 $env.HL_GPU = "null"
 start --seeded
-$env.DESIGNOBO_FONTS = "offline"
+offline-fonts
 
 def hosts [] {
     open (db) | query db `SELECT f.id, f.html, p.project FROM frames f JOIN pages p ON p.id = f.page WHERE f.html LIKE '%of="%'`

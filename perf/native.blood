@@ -1,0 +1,44 @@
+namespace perf
+
+/// macOS's `struct timeval`: `tv_sec` and `tv_usec`, with the padding C puts after it.
+@repr(C)
+@derive(Copy)
+pub struct RusageTime {
+    pub sec: i64 = 0
+    pub usec: i32 = 0
+}
+
+/// macOS arm64's `struct rusage`: two `timeval`s then fourteen `long`s, 144 bytes.
+@repr(C)
+@derive(Copy)
+pub struct Rusage {
+    pub utime: RusageTime = RusageTime {}
+    pub stime: RusageTime = RusageTime {}
+    pub maxrss: i64 = 0
+    pub ixrss: i64 = 0
+    pub idrss: i64 = 0
+    pub isrss: i64 = 0
+    pub minflt: i64 = 0
+    pub majflt: i64 = 0
+    pub nswap: i64 = 0
+    pub inblock: i64 = 0
+    pub oublock: i64 = 0
+    pub msgsnd: i64 = 0
+    pub msgrcv: i64 = 0
+    pub nsignals: i64 = 0
+    pub nvcsw: i64 = 0
+    pub nivcsw: i64 = 0
+}
+
+/// Any thread may call it.
+pub shareable extern service Native {
+    fn getrusage(who: i32, mut usage: Rusage) -> i32 = "getrusage"
+    fn kill(pid: i32, sig: i32) -> i32 = "kill"
+}
+
+/// The CPU time of all the process's threads, in microseconds.
+pub fn cpu_us() -> i64 needs { Native } {
+    let usage = Rusage {}
+    if Native.getrusage(0, mut usage) != 0 { return 0 }
+    (usage.utime.sec + usage.stime.sec) * 1_000_000 + usage.utime.usec.to_i64() + usage.stime.usec.to_i64()
+}

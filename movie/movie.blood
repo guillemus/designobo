@@ -1,0 +1,162 @@
+namespace movie
+
+// Video files through AVFoundation, which decodes what macOS plays: mp4 and mov. A Movie plays one
+// file, with its sound, and gives its current frame as a Metal texture over the decoder's own memory,
+// so no pixel is copied.
+
+/// AVFoundation, one call each: see native_impl.blood. Stills and bookmarks can be made on any thread.
+pub shareable extern service AvFoundation {
+    priv fn open(path: [u8], device: u64, mut movie: u64, mut seconds: f64) -> i32 = "dz_movie_open"
+    priv fn close(movie: u64) -> () = "dz_movie_close"
+    priv fn play(movie: u64) -> () = "dz_movie_play"
+    priv fn pause(movie: u64) -> () = "dz_movie_pause"
+    priv fn time(movie: u64) -> f64 = "dz_movie_time"
+    priv fn seek(movie: u64, seconds: f64) -> () = "dz_movie_seek"
+    priv fn mute(movie: u64, muted: u32) -> () = "dz_movie_mute"
+    priv fn rate(movie: u64) -> f32 = "dz_movie_rate"
+    priv fn failure(movie: u64, mut len: u64) -> u64 = "dz_movie_failure"
+    priv fn frame(movie: u64, mut size: FrameSize) -> u64 = "dz_movie_frame"
+    priv fn still(path: [u8], mut still: StillData) -> i32 = "dz_movie_still"
+    priv fn pump(seconds: f64) -> () = "dz_movie_pump"
+    priv fn data_take(data: u64, @ptr mut out: [u8]) -> () = "dz_movie_data_take"
+    priv fn bookmark_make(path: [u8], mut len: u64) -> u64 = "dz_movie_bookmark_make"
+    priv fn bookmark_path(bookmark: [u8], mut len: u64) -> u64 = "dz_movie_bookmark_path"
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FrameSize { w: u64 = 0, h: u64 = 0, unconvertible: u64 = 0 }
+
+/// A still's JPEG or the error's text, each as a handle of data and its length.
+@repr(C)
+@derive(Copy)
+priv struct StillData { jpeg: u64 = 0, jpeg_len: u64 = 0, error: u64 = 0, error_len: u64 = 0, w: u64 = 0, h: u64 = 0 }
+
+@derive(Copy, Eq, Show)
+pub enum Error {
+    Missing
+    /// a kind of file macOS doesn't play, as webm
+    WrongType
+    /// broken, without video, or in a codec macOS lacks
+    Unplayable
+}
+
+priv const WRONG_TYPE: i32 = 2
+
+pub linear struct Movie {
+    priv handle: u64
+    pub seconds: f64
+    /// The size of the last frame.
+    pub w: u64 = 0
+    pub h: u64 = 0
+    pub unconvertible: bool = false
+}
+
+/// Opens the file at `path` to play on the Metal device whose pointer `device` is.
+pub fn movie_open(path: str, device: u64) -> Movie needs { AvFoundation, std.sys.Fs } fails { Error } {
+    if !exists(path) { fail .Missing }
+
+    let handle: u64 = 0
+    let seconds: f64 = 0.0
+    fail_on(AvFoundation.open(path, device, mut handle, mut seconds))?
+    Movie { handle, seconds }
+}
+
+pub fn movie_close(move movie: Movie) needs { AvFoundation } {
+    let Movie { handle, .. } = move movie
+    AvFoundation.close(handle)
+}
+
+pub fn movie_play(movie: Movie) needs { AvFoundation } { AvFoundation.play(movie.handle) }
+
+pub fn movie_pause(movie: Movie) needs { AvFoundation } { AvFoundation.pause(movie.handle) }
+
+pub fn movie_time(movie: Movie) -> f64 needs { AvFoundation } { AvFoundation.time(movie.handle) }
+
+pub fn movie_seek(movie: Movie, seconds: f64) needs { AvFoundation } {
+    AvFoundation.seek(movie.handle, seconds.min(movie.seconds).max(0.0))
+}
+
+pub fn movie_mute(movie: Movie, muted: bool) needs { AvFoundation } {
+    AvFoundation.mute(movie.handle, if muted { 1 } else { 0 })
+}
+
+/// Whether it plays or is about to: false once it reaches its end.
+pub fn movie_playing(movie: Movie) -> bool needs { AvFoundation } { AvFoundation.rate(movie.handle) != 0.0 }
+
+/// Whether the file stopped playing for good.
+pub fn movie_failed(movie: Movie) -> bool needs { AvFoundation, std.Log } {
+    let len: u64 = 0
+    let text = AvFoundation.failure(movie.handle, mut len)
+    if text == 0 { return false }
+    std.Log.warn("a video stopped playing: ${std.text.from_utf8_lossy(data_bytes(text, len))}")
+    true
+}
+
+/// The pointer of the Metal texture (BGRA) of the frame to show now; None when it's the one given
+/// last. The movie keeps it alive for the next three frames.
+pub fn movie_frame(mut movie: Movie) -> Option<u64> needs { AvFoundation } {
+    let size = FrameSize { w: movie.w, h: movie.h, unconvertible: if movie.unconvertible { 1 } else { 0 } }
+    let texture = AvFoundation.frame(movie.handle, mut size)
+    movie.w = size.w
+    movie.h = size.h
+    movie.unconvertible = size.unconvertible != 0
+    if texture == 0 { .None } else { .Some(texture) }
+}
+
+/// Lets AVFoundation go on for a moment in a program without an app's loop, which it counts on.
+pub fn movie_pump(seconds: f64) needs { AvFoundation } { AvFoundation.pump(seconds) }
+
+/// The first frame of a video as a JPEG, upright, in the size the video plays in.
+pub struct Still { pub jpeg: Vec<u8>, pub w: i64, pub h: i64 }
+
+pub fn still_take(path: str) -> Still needs { AvFoundation, std.sys.Fs, std.Log } fails { Error } {
+    if !exists(path) { fail .Missing }
+
+    let made = StillData {}
+    let code = AvFoundation.still(path, mut made)
+    if made.error != 0 { std.Log.warn("no still of a video: ${std.text.from_utf8_lossy(data_bytes(made.error, made.error_len))}") }
+    fail_on(code)?
+    Still { jpeg: data_bytes(made.jpeg, made.jpeg_len), w: made.w.to_i64(), h: made.h.to_i64() }
+}
+
+/// A macOS bookmark of the file at `path`, which finds the file again after it's moved or renamed.
+/// Empty without one.
+pub fn bookmark_make(path: str) -> Vec<u8> needs { AvFoundation } {
+    let len: u64 = 0
+    let data = AvFoundation.bookmark_make(path, mut len)
+    if data == 0 { return [] }
+    data_bytes(data, len)
+}
+
+/// Where the bookmark's file is now, "" when it's gone or in the Trash.
+pub fn bookmark_path(bookmark: [u8]) -> str needs { AvFoundation, std.sys.Fs } {
+    let len: u64 = 0
+    let data = AvFoundation.bookmark_path(bookmark, mut len)
+    if data == 0 { return "" }
+    let path = std.text.from_utf8_lossy(data_bytes(data, len))
+    if path.contains("/.Trash/") || !exists(path) { return "" }
+    path
+}
+
+/// Video files by their extension, also those macOS can't play, which get an error that says so.
+pub fn path_is_video(path: str) -> bool {
+    match std.text.lower(std.path.extension(path) ?? "") {
+        "mp4" | "m4v" | "mov" | "webm" | "mkv" | "avi" | "wmv" | "flv" | "ogv" => true,
+        _ => false,
+    }
+}
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+priv fn fail_on(code: i32) fails { Error } {
+    if code == WRONG_TYPE { fail .WrongType }
+    if code != 0 { fail .Unplayable }
+}
+
+/// Takes the bytes of data, which is gone after.
+priv fn data_bytes(data: u64, len: u64) -> Vec<u8> needs { AvFoundation } {
+    let bytes: Vec<u8> = Vec.filled(len, 0u8)
+    AvFoundation.data_take(data, mut bytes)
+    bytes
+}

@@ -1,0 +1,164 @@
+namespace css
+
+// The CSS test: every fixture of tests/css (layout/, paint/, text/, elements/, instances/: HTML as an agent writes it
+// into a frame, starting with the frame's size as <!-- 360x160 -->) drawn two ways and compared:
+//   - through the product: written into a frame by the design engine, stored, loaded and drawn by the app's
+//     renderer on Metal, at 2x;
+//   - by Chrome (chrome.mjs, cached in build/css/chrome), as plain HTML and CSS.
+// A fixture can start with components, <template data-component="Card" style="...">...</template>, which
+// <Card style="..."/> places: the app draws an instance, Chrome the same HTML as a div.
+//
+// It compares the layout box of the frame and of every [data-name] element (within half a px) and the pixels.
+// baseline.json records each fixture's known differences, so a fixture fails when it gets worse than its baseline, or
+// is new; -update records the current results. Images (canvas | chrome | diff) of the failures, of every fixture with
+// -keep, go to build/css/out.
+//
+//     css-test [prefix...] [-update] [-keep], from the repo's root
+//
+// -shard=i/n draws only every nth fixture, so that several of these can share the work.
+
+priv const HERE: str = "tests/css"
+priv const CHROME_DIR: str = "build/css/chrome"
+priv const OUT_DIR: str = "build/css/out"
+priv const FONTS_DIR: str = "build/css/fonts"
+priv const EVERYDAY_GROUPS: [str; 6] = ["layout", "paint", "effects", "text", "elements", "instances"]
+priv const FILE_MAX: u64 = 1 << 28
+
+/// What a fixture needs to be drawn.
+priv bundle Mac = { std.sys.Fs, std.sys.Clock, std.sys.Stdio, gfx.Metal, media.ImageIo, media.Svg, text.TextLib }
+
+priv struct Options {
+    update: bool = false
+    keep: bool = false
+    shard: u64 = 0
+    shards: u64 = 1
+    prefixes: Vec<str> = []
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, text.TextLib, gfx.Metal, media.ImageIo, media.Svg } {
+        let options = options_read(std.os.args())
+        let picked = list_fixtures(options.prefixes)
+        if picked.len() == 0 {
+            std.sys.Stdio.eprintln("css: no fixture matches")
+            return 1
+        }
+        let fixtures: Vec<str> = []
+        for i in 0..picked.len() { if i % options.shards == options.shard { fixtures.push(picked[i].clone()) } }
+        try { run(options, fixtures)? } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("css: a file can't be read or written")
+                1
+            }
+            std.json.Bad { .. } => {
+                std.sys.Stdio.eprintln("css: baseline.json doesn't parse")
+                1
+            }
+        }
+    }
+}
+
+priv fn options_read(args: Vec<str>) -> Options {
+    let o = Options {}
+    for arg in args {
+        if arg == "" { continue }
+        if arg == "-update" { o.update = true } else if arg == "-keep" { o.keep = true } else if arg.starts_with("-shard=") {
+            let numbers = arg[7..arg.len()].clone().split("/")
+            o.shard = std.num.parse_u64(numbers[0]) ?? 0
+            o.shards = std.num.max(std.num.parse_u64(if numbers.len() > 1 { numbers[1] } else { "1" }) ?? 1, 1)
+        } else { o.prefixes.push(arg.clone()) }
+    }
+    o
+}
+
+priv fn seconds_since(start_ms: f64) -> f64 { (gfx.real_ms() - start_ms) / 1000.0 }
+
+priv fn run(options: Options, fixtures: Vec<str>) -> u8 needs { Mac } fails { std.sys.IoError, std.json.Bad } {
+    let baseline = baseline_read()?
+    let stage = stage_open("")? ?? {
+        std.sys.Stdio.eprintln("css: can't open the GPU")
+        return 1
+    }
+    let start = gfx.real_ms()
+    let failed: u64 = 0
+    let fresh: u64 = 0
+    let results: Map<str, Known> = Map.new()
+    let errors: Map<str, str> = Map.new()
+    for i in 0..fixtures.len() {
+        let name = fixtures[i]
+        let drawn = fixture_draw(mut stage, name)
+        let status = "ok"
+        let problems: Vec<str> = []
+        if drawn.error != "" {
+            errors.insert(name.clone(), drawn.error.clone())
+            problems.push(drawn.error.clone())
+        } else {
+            results.insert(name.clone(), drawn.known.clone())
+            match baseline.lookup(name) {
+                .Some(was) => {
+                    problems = worse(drawn.known, was)
+                    if improved(drawn.known, was) { status = "ok+" }
+                }
+                .None => problems.push("not in baseline.json: run with -update to record it")
+            }
+        }
+
+        // -update records a difference, but there is nothing to record of a fixture that didn't draw.
+        if problems.len() > 0 { status = if options.update && drawn.error == "" { "new" } else { "FAIL" } }
+        if status == "FAIL" { failed += 1 }
+        if status == "new" { fresh += 1 }
+
+        let detail = ""
+        let total = drawn.canvas.w * drawn.canvas.h
+        if total > 0 {
+            detail = "${fixed(100.0 * drawn.known.off.pixels.to_f64() / total.to_f64(), 2)}% px off"
+            if drawn.known.boxes.len() > 0 { detail = "$detail, ${drawn.known.boxes.len()} box(es) off" }
+        }
+        say("[${i + 1}/${fixtures.len()} ${fixed(seconds_since(start), 1)}s] ${pad(status, 4)} ${pad(name, 34)} $detail")
+        if status == "FAIL" {
+            for problem in problems { say("      $problem") }
+            for line in drawn.report { say("      . $line") }
+        }
+        if (status == "FAIL" || options.keep) && total > 0 {
+            let path = save_sheet(name, [drawn.canvas, drawn.chrome, drawn.diff])?
+            if status == "FAIL" { say("      images: $path") }
+        }
+    }
+
+    if options.update && errors.len() > 0 {
+        say("baseline.json left as it was: ${errors.len()} fixtures didn't draw")
+    } else if options.update {
+        let next = baseline.clone()
+        for entry in results.entries() { next.insert(entry.0.clone(), entry.1.clone()) }
+        baseline_write(next)?
+        say("baseline.json updated ($fresh new or changed)")
+    }
+
+    say("${fixtures.len()} fixtures in ${fixed(seconds_since(start), 1)}s, $failed failed")
+    if failed > 0 { 1 } else { 0 }
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? () }
+
+priv fn pad(text: str, width: u64) -> str { if text.len() >= width { text.clone() } else { "$text${std.text.repeat(" ", width - text.len())}" } }
+
+priv fn fixed(value: f64, digits: u64) -> str { std.text.fmt_f64_fixed(value, digits) }
+
+/// The fixtures that start with a prefix. Without one, only the everyday groups: hunt/ is drawn when named.
+priv fn list_fixtures(prefixes: [str]) -> Vec<str> needs { std.sys.Fs } {
+    let fixtures: Vec<str> = []
+    for group in EVERYDAY_GROUPS { add_fixtures(mut fixtures, "$HERE/$group", group, prefixes) }
+    if prefixes.len() > 0 { add_fixtures(mut fixtures, "$HERE/hunt", "hunt", prefixes) }
+    fixtures.sort()
+    fixtures
+}
+
+priv fn add_fixtures(mut fixtures: Vec<str>, dir: str, group: str, prefixes: [str]) needs { std.sys.Fs } {
+    for file in std.sys.Fs.list(dir) ?? [] {
+        if !file.name.ends_with(".html") { continue }
+        let name = "$group/${file.name[0..file.name.len() - 5]}"
+        let picked = prefixes.len() == 0
+        for prefix in prefixes { if name.starts_with(prefix) { picked = true } }
+        if picked { fixtures.push(name) }
+    }
+}

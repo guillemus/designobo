@@ -1,0 +1,197 @@
+namespace library
+
+// The license, kept in prefs and checked with Polar.
+
+priv fn polar_api(sandbox: bool) -> str { if sandbox { "https://sandbox-api.polar.sh" } else { "https://api.polar.sh" } }
+priv fn polar_org_id(sandbox: bool) -> str { if sandbox { "952c255e-55ab-43ee-9a99-05797792498e" } else { "57207038-dcbd-4632-a8f5-4476b789488d" } }
+pub fn buy_url(sandbox: bool) -> str { if sandbox { "https://sandbox-api.polar.sh/v1/checkout-links/polar_cl_gLRu9JVsM2FMU2DgLgkO8Ve5tVpwlPIpFoLZF38goJr/redirect" } else { "https://designobo.com/buy" } }
+pub fn manage_url(sandbox: bool) -> str { if sandbox { "https://sandbox.polar.sh/bytebridge-dev/portal" } else { "https://designobo.com/account" } }
+
+pub const LICENSE_OFFLINE_DAYS: i64 = 14
+pub const LICENSE_CHECK_HOURS: i64 = 24
+pub const LICENSE_TRIAL_DAYS: i64 = 30
+
+@derive(Copy, Eq, Show)
+pub enum LicenseStatus { Personal, Active, Offline, Ended }
+
+pub struct License {
+    pub key: str = ""
+    pub activation: str = ""
+    pub name: str = ""
+    pub email: str = ""
+    pub machine: str = ""
+    pub checked: i64 = 0
+    pub ended: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum LicenseResult { Ok, NoNetwork, NotFound, TooManyMacs, Busy, Failed }
+
+@derive(std.Json)
+priv struct PolarCustomer { email: Option<str>, name: Option<str> }
+
+@derive(std.Json)
+priv struct PolarKey { status: Option<str>, customer: Option<PolarCustomer> }
+
+@derive(std.Json)
+priv struct PolarActivation { id: Option<str>, license_key: Option<PolarKey> }
+
+pub fn license_load(mut c: db.Conn) -> License needs { db.Sql } fails { db.Error } {
+    License {
+        checked: parse_int(db.pref_get(mut c, "license_checked")?) ?? 0,
+        ended: db.pref_get(mut c, "license_ended")? == "1",
+        key: db.pref_get(mut c, "license_key")?,
+        activation: db.pref_get(mut c, "license_activation")?,
+        name: db.pref_get(mut c, "license_name")?,
+        email: db.pref_get(mut c, "license_email")?,
+        machine: db.pref_get(mut c, "license_machine")?,
+    }
+}
+
+pub fn license_save(mut c: db.Conn, license: License) needs { db.Sql } fails { db.Error } {
+    db.begin(mut c)?
+    try {
+        db.pref_set(mut c, "license_key", license.key)?
+        db.pref_set(mut c, "license_activation", license.activation)?
+        db.pref_set(mut c, "license_name", license.name)?
+        db.pref_set(mut c, "license_email", license.email)?
+        db.pref_set(mut c, "license_machine", license.machine)?
+        db.pref_set(mut c, "license_checked", "${license.checked}")?
+        db.pref_set(mut c, "license_ended", if license.ended { "1" } else { "" })?
+        db.commit(mut c)?
+    } catch {
+        e => {
+            let _ = try db.rollback(mut c)
+            fail e
+        },
+    }
+}
+
+pub fn license_status(license: License) -> LicenseStatus needs { std.sys.Clock } {
+    if license.key == "" { return .Personal }
+    if license.ended { return .Ended }
+    if db.now_unix() - license.checked > LICENSE_OFFLINE_DAYS * SECONDS_PER_DAY { .Offline } else { .Active }
+}
+
+/// Whether it's time to check it again.
+pub fn license_due(license: License) -> bool needs { std.sys.Clock } {
+    license.key != "" && !license.ended && db.now_unix() - license.checked > LICENSE_CHECK_HOURS * SECONDS_PER_HOUR
+}
+
+/// Starts the trial the first time the app runs.
+pub fn trial_start(mut c: db.Conn) needs { db.Sql, std.sys.Clock } fails { db.Error } {
+    if parse_int(db.pref_get(mut c, "first_seen")?).is_none() { db.pref_set(mut c, "first_seen", "${db.now_unix()}")? }
+}
+
+pub fn trial_days_left(mut c: db.Conn) -> i64 needs { db.Sql, std.sys.Clock } fails { db.Error } {
+    let now = db.now_unix()
+    let first = parse_int(db.pref_get(mut c, "first_seen")?) ?? now
+    std.num.max(LICENSE_TRIAL_DAYS - (now - first) / SECONDS_PER_DAY, 0)
+}
+
+pub fn machine_name() -> str needs { Native } {
+    let host = host_text(.HostName)
+    let end = if host.ends_with(".local") { host.len() - ".local".len() } else { host.len() }
+    let name = host[0..end].clone().replace("-", " ")
+    if name == "" { "This Mac" } else { name }
+}
+
+/// Activates `key` on this Mac. It waits for the network, as the two calls below do.
+pub fn license_activate(env: config.Config, key: str) -> (License, LicenseResult) needs { Native, std.sys.Clock } {
+    let license = License { key: design.trim_text(key).to_owned(), machine: machine_name() }
+    let body = "{\"key\":${design.quoted(license.key)},\"organization_id\":\"${polar_org_id(env.sandbox)}\",\"label\":${design.quoted(license.machine)},\"conditions\":{},\"meta\":{}}"
+    let response = polar_post(env, "activate", body) ?? { return (License {}, .NoNetwork) }
+    match response.status {
+        200 | 201 => {},
+        403 => { return (License {}, .TooManyMacs) },
+        404 | 422 => { return (License {}, .NotFound) },
+        429 => { return (License {}, .Busy) },
+        _ => { return (License {}, .Failed) },
+    }
+
+    let activation = std.json.decode_bytes<PolarActivation>(response.body) ?? { return (License {}, .Failed) }
+    license.activation = activation.id.clone() ?? ""
+    if license.activation == "" { return (License {}, .Failed) }
+
+    if activation.license_key is .Some(polar_key) {
+        let status = polar_key.status.clone() ?? ""
+        if status != "" && status != "granted" { return (License {}, .NotFound) }
+        license_named(mut license, polar_key)
+    }
+    license.checked = db.now_unix()
+    (license, .Ok)
+}
+
+priv fn license_named(mut license: License, key: PolarKey) {
+    let customer = key.customer.clone() ?? { return }
+    if (customer.name.clone() ?? "") != "" { license.name = customer.name ?? "" }
+    if (customer.email.clone() ?? "") != "" { license.email = customer.email ?? "" }
+}
+
+pub fn license_validate(env: config.Config, mut license: License) -> LicenseResult needs { Native, std.sys.Clock } {
+    let response = polar_post(env, "validate", license_body(env.sandbox, license)) ?? { return .NoNetwork }
+    match response.status {
+        200 => {},
+        404 | 422 => {
+            license.ended = true
+            return .NotFound
+        },
+        _ => { return .Failed },
+    }
+
+    let validated = std.json.decode_bytes<PolarKey>(response.body) ?? { return .Failed }
+    license.ended = (validated.status.clone() ?? "") != "granted"
+    license.checked = db.now_unix()
+    license_named(mut license, validated)
+    if license.ended { .NotFound } else { .Ok }
+}
+
+pub fn license_deactivate(env: config.Config, license: License) -> LicenseResult needs { Native } {
+    let response = polar_post(env, "deactivate", license_body(env.sandbox, license)) ?? { return .NoNetwork }
+    match response.status { 200 | 204 | 404 => .Ok, _ => .Failed }
+}
+
+priv fn license_body(sandbox: bool, license: License) -> str {
+    "{\"key\":${design.quoted(license.key)},\"organization_id\":\"${polar_org_id(sandbox)}\",\"activation_id\":${design.quoted(license.activation)}}"
+}
+
+pub fn license_result_text(result: LicenseResult) -> str {
+    match result {
+        .Ok => "",
+        .NoNetwork => "Couldn't reach Polar. Check your connection and try again.",
+        .NotFound => "That key isn't valid. Check it in your Polar account and try again.",
+        .TooManyMacs => "This key is already on 3 Macs. Remove one in Manage subscription, then try again.",
+        .Busy => "Polar is busy. Try again in a minute.",
+        .Failed => "Polar couldn't activate the key. Try again in a minute.",
+    }
+}
+
+pub fn license_masked(key: str) -> str {
+    if key.len() <= 6 { key.clone() } else { "****-${std.text.from_utf8_lossy(std.bytes.of_str(key)[key.len() - 6..key.len()])}" }
+}
+
+priv fn polar_post(env: config.Config, action: str, body: str) -> Option<HttpResponse> needs { Native } {
+    if env.fake_polar != "" { return polar_fake(env.fake_polar, action) }
+    http_post_json("${polar_api(env.sandbox)}/v1/customer-portal/license-keys/$action", body)
+}
+
+// Polar's answers, for tests.
+
+priv const FAKE_KEY: str = "{\"id\":\"76b25bd7-e325-43f6-bafc-1124a302e443\",\"customer\":{\"id\":\"c2e5ff8d-63a3-4af5-9fec-db674ff2b110\",\"email\":\"jane@example.com\",\"name\":\"Jane Doe\"},\"key\":\"DESIGNOBO-FAKE\",\"display_key\":\"****-F52A0C\",\"status\":\"granted\",\"limit_activations\":3,\"usage\":0,\"limit_usage\":null,\"expires_at\":null}"
+
+priv fn polar_fake(scenario: str, action: str) -> Option<HttpResponse> {
+    match scenario {
+        "offline" => { return .None },
+        "busy" => { return fake_answer(429, "{\"error\":\"TooManyRequests\",\"detail\":\"Rate limit exceeded\"}") },
+        "wrong-key" | "ended" => { return fake_answer(404, "{\"error\":\"ResourceNotFound\",\"detail\":\"Not found\"}") },
+        "full" => { if action == "activate" { return fake_answer(403, "{\"error\":\"NotPermitted\",\"detail\":\"License key activation limit already reached\"}") } },
+        _ => {},
+    }
+    match action {
+        "activate" => fake_answer(200, "{\"id\":\"5f0b4a3e-9a7c-4f5e-8f3a-2d7a1c9b6e10\",\"label\":\"This Mac\",\"meta\":{},\"modified_at\":null,\"license_key\":$FAKE_KEY}"),
+        "validate" => fake_answer(200, FAKE_KEY),
+        _ => fake_answer(204, ""),
+    }
+}
+
+priv fn fake_answer(status: i64, body: str) -> Option<HttpResponse> { .Some(HttpResponse { status, body: std.bytes.of_str(body) }) }

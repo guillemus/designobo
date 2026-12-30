@@ -1,0 +1,281 @@
+namespace drive
+
+// --control 1 (or a port) lets another program drive the app as it runs: `designobo ctl STEP...` sends script
+// steps and prints what they said once they're done. Between calls the app idles as it does for a person.
+
+const CONTROL_PORT: u32 = 47431
+const LISTEN_TRIES: u64 = 50
+const RECEIVE_MAX: u64 = 1 << 20
+const DIAL_TRIES: u64 = 3000
+const REPLY_TIMEOUT_S: u32 = 600
+
+const AF_INET: i32 = 2
+const SOCK_STREAM: i32 = 1
+const SOL_SOCKET: i32 = 0xffff
+const SO_REUSEADDR: i32 = 0x0004
+const SO_NOSIGPIPE: i32 = 0x1022
+const SO_RCVTIMEO: i32 = 0x1006
+const F_SETFD: i32 = 2
+const FD_CLOEXEC: i32 = 1
+
+// The control port.
+
+fn loopback(port: u32) -> std.os.SockAddrIn {
+    let p = port.to_u16()
+    let port_be = (p << 8) | (p >> 8)
+    std.os.sockaddr_in(port_be, 0x0100007fu32)
+}
+
+// Or ffmpeg, started by a step meanwhile, keeps the connection open.
+fn own(fd: i32) -> () needs { Native } fails { std.os.Errno } {
+    let _ = Native.fcntl(fd, F_SETFD, FD_CLOEXEC)?
+    let _ = Native.setsockopt_int(fd, SOL_SOCKET, SO_NOSIGPIPE, IntOpt { value: 1 }, 4)?
+}
+
+fn close(fd: i32) needs { Native } {
+    let _ = Native.close_fd(fd) ?? 0
+}
+
+fn listen(port: u32) -> Result<i32, std.os.Errno> needs { Native } {
+    let fd = match try Native.socket(AF_INET, SOCK_STREAM, 0) {
+        .Ok(fd) => fd,
+        .Err(e) => return .Err(e),
+    }
+    match try own(fd) {
+        .Ok(_) => (),
+        .Err(e) => { close(fd); return .Err(e) },
+    }
+    match try Native.setsockopt_int(fd, SOL_SOCKET, SO_REUSEADDR, IntOpt { value: 1 }, 4) {
+        .Ok(_) => (),
+        .Err(e) => { close(fd); return .Err(e) },
+    }
+    match try Native.bind(fd, loopback(port), 16) {
+        .Ok(_) => (),
+        .Err(e) => { close(fd); return .Err(e) },
+    }
+    match try Native.listen(fd, 16) {
+        .Ok(_) => .Ok(fd),
+        .Err(e) => { close(fd); .Err(e) },
+    }
+}
+
+fn accept(listener: i32) -> Result<i32, std.os.Errno> needs { Native } {
+    match try Native.accept(listener, 0, 0) {
+        .Ok(fd) => match try own(fd) {
+            .Ok(_) => .Ok(fd),
+            .Err(e) => { close(fd); .Err(e) },
+        },
+        .Err(e) => .Err(e),
+    }
+}
+
+/// Connects, and gives up on an answer after this many seconds.
+fn dial(port: u32, seconds: u32) -> Result<i32, std.os.Errno> needs { Native } {
+    let fd = match try Native.socket(AF_INET, SOCK_STREAM, 0) {
+        .Ok(fd) => fd,
+        .Err(e) => return .Err(e),
+    }
+    match try own(fd) {
+        .Ok(_) => (),
+        .Err(e) => { close(fd); return .Err(e) },
+    }
+    match try Native.setsockopt_time(fd, SOL_SOCKET, SO_RCVTIMEO, Timeval { sec: seconds.to_i64(), usec: 0 }, 16) {
+        .Ok(_) => (),
+        .Err(e) => { close(fd); return .Err(e) },
+    }
+    match try Native.connect(fd, loopback(port), 16) {
+        .Ok(_) => .Ok(fd),
+        .Err(e) => { close(fd); .Err(e) },
+    }
+}
+
+fn receive(fd: i32, mut out: [u8]) -> i64 needs { Native } {
+    let got: i64 = -1
+    while true {
+        match try Native.recv(fd, mut out, 0) {
+            .Ok(n) => { got = n; break },
+            .Err(e) => if !interrupted(e) { break },
+        }
+    }
+    got
+}
+
+fn send(fd: i32, bytes: [u8]) -> bool needs { Native } {
+    let at: u64 = 0
+    while at < bytes.len() {
+        match try Native.send_bytes(fd, bytes[at..bytes.len()], 0) {
+            .Ok(sent) => {
+                if sent <= 0 { return false }
+                at += sent.to_u64()
+            },
+            .Err(e) => if !interrupted(e) { return false },
+        }
+    }
+    true
+}
+
+/// Steps come in on a thread, which waits for each answer before it takes the next. `control_free` it.
+pub struct Control {
+    listener: i32
+    port: u32
+    asked: std.sync.Channel<str>
+    answers: std.sync.Channel<str>
+    stopping: std.sync.Atomic<bool>
+}
+
+fn control_port(config: config.Config) -> u32 {
+    let port = std.num.parse_i64(config.control) ?? 0
+    if port > 1 && port < 65536 { port.to_u32() } else { CONTROL_PORT }
+}
+
+/// Listens for steps if the environment asks for it. None, once it's said why, when the port stays taken.
+pub fn control_open(config: config.Config) -> Option<Control> needs { Native, std.sys.Clock, std.sys.Stdio } {
+    let port = control_port(config)
+    let listener: i32 = 0
+    if config.control != "" {
+        let failure: Option<std.os.Errno> = .None
+        for i in 0..LISTEN_TRIES {
+            if i > 0 { std.sys.Clock.sleep(std.time.millis(100)) }
+            match listen(port) {
+                .Ok(fd) => { listener = fd; break },
+                .Err(e) => { failure = .Some(e) },
+            }
+        }
+        if listener <= 0 {
+            let said = match failure { .Some(e) => error_text(e), .None => "no answer" }
+            std.sys.Stdio.eprintln("designobo: can't listen on port $port: $said")
+            return .None
+        }
+        print("designobo: controlled on port $port\n")
+    }
+    .Some(Control { listener, port, asked: std.sync.Channel.unbounded<str>(), answers: std.sync.Channel.unbounded<str>(), stopping: std.sync.Atomic.new(false) })
+}
+
+/// Takes steps until `control_stop`, on a thread of its own. wake: has the app's loop look for them.
+pub fn control_serve(c: Control, wake: || -> ()) needs { Native, std.sys.Clock } {
+    if c.listener == 0 { return }
+    let buffer: Vec<u8> = Vec.filled(RECEIVE_MAX, 0u8)
+    while true {
+        let client = match accept(c.listener) {
+            .Ok(fd) => fd,
+            .Err(_) => {
+                if c.stopping.load(.Acquire) { break }
+                std.sys.Clock.sleep(std.time.millis(10))
+                continue
+            },
+        }
+        if c.stopping.load(.Acquire) {
+            close(client)
+            break
+        }
+        let received: u64 = 0
+        while received < RECEIVE_MAX {
+            let got = receive(client, mut buffer[received..RECEIVE_MAX])
+            if got <= 0 { break }
+            received += got.to_u64()
+            if request_whole(buffer.view_of()[0..received]) { break }
+        }
+        let request = std.text.from_utf8_lossy(buffer.view_of()[0..received])
+        // Nothing to run would never be answered.
+        if request_steps(request, c.port) is .Some(steps) {
+            let _ = c.asked.send(steps.clone())
+            wake()
+            let answer = c.answers.recv() ?? ""
+            if is_http(request) {
+                answer = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${answer.len()}\r\nConnection: close\r\n\r\n$answer"
+            }
+            let _ = send(client, answer)
+        }
+        close(client)
+    }
+}
+
+/// Ends `control_serve`, once the last answer is sent.
+pub fn control_stop(c: Control) needs { Native } {
+    if c.listener == 0 { return }
+    c.stopping.store(true, .Release)
+    c.answers.close()
+    match dial(c.port, 1) {
+        .Ok(fd) => if fd > 0 { close(fd) },
+        .Err(_) => (),
+    }
+}
+
+pub fn control_free(move c: Control) needs { Native } {
+    let Control { listener, asked, answers, .. } = move c
+    if listener > 0 { close(listener) }
+    std.sync.Channel.release(move asked)
+    std.sync.Channel.release(move answers)
+}
+
+fn is_http(request: str) -> bool { request.contains("\r") || request.contains(" HTTP/") }
+
+/// Steps end with a line break, and an HTTP request once its body is in.
+fn request_whole(bytes: [u8]) -> bool {
+    let request = std.text.from_utf8_lossy(bytes)
+    if !is_http(request) { return request.ends_with("\n") }
+    let (head, body) = cut(request, "\r\n\r\n")
+    if head.len() == request.len() { return false }
+    body.len() >= (std.text.parse_u64(http_header(head, "content-length")) ?? 0)
+}
+
+/// The headless tests post their steps, which is quicker than a `designobo ctl` each. A web page can't: it may send
+/// neither the header, without asking first, nor another Host.
+fn request_steps(request: str, port: u32) -> Option<str> {
+    let steps = request.clone()
+    if is_http(request) {
+        let (head, body) = cut(request, "\r\n\r\n")
+        if http_header(head, "x-designobo-control") != "1" || http_header(head, "host") != "127.0.0.1:$port" { return .None }
+        steps = move body
+    }
+    let asked = steps.trim_view().to_owned()
+    if asked == "" { .None } else { .Some(asked) }
+}
+
+fn http_header(head: str, name: str) -> str {
+    for line in head.split("\r\n") {
+        let (key, value) = cut(line, ":")
+        if key.lower() == name { return value.trim_view().to_owned() }
+    }
+    ""
+}
+
+/// `designobo ctl STEP...`: sends the steps to the app listening and prints its reply.
+pub fn ctl_main(config: config.Config, steps: Vec<str>) -> u8 needs { Native, std.sys.Clock, std.sys.Stdio } {
+    if steps.len() == 0 {
+        std.sys.Stdio.eprintln("usage: designobo ctl STEP... (to an app run with --control 1)")
+        return 2
+    }
+
+    let port = control_port(config)
+    let socket: i32 = 0
+    let failure: Option<std.os.Errno> = .None
+    for i in 0..DIAL_TRIES + 1 {
+        if i > 0 { std.sys.Clock.sleep(std.time.millis(10)) }
+        match dial(port, REPLY_TIMEOUT_S) {
+            .Ok(fd) => { socket = fd; break },
+            .Err(e) => { failure = .Some(e) },
+        }
+    }
+    if socket <= 0 {
+        let said = match failure { .Some(e) => error_text(e), .None => "no answer" }
+        std.sys.Stdio.eprintln("designobo: nothing listens on port $port: $said")
+        return 1
+    }
+    defer close(socket)
+
+    let _ = send(socket, "${std.text.join(steps, ";")}\n")
+    let buffer: Vec<u8> = Vec.filled(16384, 0u8)
+    let reply = std.bytes.Bytes.new()
+    while true {
+        let got = receive(socket, mut buffer)
+        if got <= 0 { break }
+        let part = buffer.view_of()[0..got.to_u64()]
+        std.sys.Stdio.write_out(part) ?? ()
+        reply.push_bytes(part)
+    }
+
+    // A step that failed fails the command, so a shell script stops there.
+    let said = std.text.from_utf8_lossy(reply.view_of())
+    if said.starts_with("FAIL") || said.contains("\nFAIL") { 1 } else { 0 }
+}

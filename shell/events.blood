@@ -1,0 +1,183 @@
+namespace shell
+
+@derive(Copy, Eq, Show)
+pub enum Button { Left, Right, Middle, Back, Forward }
+
+@derive(Copy, Eq, Show)
+pub enum Phase { None, Began, Changed, Ended, Cancelled }
+
+@derive(Copy, Eq, Show)
+pub enum DragKind { Unknown, Files, Text }
+
+@derive(Copy, Eq, Show)
+pub enum DragResult { None, Copied, Moved }
+
+/// The items of the menu bar that only the app can answer. Those in `Menus.handled` are enabled.
+@derive(Copy, Eq, Show)
+pub enum Command { Settings, New, Open, Save, SaveAs, Print, Find, FindNext, FindPrevious }
+
+/// What happened since the last turn, in order. Points are in the window's, from its top left.
+/// `over`: on the canvas (`Shell.canvas`) and not on a widget above it. Between a press and its
+/// release it says where the press was.
+@derive(Eq, Show)
+pub enum Event {
+    /// first_mouse: this press also brought the window to the front.
+    Down { x: f32, y: f32, button: Button, clicks: u32, mods: ui.Mods, over: bool, first_mouse: bool }
+    /// cancelled: the window lost the focus with the button down.
+    Up { x: f32, y: f32, button: Button, clicks: u32, mods: ui.Mods, over: bool, cancelled: bool }
+    Move { x: f32, y: f32, mods: ui.Mods, over: bool }
+    /// The mouse left the window.
+    Leave
+    /// In points if precise (a trackpad), else in lines of a mouse's wheel. momentum: the fingers are up.
+    Wheel { x: f32, y: f32, dx: f32, dy: f32, precise: bool, momentum: bool, phase: Phase, mods: ui.Mods, over: bool }
+    /// amount: how much bigger since the last one, 0.1 for 10%.
+    Pinch { x: f32, y: f32, amount: f32, phase: Phase, mods: ui.Mods, over: bool }
+    /// key: the key without modifiers, letters in lowercase; code: its place on the keyboard (kVK_*).
+    /// taken: a widget used it.
+    KeyDown { key: ui.KeyIn, code: u32, mods: ui.Mods, repeat: bool, taken: bool }
+    KeyUp { key: ui.KeyIn, code: u32, mods: ui.Mods }
+    Mods { mods: ui.Mods }
+    /// Typed on the canvas, while `Shell.caret` is set. composed: it takes the marked text's place.
+    Text { text: str, composed: bool }
+    /// What an input method is composing, "" when it's gone, and the bytes of it that are selected.
+    Marked { text: str, from_byte: u32, to_byte: u32 }
+    /// Something is dragged over the window. `Shell.drop` says if it would be taken.
+    DragOver { x: f32, y: f32, kind: DragKind, mods: ui.Mods, over: bool }
+    DragLeft
+    DropFiles { x: f32, y: f32, paths: Vec<str>, mods: ui.Mods, over: bool }
+    DropText { x: f32, y: f32, text: str, mods: ui.Mods, over: bool }
+    OpenFile { path: str }
+    OpenUrl { url: str }
+    Focus { on: bool }
+    /// The app was asked to quit: ⌘Q, the Dock or a shutdown.
+    Quit
+    /// The window's close button.
+    Close
+    /// A click on the Dock icon.
+    Reopen
+    Menu { command: Command }
+    /// An item of `Menus.help`, by place.
+    Help { index: u64 }
+    Resized { w: f32, h: f32 }
+    /// A `drag_out` ended.
+    DragEnded { x: f32, y: f32, result: DragResult }
+    /// The file panel closed; no paths if cancelled.
+    PanelClosed { paths: Vec<str> }
+}
+
+priv const FLAG_FIRST_MOUSE: u32 = 1
+priv const FLAG_PRECISE: u32 = 2
+priv const FLAG_MOMENTUM: u32 = 4
+priv const FLAG_REPEAT: u32 = 8
+priv const FLAG_CANCELLED: u32 = 16
+priv const FLAG_COMPOSED: u32 = 32
+
+priv fn phase_of(raw: u32) -> Phase {
+    match raw { 1 => .Began, 2 => .Changed, 3 => .Ended, 4 => .Cancelled, _ => .None }
+}
+
+priv fn button_of(raw: i32) -> Button {
+    match raw { 0 => .Left, 1 => .Right, 3 => .Back, 4 => .Forward, _ => .Middle }
+}
+
+priv fn command_of(raw: i32) -> Option<Command> {
+    match raw {
+        0 => .Some(.Settings)
+        1 => .Some(.New)
+        2 => .Some(.Open)
+        3 => .Some(.Save)
+        4 => .Some(.SaveAs)
+        5 => .Some(.Print)
+        6 => .Some(.Find)
+        7 => .Some(.FindNext)
+        8 => .Some(.FindPrevious)
+        _ => .None
+    }
+}
+
+priv fn command_bit(command: Command) -> u32 {
+    match command {
+        .Settings => 1
+        .New => 2
+        .Open => 4
+        .Save => 8
+        .SaveAs => 16
+        .Print => 32
+        .Find => 64
+        .FindNext => 128
+        .FindPrevious => 256
+    }
+}
+
+priv fn mod_bits(m: ui.Mods) -> u32 {
+    (if m.cmd { 1u32 } else { 0u32 }) | (if m.shift { 2u32 } else { 0u32 }) | (if m.opt { 4u32 } else { 0u32 })
+        | (if m.ctrl { 8u32 } else { 0u32 })
+}
+
+priv fn native_text(id: u32) -> Vec<u8> needs { Native } {
+    let none: [u8; 1] = [0]
+    let len = Native.text(id, mut none[0..0])
+    let out = Vec.filled<u8>(len, 0)
+    if len > 0 { let _ = Native.text(id, mut out) }
+    out
+}
+
+/// What the presses that are still down were on.
+@derive(Copy, Eq) priv enum Held { No, Canvas, Other }
+
+/// over: whether its point is on the canvas.
+priv fn event_of(e: NativeEvent, over: bool, mut held: [Held; 5], taken: bool) -> Option<Event> needs { Native } {
+    let mods = ui.engine.mac_mods(e.mods)
+    let (x, y) = (e.x, e.y)
+    let on_canvas = over
+    for press in held { if press != .No { on_canvas = press == .Canvas } }
+    let button = (e.key.to_u32() % 5).to_u64()
+    match e.kind {
+        1 => {
+            held[button] = if over { Held.Canvas } else { Held.Other }
+            .Some(.Down { x, y, button: button_of(e.key), clicks: e.clicks.to_u32(), mods, over, first_mouse: e.flags & FLAG_FIRST_MOUSE != 0 })
+        }
+        2 => {
+            let began = held[button] == .Canvas
+            held[button] = .No
+            .Some(.Up { x, y, button: button_of(e.key), clicks: e.clicks.to_u32(), mods, over: began, cancelled: e.flags & FLAG_CANCELLED != 0 })
+        }
+        3 => .Some(.Move { x, y, mods, over: on_canvas })
+        4 => .Some(.Leave)
+        5 => .Some(.Wheel {
+            x, y, dx: e.dx, dy: e.dy, precise: e.flags & FLAG_PRECISE != 0, momentum: e.flags & FLAG_MOMENTUM != 0
+            phase: phase_of(e.phase), mods, over
+        })
+        6 => .Some(.Pinch { x, y, amount: e.dx, phase: phase_of(e.phase), mods, over })
+        7 => .Some(.KeyDown { key: ui.engine.mac_key(e.key), code: e.code.to_u32(), mods, repeat: e.flags & FLAG_REPEAT != 0, taken })
+        8 => .Some(.KeyUp { key: ui.engine.mac_key(e.key), code: e.code.to_u32(), mods })
+        9 => .Some(.Mods { mods })
+        10 => .Some(.Text { text: std.text.from_utf8_lossy(native_text(e.text)), composed: e.flags & FLAG_COMPOSED != 0 })
+        11 => .Some(.Marked { text: std.text.from_utf8_lossy(native_text(e.text)), from_byte: e.key.to_u32(), to_byte: e.code.to_u32() })
+        12 => {
+            let kind: DragKind = match e.key { 1 => .Files, 2 => .Text, _ => .Unknown }
+            .Some(.DragOver { x, y, kind, mods, over })
+        }
+        13 => .Some(.DragLeft)
+        14 => .Some(.DropFiles { x, y, paths: split_nul(native_text(e.text)), mods, over })
+        15 => .Some(.DropText { x, y, text: std.text.from_utf8_lossy(native_text(e.text)), mods, over })
+        16 => .Some(.OpenFile { path: std.text.from_utf8_lossy(native_text(e.text)) })
+        17 => .Some(.OpenUrl { url: std.text.from_utf8_lossy(native_text(e.text)) })
+        18 => .Some(.Focus { on: e.key != 0 })
+        19 => .Some(.Quit)
+        20 => .Some(.Close)
+        21 => .Some(.Reopen)
+        22 => {
+            if e.key >= 200 { return .Some(.Help { index: (e.key - 200).to_u64() }) }
+            let command = command_of(e.key)?
+            .Some(.Menu { command })
+        }
+        23 => .Some(.Resized { w: x, h: y })
+        24 => {
+            let result: DragResult = match e.key { 1 => .Copied, 2 => .Moved, _ => .None }
+            .Some(.DragEnded { x, y, result })
+        }
+        25 => .Some(.PanelClosed { paths: split_nul(native_text(e.text)) })
+        _ => .None
+    }
+}

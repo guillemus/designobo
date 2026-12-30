@@ -1,0 +1,14 @@
+/// Draws every widget of the kit in a hidden window and saves the pictures.
+Package {
+    name: "gallery"
+    entry: "gallery.main"
+    caps: [.Fs, .Env, .Stdio]
+    deps: [
+        Dep { name: "design", source: .Path { path: "../../design" } },
+        Dep { name: "look", source: .Path { path: "../../look" }, allow_ffi: true },
+        Dep { name: "theme", source: .Path { path: "../../theme" } },
+        Dep { name: "kit", source: .Path { path: "../../kit" }, allow_ffi: true },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.tokens", source: .Blood },
+    ]
+}

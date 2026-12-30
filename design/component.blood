@@ -1,0 +1,559 @@
+namespace design
+
+// Every frame of a design project is also a component: another frame's HTML places it by its
+// name in PascalCase (frame "Project card" is <ProjectCard/>). Its signature comes from marks on
+// its layers: data-prop on a text is a text parameter, data-prop on any other layer a show/hide
+// one, and data-slot on a box takes the instance's children.
+
+pub const ERR_UNKNOWN_COMPONENT: str = "unknown component"
+pub const ERR_UNKNOWN_PROP: str = "unknown parameter"
+pub const ERR_UNKNOWN_SLOT: str = "unknown slot"
+pub const ERR_CYCLE: str = "component cycle"
+pub const ERR_INSTANCE_DEPTH: str = "instances nest too deep"
+pub const ERR_NOT_INSTANCE: str = "not an instance"
+
+pub const MAX_INSTANCE_DEPTH: u64 = 8
+pub const MAX_READ_DEPTH: u64 = 16
+pub const MAX_PROP_NAME_LENGTH: u64 = 40
+const SUGGESTION_MAX_EDITS: u64 = 2
+const MAX_LISTED_COMPONENTS: u64 = 30
+
+/// A frame of the project that others can place.
+pub struct LibraryFrame { pub file: i64, pub name: str, pub key: str }
+
+/// The project's frames, for writing and expanding instances. `library_load` reads the ones some
+/// HTML places before it's parsed, so parsing never waits for one.
+pub struct Library {
+    /// Outside a design project there are no components, which errors say.
+    pub in_project: bool = false
+    /// oldest first
+    pub frames: Vec<LibraryFrame> = []
+    pub components: Map<i64, Component> = Map.new()
+    failed: Vec<i64> = []
+    reading: Vec<i64> = []
+}
+
+pub fn Library.new() -> Library { Library { in_project: true } }
+
+pub fn Library.add(mut library: Library, file: i64, name: str) {
+    library.frames.push(LibraryFrame { file, name: name.clone(), key: component_key(name) })
+}
+
+/// Reads the components that `html` places and those they place, with `fetch`, which gives a
+/// frame as stored. One that places itself, however far down, is missing where it does.
+pub fn library_load(mut library: Library, env: Env, html: str, fetch: |i64| -> Option<StoredFrame>) {
+    for placed in placed_components(html, library) {
+        let files = library_named(library, component_key(placed.0))
+        // The name counts before the id: a tag can have the name of another component than its id's.
+        if component_file(placed.1) is .Some(file) { if !files.contains(file) { files.push(file) } }
+        for file in files {
+            if library.components.contains(file) || library.failed.contains(file) || library.reading.contains(file) { continue }
+            if library.reading.len() >= MAX_READ_DEPTH { continue }
+            let at = library.frames.find_index({ frame => frame.file == file }) ?? { continue }
+            let name = library.frames[at].name.clone()
+            library.reading.push(file)
+            let doc = library_read(mut library, env, file, fetch)
+            library.reading.truncate(library.reading.len() - 1)
+            if doc is .Some(read) {
+                let own = read.clone()
+                own.root.base.name = cap_name(name)
+                library.components.insert(file, Component { file, name: move name, doc: move own })
+            } else {
+                library.failed.push(file)
+            }
+        }
+    }
+}
+
+priv fn library_read(mut library: Library, env: Env, file: i64, fetch: |i64| -> Option<StoredFrame>) -> Option<Document> {
+    let stored = fetch(file) ?? { return .None }
+    library_load(mut library, env, stored.html, fetch)
+    try { .Some(load_stored(env, library, stored)?) } catch { Error { .. } => .None }
+}
+
+/// Forgets a component that changed, and those read with it in them.
+pub fn library_forget(mut library: Library, file: i64) {
+    let stale: Vec<i64> = [file]
+    let i: u64 = 0
+    while i < stale.len() {
+        for component in library.components.values_view() {
+            if !stale.contains(component.file) && uses(component.doc).contains(stale[i]) { stale.push(component.file) }
+        }
+        i += 1
+    }
+    for gone in stale { let _ = library.components.shift_remove(gone) }
+    library.failed.clear()
+}
+
+pub fn lookup(library: Library, file: i64) -> Option<view Component> from { library } { library.components.get_view(file) }
+
+pub fn instance_component(library: Library, instance: InstanceNode) -> Option<view Component> from { library } {
+    let component = library.components.get_view(instance.component) ?? { return .None }
+    if !instance.tag.is_empty() && component_key(instance.tag) != component_key(component.name) { return .None }
+    .Some(component)
+}
+
+pub fn library_named(library: Library, key: str) -> Vec<i64> { [frame.file for frame in library.frames if frame.key == key] }
+
+/// What a tag and a frame name match on: letters and digits, lowercased.
+pub fn component_key(name: str) -> str {
+    let out = std.text.Builder.new()
+    for c in name.chars() { if is_letter_or_digit(c) { out.push_char(std.text.lower_char(c)) } }
+    let key = move out.finish()
+    let b: [u8] = key
+    if b.len() > 1 { if b[0] == 'n' && std.text.is_ascii_digit(b[1]) { return key[1..b.len()].clone() } }
+    key
+}
+
+/// The tag that places a frame: its name in PascalCase.
+pub fn component_tag(name: str) -> str {
+    let out = std.text.Builder.new()
+    let next_upper = true
+    for c in name.chars() {
+        if !is_letter_or_digit(c) {
+            next_upper = true
+            continue
+        }
+        let shown = if next_upper { std.text.upper_char(c) } else { c }
+        if out.len() == 0 && !is_letter(shown) { out.push_byte('N') }
+        out.push_char(shown)
+        next_upper = false
+    }
+    move out.finish()
+}
+
+/// Writes `doc`'s instances of `file` with the tag of `name`, the file's new name. None when it
+/// has none under another tag.
+pub fn retag_instances(env: Env, library: Library, doc: Document, file: i64, name: str) -> Option<Document> fails { Error } {
+    let tag = component_tag(name)
+    if doc.source.is_empty() || tag.is_empty() { return .None }
+    let cuts: Vec<(u64, u64)> = []
+    tag_cuts(mut cuts, doc.root, doc.source, file, tag)
+    if cuts.len() == 0 { return .None }
+    cuts.sort_by_key({ cut => cut.0 })
+    cuts.reverse()
+    let source = doc.source.clone()
+    for cut in cuts { source = splice(source, cut.0, cut.1, tag) }
+    .Some(reloaded(env, library, doc, source, doc.next_id)?)
+}
+
+priv fn tag_cuts(mut cuts: Vec<(u64, u64)>, node: Node, source: str, file: i64, tag: str) {
+    if node.kind is .Instance(instance) {
+        let open = node.base.at.start.to_u64() + 1
+        let len = instance.tag.len()
+        let own = instance.component == file && instance.tag != tag && open + len <= source.len()
+        if own {
+            if equal_fold(source[open..open + len], instance.tag) {
+                cuts.push((open, open + len))
+                let close = node.base.at.close_start.to_u64()
+                if node.base.at.close_start >= node.base.at.open_end && node.base.at.close_start < node.base.at.end && starts_at(source, close, "</") {
+                    cuts.push((close + 2, close + 2 + len))
+                }
+            }
+        }
+    }
+    for child in node.children { tag_cuts(mut cuts, child, source, file, tag) }
+}
+
+@derive(Copy, Eq, Show)
+pub enum ParamKind {
+    /// sets a text's content
+    Text
+    /// shows or hides a layer
+    Boolean
+}
+
+@derive(Eq)
+pub struct Param {
+    pub name: str
+    pub kind: ParamKind
+    pub default_value: str
+    pub layer: str
+}
+
+/// How a component is used: its params and slots.
+pub struct Signature {
+    pub params: Vec<Param> = []
+    /// Slots by name, the default one "", each with the id of its box.
+    pub slots: Vec<(str, str)> = []
+}
+
+pub fn signature_param(signature: Signature, name: str) -> Option<view Param> from { signature } {
+    for i in 0..signature.params.len() {
+        if equal_fold(signature.params[i].name, name) { return .Some(signature.params[i]) }
+    }
+    .None
+}
+
+/// The signature as agents read it: Button(label, icon?, slot).
+pub fn signature_string(signature: Signature, name: str) -> str {
+    let parts: Vec<str> = [if param.kind == .Boolean { "${param.name}?" } else { param.name.clone() } for param in signature.params]
+    for slot in signature.slots { parts.push(if slot.0.is_empty() { "slot" } else { "slot ${slot.0}" }) }
+    "${component_tag(name)}(${std.text.join(parts, ", ")})"
+}
+
+/// Reads a component's signature from the marks on its own layers; the layers of instances inside
+/// it belong to theirs.
+pub fn signature_of(doc: Document) -> Signature {
+    let signature = Signature {}
+    collect_marks(mut signature, doc.root)
+    signature
+}
+
+priv fn collect_marks(mut signature: Signature, node: Node) {
+    if !node.base.prop.is_empty() && signature_param(signature, node.base.prop).is_none() { signature.params.push(param_of(node)) }
+    if node.kind is .Box(box) {
+        if box.slot is .Some(slot) {
+            if signature.slots.find_index({ known => known.0 == slot }).is_none() { signature.slots.push((slot.clone(), node.base.id.clone())) }
+        }
+    }
+    if node.kind is .Instance(_) { return }
+    for child in node.children { collect_marks(mut signature, child) }
+}
+
+/// The text a layer is: a text, or a box around one text such as a padded button.
+pub fn text_of_layer(node: Node) -> Option<view Node> from { node } {
+    match node.kind {
+        .Text(_) => .Some(node),
+        .Box(_) => {
+            if node.children.len() != 1 { return .None }
+            if node.children[0].kind is .Text(_) { .Some(node.children[0]) } else { .None }
+        },
+        _ => .None,
+    }
+}
+
+/// The parameter a marked layer makes.
+pub fn param_of(node: Node) -> Param {
+    let kind: ParamKind = .Boolean
+    let value: str = if node.base.hidden { "false" } else { "true" }
+    if text_of_layer(node) is .Some(layer) {
+        if layer.kind is .Text(text) {
+            kind = .Text
+            value = plain_text(text)
+        }
+    }
+    Param { name: node.base.prop.clone(), kind, default_value: move value, layer: node.base.id.clone() }
+}
+
+/// What a param takes, after its name.
+pub fn param_expects(param: Param) -> str {
+    if param.kind == .Boolean { "shows or hides a layer, so it is true or false" } else { "is a text" }
+}
+
+/// Checks a value given for the param and writes it as instances keep it: true or false, or the
+/// text itself.
+pub fn param_value(param: Param, raw: str) -> Option<str> {
+    if param.kind != .Boolean { return .Some(raw.clone()) }
+    match trim_lower(raw) { "" | "true" => .Some("true"), "false" => .Some("false"), _ => .None }
+}
+
+/// The components a document places directly, in order, without repeats.
+pub fn uses(doc: Document) -> Vec<i64> {
+    let files: Vec<i64> = []
+    collect_uses(mut files, doc.root)
+    files
+}
+
+priv fn collect_uses(mut files: Vec<i64>, node: Node) {
+    if node.kind is .Instance(instance) { if !files.contains(instance.component) { files.push(instance.component) } }
+    for child in node.children { collect_uses(mut files, child) }
+}
+
+/// The ids of a document's instances of a component.
+pub fn instances(doc: Document, file: i64) -> Vec<str> {
+    let out: Vec<str> = []
+    collect_instances(mut out, doc.root, file)
+    out
+}
+
+priv fn collect_instances(mut out: Vec<str>, node: Node, file: i64) {
+    if node.kind is .Instance(instance) { if instance.component == file { out.push(node.base.id.clone()) } }
+    for child in node.children { collect_instances(mut out, child, file) }
+}
+
+/// Whether component `file` places `target`, directly or through others.
+pub fn uses_file(library: Library, file: i64, target: i64) -> bool {
+    let seen: Vec<(i64, u64)> = []
+    uses_file_seen(library, file, target, 0, mut seen)
+}
+
+priv fn uses_file_seen(library: Library, file: i64, target: i64, depth: u64, mut seen: Vec<(i64, u64)>) -> bool {
+    if file == target { return true }
+    if depth > MAX_INSTANCE_DEPTH || seen.contains((file, depth)) { return false }
+    seen.push((file, depth))
+    let component = lookup(library, file) ?? { return false }
+    for used in uses(component.doc) { if uses_file_seen(library, used, target, depth + 1, mut seen) { return true } }
+    false
+}
+
+/// How deep instances nest inside a component, itself counting as `depth`.
+pub fn nesting_depth(library: Library, file: i64, depth: u64) -> u64 {
+    let depths: Map<(i64, u64), u64> = Map.new()
+    nesting_depth_of(library, file, depth, mut depths)
+}
+
+priv fn nesting_depth_of(library: Library, file: i64, depth: u64, mut depths: Map<(i64, u64), u64>) -> u64 {
+    if depths.lookup((file, depth)) is .Some(known) { return known }
+    let component = lookup(library, file) ?? { return depth }
+    if depth > MAX_INSTANCE_DEPTH { return depth }
+    let deepest = depth
+    for used in uses(component.doc) { deepest = std.num.max(deepest, nesting_depth_of(library, used, depth + 1, mut depths)) }
+    depths.insert((file, depth), deepest)
+    deepest
+}
+
+/// A prop name: letters, digits, - and _, starting with a letter.
+pub fn valid_name(name: str) -> bool {
+    if name.is_empty() || name.len() > MAX_PROP_NAME_LENGTH { return false }
+    let first = true
+    for c in name.chars() {
+        let allowed = is_letter(c) || (!first && (is_letter_or_digit(c) || c == '-' || c == '_'))
+        if !allowed { return false }
+        first = false
+    }
+    true
+}
+
+pub fn validate_instance(node: Node, instance: InstanceNode, file_id: i64) fails { Error } {
+    let id = node.base.id.clone()
+    if instance.component <= 0 { fail Error { message: "$ERR_INVALID: instance $id has no component" } }
+    if instance.component == file_id { fail Error { message: "$ERR_CYCLE: instance $id places its own frame" } }
+    for name in instance.props.keys_view() {
+        if !valid_name(name) { fail Error { message: "$ERR_INVALID: instance $id has prop ${quoted(name)}" } }
+    }
+    let filled: Vec<str> = []
+    for child in node.children {
+        let slot: Option<str> = if child.kind is .Box(box) { box.slot.clone() } else { .None }
+        let .Some(name) = slot else { fail Error { message: "$ERR_INVALID: instance $id holds ${child.base.id}, which is not a slot box" } }
+        if filled.contains(name) { fail Error { message: "$ERR_INVALID: instance $id fills slot ${quoted(name)} twice" } }
+        filled.push(name.clone())
+    }
+}
+
+/// Reads the file an `of` names: a frame's root id or its file id.
+pub fn component_file(of: str) -> Option<i64> {
+    let id = trim_text(of)
+    let file: view str = cut_suffix(id, "-0") ?? id
+    css_int(file)
+}
+
+/// The component a tag names, or the one `of` names.
+pub fn resolve_component(library: Library, tag: str, of: str) -> view Component from { library } fails { Error } {
+    if !library.in_project { fail Error { message: "$ERR_UNKNOWN_COMPONENT <$tag>: components only work in a design project" } }
+    let of_id = trim_text(of).to_owned()
+    if !of_id.is_empty() {
+        let .Some(file) = component_file(of_id) else {
+            fail Error { message: "$ERR_UNKNOWN_COMPONENT: of=${quoted(of_id)} is a frame's root id such as 12-0" }
+        }
+        let .Some(component) = lookup(library, file) else {
+            fail Error { message: "$ERR_UNKNOWN_COMPONENT: of=${quoted(of_id)} is not a frame of this project; ls lists them" }
+        }
+        if component_key(component.name) == component_key(tag) { return component }
+    }
+
+    let files = library_named(library, component_key(tag))
+    if files.len() > 1 {
+        let options = std.text.join(["of=\"${root_id(file)}\"" for file in files], " or ")
+        fail Error { message: "$ERR_UNKNOWN_COMPONENT: ${files.len()} frames are named like <$tag>; add $options" }
+    }
+    if files.len() == 1 { if lookup(library, files[0]) is .Some(component) { return component } }
+    fail Error { message: unknown_component(library, tag) }
+}
+
+pub fn unknown_component(library: Library, tag: str) -> str {
+    let key = component_key(tag)
+    let near: Vec<str> = []
+    let all: Vec<str> = []
+    for frame in library.frames {
+        let candidate = component_tag(frame.name)
+        if frame.key.contains(key) || key.contains(frame.key) || edit_distance(key, frame.key) <= SUGGESTION_MAX_EDITS { near.push(candidate.clone()) }
+        all.push(move candidate)
+    }
+    let start = "$ERR_UNKNOWN_COMPONENT <$tag>: no frame has that name"
+    if near.len() > 0 {
+        return "$start; did you mean ${std.text.join(near, ", ")}? A component is a frame, placed by its name in PascalCase"
+    }
+    if all.len() > 0 && all.len() <= MAX_LISTED_COMPONENTS { return "$start. Components are the project's frames: ${std.text.join(all, ", ")}" }
+    "$start. Create the component as a frame first, then place it by its name in PascalCase"
+}
+
+/// An instance as get_tree shows it: Button(label: "Saving…").
+pub fn describe(instance: InstanceNode, library: Library) -> str {
+    let name = "missing component ${root_id(instance.component)}"
+    if instance_component(library, instance) is .Some(component) { name = component_tag(component.name) }
+    let keys = instance.props.keys()
+    keys.sort_by_key({ key => key.clone() })
+    let parts: Vec<str> = ["$key: ${quoted(preview(instance.props.lookup_str(key) ?? "", 30))}" for key in keys]
+    "$name(${std.text.join(parts, ", ")})"
+}
+
+pub fn unknown_param(name: str, signature: Signature, key: str) -> str {
+    if signature.params.len() == 0 {
+        return "$ERR_UNKNOWN_PROP ${quoted(key)}: ${component_tag(name)} takes none; mark a layer of it with data-prop=${quoted(key)}"
+    }
+    let names: Vec<str> = [param.name.clone() for param in signature.params]
+    "$ERR_UNKNOWN_PROP ${quoted(key)}: ${signature_string(signature, name)} takes ${std.text.join(names, ", ")}"
+}
+
+pub fn unknown_slot(name: str, signature: Signature, slot: str) -> str {
+    let tag = component_tag(name)
+    if signature.slots.len() == 0 { return "$ERR_UNKNOWN_SLOT: $tag takes no children; mark a box of it with data-slot" }
+    let named: Vec<str> = [if known.0.is_empty() { "the default slot (children without slot)" } else { known.0.clone() } for known in signature.slots]
+    let what: str = if slot.is_empty() { "default slot" } else { "slot $slot" }
+    "$ERR_UNKNOWN_SLOT: $tag has no $what; it has ${std.text.join(named, ", ")}"
+}
+
+pub fn slot_name(name: str) -> str { if name.is_empty() { "slot" } else { "slot $name" } }
+
+// HTML lowercases tags and ignores /> on elements it doesn't know, so component tags are
+// rewritten before parsing: <Button label="x"/> becomes an instance element that keeps the
+// tag's name and closes where the agent closed it. A tag is a component when it is PascalCase,
+// or lowercase, not an HTML element and named like a frame of the project.
+pub const INSTANCE_TAG: str = "designobo-instance"
+pub const INSTANCE_TAG_ATTR: str = "data-designobo-tag"
+
+pub fn is_component_tag(name: str, library: Library) -> bool {
+    let b: [u8] = name
+    if b.len() == 0 || !std.text.is_ascii_alpha(b[0]) { return false }
+    if std.text.is_ascii_upper(b[0]) { return true }
+    if library.frames.len() == 0 || html_is_atom(lower(name)) || name.contains("-") { return false }
+    let key = component_key(name)
+    library.frames.find_index({ frame => frame.key == key }).is_some()
+}
+
+/// A component tag in a source: the tag itself, and where its name ends.
+priv struct ComponentTag { start: u64, name_end: u64, end: u64, closing: bool }
+
+/// The component tags of `src`; quotes, comments and svg content are passed over.
+priv fn component_tags(src: str, library: Library) -> Vec<ComponentTag> {
+    let b: [u8] = src
+    let out: Vec<ComponentTag> = []
+    let svg_depth: u64 = 0
+    let cursor: u64 = 0
+    while index_byte_from(src, '<', cursor) is .Some(open) {
+        cursor = open
+        if starts_at(src, cursor, "<!--") {
+            cursor = (find_from(src, "-->", cursor + 4) ?? { return out }) + 3
+            continue
+        }
+        let closing = starts_at(src, cursor, "</")
+        let start = if closing { cursor + 2 } else { cursor + 1 }
+        let name_end = start
+        while name_end < b.len() && is_tag_char(b[name_end]) { name_end += 1 }
+        if name_end == start || (name_end < b.len() && !is_html_space(b[name_end]) && b[name_end] != '>' && b[name_end] != '/') {
+            cursor = open + 1
+            continue
+        }
+        let name = src[start..name_end].clone()
+        let end = tag_close(src, name_end) ?? {
+            cursor = open + 1
+            continue
+        }
+        if name.len() == 3 && equal_fold(name, "svg") {
+            if !closing {
+                if !trim_css_end(src[name_end..end]).ends_with("/") { svg_depth += 1 }
+            } else if svg_depth > 0 {
+                svg_depth -= 1
+            }
+        }
+        if svg_depth == 0 && is_component_tag(name, library) {
+            out.push(ComponentTag { start: open, name_end, end: end + 1, closing })
+        }
+        cursor = end + 1
+    }
+    out
+}
+
+/// The tag and the `of` of each component `html` places.
+pub fn placed_components(html: str, library: Library) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for tag in component_tags(html, library) {
+        if tag.closing { continue }
+        let of = html_unescape(tag_value(html[tag.start..tag.end], "of") ?? "", true)
+        out.push((html[tag.start + 1..tag.name_end].clone(), move of))
+    }
+    out
+}
+
+/// A component tag rewritten for the parser: where it is in the rewritten text and where it was
+/// written.
+@derive(Copy)
+pub struct TagShift { pub from: u64, pub to: u64, pub start: u64, pub end: u64 }
+
+/// Marks component tags for the HTML parser, and says where they were.
+pub fn rewrite_component_tags(src: str, library: Library) -> (str, Vec<TagShift>) {
+    let shifts: Vec<TagShift> = []
+    let out = std.text.Builder.with_capacity(src.len() + src.len() / 8)
+    let kept: u64 = 0
+    for tag in component_tags(src, library) {
+        out.push_str(src[kept..tag.start])
+        let from = out.len()
+        if tag.closing {
+            out.push_str("</$INSTANCE_TAG>")
+        } else {
+            let attrs: view str = src[tag.name_end..tag.end - 1]
+            let trimmed = trim_css_end(attrs)
+            let self_closing = trimmed.ends_with("/")
+            out.push_str("<$INSTANCE_TAG $INSTANCE_TAG_ATTR=\"${src[tag.start + 1..tag.name_end]}\"")
+            out.push_str(if self_closing { trimmed[0..trimmed.len() - 1].clone() } else { attrs.to_owned() })
+            out.push_str(if self_closing { "></$INSTANCE_TAG>" } else { ">" })
+        }
+        shifts.push(TagShift { from, to: out.len(), start: tag.start, end: tag.end })
+        kept = tag.end
+    }
+    out.push_str(src[kept..src.len()])
+    (move out.finish(), move shifts)
+}
+
+pub fn is_tag_char(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '-' || c == ':' }
+
+/// HTML as written, component tags included, as nodes with each element's place in `src`, and the
+/// ones at the top. Those have no siblings: what is around them isn't known.
+pub fn parse_source(src: str, library: Library) -> (HtmlTree, Vec<u64>) fails { Error } {
+    if src.len() > MAX_HTML_BYTES { return parse_fragment(src)? }
+    let rewritten = rewrite_component_tags(src, library)
+    let parsed = parse_fragment(rewritten.0)?
+    if rewritten.1.len() > 0 {
+        for i in 0..parsed.0.nodes.len() {
+            if parsed.0.nodes[i].type != .Element { continue }
+            let at = parsed.0.nodes[i].at
+            parsed.0.nodes[i].at = SourceSpan {
+                start: written_offset(rewritten.1, at.start),
+                open_end: written_offset(rewritten.1, at.open_end),
+                close_start: written_offset(rewritten.1, at.close_start),
+                end: written_offset(rewritten.1, at.end),
+            }
+        }
+    }
+    parsed
+}
+
+pub fn parse_fragment(src: str) -> (HtmlTree, Vec<u64>) fails { Error } {
+    if src.len() > MAX_HTML_BYTES {
+        fail limit_error("the HTML is ${src.len() >> 10} KiB, over the limit of ${MAX_HTML_BYTES >> 10} KiB per write; write it in smaller parts")
+    }
+    let tree = html_parse_fragment(src)?
+    let top = html_children(tree, 0)
+    expand_icons(mut tree, 0)
+    for node in top {
+        tree.nodes[node].parent = .None
+        tree.nodes[node].prev_sibling = .None
+        tree.nodes[node].next_sibling = .None
+    }
+    (move tree, move top)
+}
+
+priv fn written_offset(shifts: [TagShift], offset: i64) -> i64 {
+    let at = offset.to_u64()
+    let before: u64 = 0
+    let end = shifts.len()
+    while before < end {
+        let middle = (before + end) / 2
+        if shifts[middle].from <= at { before = middle + 1 } else { end = middle }
+    }
+    if before == 0 { return offset }
+    let shift = shifts[before - 1]
+    if at >= shift.to { return (at - shift.to + shift.end).to_i64() }
+    if at == shift.from { shift.start.to_i64() } else { shift.end.to_i64() }
+}

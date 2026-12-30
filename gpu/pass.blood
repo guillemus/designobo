@@ -1,0 +1,435 @@
+namespace gfx
+
+// Texels past a layer pass's rect that it clears, for blurs and filtering to read.
+priv const LAYER_PAD: u32 = 32
+
+/// How instances map to the target: device = position * scale + offset.
+@derive(Copy, Eq)
+pub struct Camera {
+    pub scale: f32 = 1.0
+    pub offset: [f32; 2] = [0.0, 0.0]
+}
+
+pub const CAMERA_NONE: Camera = Camera {}
+
+/// What a pass's instances read besides their textures.
+@derive(Copy)
+pub struct PassOwn {
+    /// The texture of gradient ramps, 0 for none.
+    pub ramp: u32 = 0
+    pub curves: Storage = Storage {}
+    pub bands: Storage = Storage {}
+}
+
+@derive(Copy)
+pub struct PassOptions {
+    pub camera: Camera = CAMERA_NONE
+    /// Starts from this color (premultiplied) instead of what the target holds.
+    pub clear: Option<[u8; 4]> = .None
+    pub own: PassOwn = PassOwn {}
+    /// What's drawn replaces what it covers instead of blending over it.
+    pub replace: bool = false
+    /// `draw_commands` draws from this buffer's instances (`GpuBuffer.handle`).
+    pub buffer: u32 = 0
+}
+
+@derive(Copy)
+pub struct PassInfo {
+    pub texture: u64 = 0
+    pub replace: bool = false
+    pub instances: u64 = 0
+    pub offset: u64 = 0
+    /// gfx.metal's View: the target's size at 0, the camera's scale and offset at 4 to 6.
+    pub view_of: [f32; 8] = [0.0; 8]
+    pub ramp: u32 = 0
+    pub storage: [u64; 2] = [0, 0]
+    /// Where draws land, in the target's pixels; empty: the whole target.
+    pub scissor: [f32; 4] = [0.0; 4]
+    /// The pass's corner of its texture that it clears, draws and stores; zero: all of it.
+    pub area: [u32; 2] = [0, 0]
+}
+
+// Recording
+
+/// Pushes to the renderer (`push_texture`) go into `batch` until `record_end`.
+pub fn record_begin(mut r: Renderer, mut batch: Batch) {
+    std.mem.swap(mut r.batch, mut batch)
+    batch_begin(mut r.batch)
+    r.recording += 1
+}
+
+pub fn record_end(mut r: Renderer, mut batch: Batch) {
+    batch_close(mut r.batch)
+    std.mem.swap(mut r.batch, mut batch)
+    r.recording -= 1
+}
+
+/// Draws `texture`'s part uv (x0, y0, x1, y1 from 0 to 1) in rect (x, y, w, h).
+pub fn push_texture(mut r: Renderer, texture: u32, rect: [f32; 4], uv: [f32; 4], radius: f32, opacity: f32, clip: [f32; 4]) {
+    if texture == 0 || opacity <= 0.0 || rect[2] <= 0.0 || rect[3] <= 0.0 { return }
+
+    let slot = batch_slot(mut r.batch, texture)
+    batch_push(mut r.batch, Instance {
+        rect
+        radii: [radius; 4]
+        clip
+        uv
+        params: [1.0, 0.0, 0.0, opacity]
+        meta: [InstanceKind.Rect.code(), InstanceFill.Image.code(), slot, 0]
+    })
+}
+
+// Passes
+
+/// Opens a pass on a target, after sending what was uploaded. False, with nothing opened, when the
+/// target can't be drawn on or while recording.
+pub fn pass_begin(mut r: Renderer, target: u32, options: PassOptions) -> bool needs { Metal } {
+    pass_open_on(mut r, target, options, [])
+}
+
+/// Draws a batch now in a pass of its own.
+pub fn draw_batch(mut r: Renderer, mut batch: Batch, target: u32, options: PassOptions) needs { Metal } {
+    batch_close(mut batch)
+    if batch.instances.len() == 0 && options.clear is .None { return }
+
+    if pass_open_on(mut r, target, options, batch.instances) {
+        draw_commands(mut r, batch.commands)
+        pass_end(mut r)
+    }
+}
+
+priv fn pass_open_on(mut r: Renderer, target: u32, options: PassOptions, instances: [Instance]) -> bool needs { Metal } {
+    assert r.pass == 0 && !r.parked
+    let .Some(tex) = texture_at(r, target) else { return false }
+    if r.recording > 0 || !ensure_commands(mut r) { return false }
+
+    let lease = Lease {}
+    let size = instances.len() * INSTANCE_SIZE
+    if size > 0 {
+        let old = r.instance_lease
+        r.instance_lease = lease_room(mut r, old, size)
+        lease = r.instance_lease
+        if lease.buffer == 0 { return false }
+        Metal.buffer_write_instances(lease.buffer, lease.used - size, instances)
+    }
+    flush_uploads(mut r)
+    if r.lost { return false }
+
+    let c = options.clear ?? [0, 0, 0, 0]
+    let clear: [f32; 4] = [c[0].to_f32() / 255.0, c[1].to_f32() / 255.0, c[2].to_f32() / 255.0, c[3].to_f32() / 255.0]
+    let camera = options.camera
+    r.textures[target.to_u64()].bound_serial = r.serial
+    let info = PassInfo {
+        texture: tex.texture
+        replace: options.replace
+        instances: lease.buffer
+        offset: lease.used - size
+        view_of: [tex.w.to_f32(), tex.h.to_f32(), 0.0, 0.0, camera.scale, camera.offset[0], camera.offset[1], 0.0]
+        ramp: options.own.ramp
+        storage: [options.own.curves.buffer, options.own.bands.buffer]
+    }
+    let buffer = kept_buffer(r, options.buffer)
+    if buffer != 0 {
+        r.bound.insert(buffer, r.serial)
+        info.instances = buffer
+        info.offset = 0
+    }
+    r.pass_stack.clear()
+    pass_open(mut r, info, if options.clear is .Some(_) { LOAD_CLEAR } else { LOAD_KEEP }, clear)
+    r.pass != 0
+}
+
+priv fn begin_pass(r: Renderer, texture: u64, level: u32, load: u32, clear: [f32; 4], area: [u32; 2]) -> u64 needs { Metal } {
+    Metal.pass_new(r.commands, texture, level, load, clear, area)
+}
+
+priv fn pass_open(mut r: Renderer, info: PassInfo, load: u32, clear: [f32; 4]) needs { Metal } {
+    r.pass_info = info
+    r.pass = begin_pass(r, info.texture, 0, load, clear, info.area)
+    let pass = r.pass
+    if pass == 0 { return }
+
+    pass_pipeline(r)
+    Metal.pass_fragment_words(pass, [0u32, 0, 0, 0], 0)
+    Metal.pass_viewport(pass, [0.0f32, 0.0, info.view_of[0], info.view_of[1]])
+    Metal.pass_sampler(pass, r.sampler)
+    if info.scissor[2] > 0.0 { pass_set_scissor(r, info.scissor) }
+    for i in 0..2u64 {
+        let buffer = info.storage[i]
+        if buffer != 0 { r.bound.insert(buffer, r.serial) }
+        Metal.pass_fragment_buffer(pass, if buffer != 0 { buffer } else { r.empty_storage }, 1 + i.to_u32())
+    }
+    pass_bind(r)
+}
+
+priv fn pass_pipeline(r: Renderer) needs { Metal } {
+    Metal.pass_pipeline(r.pass, if r.pass_info.replace { r.pipelines.replace } else { r.pipelines.draw })
+}
+
+/// Points the open pass at pass_info's instances and camera.
+priv fn pass_bind(r: Renderer) needs { Metal } {
+    let info = r.pass_info
+    if info.instances != 0 { Metal.pass_instances(r.pass, info.instances, info.offset) }
+    Metal.pass_vertex_view(r.pass, info.view_of)
+}
+
+/// In an open pass: switches between blending and replacing, e.g. to empty cells of an atlas page
+/// before drawing into them.
+pub fn pass_replace(mut r: Renderer, replace: bool) needs { Metal } {
+    if r.pass == 0 { return }
+
+    r.pass_info.replace = replace
+    pass_pipeline(r)
+}
+
+/// In an open pass: only rect (device pixels of the target, whole numbers) is drawn on from now on,
+/// and layers draw only what lands there; an empty rect lifts it.
+pub fn pass_scissor(mut r: Renderer, rect: [f32; 4]) -> bool needs { Metal } {
+    if r.pass == 0 { return false }
+
+    r.pass_info.scissor = rect
+    pass_set_scissor(r, rect)
+    true
+}
+
+/// Whole pixels, kept inside the target as Metal requires; empty: the whole target.
+priv fn pass_set_scissor(r: Renderer, rect: [f32; 4]) needs { Metal } {
+    let w = r.pass_info.view_of[0]
+    let h = r.pass_info.view_of[1]
+    let x0: f32 = 0.0
+    let y0: f32 = 0.0
+    let x1 = w
+    let y1 = h
+    if rect[2] > 0.0 {
+        x0 = std.num.clamp(rect[0], 0.0, w)
+        y0 = std.num.clamp(rect[1], 0.0, h)
+        x1 = std.num.clamp(rect[0] + rect[2], x0, w)
+        y1 = std.num.clamp(rect[1] + rect[3], y0, h)
+    }
+    let area: [u32; 4] = [x0.to_u32(), y0.to_u32(), (x1 - x0).to_u32(), (y1 - y0).to_u32()]
+    // Outside the target: a pixel stands for nothing, as Metal wants an area.
+    if x1 <= x0 || y1 <= y0 { area = [0, 0, 1, 1] }
+    Metal.pass_scissor(r.pass, area)
+}
+
+/// In an open pass: draws texture (premultiplied) 1:1 with its top left at `at` (device pixels,
+/// whole numbers), over what is there, inside clip, times opacity.
+pub fn pass_copy(mut r: Renderer, texture: u32, at: [f32; 2], clip: [f32; 4], opacity: f32) needs { Metal } {
+    let size = texture_size(r, texture)
+    copy_texture(mut r, texture, [at[0], at[1], size[0].to_f32(), size[1].to_f32()], clip, opacity)
+}
+
+priv fn copy_texture(mut r: Renderer, texture: u32, rect: [f32; 4], clip: [f32; 4], opacity: f32) needs { Metal } {
+    if r.pass == 0 { return }
+    let source = texture_bound(mut r, texture)
+
+    let bounds = pass_bounds(r.pass_info)
+    let x0 = std.num.max(std.num.max(rect[0], clip[0]), bounds[0])
+    let y0 = std.num.max(std.num.max(rect[1], clip[1]), bounds[1])
+    let x1 = std.num.min(std.num.min(rect[0] + rect[2], clip[0] + clip[2]), bounds[2])
+    let y1 = std.num.min(std.num.min(rect[1] + rect[3], clip[1] + clip[3]), bounds[3])
+    if x1 <= x0 || y1 <= y0 { return }
+
+    Metal.pass_pipeline(r.pass, r.pipelines.copy)
+    pass_set_scissor(r, [x0, y0, x1 - x0, y1 - y0])
+    Metal.pass_textures(r.pass, [source])
+    Metal.pass_fragment_floats(r.pass, [rect[0], rect[1], opacity, 0.0], 3)
+    Metal.pass_draw(r.pass, 0, 1)
+
+    pass_set_scissor(r, r.pass_info.scissor)
+    pass_pipeline(r)
+}
+
+/// The pass's drawable area as x0, y0, x1, y1: its scissor within the target.
+priv fn pass_bounds(info: PassInfo) -> [f32; 4] {
+    let w = info.view_of[0]
+    let h = info.view_of[1]
+    let s = info.scissor
+    if s[2] <= 0.0 { return [0.0, 0.0, w, h] }
+    [std.num.max(0.0, s[0]), std.num.max(0.0, s[1]), std.num.min(w, s[0] + s[2]), std.num.min(h, s[1] + s[3])]
+}
+
+/// The texture to bind for a handle, noted as in use by this command buffer: a clear pixel when the
+/// handle is free.
+priv fn texture_bound(mut r: Renderer, texture: u32) -> u64 {
+    let .Some(tex) = texture_at(r, texture) else { return r.empty }
+    r.textures[texture.to_u64()].bound_serial = r.serial
+    tex.texture
+}
+
+/// In an open pass: the buffer's instances, drawn by the commands given.
+pub fn draw_buffer(mut r: Renderer, buffer: GpuBuffer, camera: Camera, commands: [DrawCommand]) needs { Metal } {
+    let instances = kept_buffer(r, buffer.handle)
+    if r.pass == 0 || instances == 0 { return }
+
+    r.bound.insert(instances, r.serial)
+    let saved = r.pass_info
+    r.pass_info.instances = instances
+    r.pass_info.offset = 0
+    r.pass_info.view_of[4] = camera.scale
+    r.pass_info.view_of[5] = camera.offset[0]
+    r.pass_info.view_of[6] = camera.offset[1]
+    pass_bind(r)
+    draw_commands(mut r, commands)
+
+    r.pass_info = saved
+    if r.pass != 0 && saved.instances != 0 { pass_bind(r) }
+}
+
+/// In an open pass: runs draw commands over its instances, layer markers included.
+pub fn draw_commands(mut r: Renderer, commands: [DrawCommand]) needs { Metal } {
+    for i in 0..commands.len() {
+        let command = commands[i]
+        // A pass under a layer that ends stays shut when the next command opens a pass anyway.
+        let next_opens = i + 1 < commands.len() && (commands[i + 1].layer > 0 || commands[i + 1].backdrop > 0)
+        if command.layer > 0 {
+            let depth = command.layer.to_u64() - 1
+            let texture = if command.target == 0 && depth < LAYER_DEPTH { r.layers[depth] } else { command.target }
+            let scale = if command.layer_scale > 0.0 { command.layer_scale } else { 1.0 }
+            layer_begin(mut r, texture, command.layer_rect, scale, command.reach)
+        } else if command.layer < 0 {
+            layer_end(mut r, !next_opens)
+        } else if command.backdrop > 0 {
+            backdrop_copy(mut r, command.backdrop.to_u64() - 1, command.layer_rect, !next_opens)
+        } else if command.copy != 0 {
+            copy_texture(mut r, command.copy, command.layer_rect, command.copy_clip, command.copy_opacity)
+        } else {
+            draw(mut r, command)
+        }
+    }
+}
+
+priv fn draw(mut r: Renderer, command: DrawCommand) needs { Metal } {
+    if r.pass == 0 { return }
+
+    let slots: [u64; 16] = [r.empty; 16]
+    let ramp = r.pass_info.ramp
+    slots[0] = texture_bound(mut r, ramp)
+    for i in 0..command.used { slots[i + 1] = texture_bound(mut r, command.textures[i]) }
+    Metal.pass_textures(r.pass, slots)
+    Metal.pass_draw(r.pass, command.first, command.count)
+}
+
+pub fn pass_end(mut r: Renderer) needs { Metal } {
+    r.parked = false
+    while r.pass != 0 && r.pass_stack.len() > 0 { layer_end(mut r, true) }
+    pass_close(mut r)
+}
+
+priv fn pass_close(mut r: Renderer) needs { Metal } {
+    if r.pass != 0 { Metal.pass_end(r.pass) }
+    r.pass = 0
+}
+
+// Layers
+
+/// Reopens a parked pass.
+priv fn pass_unpark(mut r: Renderer) needs { Metal } {
+    if !r.parked { return }
+
+    r.parked = false
+    let info = r.pass_info
+    pass_open(mut r, info, LOAD_KEEP, [0.0; 4])
+}
+
+priv fn layer_begin(mut r: Renderer, texture: u32, rect: [f32; 4], scale: f32, reach: f32) needs { Metal } {
+    if r.pass == 0 && !r.parked { return }
+    let .Some(layer) = texture_at(r, texture) else {
+        pass_unpark(mut r)
+        return
+    }
+
+    assert r.pass_stack.len() < LAYER_DEPTH
+    pass_close(mut r)
+    r.parked = false
+    let under = r.pass_info
+    r.pass_stack.push(under)
+    r.textures[texture.to_u64()].bound_serial = r.serial
+
+    let info = under
+    info.texture = layer.texture
+    info.replace = false
+    info.scissor = layer_scissor(under, rect, scale, reach)
+    // Blurs read a little past the layer's rect: those texels are cleared too.
+    info.area = [
+        std.num.min(layer.w, std.f32.ceil(rect[2] * scale).to_u32() + LAYER_PAD),
+        std.num.min(layer.h, std.f32.ceil(rect[3] * scale).to_u32() + LAYER_PAD),
+    ]
+    info.view_of = [info.area[0].to_f32(), info.area[1].to_f32(), 0.0, 0.0, scale, -rect[0] * scale, -rect[1] * scale, 0.0]
+    pass_open(mut r, info, LOAD_CLEAR, [0.0; 4])
+}
+
+/// Only what lands inside the scissor of the pass under a layer is needed: the same area in the
+/// layer, wider by the reach of what reads it and a pixel for the filtering of the composite.
+priv fn layer_scissor(under: PassInfo, rect: [f32; 4], layer_scale: f32, reach: f32) -> [f32; 4] {
+    let s = under.scissor
+    if s[2] <= 0.0 { return [0.0; 4] }
+
+    let v = under.view_of
+    let scale = if v[4] > 0.0 { v[4] } else { 1.0 }
+    let grow = std.f32.ceil(reach * layer_scale) + 1.0
+    let x0 = std.f32.floor(((s[0] - v[5]) / scale - rect[0]) * layer_scale) - grow
+    let y0 = std.f32.floor(((s[1] - v[6]) / scale - rect[1]) * layer_scale) - grow
+    let x1 = std.f32.ceil(((s[0] + s[2] - v[5]) / scale - rect[0]) * layer_scale) + grow
+    let y1 = std.f32.ceil(((s[1] + s[3] - v[6]) / scale - rect[1]) * layer_scale) + grow
+    [x0, y0, std.num.max(x1 - x0, 1.0), std.num.max(y1 - y0, 1.0)]
+}
+
+/// Without reopen the pass under the layer stays parked, for a pass that follows straight away: it
+/// saves loading and storing its whole target.
+priv fn layer_end(mut r: Renderer, reopen: bool) needs { Metal } {
+    if r.pass == 0 || r.pass_stack.len() == 0 { return }
+
+    pass_close(mut r)
+    r.pass_info = r.pass_stack.pop() ?? PassInfo {}
+    r.parked = true
+    if reopen { pass_unpark(mut r) }
+}
+
+@derive(Copy, Eq)
+priv struct BackdropRegion { src: [u32; 2] = [0, 0], dst: [u32; 2] = [0, 0], size: [u32; 2] = [0, 0] }
+
+/// The target pixels under rect, through the pass's camera, clamped to the target and to the layer
+/// texture they are copied into.
+priv fn backdrop_region(v: [f32; 8], rect: [f32; 4], layer: GpuTexture) -> BackdropRegion {
+    let scale = if v[4] != 0.0 { v[4] } else { 1.0 }
+    let x = std.f32.floor(rect[0] * scale + v[5]).to_i64()
+    let y = std.f32.floor(rect[1] * scale + v[6]).to_i64()
+    let dst_x = std.num.max(0, -x)
+    let dst_y = std.num.max(0, -y)
+    let src_x = std.num.max(0, x)
+    let src_y = std.num.max(0, y)
+    let w = std.f32.ceil(rect[2]).to_i64() - dst_x
+    let h = std.f32.ceil(rect[3]).to_i64() - dst_y
+    w = std.num.min(std.num.min(w, v[0].to_i64() - src_x), layer.w.to_i64() - dst_x)
+    h = std.num.min(std.num.min(h, v[1].to_i64() - src_y), layer.h.to_i64() - dst_y)
+    if w <= 0 || h <= 0 { return BackdropRegion {} }
+    BackdropRegion { src: [src_x.to_u32(), src_y.to_u32()], dst: [dst_x.to_u32(), dst_y.to_u32()], size: [w.to_u32(), h.to_u32()] }
+}
+
+/// Copies the open pass's pixels under rect (in its instances' space) into the layer texture of
+/// depth from its origin; what falls outside the target is left clear.
+priv fn backdrop_copy(mut r: Renderer, depth: u64, rect: [f32; 4], reopen: bool) needs { Metal } {
+    if r.pass == 0 && !r.parked { return }
+    let found: Option<GpuTexture> = if depth < LAYER_DEPTH { texture_at(r, r.layers[depth]) } else { .None }
+    let .Some(layer) = found else {
+        pass_unpark(mut r)
+        return
+    }
+
+    r.textures[r.layers[depth].to_u64()].bound_serial = r.serial
+    pass_close(mut r)
+    r.parked = true
+    let area: [u32; 2] = [
+        std.num.min(layer.w, std.num.max(rect[2], 0.0).to_u32() + LAYER_PAD),
+        std.num.min(layer.h, std.num.max(rect[3], 0.0).to_u32() + LAYER_PAD),
+    ]
+    let clear = begin_pass(r, layer.texture, 0, LOAD_CLEAR, [0.0; 4], area)
+    if clear != 0 { Metal.pass_end(clear) }
+
+    let c = backdrop_region(r.pass_info.view_of, rect, layer)
+    if c.size[0] > 0 {
+        Metal.blit(r.commands, r.pass_info.texture, layer.texture, [c.src[0], c.src[1], c.dst[0], c.dst[1], c.size[0], c.size[1]])
+    }
+    if reopen { pass_unpark(mut r) }
+}

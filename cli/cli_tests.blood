@@ -1,0 +1,63 @@
+namespace cli
+
+priv fn parsed(words: Vec<str>) -> CliArgs fails { design.Error } { cli_parse(words, ["force"])? }
+
+test "flags go anywhere among the words" {
+    let args = parsed(["12", "-x", "-40", "--name=a=b", "two", "-force", "-"])?
+    assert std.text.join(args.positional, " ") == "12 two -"
+    assert args.flag("x") == "-40" && args.flag("name") == "a=b" && args.flag("force") == "1"
+    assert args.words(1) == "two -" && !args.has("y")
+    assert (try { parsed(["-x"])?; "" } catch { design.Error { message } => message }) == "-x needs a value"
+    assert (try { parsed(["-force=maybe"])?; "" } catch { design.Error { message } => message }) == "-force=\"maybe\": true or false"
+}
+
+test "numbers as the parser takes them" {
+    assert parse_finite("1_000.5") == .Some(1000.5) && parse_finite("-0x1F") == .Some(-31.0)
+    assert parse_finite("0x1.8p4") == .Some(24.0)
+    assert parse_finite("inf").is_none() && parse_finite("0x").is_none() && parse_finite("a").is_none()
+}
+
+test "lists in sentences" {
+    assert cli_and([]) == "" && cli_and(["a"]) == "a" && cli_and(["a", "b", "c"]) == "a, b and c"
+    assert std.text.join(id_list("1, 2,,3 "), "|") == "1|2|3"
+}
+
+test "what a command's arguments take" {
+    let (wants, repeats) = usage_wants("PAGE FRAME[-ID] ID[,ID...] [-gap N]")
+    assert wants.len() == 3 && repeats
+    assert wants[0] == .Page && wants[1] == .Items && wants[2] == .Items
+    assert reference_want("[PROJECT]") == .Project && reference_want("TEXT") == .None
+}
+
+test "every command has its help" {
+    for command in cli_cmds() {
+        assert command.brief != ""
+        assert cli_cmd(command.name).is_some()
+    }
+    assert cli_cmd("nothing").is_none()
+}
+
+priv fn arrow(from: i64, to: i64) -> db.ArrowRow { db.ArrowRow { from_frame: from, to_frame: to, color: "ink" } }
+
+test "a flow's main row goes in a line and its branches below or above" {
+    let cells = flow_cells([1, 2, 3, 4, 5], [arrow(1, 2), arrow(2, 3), arrow(2, 4)], [4])
+    assert cell_of(cells, 3) == FlowCell { column: 2 }
+    assert cell_of(cells, 4) == FlowCell { column: 1, row: -1, heading: -1 }
+    assert cell_of(cells, 5) == FlowCell { column: 3 }
+
+    let below = flow_cells([1, 2, 3], [arrow(1, 2), arrow(1, 3)], [])
+    assert cell_of(below, 3) == FlowCell { row: 1, heading: 1 }
+}
+
+test "a flow that goes round ends" {
+    let cells = flow_cells([1, 2, 3], [arrow(1, 2), arrow(2, 1), arrow(3, 1)], [])
+    assert cell_of(cells, 2) == FlowCell { column: 1 } && cell_of(cells, 3) == FlowCell { row: 1, heading: 1 }
+}
+
+test "a PNG has its size and a sum for each part" {
+    let png = pagemap.png_bytes(pagemap.Pixels { w: 2, h: 1, bytes: [1, 2, 3, 0, 4, 5, 6, 0] })
+    assert std.bytes.load_u32_be(png, 16) == 2 && std.bytes.load_u32_be(png, 20) == 1
+    // What every PNG ends with.
+    let end: [u8; 12] = [0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xAE, 0x42, 0x60, 0x82]
+    assert png[png.len() - 12..png.len()] == end[..]
+}

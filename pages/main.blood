@@ -1,0 +1,20 @@
+namespace pages
+
+/// Writes what the pages listed in a file say, one after another: blood run pages.main LIST OUT
+pub fn run_pages() needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    let env = page_env()
+    let out = std.text.Builder.new()
+    for path in std.sys.Fs.read_text(args[0])?.split("\n") {
+        if path.is_empty() { continue }
+        out.push_str("#### $path\n${page_transcript(env, std.sys.Fs.read_text(path)?)}")
+    }
+    let all = move out.finish()
+    std.sys.write_text(args[1], all)?
+}
+
+pub fn page_env() -> design.Env {
+    let env = design.Env.new()
+    for name in ["photo.png", "checker.png", "logo.svg"] { env.images.insert("/assets/$name", design.Dimensions { w: 120.0, h: 80.0 }) }
+    env
+}

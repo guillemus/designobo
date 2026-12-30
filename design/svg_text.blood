@@ -1,0 +1,418 @@
+namespace design
+
+@derive(Copy, Eq, Show)
+pub enum SvgAnchor { Start, Middle, End }
+
+@derive(Copy, Eq, Show)
+pub enum SvgBaseline { Auto, Middle, Central, Hanging, TextTop, TextBottom }
+
+/// A run of svg text, placed in the root's user units; the renderer draws it with the app's fonts,
+/// as resvg is built without text.
+@derive(Eq)
+pub struct SvgLabel {
+    pub text: str = ""
+    /// The baseline's start; when follows, x is an offset from where the last label ended.
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    /// follows continues the previous label's line.
+    pub follows: bool = false
+    pub size: f64 = 0.0
+    pub letter_spacing: f64 = 0.0
+    pub anchor: SvgAnchor = .Start
+    pub baseline: SvgBaseline = .Auto
+    pub family: str = ""
+    pub weight: i64 = 0
+    pub italic: bool = false
+    /// None is currentColor.
+    pub color: Option<Color> = .None
+    pub opacity: f64 = 0.0
+    /// skewed is a rotate or skew transform, drawn without it.
+    pub skewed: bool = false
+}
+
+/// What an element's text takes from it.
+priv struct SvgTextState {
+    m: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+    fill: Option<Color> = .None
+    no_fill: bool = false
+    fill_opacity: f64 = 1.0
+    opacity: f64 = 1.0
+    size: f64 = 16.0
+    letter_spacing: f64 = 0.0
+    anchor: SvgAnchor = .Start
+    baseline: SvgBaseline = .Auto
+    family: str = "Inter"
+    weight: i64 = 400
+    italic: bool = false
+}
+
+priv struct SvgTextWalk {
+    labels: Vec<SvgLabel> = []
+    /// The current text position, in the text element's units.
+    pen: [f64; 2] = [0.0, 0.0]
+    in_run: bool = false
+    /// The text so far ends in a space, or there is none yet.
+    space: bool = false
+}
+
+/// Reads the text of sanitised svg markup (svg_markup's output).
+pub fn svg_labels(tree: HtmlTree, root: u64) -> Vec<SvgLabel> {
+    let walk = SvgTextWalk {}
+    let start = SvgTextState {}
+    start.apply(tree.nodes[root])
+    walk.element(tree, root, start)
+    let SvgTextWalk { labels, .. } = move walk
+    move labels
+}
+
+/// An svg's labels and how its user units map onto its box.
+@derive(Eq)
+pub struct SvgText {
+    pub labels: Vec<SvgLabel> = []
+    /// The viewBox's x, y, w and h; w is 0 without one.
+    pub view: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    /// The width and height the markup was written for.
+    pub size: [f64; 2] = [0.0, 0.0]
+    /// preserveAspectRatio, 0 to 1 on each axis.
+    pub align: [f64; 2] = [0.0, 0.0]
+    pub slice: bool = false
+    /// preserveAspectRatio="none".
+    pub stretch: bool = false
+}
+
+pub fn svg_text(markup: str) -> SvgText {
+    let result = SvgText {}
+    if !markup.contains("<text") { return move result }
+    let tree = try { html_parse_fragment(markup)? } catch { Error { .. } => { return move result } }
+    let found: Option<u64> = .None
+    for id in html_children(tree, 0) { if tree.nodes[id].type == .Element && tree.nodes[id].data == "svg" { found = .Some(id) } }
+    let root = found ?? { return move result }
+    let node = tree.nodes[root]
+
+    result.labels = svg_labels(tree, root)
+    result.align = [0.5, 0.5]
+    result.size = [attr_length(node, "width") ?? 0.0, attr_length(node, "height") ?? 0.0]
+    if view_box(node) is .Some(size) {
+        if html_attr(node, "viewBox") is .Some(value) {
+            let parts = list_fields(value)
+            result.view = [svg_number(parts[0]) ?? 0.0, svg_number(parts[1]) ?? 0.0, size.w, size.h]
+        }
+    }
+
+    if html_attr(node, "preserveAspectRatio") is .Some(value) {
+        let aspect = fields(value)
+        if aspect.len() > 0 {
+            let words: [u8] = aspect[0]
+            if aspect[0] == "none" {
+                result.stretch = true
+            } else if words.len() == 8 {
+                result.align = [align_fraction(words[1..4]), align_fraction(words[5..8])]
+            }
+            result.slice = aspect.len() > 1 && aspect[1] == "slice"
+        }
+    }
+    move result
+}
+
+priv fn align_fraction(name: [u8]) -> f64 {
+    if name == b"Min" { 0.0 } else if name == b"Max" { 1.0 } else { 0.5 }
+}
+
+priv fn attr_is(node: HtmlNode, name: str, value: str) -> bool {
+    if html_attr(node, name) is .Some(attr) { attr.trim_view() == value } else { false }
+}
+
+priv fn SvgTextWalk.element(mut w: SvgTextWalk, tree: HtmlTree, parent: u64, state: SvgTextState) {
+    let at = tree.nodes[parent].first_child
+    while at is .Some(id) {
+        let child = tree.nodes[id]
+        at = child.next_sibling
+        if child.type != .Element { continue }
+        match child.data {
+            "defs" | "clipPath" | "mask" | "symbol" | "marker" | "pattern" | "linearGradient" | "radialGradient" => {}
+            "text" => {
+                let own = state.clone()
+                own.apply(child)
+                w.pen = [0.0, 0.0]
+                w.in_run = false
+                w.space = true
+                let first = w.labels.len()
+                w.run(tree, id, own)
+                while w.labels.len() > first {
+                    let last = w.labels.len() - 1
+                    let end = w.labels[last].text.len()
+                    while end > 0 && w.labels[last].text.byte(end - 1) == ' ' { end -= 1 }
+                    if end < w.labels[last].text.len() { w.labels[last].text = w.labels[last].text[0..end].clone() }
+                    if !w.labels[last].text.is_empty() { break }
+                    w.labels.truncate(last)
+                }
+            }
+            _ => {
+                if attr_is(child, "display", "none") { continue }
+                let own = state.clone()
+                own.apply(child)
+                w.element(tree, id, own)
+            }
+        }
+    }
+}
+
+/// Walks a text element or tspan: text nodes become labels at the pen, x and y move it.
+priv fn SvgTextWalk.run(mut w: SvgTextWalk, tree: HtmlTree, element: u64, state: SvgTextState) {
+    let node = tree.nodes[element]
+    let moved = false
+    if first_length(node, "x", state.size) is .Some(x) {
+        w.pen[0] = x
+        moved = true
+    }
+    if first_length(node, "y", state.size) is .Some(y) {
+        w.pen[1] = y
+        moved = true
+    }
+    let shift = first_length(node, "dx", state.size) ?? 0.0
+    if first_length(node, "dy", state.size) is .Some(dy) {
+        w.pen[1] += dy
+        moved = true
+    }
+    if moved {
+        w.pen[0] += shift
+        shift = 0.0
+        w.in_run = false
+    }
+
+    let at = node.first_child
+    while at is .Some(id) {
+        let child = tree.nodes[id]
+        at = child.next_sibling
+        if child.type == .Text {
+            let text = w.collapse_space(child.data)
+            if text.is_empty() { continue }
+            w.add_label(move text, shift, state)
+            shift = 0.0
+        } else if child.type == .Element && child.data == "tspan" {
+            if attr_is(child, "display", "none") { continue }
+            let own = state.clone()
+            own.apply(child)
+            w.run(tree, id, own)
+        }
+    }
+}
+
+priv fn SvgTextWalk.add_label(mut w: SvgTextWalk, move text: str, shift: f64, state: SvgTextState) {
+    if state.no_fill { return }
+    let m = state.m
+    let scale = std.f64.sqrt(std.f64.abs(m[0] * m[3] - m[1] * m[2]))
+    w.labels.push(SvgLabel {
+        text: move text,
+        x: if w.in_run { shift * m[0] } else { m[0] * w.pen[0] + m[2] * w.pen[1] + m[4] },
+        y: m[1] * w.pen[0] + m[3] * w.pen[1] + m[5],
+        follows: w.in_run,
+        size: state.size * scale,
+        letter_spacing: state.letter_spacing * scale,
+        anchor: state.anchor,
+        baseline: state.baseline,
+        family: state.family.clone(),
+        weight: state.weight,
+        italic: state.italic,
+        color: state.fill,
+        opacity: state.opacity * state.fill_opacity,
+        skewed: m[1] != 0.0 || m[2] != 0.0,
+    })
+    w.in_run = true
+}
+
+/// xml:space default: newlines go, and runs of spaces become one, also across tspans; the text's
+/// own start is trimmed.
+priv fn SvgTextWalk.collapse_space(mut w: SvgTextWalk, text: str) -> str {
+    let out = std.text.Builder.with_capacity(text.len())
+    let b: [u8] = text
+    let n = b.len()
+    let i: u64 = 0
+    while i < n {
+        let c = b[i]
+        if c == '\n' || c == '\r' {
+            i += 1
+        } else if c == ' ' || c == '\t' {
+            if !w.space { out.push_byte(' ') }
+            w.space = true
+            i += 1
+        } else {
+            let from = i
+            while i < n && b[i] != ' ' && b[i] != '\t' && b[i] != '\n' && b[i] != '\r' { i += 1 }
+            out.push_str(text[from..i])
+            w.space = false
+        }
+    }
+    move out.finish()
+}
+
+/// Applies an element's presentation attributes to what its children inherit.
+priv fn SvgTextState.apply(mut s: SvgTextState, node: HtmlNode) {
+    if html_attr(node, "transform") is .Some(transform) { s.m = matrix_mul(s.m, parse_svg_transform(transform)) }
+
+    for attr in node.attrs {
+        let value = attr.value.trim_view()
+        match attr.key {
+            "fill" => { s.apply_fill(value) }
+            "fill-opacity" => { s.fill_opacity = svg_fraction(value) ?? s.fill_opacity }
+            "opacity" => { s.opacity *= svg_fraction(value) ?? 1.0 }
+            "font-size" => { if svg_length(value, s.size) is .Some(size) { if size > 0.0 { s.size = size } } }
+            "letter-spacing" => { s.letter_spacing = if value == "normal" { 0.0 } else { svg_length(value, s.size) ?? s.letter_spacing } }
+            "font-family" => {
+                let family = first_family(value)
+                if !family.is_empty() { s.family = move family }
+            }
+            "font-weight" => { s.weight = svg_weight(value, s.weight) }
+            "font-style" => { s.italic = value == "italic" || value == "oblique" }
+            "text-anchor" => {
+                s.anchor = match value { "start" => .Start, "middle" => .Middle, "end" => .End, _ => s.anchor }
+            }
+            "dominant-baseline" => {
+                s.baseline = match value {
+                    "auto" | "alphabetic" => .Auto,
+                    "middle" => .Middle,
+                    "central" => .Central,
+                    "hanging" => .Hanging,
+                    "text-top" | "text-before-edge" => .TextTop,
+                    "text-bottom" | "text-after-edge" | "ideographic" => .TextBottom,
+                    _ => s.baseline,
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+priv fn SvgTextState.apply_fill(mut s: SvgTextState, value: view str) {
+    let low = lower(value)
+    if low == "none" {
+        s.no_fill = true
+    } else if low == "currentcolor" {
+        s.no_fill = false
+        s.fill = .None
+    } else if low.starts_with("url(") {
+        s.no_fill = false
+        let fallback: Option<Color> = .None
+        if index_byte(value, ')') is .Some(close) { fallback = parse_color(trim_in(value, close + 1, value.len())) }
+        s.fill = .Some(fallback ?? BLACK)
+    } else if parse_color(value) is .Some(color) {
+        s.no_fill = false
+        s.fill = .Some(color)
+    }
+}
+
+priv fn first_family(value: view str) -> str {
+    svg_trim(value, 0, index_byte(value, ',') ?? value.len(), " \t\"'").to_owned()
+}
+
+/// s[from..to] without the characters in `drop` around it.
+priv fn svg_trim(s: view str, from: u64, to: u64, drop: [u8]) -> view str {
+    let b: [u8] = s
+    let start = from
+    let end = to
+    while start < end && std.bytes.find_byte(drop, 0, drop.len(), b[start]) < drop.len() { start += 1 }
+    while end > start && std.bytes.find_byte(drop, 0, drop.len(), b[end - 1]) < drop.len() { end -= 1 }
+    s[start..end]
+}
+
+priv fn svg_weight(value: str, inherited: i64) -> i64 {
+    match value {
+        "normal" => 400,
+        "bold" => 700,
+        "bolder" => if inherited < 600 { 700 } else { 900 },
+        "lighter" => if inherited < 600 { 100 } else { 400 },
+        _ => {
+            let number = css_int(value) ?? 0
+            if number >= 1 && number <= 1000 { number } else { inherited }
+        }
+    }
+}
+
+priv fn svg_number(value: str) -> Option<f64> {
+    let trimmed = value.trim_view()
+    css_number(cut_suffix(trimmed, "px") ?? trimmed)
+}
+
+priv fn svg_fraction(value: view str) -> Option<f64> {
+    let percent = cut_suffix(value, "%")
+    let number = css_number(percent ?? value) ?? { return .None }
+    .Some(std.f64.clamp(if percent.is_some() { number / 100.0 } else { number }, 0.0, 1.0))
+}
+
+priv fn svg_length(text: str, em: f64) -> Option<f64> {
+    let value = text.trim_view()
+    if cut_suffix(value, "em") is .Some(number) { return css_number(number).map { move n => n * em } }
+    if cut_suffix(value, "%") is .Some(number) { return css_number(number).map { move n => n * em / 100.0 } }
+    svg_number(value)
+}
+
+/// The first of a list like x="10 20 30": per-glyph positions take only the first.
+priv fn first_length(node: HtmlNode, name: str, em: f64) -> Option<f64> {
+    let value = html_attr(node, name) ?? { return .None }
+    let parts = list_fields(value)
+    if parts.len() == 0 { .None } else { svg_length(parts[0], em) }
+}
+
+/// The parts of `s` between spaces and commas.
+pub fn list_fields(s: view str) -> Vec<view str> {
+    let out: Vec<view str> = []
+    let b: [u8] = s
+    let start: u64 = 0
+    for i in 0..=b.len() {
+        if i < b.len() && !is_list_separator(b[i]) { continue }
+        if i > start { out.push(move s[start..i]) }
+        start = i + 1
+    }
+    out
+}
+
+priv fn is_list_separator(c: u8) -> bool { c == ',' || css_is_space(c) }
+
+priv fn matrix_mul(m: [f64; 6], n: [f64; 6]) -> [f64; 6] {
+    [
+        m[0] * n[0] + m[2] * n[1],
+        m[1] * n[0] + m[3] * n[1],
+        m[0] * n[2] + m[2] * n[3],
+        m[1] * n[2] + m[3] * n[3],
+        m[0] * n[4] + m[2] * n[5] + m[4],
+        m[1] * n[4] + m[3] * n[5] + m[5],
+    ]
+}
+
+/// Reads an svg transform list into one matrix: a b c d e f.
+pub fn parse_svg_transform(value: view str) -> [f64; 6] {
+    let result: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+    let from: u64 = 0
+    while true {
+        let open = index_byte_from(value, '(', from) ?? { break }
+        let close = index_byte_from(value, ')', open) ?? { break }
+        let name = svg_trim(value, from, open, " \t\n\r,")
+        let a: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let parts = list_fields(value[open + 1..close])
+        let count = std.num.min(parts.len(), 6)
+        for i in 0..count { a[i] = css_number(parts[i]) ?? 0.0 }
+        from = close + 1
+
+        let step: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+        match name {
+            "translate" => { step = [1.0, 0.0, 0.0, 1.0, a[0], a[1]] }
+            "scale" => { step = [a[0], 0.0, 0.0, if count > 1 { a[1] } else { a[0] }, 0.0, 0.0] }
+            "matrix" => { if count == 6 { step = a } }
+            "rotate" => {
+                let angle = a[0] * std.f64.PI / 180.0
+                let cos = std.f64.cos(angle)
+                let sin = std.f64.sin(angle)
+                step = [cos, sin, -sin, cos, 0.0, 0.0]
+                if count == 3 {
+                    step = matrix_mul([1.0, 0.0, 0.0, 1.0, a[1], a[2]], step)
+                    step = matrix_mul(step, [1.0, 0.0, 0.0, 1.0, -a[1], -a[2]])
+                }
+            }
+            "skewX" => { step = [1.0, 0.0, std.f64.tan(a[0] * std.f64.PI / 180.0), 1.0, 0.0, 0.0] }
+            "skewY" => { step = [1.0, std.f64.tan(a[0] * std.f64.PI / 180.0), 0.0, 1.0, 0.0, 0.0] }
+            _ => {}
+        }
+        result = matrix_mul(result, step)
+    }
+    result
+}

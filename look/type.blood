@@ -1,0 +1,139 @@
+namespace look
+
+// The styles of the app's own text, and measuring it with the renderer's text engine.
+
+@derive(Copy, Eq, Show)
+pub enum Variant {
+    Body
+    Meta
+    Label
+    Compact
+    Emphasis
+    Title
+    Heading
+    Display
+}
+
+@derive(Copy, Eq, Show)
+pub enum Tone {
+    Ink
+    Secondary
+    Muted
+    Faint
+    Accent
+    Danger
+    Warning
+    OnAccent
+    Inverse
+}
+
+@derive(Copy, Eq, Show)
+pub enum Weight {
+    Regular
+    Medium
+    Semibold
+    Heading
+    Bold
+}
+
+@derive(Copy, Eq)
+pub struct Text {
+    pub variant: Variant = .Body
+    pub weight: Weight = .Regular
+    pub tone: Tone = .Ink
+    /// Instead of the tone's, unless transparent.
+    pub color: design.Color = design.Color {}
+    /// Instead of the variant's, unless 0; the line grows with it.
+    pub size: f32 = 0.0
+}
+
+/// What a Text comes to.
+@derive(Copy, Eq)
+pub struct Style {
+    pub size: f32
+    pub line: f32
+    pub weight: Weight
+    pub color: design.Color
+}
+
+pub const ELLIPSIS: str = "…"
+
+pub fn type_of(variant: Variant) -> theme.Type {
+    match variant {
+        .Body => theme.TYPE_BODY,
+        .Meta => theme.TYPE_META,
+        .Label => theme.TYPE_LABEL,
+        .Compact => theme.TYPE_COMPACT,
+        .Emphasis => theme.TYPE_EMPHASIS,
+        .Title => theme.TYPE_TITLE,
+        .Heading => theme.TYPE_HEADING,
+        .Display => theme.TYPE_DISPLAY,
+    }
+}
+
+pub fn weight_of(weight: Weight) -> i32 {
+    match weight {
+        .Regular => theme.WEIGHT_REGULAR,
+        .Medium => theme.WEIGHT_MEDIUM,
+        .Semibold => theme.WEIGHT_SEMIBOLD,
+        .Heading => theme.WEIGHT_HEADING,
+        .Bold => theme.WEIGHT_BOLD,
+    }
+}
+
+pub fn tone_color(tone: Tone) -> design.Color {
+    match tone {
+        .Ink => theme.INK,
+        .Secondary => theme.INK_SECONDARY,
+        .Muted => theme.MUTED,
+        .Faint => theme.FAINT,
+        .Accent => theme.ACCENT,
+        .Danger => theme.DANGER,
+        .Warning => theme.WARNING,
+        .OnAccent => theme.WHITE,
+        .Inverse => theme.CANVAS,
+    }
+}
+
+pub fn resolve(text_style: Text) -> Style {
+    let kind = type_of(text_style.variant)
+    let color = if text_style.color.a > 0 { text_style.color } else { tone_color(text_style.tone) }
+    let style = Style { size: kind.size, line: kind.line_height, weight: text_style.weight, color }
+    if text_style.size > 0.0 {
+        style.line = text_style.size * kind.line_height / kind.size
+        style.size = text_style.size
+    }
+    style
+}
+
+/// The renderer's font style for the app's text.
+pub fn font_of(mut t: text.Text, weight: Weight) -> u64 needs { text.TextLib } { text.font_intern(mut t.fonts, theme.FONT, weight_of(weight), false) }
+
+/// How wide a line of text is, px.
+pub fn measure(mut t: text.Text, content: str, text_style: Text) -> f32 needs { text.TextLib } {
+    if content.is_empty() { return 0.0 }
+
+    let style = resolve(text_style)
+    let font = font_of(mut t, style.weight)
+    let shaped = text.shape_plain(mut t.fonts, mut t.shaper, font, content)
+    let width: f32 = 0.0
+    for glyph in text.shaped_glyphs(t.shaper, shaped) { width += glyph.advance }
+    width * style.size
+}
+
+/// The text, or as much of its start as fits in max_w px with an ellipsis after it.
+pub fn fit_text(mut t: text.Text, content: str, max_w: f32, text_style: Text) -> str needs { text.TextLib } {
+    if measure(mut t, content, text_style) <= max_w { return content.clone() }
+
+    let ellipsis_w = measure(mut t, ELLIPSIS, text_style)
+    let bytes: [u8] = content
+    let kept = bytes.len()
+    while kept > 0 {
+        kept -= 1
+        while kept > 0 && bytes[kept] & 0xC0 == 0x80 { kept -= 1 }
+        if measure(mut t, content[0..kept], text_style) + ellipsis_w <= max_w { break }
+    }
+    // With something in front, only the space after the text goes.
+    let trimmed = design.trim_text("|${content[0..kept]}")
+    "${trimmed[1..trimmed.len()]}$ELLIPSIS"
+}

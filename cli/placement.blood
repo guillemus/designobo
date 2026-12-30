@@ -1,0 +1,155 @@
+namespace cli
+
+// Where a frame goes by the flags: beside, above or below another, in a section, or at a point.
+
+priv const PLACE_FLAGS: [str; 4] = ["right-of", "left-of", "below", "above"]
+priv const PLACE_GAP_BESIDE: f64 = 240.0
+priv const PLACE_GAP_STACKED: f64 = 360.0
+priv const PLACE_MAX_TRIES: u64 = 500
+
+@derive(Eq)
+pub struct Placement {
+    anchor: i64 = 0
+    side: str = ""
+    align: str = ""
+    x: Option<f64> = .None
+    y: Option<f64> = .None
+    section: i64 = 0
+}
+
+pub fn Placement.given(placement: Placement) -> bool { placement.side != "" || placement.section != 0 || placement.x.is_some() || placement.y.is_some() }
+
+pub fn Placement.beside(placement: Placement) -> bool { placement.side is "right-of" | "left-of" }
+
+priv fn cli_placement(args: CliArgs) -> Placement fails { design.Error } {
+    let placement = Placement {}
+    for side in PLACE_FLAGS {
+        let value = args.flags.lookup(side) ?? { continue }
+        if placement.side != "" { fail bad("give one of -right-of, -left-of, -below and -above") }
+        placement.anchor = library.parse_id(value) ?? { fail bad("-$side ${design.quoted(value)} is not a frame id") }
+        placement.side = side.clone()
+    }
+
+    let (x, y) = cli_xy(args)?
+    placement.x = x
+    placement.y = y
+    placement.align = args.flag("align")
+    if !(placement.align is "" | "start" | "center" | "end") { fail bad("-align ${design.quoted(placement.align)}: start, center or end") }
+    if args.flags.lookup("in") is .Some(value) {
+        placement.section = library.parse_id(value) ?? { fail bad("-in ${design.quoted(value)} is not a section id") }
+    }
+    placement
+}
+
+priv fn placement_check(designs: library.Designs, page: i64, placement: Placement) fails { design.Error } {
+    if placement.side != "" {
+        let anchor = library.find_design(designs, placement.anchor)
+        if placement.anchor == page && anchor.is_none() { fail bad("-${placement.side} takes a frame, view or note id; ${placement.anchor} is the page") }
+        if !on_page(designs, anchor, page) { fail bad("no frame ${placement.anchor} on page $page") }
+    }
+    if placement.section != 0 {
+        if !on_page(designs, library.find_design(designs, placement.section), page) || section_on(designs, placement.section) == 0 {
+            fail bad("no section ${placement.section} on page $page")
+        }
+    }
+}
+
+priv fn on_page(designs: library.Designs, at: Option<u64>, page: i64) -> bool { if at is .Some(found) { designs.frames[found].page == page } else { false } }
+
+/// Moves a frame of the board where `placement` says, clear of the others.
+priv fn place(mut s: Session, mut board: Board, id: i64, placement: Placement) needs { App } fails { design.Error, db.Error } {
+    placement_check(board.designs, board.page, placement)?
+    if placement.section != 0 && board.is_section(id) { fail bad("frame $id is a section; sections don't nest") }
+
+    if placement.side == "" {
+        let x = placement.x ?? board.frame(id).x
+        let y = placement.y ?? board.frame(id).y
+        move_to(mut board, id, x, y)
+    } else {
+        if placement.anchor == id { fail bad("a frame can't sit beside itself") }
+        place_beside(mut board, id, placement)
+    }
+    if placement.section != 0 { set_parent(mut board, id, placement.section) }
+    if board.section(id) is .Some(section) { fit_section(mut s, mut board, section)? }
+}
+
+priv fn place_beside(mut board: Board, id: i64, placement: Placement) {
+    let own = board.area(id)
+    let group = board.group(id)
+    let offset_x = group.x - own.x
+    let offset_y = group.y - own.y
+    let home = board.section(placement.anchor)
+
+    let anchor = board.area(placement.anchor)
+    let around = if placement.beside() { anchor } else { board.group(placement.anchor) }
+    let wanted = pagemap.Area { x: 0.0, y: 0.0, w: group.w, h: group.h }
+    if placement.beside() {
+        wanted.y = aligned(placement.align, anchor.y, anchor.h, own.h) + offset_y
+    } else {
+        wanted.x = aligned(placement.align, anchor.x, anchor.w, own.w) + offset_x
+    }
+    wanted = put_past(wanted, around, placement.side)
+
+    let own_children = board.children(id)
+    for _ in 0..PLACE_MAX_TRIES {
+        let hit = place_hit(board, id, own_children, home, placement, wanted) ?? { break }
+        wanted = put_past(wanted, hit, placement.side)
+    }
+    move_to(mut board, id, wanted.x - offset_x, wanted.y - offset_y)
+
+    if home is .Some(section) {
+        if placement.section == 0 && !board.is_section(id) && board.frame(id).parent != section { set_parent(mut board, id, section) }
+    }
+}
+
+/// Where something `size` long starts along an anchor.
+priv fn aligned(align: str, start: f64, length: f64, size: f64) -> f64 {
+    match align {
+        "center" => start + (length - size) / 2.0,
+        "end" => start + length - size,
+        _ => start,
+    }
+}
+
+/// `area` moved past another to a side of it.
+priv fn put_past(area: pagemap.Area, other: pagemap.Area, side: str) -> pagemap.Area {
+    let out = area
+    match side {
+        "right-of" => { out.x = other.x + other.w + PLACE_GAP_BESIDE },
+        "left-of" => { out.x = other.x - PLACE_GAP_BESIDE - area.w },
+        "below" => { out.y = other.y + other.h + PLACE_GAP_STACKED },
+        _ => { out.y = other.y - PLACE_GAP_STACKED - area.h },
+    }
+    out
+}
+
+/// The first frame in the way of `wanted`: where it is.
+priv fn place_hit(board: Board, id: i64, own_children: Vec<i64>, home: Option<i64>, placement: Placement, wanted: pagemap.Area) -> Option<pagemap.Area> {
+    for other in board.frames() {
+        if other == id || board.frame(other).kind == "title" || own_children.contains(other) { continue }
+        let is_section = board.is_section(other)
+        if is_section && (home == .Some(other) || other == placement.section) { continue }
+        // What's on a frame goes where it goes.
+        if board.is_note(other) { if board.find(board.frame(other).parent) is .Some(owner) { if !library.is_section(board.designs.frames[owner]) { continue } } }
+
+        let area = if is_section || (placement.beside() && other == placement.anchor) { board.area(other) } else { board.group(other) }
+        if areas_hit(wanted, area, -1.0) { return .Some(area) }
+    }
+    .None
+}
+
+/// Puts a frame just added where the flags say, if they name a frame or a section.
+priv fn cli_place_new(mut s: Session, page: i64, mut designs: library.Designs, at: u64, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    let placement = cli_placement(args)?
+    if placement.side == "" && placement.section == 0 { return }
+
+    let id = designs.frames[at].id
+    let board = board_open(mut s, page)?
+    if board.find(id).is_none() { fail bad("no frame $id") }
+    place(mut s, mut board, id, placement)?
+    board_save(mut s, mut board)?
+
+    designs.frames[at].x = board.frame(id).x
+    designs.frames[at].y = board.frame(id).y
+    designs.frames[at].parent = board.frame(id).parent
+}

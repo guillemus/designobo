@@ -1,0 +1,164 @@
+namespace drive
+
+// Commands that save the tests from starting a process per question:
+//
+//   designobo batch                    CLI commands from stdin, [{"args": [...], "stdin": "..."}, ...]
+//   designobo pixels ...               see pixels.blood
+
+/// Ends every command of the batch, followed by its exit code.
+const BATCH_MARK: str = "\u{1e}"
+const BATCH_MAX: u64 = 1 << 30
+
+/// --timeout: ends a CLI command that hangs.
+pub fn timeout_start(seconds: i64) needs { Native } { if seconds > 0 { timeout(seconds.to_u32()) } }
+
+fn timeout(seconds: u32) needs { Native } {
+    let _ = Native.signal(SIGALRM, Native.timed_out_fn().raw())
+    let _ = Native.alarm(seconds)
+}
+
+const SIGALRM: i32 = 14
+
+/// A lock file, or minus the error.
+fn slot_open(path: str) -> Result<i32, std.os.Errno> needs { Native } {
+    try Native.open_path(c_text(path), O_CREAT | O_RDWR | O_CLOEXEC, 384u32)
+}
+
+/// 1 once it's ours, 0 while another process has it, or the error. flock, as lockf(1) takes those.
+fn slot_try(fd: i32) -> Result<i32, std.os.Errno> needs { Native } {
+    match try Native.flock(fd, LOCK_EX | LOCK_NB) {
+        .Ok(_) => .Ok(1),
+        .Err(e) => if would_block(e) || interrupted(e) { .Ok(0) } else { .Err(e) },
+    }
+}
+
+/// Makes a text the standard input, through a file: a pipe would block on a long one.
+fn stdin_text(text: [u8]) -> bool needs { Native } {
+    let file = Native.tmpfile()
+    if file == 0 { return false }
+    let wrote = if text.len() > 0 { Native.fwrite(text, 1, text.len(), file) == text.len() } else { true }
+    let flushed = wrote && Native.fflush(file) == 0
+    Native.rewind(file)
+    let duped = flushed && Native.dup2(Native.fileno(file), 0) >= 0
+    let _ = Native.fclose(file)
+    duped
+}
+
+const O_RDWR: i32 = 0x0002
+const LOCK_EX: i32 = 0x02
+const LOCK_NB: i32 = 0x04
+
+// How many test processes may have the GPU open at once: 5 of any kind, and a CLI command that draws. A case's app keeps
+// its slot while its commands draw, so they have one of their own besides, or all could wait on each other. The other
+// tests take the apps' slots through with-gpu-slot in tools/lib.nu, which has the same count.
+const GPU_APPS: u64 = 5
+const GPU_COMMANDS: u64 = 1
+const GPU_SLOT_POLL_MS: i64 = 5
+/// As long as a whole suite may keep them. Past it something holds one that shouldn't.
+const GPU_SLOT_WAIT_S: u64 = 180
+/// What lockf(1) exits with when it can't have the lock.
+const GPU_SLOT_BUSY: u8 = 75
+
+/// With --gpu-slots, waits for a slot before the GPU is opened. The process keeps it, and the system frees it
+/// however the process ends. Gives what to exit with if there's none.
+pub fn gpu_slot_take(config: config.Config, for_app: bool) -> Option<u8> needs { Native, std.sys.Clock, std.sys.Stdio } {
+    let folder = config.gpu_slots
+    if folder == "" || (for_app && config.null_gpu) { return .None }
+
+    // A command takes an app's when its own is taken: it waits for nobody while it has it.
+    let names: Vec<str> = []
+    if !for_app { for i in 0..GPU_COMMANDS { names.push("$folder/command-$i") } }
+    for i in 0..GPU_APPS { names.push("$folder/app-$i") }
+    let slots: Vec<i32> = []
+    for name in names {
+        let slot = match slot_open(name) {
+            .Ok(fd) => fd,
+            .Err(e) => return slot_fail("can't open the GPU slot $name: ${error_text(e)}"),
+        }
+        slots.push(slot)
+    }
+
+    // Waiting for others isn't the command's own time: what was left of it goes on afterwards.
+    let seconds_left = Native.alarm(0)
+    let started = std.perf.now_ns()
+    while true {
+        let taken = for slot in slots {
+            let got = match slot_try(slot) {
+                .Ok(value) => value,
+                .Err(e) => return slot_fail("can't lock a GPU slot of $folder: ${error_text(e)}"),
+            }
+            if got > 0 { break true }
+        } else { false }
+        if taken { break }
+        if std.perf.now_ns() - started > GPU_SLOT_WAIT_S * 1_000_000_000 {
+            return slot_fail("no GPU slot came free in 3m0s: other tests hold every one of $folder (lsof $folder/* lists them)")
+        }
+        std.sys.Clock.sleep(std.time.millis(GPU_SLOT_POLL_MS))
+    }
+    let _ = Native.alarm(seconds_left)
+
+    // The harness gives the app its time to start from here on.
+    if for_app { print("designobo: has a GPU slot\n") }
+    .None
+}
+
+fn slot_fail(message: str) -> Option<u8> needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("designobo: $message")
+    .Some(GPU_SLOT_BUSY)
+}
+
+/// Whether a CLI command draws with the GPU: the others open the renderer only to measure.
+pub fn command_draws(command: str) -> bool { command is "screenshot" | "board" }
+
+pub struct BatchCommand {
+    pub args: Vec<str> = []
+    pub stdin: str = ""
+}
+
+pub fn batch_parse(source: [u8]) -> Vec<BatchCommand> fails { std.json.Bad } {
+    let list = std.json.Cursor.new(source)
+    let out: Vec<BatchCommand> = []
+    while list.next_elem()? is .Some(entry) {
+        let command = BatchCommand {}
+        if entry.opt_field("args")? is .Some(found) {
+            let args = found
+            while args.next_elem()? is .Some(word) { command.args.push(word.as_str()?) }
+        }
+        if entry.opt_field("stdin")? is .Some(text) { command.stdin = text.as_str()? }
+        out.push(move command)
+    }
+    out
+}
+
+/// `designobo batch`: runs each command, on a connection of its own. `run` gives a command's error, or nothing.
+pub fn batch_main(config: config.Config, run: |str, Vec<str>| -> Option<str> from {}) -> u8 needs { Native, std.sys.Clock, std.sys.Stdio } {
+    let bad = "designobo: batch takes a JSON list of {args, stdin}"
+    let source = std.sys.Stdio.read_all_bytes(BATCH_MAX) ?? {
+        std.sys.Stdio.eprintln(bad)
+        return 2
+    }
+    let commands = batch_parse(source.view_of()) ?? {
+        std.sys.Stdio.eprintln(bad)
+        return 2
+    }
+    if (commands.any({ one => one.args.len() > 0 && command_draws(one.args[0]) })) {
+        if gpu_slot_take(config, false) is .Some(code) { return code }
+    }
+
+    let exit: u8 = 0
+    for command in commands {
+        if command.args.len() == 0 { continue }
+        if !stdin_text(std.bytes.of_str(command.stdin)) {
+            std.sys.Stdio.eprintln("designobo: can't give the command its stdin")
+            return 2
+        }
+        let code: u8 = 0
+        if run(command.args[0], command.args[1..command.args.len()].to_vec()) is .Some(error) {
+            print("designobo: $error\n")
+            code = 1
+            exit = 1
+        }
+        print("$BATCH_MARK$code\n")
+    }
+    exit
+}

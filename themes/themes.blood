@@ -1,0 +1,309 @@
+namespace themes
+
+// The theme tab and the theme editor: what they remember and what their widgets say.
+
+pub enum Msg {
+    /// The inspector's tabs: the theme's, or the design's.
+    Tab(bool)
+    Dark(bool)
+    /// A theme of the menu, by its place in it.
+    Choose(u64)
+    Rename
+    Renamed(str)
+    Duplicate
+    New
+    Paste
+    Guidelines(str)
+    Save
+    Discard
+    FrameMode { frame: i64, dark: bool }
+    Pop { kind: PopKind, name: str, anchor: ui.Rect }
+    PopClose
+    Slide { slider: Slider, value: f64 }
+    SlideTyped { slider: Slider, typed: str }
+    SlideEnd
+    ValueTyped { name: str, typed: str }
+    EditorName(str)
+    EditorEmail(str)
+    EditorGuidelines(str)
+    EditorSave
+    /// Escape: closes one thing at a time.
+    EditorBack
+    /// Cancel, or a press beside the editor.
+    EditorClose
+}
+
+/// The app's message, which holds these screens'.
+pub trait Host { fn from_themes(move m: Msg) -> Self }
+
+pub struct State {
+    /// The inspector shows the theme's tab.
+    tab: bool = false
+    /// The mode the tab shows and edits.
+    dark: bool = false
+    choices: Vec<Choice> = []
+    /// The menu of themes was open in the last turn.
+    choosing: bool = false
+    naming: Naming = .No
+    /// The name's field was drawn in the last turn.
+    naming_drawn: bool = false
+    /// What waits for the dialog about unsaved changes.
+    waiting: Option<Waiting> = .None
+    paste: bool = false
+    editor: Editor = Editor {}
+    pop: Option<Pop> = .None
+    /// The slider being dragged.
+    sliding: Option<Slider> = .None
+    /// The popover was opened in this turn, so this turn's press isn't outside it.
+    pop_fresh: bool = false
+    /// Where the left button went down since the last `tick`.
+    pressed_at: Option<ui.canvas.Pt> = .None
+}
+
+/// The theme's name is a field, which hasn't had the focus yet or has it.
+@derive(Copy, Eq)
+enum Naming { No, Starts, Typing }
+
+struct Waiting {
+    action: Action
+    /// The dialog has been seen, so it's over when it isn't there. Without changes there's nothing to ask.
+    asked: bool = false
+}
+
+/// Whether the inspector is on the theme's tab.
+pub fn on_tab(s: State) -> bool { s.tab }
+
+/// Whether the theme's tab is on screen, with a theme in it.
+pub fn tab_shown(s: State, a: core.App) -> bool { a.screen == .Editor && core.inspector_shown(a) && s.tab && a.designs.env.theme.is_some() }
+
+/// What the pickers can't see: give it to them before their `tick`.
+pub fn shown(s: State, a: core.App) -> pickers.ThemeShown {
+    pickers.ThemeShown { tab: tab_shown(s, a), shadows: pop_is(s, .Shadows), dark: if s.editor.open { s.editor.dark } else { s.dark } }
+}
+
+/// Puts what was picked in the theme being edited.
+pub fn picked(mut s: State, mut a: core.App, change: pickers.Change) needs { core.Host } {
+    match change {
+        .ThemeColor { name, color } => color_set(mut s, mut a, name, color)
+        .ThemeFont { slot, family } => value_set(mut s, mut a, slot, font_stack(family, slot))
+        .ThemeTab => s.tab = true
+    }
+}
+
+/// A picker is about to open: the popover of a theme's value gives way, unless it's the shadows' own colour.
+/// Call it with each message for `pickers.on`, before it.
+pub fn picker_asked(mut s: State, m: pickers.Msg) {
+    match m {
+        .OpenColor(ask) => { if ask.target is .ThemeVar(name) { if name != "shadow-color" { s.pop = .None } } }
+        .OpenFont(ask) => { if ask.target is .ThemeVar(_) { s.pop = .None } }
+        _ => {}
+    }
+}
+
+/// The fonts the theme's tab and the editor show.
+pub fn faces(s: State, a: core.App) -> Vec<pickers.FaceWant> {
+    let wants: Vec<pickers.FaceWant> = []
+    if tab_shown(s, a) {
+        for name in ["font-sans", "font-serif", "font-mono"] {
+            let family = family_of(a.designs.env.theme, name, s.dark)
+            if family != "" { wants.push(pickers.FaceWant { family }) }
+        }
+        wants.push(pickers.FaceWant { family: pickers.MONO_FONT.clone() })
+    }
+    if !s.editor.open { return wants }
+    let sans = family_of(s.editor.draft, "font-sans", s.editor.dark)
+    for weight in [400i64, 500, 600, 700] { wants.push(pickers.FaceWant { family: sans.clone(), weight }) }
+    wants.push(pickers.FaceWant { family: family_of(s.editor.draft, "font-serif", s.editor.dark) })
+    wants.push(pickers.FaceWant { family: mono_of(s.editor.draft, s.editor.dark) })
+    [want.clone() for want in wants if want.family != ""]
+}
+
+/// Whether "Paste CSS variables" waits for the clipboard: then give its text to `pasted`.
+pub fn paste_take(mut s: State) -> bool { std.mem.replace(mut s.paste, false) }
+
+/// The left button went down there, on whatever it was: what's open closes with a press elsewhere. Call it before `tick`.
+pub fn press(mut s: State, x: f32, y: f32) { s.pressed_at = .Some(ui.canvas.Pt { x, y }) }
+
+/// Works out what the drawing needs. Call it once a turn, before the canvas is snapped for drawing.
+pub fn tick(mut s: State, mut a: core.App, mut k: kit.State) needs { core.Host, library.Native } {
+    a.over.theme_editor = s.editor.open
+    let pressed = std.mem.take(mut s.pressed_at)
+
+    let choosing = k.is_open(THEME_MENU)
+    if choosing && !s.choosing { s.choices = choices_load(mut a) }
+    s.choosing = choosing
+
+    waiting_tick(mut s, mut a)
+    naming_tick(mut s, mut a, k, pressed)
+    if !s.editor.open && !tab_shown(s, a) { s.pop = .None }
+    pop_tick(mut s, a, pressed)
+    s.pop_fresh = false
+    if s.pop.is_none() { s.sliding = .None }
+    if s.editor.fresh {
+        s.editor.fresh = false
+        k.scroll_to(EDITOR_SCROLL, 0.0)
+    }
+}
+
+/// Does what waited for the dialog, once it was answered: with the changes saved or gone. Cancelled, they're still there.
+priv fn waiting_tick(mut s: State, mut a: core.App) needs { core.Host, library.Native } {
+    let waiting = std.mem.take(mut s.waiting) ?? { return }
+    if a.over.dialog { waiting.asked = true }
+    if a.over.dialog || !waiting.asked {
+        s.waiting = .Some(move waiting)
+        return
+    }
+    if core.theme_change_count(a) == 0 { action_run(mut s, mut a, waiting.action) }
+}
+
+/// The name's field goes away when it's left, however that is.
+priv fn naming_tick(mut s: State, mut a: core.App, k: kit.State, pressed: Option<ui.canvas.Pt>) needs { core.Host } {
+    if s.naming == .No {
+        s.naming_drawn = false
+        return
+    }
+    if a.designs.env.theme.is_none() || !tab_shown(s, a) {
+        // The field was drawn last turn and isn't this turn: save what was typed, as leaving it does.
+        theme_name_finish(mut s, mut a, k)
+        s.naming = .No
+        s.naming_drawn = false
+        return
+    }
+    let inside = core.inspector_rect(a)
+    let left = pressed is .Some(at) && !(at.x >= inside.x && at.y - inside.y - TABS_H >= 0.0 && at.y - inside.y - TABS_H < 56.0)
+    if s.naming == .Typing && (!k.editing() || left) {
+        theme_name_finish(mut s, mut a, k)
+        s.naming = .No
+        s.naming_drawn = false
+    } else if k.editing() { s.naming = .Typing }
+    if s.naming != .No { s.naming_drawn = true }
+}
+
+/// The name's field started, was drawn, and isn't drawn this turn: save what was typed.
+priv fn theme_name_finish(mut s: State, mut a: core.App, k: kit.State) needs { core.Host } {
+    if s.naming != .Typing || !s.naming_drawn || k.escaped { return }
+    let typed = k.editing_value(NAME_SCOPE) ?? { return }
+    theme_rename(mut a, typed)
+}
+
+/// A key nothing took: whether it's one of these screens'.
+pub fn key(mut s: State, mut a: core.App, mut k: kit.State, pressed: core.Shortcut) -> bool needs { core.Host } {
+    if pressed != core.shortcut_of(core.NO_MODS, .Escape) || a.over.dialog || a.over.picking { return false }
+    if s.pop.is_none() && !s.editor.open { return false }
+    editor_back(mut s, mut a)
+    true
+}
+
+priv fn editor_back(mut s: State, mut a: core.App) {
+    if a.over.picking { core.ask(mut a, .ClosePickers) } else if s.pop.is_some() { s.pop = .None } else { editor_close(mut s, mut a) }
+}
+
+/// Menus, popovers and the theme editor, over every screen.
+pub fn draw_over<M: Host + pickers.Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, p: pickers.State, k: kit.State, mut v: ui.View<M>) {
+    if s.editor.open { editor_draw(s, a, p, k, mut v) } else if a.screen == .Editor { theme_menu(s, a, k, mut v) }
+    pop_draw(s, a, p, k, mut v)
+}
+
+pub fn on(mut s: State, mut a: core.App, mut k: kit.State, move m: Msg) needs { core.Host } {
+    match move m {
+        .Tab(theme) => s.tab = theme
+        .Dark(dark) => {
+            if s.editor.open { s.editor.dark = dark } else { s.dark = dark }
+            core.ask(mut a, .ClosePickers)
+        }
+        .Choose(at) => choose(mut s, mut a, at)
+        .Rename => s.naming = .Starts
+        .Renamed(name) => {
+            let was = s.naming
+            s.naming = .No
+            if was != .No { theme_rename(mut a, name) }
+        }
+        .Duplicate => action_start(mut s, mut a, .Duplicate)
+        .New => action_start(mut s, mut a, .New)
+        .Paste => action_start(mut s, mut a, .Paste)
+        .Guidelines(text) => core.theme_guidelines_set(mut a, text)
+        .Save => { let _ = core.theme_draft_save(mut a) }
+        .Discard => core.theme_draft_drop(mut a)
+        .FrameMode { frame, dark } => frame_mode_set(mut a, frame, dark)
+        .Pop { kind, name, anchor } => pop_toggle(mut s, mut a, kind, name, anchor)
+        .PopClose => s.pop = .None
+        .Slide { slider, value } => {
+            s.sliding = .Some(slider)
+            slider_set(mut s, mut a, slider, value)
+        }
+        .SlideTyped { slider, typed } => slider_typed(mut s, mut a, slider, typed)
+        .SlideEnd => s.sliding = .None
+        .ValueTyped { name, typed } => {
+            let value = typed.trim().clone()
+            if value != "" && value != value_of(s, a, name) { value_set(mut s, mut a, name, value) }
+        }
+        .EditorName(name) => s.editor.name = name
+        .EditorEmail(email) => s.editor.email = email
+        .EditorGuidelines(text) => s.editor.guidelines = text
+        .EditorSave => editor_save(mut s, mut a)
+        .EditorBack => editor_back(mut s, mut a)
+        .EditorClose => editor_close(mut s, mut a)
+    }
+}
+
+/// Sets a value in the editor's draft when it's open, else in the project's theme's.
+fn value_set(mut s: State, mut a: core.App, name: str, value: str) {
+    if !s.editor.open {
+        core.theme_draft_set(mut a, name, value, s.dark)
+        return
+    }
+    let draft = std.mem.take(mut s.editor.draft) ?? { return }
+    let var = draft.vars.lookup(name) ?? design.ThemeVar {}
+    if s.editor.dark && (var.dark != "" || !core.is_mode_free(name)) { var.dark = value.clone() } else { var.light = value.clone() }
+    draft.vars.insert(name.clone(), move var)
+    s.editor.draft = .Some(move draft)
+}
+
+/// A value as it's written, in the mode being edited.
+fn value_of(s: State, a: core.App, name: str) -> str {
+    (if s.editor.open { design.theme_value(s.editor.draft, name, s.editor.dark) } else { design.theme_value(a.designs.env.theme, name, s.dark) }) ?? ""
+}
+
+fn px_of(s: State, a: core.App, name: str, fallback: f64) -> f64 {
+    if s.editor.open { theme_px(s.editor.draft, name, s.editor.dark, fallback) } else { theme_px(a.designs.env.theme, name, s.dark, fallback) }
+}
+
+fn color_set(mut s: State, mut a: core.App, name: str, color: design.Color) {
+    if name == "shadow-color" {
+        let was = shadow_color(s, a)
+        if [was.r, was.g, was.b] == [color.r, color.g, color.b] { return }
+        shadows_set(mut s, mut a, percent_value(s, a, "shadow-softness", 50.0), percent_value(s, a, "shadow-strength", 100.0), color)
+        return
+    }
+    let value = pickers.css_color(color)
+    if value != value_of(s, a, name) { value_set(mut s, mut a, name, value) }
+}
+
+fn percent_value(s: State, a: core.App, name: str, fallback: f64) -> f64 { pickers.percent_of(value_of(s, a, name)) ?? fallback }
+
+/// The colour the shadows are made of.
+fn shadow_color(s: State, a: core.App) -> design.Color {
+    (if s.editor.open { design.theme_color(s.editor.draft, "shadow-color", s.editor.dark) } else { design.theme_color(a.designs.env.theme, "shadow-color", s.dark) }) ?? theme.BLACK
+}
+
+/// Writes every shadow again from the three values they're made of.
+fn shadows_set(mut s: State, mut a: core.App, softness: f64, strength: f64, color: design.Color) {
+    value_set(mut s, mut a, "shadow-softness", "${pickers.format_num(softness)}%")
+    value_set(mut s, mut a, "shadow-strength", "${pickers.format_num(strength)}%")
+    value_set(mut s, mut a, "shadow-color", pickers.css_color(design.Color { a: 255, ..color }))
+    for i in 0..SHADOW_LEVELS.len() { value_set(mut s, mut a, SHADOW_LEVELS[i].0, shadow_css(i, softness, strength, color)) }
+}
+
+/// The font list a family goes in, for a slot such as "font-serif".
+fn font_stack(family: str, slot: str) -> str {
+    let fallback = match slot { "font-serif" => "serif", "font-mono" => "monospace", _ => "sans-serif" }
+    if family.contains(",") || family.contains("'") || family.contains("\"") { return family.clone() }
+    if family.contains(" ") { "'$family', $fallback" } else { "$family, $fallback" }
+}
+
+fn family_of(vars: Option<design.Theme>, name: str, dark: bool) -> str { font_family_of(design.theme_value(vars, name, dark) ?? "") }
+
+fn mono_of(vars: Option<design.Theme>, dark: bool) -> str {
+    let family = family_of(vars, "font-mono", dark)
+    if family == "" { pickers.MONO_FONT.clone() } else { family }
+}

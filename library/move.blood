@@ -1,0 +1,17 @@
+namespace library
+
+// Moving frames between projects.
+
+/// Detaches every instance of `files` the frame at `at` writes, into what detaching makes of it.
+pub fn detach_placed(mut designs: Designs, mut c: db.Conn, at: u64, files: Vec<i64>, mut detaching: Detaching) needs { Data } fails { design.Error } {
+    for _ in 0..design.MAX_NODES {
+        let instance = placed_instance(detaching_doc(designs, detaching, at), files) ?? { return }
+        detach_in(mut designs, mut c, at, instance, mut detaching)?
+    }
+}
+
+/// An instance `doc` writes of a frame that isn't in the project.
+pub fn foreign_instance(designs: Designs, doc: design.Document) -> Option<str> {
+    for node in written_instances(doc) { if find_design(designs, node.1).is_none() { return .Some(node.0.clone()) } }
+    .None
+}

@@ -1,0 +1,103 @@
+namespace shell
+
+// ui draws textures of ours from 64 numbered slots, whole. `Pictures` hands the slots out by key, and
+// cuts parts out of one: `ui.Image` can't, but the image drawn (`ImageInst`) says what part of the
+// texture it takes, so a part travels in the high bits of the image's id until ui has laid it out.
+
+/// A texture in a slot of ui's.
+@derive(Copy)
+priv struct Picture {
+    key: u64
+    slot: ui.ExternalSlot
+    version: u64
+    turn: u64
+}
+
+pub struct Pictures {
+    turn: u64 = 0
+    priv bound: Vec<Picture> = []
+    /// What part of a texture each part number stands for: left, top, right and bottom.
+    priv parts: Vec<[f32; 4]> = []
+    /// A slot changed: ui drops frames planned with what it held before.
+    priv stale: bool = false
+}
+
+priv const SLOT_BITS: u32 = 8
+priv const SLOT_MASK: u32 = 255
+/// Parts are numbered from 1, in the 23 bits between the slot and ui's own flag.
+priv const PARTS_MAX: u64 = 4096
+
+/// Shows a finished texture (`gfx.surface_texture`) under this key, and says how ui calls it. Call
+/// it each turn that it's drawn: one not asked for in a turn gives its slot back. version: bind it
+/// again when this changes (`Surface.frame`). None if there's no texture, or no slot left of 64.
+pub fn Shell.picture(mut s: Shell, key: u64, texture: u64, version: u64) -> ui.ImageId needs { ui.WindowHost, ui.MacUnsafeHost } {
+    if texture == 0 { return ui.ImageId.none() }
+    let turn = s.pictures.turn
+    for i in 0..s.pictures.bound.len() {
+        let had = s.pictures.bound[i]
+        if had.key != key { continue }
+        if had.version != version && !s.window.bind_external(had.slot, .MetalTexture, texture, true) { return ui.ImageId.none() }
+        if had.version != version { s.pictures.stale = true }
+        s.pictures.bound[i] = Picture { key, slot: had.slot, version, turn }
+        return ui.ImageId.external(had.slot)
+    }
+    let slot = s.pictures.free_slot() ?? { return ui.ImageId.none() }
+    if !s.window.bind_external(slot, .MetalTexture, texture, true) { return ui.ImageId.none() }
+    s.pictures.bound.push(Picture { key, slot, version, turn })
+    s.pictures.stale = true
+    ui.ImageId.external(slot)
+}
+
+/// How many more pictures fit.
+pub fn Pictures.room(p: Pictures) -> u64 { ui.MAX_EXTERNAL.to_u64() - p.bound.len() }
+
+priv fn Pictures.free_slot(p: Pictures) -> Option<ui.ExternalSlot> {
+    let n: u32 = 1
+    while n <= ui.MAX_EXTERNAL {
+        if p.bound.find_index({ b => b.slot.raw == n }) is .None { return ui.ExternalSlot.new(n) }
+        n += 1
+    }
+    .None
+}
+
+/// A part of a picture as an image of its own: many small previews can share one texture and one
+/// slot. uv: left, top, right and bottom, from 0 to 1. The same part always gets the same id, and
+/// there are 4096 different ones: lay sheets out in a grid.
+pub fn Shell.part(mut s: Shell, whole: ui.ImageId, uv: [f32; 4]) -> ui.ImageId {
+    if !whole.is_external() { return whole }
+    let at = s.pictures.parts.find_index({ part => part == uv }) ?? s.pictures.parts.len()
+    if at == PARTS_MAX { return ui.ImageId.none() }
+    if at == s.pictures.parts.len() { s.pictures.parts.push(uv) }
+    ui.ImageId { raw: (whole.raw & (ui.IMAGE_EXTERNAL | SLOT_MASK)) | ((at + 1).to_u32() << SLOT_BITS) }
+}
+
+/// Tells the images ui laid out what part of their texture they are.
+fn Pictures.crop(mut p: Pictures, mut window: ui.Window) {
+    for i in 0..window.core.fb.images.len() {
+        let image = window.core.fb.images[i].image
+        let part = ((image & ~ui.IMAGE_EXTERNAL) >> SLOT_BITS).to_u64()
+        if image & ui.IMAGE_EXTERNAL == 0 || part == 0 { continue }
+        if part <= p.parts.len() { window.core.fb.images[i].uv = std.simd.f32x4.from_array(p.parts[part - 1]) }
+        window.core.fb.images[i].image = image & (ui.IMAGE_EXTERNAL | SLOT_MASK)
+        p.stale = true
+    }
+}
+
+/// Gives back the slots of what this turn didn't ask for.
+fn Pictures.sweep(mut p: Pictures, mut window: ui.Window) needs { ui.WindowHost } {
+    let i: u64 = 0
+    while i < p.bound.len() {
+        if p.bound[i].turn == p.turn { i += 1; continue }
+        window.clear_external(p.bound[i].slot)
+        p.stale = true
+        let _ = p.bound.swap_remove(i) ?? { break }
+    }
+}
+
+/// Plans the frame again if the slots or ids in it changed, or ui wouldn't draw it; whether they had.
+fn Pictures.replan(mut p: Pictures, mut window: ui.Window) -> bool {
+    if !p.stale { return false }
+    p.stale = false
+    window.core.plan_frame()
+    true
+}

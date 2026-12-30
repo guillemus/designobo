@@ -1,0 +1,322 @@
+namespace media
+
+// Which images are loaded, and how big. The cache touches neither threads nor the GPU: what it wants
+// done waits in it until its owner does it, once a frame.
+//
+//     while decode_take_one(decoder) is .Some(decoded) {
+//         let texture = if image_cache_uploads(cache, decoded) { upload(decoded) } else { 0 }
+//         image_cache_arrive(mut cache, decoded, texture)
+//     }
+//     .. draw ..
+//     image_cache_end_frame(mut cache)
+//     image_cache_submit(mut cache, decoder)
+//     for texture in std.mem.take(mut cache.released) { delete(texture) }
+
+pub const IMAGE_BUDGET_DEFAULT: i64 = 268435456
+priv const IMAGE_MIN_PX: i32 = 128
+priv const IMAGE_MAX_PX: i32 = 8192
+
+@derive(Copy, Eq, Show)
+pub enum CacheState { Idle, Loading, Ready, Failed }
+
+pub struct CachedImage {
+    pub src: str = ""
+    /// Kept for reloads when the image came from bytes.
+    pub bytes: Option<std.bytes.Bytes> = .None
+    /// 0 for none.
+    pub texture: u32 = 0
+    /// Decoded size; `size` is the image's full size.
+    pub w: i32 = 0
+    pub h: i32 = 0
+    pub size: [i32; 2] = [0, 0]
+    pub state: CacheState = .Idle
+    pub limit: i32 = 0
+    pub upgrading: bool = false
+    pub seen: u64 = 0
+    pub last_frame: u64 = 0
+    pub need: f32 = 0.0
+    pub need_last: f32 = 0.0
+    pub need_frame: u64 = 0
+    pub ticket: u32 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum ImageState { Loading, Ready, Failed }
+
+@derive(Copy)
+pub struct ImageInfo {
+    pub state: ImageState = .Loading
+    pub size: [f32; 2] = [0.0, 0.0]
+}
+
+/// Images by source, decoded at the size they are drawn at, into textures its owner makes. Set
+/// `frame` each frame.
+pub struct ImageCache {
+    pub list: Vec<CachedImage> = []
+    pub ids: Map<str, u64> = Map.new()
+    pub free: Vec<u64> = []
+    /// Texture bytes held, against `budget`.
+    pub bytes: i64 = 0
+    pub budget: i64 = IMAGE_BUDGET_DEFAULT
+    pub evicted: u64 = 0
+    pub frame: u64 = 0
+    pub ticket: u32 = 0
+    /// Reload smaller once drawn this many times below the decoded size.
+    pub shrink: f32 = 4.0
+    /// Loads to submit to the decoder: image_cache_submit.
+    pub loads: Vec<DecodeJob> = []
+    /// Textures nothing draws any more, for the owner to delete.
+    pub released: Vec<u32> = []
+}
+
+/// Forgets everything, leaving every texture in `released`.
+pub fn image_cache_destroy(mut cache: ImageCache) {
+    for id in 0..cache.list.len() { image_cache_unload(mut cache, id) }
+    cache.list.clear()
+    cache.ids = Map.new()
+    cache.free.clear()
+    cache.loads.clear()
+}
+
+pub fn image_cache_find(cache: ImageCache, src: str) -> Option<u64> { cache.ids.lookup(src) }
+
+/// The entry for a source, made on first use.
+pub fn image_cache_intern(mut cache: ImageCache, src: str) -> u64 {
+    if image_cache_find(cache, src) is .Some(id) { return id }
+
+    let image = CachedImage { src: src.clone(), seen: cache.frame }
+    let id = cache.list.len()
+    if cache.free.len() > 0 {
+        id = cache.free[cache.free.len() - 1]
+        cache.free.truncate(cache.free.len() - 1)
+        assert cache.list[id].src.is_empty()
+        cache.list[id] = move image
+    } else {
+        cache.list.push(move image)
+    }
+    cache.ids.insert(src.clone(), id)
+    id
+}
+
+/// An image from bytes the app has, under `key`; the bytes are copied once.
+pub fn image_cache_intern_bytes(mut cache: ImageCache, key: str, bytes: [u8]) -> u64 {
+    if image_cache_find(cache, key) is .Some(id) { return id }
+
+    let id = image_cache_intern(mut cache, key)
+    cache.list[id].bytes = .Some(std.bytes.Bytes.from_vec(bytes.to_vec()))
+    id
+}
+
+/// Asks about an image without drawing it: loads it at `px` when its size isn't known yet, and
+/// retries a failure that wasn't asked about last frame.
+pub fn image_cache_ask(mut cache: ImageCache, id: u64, px: f32) -> ImageInfo {
+    let seen_before = cache.list[id].seen
+    cache.list[id].seen = cache.frame
+
+    let loads = match cache.list[id].state {
+        .Idle => cache.list[id].size == [0, 0],
+        .Failed => seen_before + 1 < cache.frame,
+        .Loading | .Ready => false,
+    }
+    if loads {
+        cache.list[id].state = .Loading
+        cache.list[id].limit = image_limit(px)
+        image_cache_load(mut cache, id)
+    }
+    image_cache_info(cache.list[id])
+}
+
+pub fn image_cache_info(image: CachedImage) -> ImageInfo {
+    if image.state == .Failed { return ImageInfo { state: .Failed } }
+    if image.size == [0, 0] { return ImageInfo {} }
+    ImageInfo { state: .Ready, size: [image.size[0].to_f32(), image.size[1].to_f32()] }
+}
+
+/// Marks an image drawn this frame with its longest side at drawn_px device px, loading it at that
+/// size if it isn't loaded, and gives its texture once it is. image_cache_end_frame reloads it bigger
+/// or smaller to fit.
+pub fn image_cache_draw(mut cache: ImageCache, id: u64, drawn_px: f32) -> Option<u32> {
+    let frame = cache.frame
+    cache.list[id].last_frame = frame
+    if cache.list[id].need_frame != frame {
+        cache.list[id].need_last = cache.list[id].need
+        cache.list[id].need = 0.0
+        cache.list[id].need_frame = frame
+    }
+    cache.list[id].need = cache.list[id].need.max(drawn_px)
+
+    match cache.list[id].state {
+        .Idle => {
+            cache.list[id].state = .Loading
+            cache.list[id].limit = image_limit(drawn_px)
+            image_cache_load(mut cache, id)
+            .None
+        }
+        .Ready => .Some(cache.list[id].texture),
+        .Loading | .Failed => .None,
+    }
+}
+
+priv fn image_cache_load(mut cache: ImageCache, id: u64) {
+    cache.ticket += 1
+    cache.list[id].ticket = cache.ticket
+    let image = cache.list[id]
+    let job = DecodeJob {
+        image: id.to_i32()
+        ticket: image.ticket
+        max_px: image.limit
+        src: image.src.clone()
+        bytes: image.bytes.clone()
+    }
+    cache.loads.push(move job)
+}
+
+/// Sends the loads to the decoder. Call it after anything that draws, before waiting for events.
+pub fn image_cache_submit(mut cache: ImageCache, decoder: std.sync.Shared<Decoder>) {
+    let loads = std.mem.take(mut cache.loads)
+    for job in move loads { decode_submit(decoder, move job) }
+}
+
+/// Whether to upload a decode, for image_cache_arrive: it worked and is still wanted.
+pub fn image_cache_uploads(cache: ImageCache, decoded: Decoded) -> bool {
+    decoded.pixels.len() > 0 && image_cache_awaits(cache, decoded)
+}
+
+priv fn image_cache_awaits(cache: ImageCache, decoded: Decoded) -> bool {
+    let id = decoded.image.to_u64()
+    if decoded.image < 0 || id >= cache.list.len() || cache.list[id].ticket != decoded.ticket { return false }
+
+    let image = cache.list[id]
+    image.state == .Loading || (image.upgrading && image.state == .Ready)
+}
+
+/// Takes one result of decode_take_one with the texture made of it, 0 if there's none or making it
+/// failed. The texture of one nobody waits for is released.
+pub fn image_cache_arrive(mut cache: ImageCache, decoded: Decoded, texture: u32) {
+    if !image_cache_awaits(cache, decoded) {
+        if texture != 0 { cache.released.push(texture) }
+        return
+    }
+
+    let id = decoded.image.to_u64()
+    let replaces = cache.list[id].state == .Ready
+    if replaces {
+        cache.list[id].upgrading = false
+        if texture == 0 { return }
+
+        cache.released.push(cache.list[id].texture)
+        cache.bytes -= cached_bytes(cache.list[id])
+    } else if texture == 0 {
+        cache.list[id].state = .Failed
+        cache.list[id].size = [0, 0]
+        return
+    } else {
+        cache.list[id].size = decoded.size
+        cache.list[id].state = .Ready
+    }
+
+    cache.list[id].texture = texture
+    cache.list[id].w = decoded.w
+    cache.list[id].h = decoded.h
+    cache.bytes += cached_bytes(cache.list[id])
+}
+
+/// True while an image drawn before is on its way, or at the size it is drawn at: its frames show no
+/// picture there yet, or one about to change. A decode alone doesn't say: one at the drawn size
+/// starts only once a frame has drawn the first.
+pub fn image_cache_loading(cache: ImageCache) -> bool {
+    for image in cache.list {
+        let on_its_way = image.state == .Loading || image.upgrading
+        if on_its_way && image.last_frame > 0 { return true }
+    }
+    false
+}
+
+/// True while decodes wait to be uploaded.
+pub fn image_cache_waiting(decoder: std.sync.Shared<Decoder>) -> bool { decode_done_count(decoder) > 0 }
+
+/// Reloads images drawn far from their decoded size, then evicts the least recently drawn textures
+/// until `budget` holds. Images drawn in the last two frames stay.
+pub fn image_cache_end_frame(mut cache: ImageCache) {
+    for id in 0..cache.list.len() {
+        let image = cache.list[id]
+        if image.state == .Ready && !image.upgrading && image.need_frame == cache.frame { image_cache_retune(mut cache, id) }
+    }
+
+    while cache.bytes > cache.budget {
+        let oldest = image_cache_oldest(cache) ?? { break }
+        image_cache_unload(mut cache, oldest)
+        cache.evicted += 1
+    }
+}
+
+/// The texture drawn the longest ago, not counting the last two frames.
+priv fn image_cache_oldest(cache: ImageCache) -> Option<u64> {
+    let oldest: Option<u64> = .None
+    for id in 0..cache.list.len() {
+        let image = cache.list[id]
+        if image.state != .Ready || image.last_frame + 2 > cache.frame { continue }
+        if oldest is .Some(other) && image.last_frame >= cache.list[other].last_frame { continue }
+        oldest = .Some(id)
+    }
+    oldest
+}
+
+priv fn image_cache_retune(mut cache: ImageCache, id: u64) {
+    let image = cache.list[id]
+    let have = std.num.max(image.w, image.h)
+    let need = image.need.max(image.need_last)
+    let limit = image_limit(need)
+    let capped = have + 1 >= image.limit
+    let grow = capped && limit > image.limit
+    let shrink = have >= IMAGE_MIN_PX * 4 && have.to_f32() >= need * cache.shrink && limit < image.limit
+    if !grow && !shrink { return }
+
+    cache.list[id].upgrading = true
+    cache.list[id].limit = limit
+    image_cache_load(mut cache, id)
+}
+
+/// Drops an image's texture but keeps the entry; it reloads when drawn again.
+pub fn image_cache_unload(mut cache: ImageCache, id: u64) {
+    if cache.list[id].state == .Ready {
+        cache.released.push(cache.list[id].texture)
+        cache.bytes -= cached_bytes(cache.list[id])
+        assert cache.bytes >= 0
+    }
+
+    cache.list[id].texture = 0
+    cache.list[id].w = 0
+    cache.list[id].h = 0
+    cache.list[id].state = .Idle
+    cache.list[id].upgrading = false
+    cache.list[id].ticket = 0
+}
+
+/// Forgets an image: texture, entry and source. A decode still running for it is dropped.
+pub fn image_cache_forget(mut cache: ImageCache, id: u64) {
+    if cache.list[id].src.is_empty() { return }
+
+    image_cache_unload(mut cache, id)
+    let image = std.mem.replace(mut cache.list[id], CachedImage {})
+    let _ = cache.ids.remove(image.src)
+    cache.free.push(id)
+}
+
+/// Forgets images neither asked about nor drawn in the last idle_frames frames.
+pub fn image_cache_sweep(mut cache: ImageCache, idle_frames: u64) {
+    for id in 0..cache.list.len() {
+        let used = std.num.max(cache.list[id].seen, cache.list[id].last_frame)
+        if used + idle_frames < cache.frame { image_cache_forget(mut cache, id) }
+    }
+}
+
+/// The decode size for an image drawn at px: the power of two at least twice as big.
+priv fn image_limit(px: f32) -> i32 {
+    let limit = IMAGE_MIN_PX
+    while limit < IMAGE_MAX_PX && limit.to_f32() < px * 2.0 { limit *= 2 }
+    limit
+}
+
+/// The bytes of a texture with its mip levels.
+priv fn cached_bytes(image: CachedImage) -> i64 { image.w.to_i64() * image.h.to_i64() * 4 * 4 / 3 }

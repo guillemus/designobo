@@ -1,0 +1,352 @@
+namespace design
+
+// Property and fuzz tests for the design engine's parsers, CSS/color/math/path evaluators,
+// HTML/source serialization, edit operations, and components.
+//
+// Run fast seeds (0..7):  mise run blood:test design
+// Fuzz on VM:             cd blood && blood test design/fuzz_tests.blood --fuzz 200
+// Sweep seeds natively:   cd blood && blood test design/fuzz_tests.blood --engine native --seeds 500
+
+priv const FUZZ_HTML_TOKENS: [str; 32] = [
+    "<div", "</div>", "<p", "</p>", "<span", "</span>", "<table", "</table>",
+    "<tr", "</tr>", "<td", "</td>", "<tbody", "</tbody>", "<ul", "</ul>",
+    "<li", "</li>", "<a", "</a>", "<svg", "</svg>", "<i", "</i>",
+    " style=\"", " id=\"", " data-name=\"", " data-lucide=\"arrow-right\"",
+    ">", "/>", "<!--", "-->",
+]
+
+priv const FUZZ_CSS_TOKENS: [str; 40] = [
+    "color:", "background:", "border:", "padding:", "margin:", "width:", "height:",
+    "display:", "flex:", "grid-template-columns:", "font:", "font-family:", "font-size:",
+    "box-shadow:", "transform:", "clip-path:", "filter:", "gap:", "opacity:", "z-index:",
+    "rgb(", "hsl(", "oklch(", "color-mix(in oklch, ", "calc(", "min(", "max(", "clamp(",
+    "linear-gradient(", "radial-gradient(", "conic-gradient(", "var(--", "url(",
+    "#f00", "#11223344", "10px", "50%", "1.5rem", "1fr", "); ",
+]
+
+priv const FUZZ_TRICKY_TEXT: [str; 12] = [
+    "", "hi", "<>&\"'", "a\nb\tc", "\u{212A}\u{212A}", "\u{023A}\u{023A}",
+    "😀🎉", "/* */", "var(--x, #f00)", "&quot;&amp;&#x1f600;", "0", "-999999px",
+]
+
+priv const FUZZ_PROPS: [str; 24] = [
+    "color", "background", "background-color", "border", "border-color", "border-radius",
+    "padding", "margin", "width", "height", "min-width", "max-width",
+    "display", "flex-direction", "gap", "justify-content", "align-items",
+    "font-size", "font-weight", "font-family", "line-height", "text-align",
+    "opacity", "box-shadow",
+]
+
+priv const FUZZ_VALUES: [str; 28] = [
+    "", "#ff0000", "#0000ff80", "rgb(10 20 30 / 50%)", "oklch(0.6 0.2 120)",
+    "color-mix(in srgb, red 40%, blue)", "12px", "0", "100%", "auto",
+    "calc(100% - 16px)", "min(400px, 50%)", "1px solid #000", "8px 16px",
+    "flex", "grid", "block", "inline-block", "none", "row", "column",
+    "center", "space-between", "600", "\"Inter\", sans-serif", "1.4",
+    "0 2px 8px rgba(0,0,0,0.2)", "linear-gradient(45deg, #f00, #00f)",
+]
+
+priv fn fuzz_biased(mut t: std.Tape, tokens: [str], max_parts: u64) -> str {
+    let out = std.text.Builder.new()
+    let parts = t.uint_span(0, max_parts)
+    for _ in 0..parts {
+        match t.pick(5) {
+            0 => out.push_str(tokens[t.pick(tokens.len())])
+            1 => out.push_str(FUZZ_TRICKY_TEXT[t.pick(FUZZ_TRICKY_TEXT.len())])
+            2 => out.push_str(t.ascii(16))
+            3 => out.push_str(t.utf8(16))
+            _ => {
+                out.push_str(tokens[t.pick(tokens.len())])
+                out.push_str(" ")
+            }
+        }
+    }
+    out.finish()
+}
+
+priv fn fuzz_style_attr(mut t: std.Tape) -> str {
+    let out = std.text.Builder.new()
+    let n = t.uint_span(0, 5)
+    for i in 0..n {
+        if i > 0 { out.push_str("; ") }
+        out.push_str(FUZZ_PROPS[t.pick(FUZZ_PROPS.len())])
+        out.push_str(": ")
+        let val = if t.pick(4) == 0 { fuzz_biased(mut t, FUZZ_CSS_TOKENS, 4) } else { FUZZ_VALUES[t.pick(FUZZ_VALUES.len())].clone() }
+        // Keep attribute value free of raw quotes so the wrapper tag stays well-formed.
+        out.push_str(val.replace("\"", "'"))
+    }
+    out.finish()
+}
+
+priv fn fuzz_element(mut t: std.Tape, depth: u64) -> str {
+    let kind = if depth >= 3 { t.pick(4) } else { t.pick(10) }
+    let style = fuzz_style_attr(mut t)
+    let style_attr = if style.is_empty() { "" } else { " style=\"$style\"" }
+    match kind {
+        0 => {
+            let body = if t.bool() { FUZZ_TRICKY_TEXT[t.pick(FUZZ_TRICKY_TEXT.len())].clone() } else { t.utf8(24) }
+            let esc = std.text.Builder.new()
+            html_escape(mut esc, body)
+            "<p$style_attr>${esc.finish()}</p>"
+        }
+        1 => "<div$style_attr></div>"
+        2 => "<i data-lucide=\"arrow-right\"$style_attr></i>"
+        3 => "<button$style_attr>Go</button>"
+        4 => {
+            let a = fuzz_element(mut t, depth + 1)
+            let b = fuzz_element(mut t, depth + 1)
+            "<div$style_attr>$a$b</div>"
+        }
+        5 => {
+            let cell = fuzz_element(mut t, depth + 1)
+            "<table$style_attr><tr><td>$cell</td></tr></table>"
+        }
+        6 => {
+            let item = fuzz_element(mut t, depth + 1)
+            "<ul$style_attr><li>$item</li></ul>"
+        }
+        7 => "<p$style_attr>hello <strong>world</strong> <span>!</span></p>"
+        8 => "<svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\"><path d=\"M0 0 L10 10 Z\"/></svg>"
+        _ => "<select><option>One</option><option>Two</option></select>"
+    }
+}
+
+/// Checks core structural invariants on any loaded document.
+priv fn check_doc_invariants(lib: TestLib, doc: Document) needs { std.test.Asserts } fails { Error } {
+    let nodes = all_nodes(doc.root)
+    assert nodes.len() >= 1
+    let seen: Map<str, bool> = Map.new()
+    for node in nodes {
+        let id = node.base.id.clone()
+        assert !id.is_empty()
+        assert !seen.contains(id)
+        seen.insert(id.clone(), true)
+        assert find_path(doc.root, id).is_some()
+        let span = node.base.at
+        assert span.start >= 0 && span.end >= span.start
+        assert span.end.to_u64() <= doc.source.len()
+        if span.open_end > 0 {
+            assert span.open_end >= span.start && span.open_end <= span.end
+        }
+    }
+    // Source reloads to the same node count, and every node with a written id keeps it.
+    let reloaded = load_source(lib.env, lib.frames, doc.source, doc.next_id)?
+    let re_nodes = all_nodes(reloaded.doc.root)
+    std.test.assert_eq("node count on reload:\n${doc.source}", re_nodes.len(), nodes.len())
+    for i in 0..nodes.len() {
+        let span = nodes[i].base.at
+        if span.open_end > span.start && tag_value(span_tag(doc.source, span), "id").is_some() {
+            std.test.assert_eq("node $i id on reload (span ${span.start}..${span.open_end}..${span.end}):\n${doc.source}", re_nodes[i].base.id, nodes[i].base.id)
+        }
+    }
+    // Round-trip through stored frame representation.
+    let again = stored_again(lib, doc)?
+    assert all_nodes(again.root).len() == nodes.len()
+    // Root HTML serialization never fails.
+    let _ = write_html(lib.env, lib.frames, doc, doc.root.base.id, false)?
+}
+
+test "fuzz: html tokenizer, parser, and scanners never trap" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let raw = if t.bool() { fuzz_biased(mut t, FUZZ_HTML_TOKENS, 14) } else { t.utf8(160) }
+    let _ = frame_card(raw)
+    let _ = style_attrs(raw)
+    let _ = colour_literals(raw)
+    let moved = move_ids(raw, 42, Map.new())
+    assert move_ids(moved, 42, Map.new()) == moved
+    let _ = frame_card(moved)
+
+    if (try html_parse_fragment(raw)) is .Ok(tree) {
+        let out = std.text.Builder.new()
+        for child in html_children(tree, 0) { let _ = try html_render(mut out, tree, child) }
+        let rendered = out.finish()
+        let _ = try html_parse_any(rendered)
+    }
+    if (try html_parse_any(raw)) is .Ok(parsed) {
+        let out = std.text.Builder.new()
+        for child in html_children(parsed.0, 0) { let _ = try html_render(mut out, parsed.0, child) }
+    }
+}
+
+test "fuzz: css values, colors, calc, gradients, shadows, and paths never trap" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let raw = if t.bool() { fuzz_biased(mut t, FUZZ_CSS_TOKENS, 10) } else { t.utf8(120) }
+    let vp = Dimensions { w: 800.0, h: 600.0 }
+    let lengths = Lengths { font_size: 16.0, viewport: vp, percent: .Some(200.0), ch: 8.0, ex: 8.0, lh: 20.0 }
+
+    // Colors round-trip through color_css.
+    if parse_color(raw) is .Some(c) {
+        let css = color_css(c)
+        assert parse_color(css) == .Some(c)
+    }
+    let _ = color_mix(raw)
+    let _ = eval_math(raw, vp, .Some(100.0), .Some(lengths))
+    let decls = parse_style_attr(raw)
+    assert decls.len() <= raw.len()
+    let _ = parse_gradient(raw, RED, 16.0)
+    let _ = parse_shadows(raw, lengths, RED)
+    let _ = parse_position(raw)
+    let _ = background_position(raw, lengths)
+    let _ = colour_literals(raw)
+    let _ = css_url(raw)
+    let _ = path_points(raw)
+
+    // Theme CSS parser & var substitution never trap; valid themes round-trip.
+    let theme_src = if t.bool() { raw.clone() } else { ":root { --a: $raw; } .dark { --a: #fff; }" }
+    if (try theme_from_css(theme_src)) is .Ok(vars) {
+        let th = Theme { name: "Fuzz", vars }
+        let serialized = theme_css(th)
+        let reparsed = theme_from_css(serialized)?
+        assert reparsed.len() == th.vars.len()
+        let _ = try substitute_vars("var(--a, $raw)", .Some(th), t.bool())
+    }
+}
+
+test "fuzz: load_source handles arbitrary and structured html without trapping" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let lib = no_lib()
+    let body = match t.pick(3) {
+        0 => fuzz_element(mut t, 0)
+        1 => fuzz_biased(mut t, FUZZ_HTML_TOKENS, 10)
+        _ => t.utf8(120)
+    }
+    let source = "<div id=\"5-0\" data-name=\"Fuzz\" style=\"width: 800px; height: 600px\">$body</div>"
+    match try load_source(lib.env, lib.frames, source, 100) {
+        .Ok(loaded) => check_doc_invariants(lib, loaded.doc)?
+        .Err(e) => assert !e.message.is_empty()
+    }
+    // Also feed completely unwrapped raw input to load_source.
+    let _ = try load_source(lib.env, lib.frames, body, 100)
+}
+
+test "fuzz: random edit sequences preserve document invariants" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let lib = no_lib()
+    let doc = new_doc(lib)?
+    let steps = t.uint_span(1, 10)
+
+    for _ in 0..steps {
+        let ids: Vec<str> = [node.base.id.clone() for node in all_nodes(doc.root)]
+        let pick_id = ids[t.pick(ids.len())].clone()
+        let op = t.pick(8)
+
+        let next: Option<Document> = match op {
+            0 => {
+                let html = fuzz_element(mut t, 1)
+                let target: Target = match t.pick(3) {
+                    0 => .Into(pick_id, .None)
+                    1 => .Before(pick_id)
+                    _ => .After(pick_id)
+                }
+                if (try insert_html(lib.env, lib.frames, doc, target, html)) is .Ok(w) { .Some(w.doc) } else { .None }
+            }
+            1 => {
+                let styles: Vec<(str, str)> = []
+                let count = t.uint_span(1, 3)
+                for _ in 0..count {
+                    let prop = FUZZ_PROPS[t.pick(FUZZ_PROPS.len())].clone()
+                    let val = FUZZ_VALUES[t.pick(FUZZ_VALUES.len())].clone()
+                    styles.push((prop, val))
+                }
+                if (try update_styles(lib.env, lib.frames, doc, [pick_id], styles)) is .Ok(s) { .Some(s.doc) } else { .None }
+            }
+            2 => {
+                let content = if t.bool() { FUZZ_TRICKY_TEXT[t.pick(FUZZ_TRICKY_TEXT.len())].clone() } else { t.utf8(32) }
+                if (try set_text(lib.env, lib.frames, doc, pick_id, content)) is .Ok(l) { .Some(l.doc) } else { .None }
+            }
+            3 => {
+                let name = if t.bool() { FUZZ_TRICKY_TEXT[t.pick(FUZZ_TRICKY_TEXT.len())].clone() } else { t.ascii(16) }
+                if (try rename(lib.env, lib.frames, doc, pick_id, name)) is .Ok(d) { .Some(d) } else { .None }
+            }
+            4 => {
+                let target: Option<Target> = match t.pick(4) {
+                    0 => .None
+                    1 => .Some(.Into(ids[t.pick(ids.len())].clone(), .None))
+                    2 => .Some(.Before(ids[t.pick(ids.len())].clone()))
+                    _ => .Some(.After(ids[t.pick(ids.len())].clone()))
+                }
+                if (try duplicate(lib.env, lib.frames, doc, pick_id, target)) is .Ok(c) { .Some(c.doc) } else { .None }
+            }
+            5 => {
+                let dest_id = ids[t.pick(ids.len())].clone()
+                let target: Target = match t.pick(3) {
+                    0 => .Into(dest_id, .None)
+                    1 => .Before(dest_id)
+                    _ => .After(dest_id)
+                }
+                if (try move_node(lib.env, lib.frames, doc, pick_id, target)) is .Ok(d) { .Some(d) } else { .None }
+            }
+            6 => {
+                let html = fuzz_element(mut t, 1)
+                if (try replace_html(lib.env, lib.frames, doc, pick_id, html)) is .Ok(w) { .Some(w.doc) } else { .None }
+            }
+            _ => {
+                if (try delete_nodes(lib.env, lib.frames, doc, [pick_id])) is .Ok(d) { .Some(d.doc) } else { .None }
+            }
+        }
+
+        if next is .Some(updated) {
+            doc = updated
+            check_doc_invariants(lib, doc)?
+        }
+    }
+
+    // Moving all IDs to a new file ID produces a valid loadable document.
+    let moved = move_ids(doc.source, 99, Map.new())
+    let loaded = load_source(lib.env, lib.frames, moved, doc.next_id)?
+    assert all_nodes(loaded.doc.root).len() == all_nodes(doc.root).len()
+}
+
+test "fuzz: components expand, retag, and detach without trapping" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let lib = new_lib()
+    let comp_html = fuzz_element(mut t, 2)
+    match try lib_frame(mut lib, 40, "Card", [], comp_html) {
+        .Ok(_) => {}
+        .Err(e) => {
+            assert !e.message.is_empty()
+            return
+        }
+    }
+    let host_extra = fuzz_element(mut t, 2)
+    let screen = match try lib_frame(mut lib, 41, "Screen", [], "<Card data-name=\"inst\"/>$host_extra") {
+        .Ok(doc) => doc
+        .Err(e) => {
+            assert !e.message.is_empty()
+            return
+        }
+    }
+
+    let expanded = expand_lib(lib, screen)
+    assert all_nodes(expanded.root).len() >= 1
+    for node in all_nodes(expanded.root) {
+        assert !(node.kind is .Instance(_))
+    }
+
+    if (try retag_instances(lib.env, lib.frames, screen, 40, "Tile")) is .Ok(.Some(retagged)) {
+        let _ = expand_lib(lib, retagged)
+    }
+
+    if (try id_named(screen, "inst")) is .Ok(inst_id) {
+        let detached = detach(lib.env, lib.frames, screen, inst_id)?
+        check_doc_invariants(lib, detached.doc)?
+        for node in all_nodes(detached.doc.root) {
+            assert !(node.kind is .Instance(_))
+        }
+    }
+}
+
+test "fuzz regression: quoted attribute with <Capitalized is not rewritten as a component tag" {
+    let lib = new_lib()
+    let doc = written(lib, r#"<div data-name="A <Beta>" style="font-family: x<Wc; color: #f00"><p>hi</p></div>"#)?.doc
+    check_doc_invariants(lib, doc)?
+    let _ = text_with(doc, "hi")?
+}
+
+test "fuzz regression: self-closing svg does not hide following components" {
+    let lib = new_lib()
+    let _ = lib_frame(mut lib, 40, "Card", [], "<p>inside</p>")?
+    let screen = lib_frame(mut lib, 41, "Screen", [], r#"<svg width="16" height="16"/><Card data-name="card"/>"#)?
+    let expanded = expand_lib(lib, screen)
+    let _ = text_with(expanded, "inside")?
+}

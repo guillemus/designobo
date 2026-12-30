@@ -1,0 +1,667 @@
+namespace core
+
+// The canvas's gestures on the renderer's editing geometry. Screen points here are the window's, as the canvas
+// covers all of it under the panels.
+
+@derive(Copy, Eq, Show)
+pub enum GestureKind {
+    None
+    Pan
+    /// On a layer: a click selects; a drag moves it only if it's a frame.
+    Press
+    /// Moving whole frames.
+    Frames
+    Resize
+    Marquee
+    TextSelect
+    /// The note tool: a click starts a note there, a drag gives it a width.
+    NoteNew
+}
+
+pub struct Gesture {
+    pub kind: GestureKind = .None
+    start: [f32; 2] = [0.0, 0.0]
+    camera: render.Camera = render.Camera {}
+    ids: Vec<str> = []
+    /// Where the frames were at the press.
+    origins: Vec<[f64; 2]> = []
+    handle: u64 = 0
+    node: str = ""
+    /// In the world, at the press.
+    start_rect: [f64; 4] = NO_RECT
+    edges: render.SnapEdges = render.SnapEdges {}
+    offset: [f64; 2] = [0.0, 0.0]
+    /// The selection before a marquee with shift.
+    base_selection: Vec<str> = []
+    /// What a click without a drag selects.
+    select_on_click: str = ""
+    deselect: bool = false
+    /// What a click without a drag opens.
+    link: str = ""
+    resized: [f64; 4] = NO_RECT
+}
+
+const NO_RECT: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+
+priv const DRAG_SLOP: f32 = 3.0
+/// A shorter drag with the note tool is a click.
+priv const NOTE_DRAG_MIN: f32 = 24.0
+priv const PINCH_WHEEL_PX: f64 = 600.0
+const SNAP_PX: f64 = 6.0
+priv const NO_EDGES: render.SnapEdges = render.SnapEdges {}
+
+/// The edges a handle drags: 0 to 7 from the top left corner, clockwise.
+priv fn handle_edges(handle: u64) -> render.SnapEdges {
+    render.SnapEdges { left: handle == 0 || handle == 6 || handle == 7, right: handle >= 2 && handle <= 4, top: handle <= 2, bottom: handle >= 4 && handle <= 6 }
+}
+
+priv fn handle_cursor(handle: u64) -> Cursor {
+    match handle {
+        0 | 4 => .ResizeNwse,
+        2 | 6 => .ResizeNesw,
+        1 | 5 => .ResizeNs,
+        _ => .ResizeEw,
+    }
+}
+
+pub fn gesture_reset(mut a: App) needs { Host } {
+    if a.gesture.kind == .Frames {
+        render.raise_frames(mut a.c, [], false)
+        guides_clear(mut a, "")
+    }
+    a.gesture = Gesture {}
+}
+
+fn guides_clear(mut a: App, id: str) needs { Host } { let _ = render.snap_drag(mut a.c, id, NO_RECT, NO_EDGES, 0.0) }
+
+/// The canvas's input of a frame, when nothing that takes it all is open. Sets `a.cursor` while the pointer is over
+/// the canvas or drags on it.
+pub fn canvas_input(mut a: App, input: CanvasInput) needs { Host } {
+    a.pointer = input.mouse
+    a.pointer_inside = input.inside
+    sync_around(mut a)
+    a.c.editor.measure = input.inside && input.mods == ALT && !a.c.text_edit.active
+    canvas_wheel(mut a, input)
+
+    match a.gesture.kind {
+        .None => {
+            if input.pressed.right && a.tool == .Move { canvas_menu(mut a, input) }
+            if input.inside { canvas_press(mut a, input) }
+        },
+        .Pan => pan_step(mut a, input),
+        .Press => press_step(mut a, input),
+        .Frames => frames_step(mut a, input),
+        .Resize => resize_step(mut a, input),
+        .NoteNew => note_new_step(mut a, input),
+        .Marquee => marquee_step(mut a, input),
+        .TextSelect => {
+            a.cursor = .Text
+            let _ = render.text_edit_pointer(mut a.c, input.mouse[0], input.mouse[1], 0, true)
+            if let_go(input) { gesture_reset(mut a) }
+        },
+    }
+
+    if a.gesture.kind == .None {
+        if input.inside {
+            hover_at(mut a, input)
+        } else {
+            a.cursor = .Default
+            hover_none(mut a)
+        }
+    }
+
+    if a.c.text_edit.active { text_edit_keys(mut a, input) } else if input.focused { for key in input.keys { let _ = canvas_key(mut a, key) } }
+}
+
+priv fn hover_none(mut a: App) { if a.c.marks.hover.len() > 0 { render.set_hover(mut a.c, []) } }
+
+priv fn hover_only(mut a: App, id: str) {
+    if a.c.marks.hover.len() == 1 && a.c.marks.hover[0] == id { return }
+    render.set_hover(mut a.c, [id.clone()])
+}
+
+/// The wheel pans; with ⌘ or ⌃ it zooms at the pointer, as a pinch does.
+priv fn canvas_wheel(mut a: App, input: CanvasInput) {
+    if input.wheel != [0.0, 0.0] {
+        if input.mods.cmd || input.mods.ctrl {
+            wheel_zoom(mut a, -input.wheel[1].to_f64(), input.mouse[0], input.mouse[1])
+        } else {
+            cam_stop(mut a)
+            render.camera_pan_by(mut a.c, input.wheel[0].to_f64(), input.wheel[1].to_f64())
+            a.camera_moved_at = a.clock.time
+        }
+    }
+    if input.pinch > 0.0 && input.pinch != 1.0 { wheel_zoom(mut a, -PINCH_WHEEL_PX * std.f64.ln(input.pinch), input.mouse[0], input.mouse[1]) }
+}
+
+/// How far the pointer went since the press, in the world.
+fn dragged_by(a: App, input: CanvasInput) -> [f64; 2] {
+    [(input.mouse[0] - a.gesture.start[0]).to_f64() / a.c.camera.zoom, (input.mouse[1] - a.gesture.start[1]).to_f64() / a.c.camera.zoom]
+}
+
+priv fn pan_step(mut a: App, input: CanvasInput) needs { Host } {
+    let by = dragged_by(a, input)
+    a.c.camera.x = a.gesture.camera.x - by[0]
+    a.c.camera.y = a.gesture.camera.y - by[1]
+    a.c.dirty = true
+    a.camera_moved_at = a.clock.time
+    a.cursor = .Grabbing
+    pan_sample(mut a, input.mouse[0], input.mouse[1])
+
+    let down = (input.held.left && !input.released.left) || (input.held.middle && !input.released.middle)
+    if !down {
+        gesture_reset(mut a)
+        coast_start(mut a)
+    }
+}
+
+/// True once the button is up, also when the press and the release came in one turn.
+priv fn let_go(input: CanvasInput) -> bool { input.released.left || !input.held.left }
+
+priv fn press_step(mut a: App, input: CanvasInput) needs { Host } {
+    if std.f32.hypot(input.mouse[0] - a.gesture.start[0], input.mouse[1] - a.gesture.start[1]) > DRAG_SLOP {
+        start_drag(mut a)
+        return
+    }
+    if !let_go(input) { return }
+
+    if a.gesture.select_on_click != "" {
+        select_only(mut a, [a.gesture.select_on_click.clone()])
+    } else if a.gesture.deselect {
+        clear_selection(mut a)
+    }
+    let link = a.gesture.link.clone()
+    gesture_reset(mut a)
+    if link != "" {
+        a.click_spent = true
+        link_open(mut a, link)
+    }
+}
+
+priv fn start_drag(mut a: App) needs { Host } {
+    for id in a.gesture.ids {
+        if !is_root(a, id) {
+            gesture_reset(mut a)
+            return
+        }
+    }
+    if a.gesture.ids.len() == 0 {
+        gesture_reset(mut a)
+        return
+    }
+
+    let ids = with_children(a, a.gesture.ids)
+    let origins: Vec<[f64; 2]> = []
+    for id in ids { if design_at(a, key_frame(id)) is .Some(at) { origins.push([a.designs.frames[at].x, a.designs.frames[at].y]) } else { origins.push([0.0, 0.0]) } }
+    let lead = frame_key(frame_of_node(a, a.gesture.node))
+    if !ids.contains(lead) { lead = ids[0].clone() }
+
+    a.gesture.kind = .Frames
+    a.gesture.start_rect = render.node_world_rect(mut a.c, lead) ?? NO_RECT
+    a.gesture.node = move lead
+    a.gesture.offset = [0.0, 0.0]
+    render.raise_frames(mut a.c, ids, true)
+    a.gesture.ids = move ids
+    a.gesture.origins = move origins
+}
+
+priv fn frames_step(mut a: App, input: CanvasInput) needs { Host } {
+    let by = dragged_by(a, input)
+    let start = a.gesture.start_rect
+    let wanted = [start[0] + by[0], start[1] + by[1], start[2], start[3]]
+    let node = a.gesture.node.clone()
+    let snapped = wanted
+    if input.mods.cmd { guides_clear(mut a, node) } else { snapped = render.snap_drag(mut a.c, node, wanted, render.SnapEdges { moved: true }, SNAP_PX) }
+    a.gesture.offset = [(snapped[0] - start[0]).round(), (snapped[1] - start[1]).round()]
+    let offset = a.gesture.offset
+    frames_shift(mut a, offset)
+    a.cursor = .Default
+
+    if !let_go(input) && !input.escape { return }
+    frames_shift(mut a, [0.0, 0.0])
+    if !input.escape {
+        let ids = a.gesture.ids.clone()
+        tx_begin(mut a)
+        move_frames_by(mut a, ids, offset[0], offset[1])
+        bring_to_front(mut a, ids)
+        adopt_into_sections(mut a, ids)
+        tx_commit(mut a)
+    }
+    gesture_reset(mut a)
+}
+
+/// Shows the dragged frames moved by an offset from where they were.
+priv fn frames_shift(mut a: App, by: [f64; 2]) {
+    for i in 0..a.gesture.ids.len() {
+        let origin = a.gesture.origins[i]
+        let _ = render.move_frame(mut a.c, a.gesture.ids[i], origin[0] + by[0], origin[1] + by[1])
+    }
+}
+
+priv fn resize_step(mut a: App, input: CanvasInput) needs { Host } {
+    if !note_drag_step(mut a, dragged_by(a, input)) { resize_to(mut a, input) }
+    a.cursor = handle_cursor(a.gesture.handle)
+
+    let cancelled = a.note_drag.active && input.escape
+    if let_go(input) || cancelled {
+        if !note_drag_end(mut a, cancelled) { resize_end(mut a) }
+        gesture_reset(mut a)
+    }
+}
+
+priv fn resize_to(mut a: App, input: CanvasInput) needs { Host } {
+    let by = dragged_by(a, input)
+    let start = a.gesture.start_rect
+    let edges = a.gesture.edges
+    let left = start[0]
+    let top = start[1]
+    let right = start[0] + start[2]
+    let bottom = start[1] + start[3]
+    if edges.left { left = (left + by[0]).min(right - 1.0) }
+    if edges.right { right = (right + by[0]).max(left + 1.0) }
+    if edges.top { top = (top + by[1]).min(bottom - 1.0) }
+    if edges.bottom { bottom = (bottom + by[1]).max(top + 1.0) }
+
+    let node = a.gesture.node.clone()
+    let root = is_root(a, node)
+    if root {
+        let snapped = render.snap_drag(mut a.c, node, [left, top, right - left, bottom - top], edges, SNAP_PX)
+        left = snapped[0]
+        top = snapped[1]
+        right = snapped[0] + snapped[2]
+        bottom = snapped[1] + snapped[3]
+    }
+
+    let w = (right.round() - left.round()).max(1.0)
+    let h = (bottom.round() - top.round()).max(1.0)
+    let x = if edges.left { right.round() - w } else { left.round() }
+    let y = if edges.top { bottom.round() - h } else { top.round() }
+    if root {
+        let _ = render.resize_frame(mut a.c, node, [x, y, w, h])
+        a.gesture.resized = [x, y, w, h]
+    } else {
+        let _ = render.resize_node(mut a.c, node, [x, y, w, h], edges)
+    }
+}
+
+priv fn resize_end(mut a: App) needs { Host } {
+    let node = a.gesture.node.clone()
+    if !is_root(a, node) {
+        commit_node_box(mut a, node, a.gesture.edges)
+        return
+    }
+    guides_clear(mut a, node)
+    let rect = a.gesture.resized
+    if rect[2] > 0.0 { commit_frame_box(mut a, frame_of_node(a, node), rect[0], rect[1], rect[2], rect[3]) }
+}
+
+priv fn note_new_step(mut a: App, input: CanvasInput) needs { Host } {
+    a.cursor = .Text
+    let start = a.gesture.start
+    let far = (input.mouse[0] - start[0]).abs()
+    let dragged = far >= NOTE_DRAG_MIN
+    if dragged { render.marquee_set(mut a.c, start[0], start[1], input.mouse[0], input.mouse[1]) } else { marquee_clear(mut a) }
+    if !let_go(input) && !input.escape { return }
+
+    marquee_clear(mut a)
+    gesture_reset(mut a)
+    if input.escape { return }
+    let width = if dragged { far.to_f64() / a.c.camera.zoom } else { 0.0 }
+    note_write(mut a, if dragged { start[0].min(input.mouse[0]) } else { start[0] }, start[1], width)
+}
+
+priv fn marquee_clear(mut a: App) { if a.c.editor.marquee != (render.Rect {}) { render.marquee_set(mut a.c, 0.0, 0.0, 0.0, 0.0) } }
+
+priv fn marquee_step(mut a: App, input: CanvasInput) needs { Host } {
+    render.marquee_set(mut a.c, a.gesture.start[0], a.gesture.start[1], input.mouse[0], input.mouse[1])
+    let ids = a.gesture.base_selection.clone()
+    for hit in render.marquee_pick(mut a.c, "") { if !ids.contains(hit) { ids.push(hit.clone()) } }
+    if ids != a.selection { select_only(mut a, move ids) }
+
+    if let_go(input) {
+        marquee_clear(mut a)
+        gesture_reset(mut a)
+    }
+}
+
+priv fn hover_at(mut a: App, input: CanvasInput) needs { Host } {
+    if input.space || a.tool == .Hand || a.tool == .Note {
+        a.cursor = if input.space || a.tool == .Hand { .Grab } else { .Text }
+        hover_none(mut a)
+        return
+    }
+
+    let x = input.mouse[0]
+    let y = input.mouse[1]
+    let editing = a.c.text_edit.active
+    if editing && render.text_edit_contains(a.c, x, y) {
+        let on_link = input.mods.cmd && render.text_edit_link_at(mut a.c, x, y) != ""
+        a.cursor = if on_link { .Pointer } else { .Text }
+        hover_none(mut a)
+        return
+    }
+
+    a.cursor = .Default
+    let picked = pick_at(mut a, input, if input.mods.cmd { .Deep } else { .Same })
+    if picked is .Handle { handle, .. } {
+        a.cursor = handle_cursor(handle)
+        hover_none(mut a)
+        return
+    }
+    if editing {
+        hover_none(mut a)
+        return
+    }
+    match picked {
+        .Label { id } => hover_only(mut a, id),
+        .Node { id } => {
+            if is_root(a, id) && frame_is_section(a, frame_of_node(a, id)) { hover_none(mut a) } else { hover_only(mut a, id) }
+            if input.mods == NO_MODS && link_at(mut a, input.mouse, id) != "" { a.cursor = .Pointer }
+        },
+        _ => hover_none(mut a),
+    }
+}
+
+priv fn pick_at(mut a: App, input: CanvasInput, depth: render.PickDepth) -> render.Pick needs { Host } {
+    let from = first_selected(a)
+    render.pick(mut a.c, input.mouse[0].to_f64(), input.mouse[1].to_f64(), from, depth)
+}
+
+/// Selects what a left click would, so the menu acts on it, and asks for the menu.
+priv fn canvas_menu(mut a: App, input: CanvasInput) needs { Host } {
+    if !input.inside { return }
+    end_text_edit(mut a)
+    let id = match pick_at(mut a, input, .Same) {
+        .Node { id } | .Label { id } | .Handle { id, .. } | .Body { id } => id.clone(),
+        .None => "",
+    }
+    a.menu_frame = frame_of_node(a, id)
+    if id == "" { clear_selection(mut a) } else if !is_selected(a, id) { select_only(mut a, [id]) }
+    ask(mut a, .CanvasMenu { x: input.mouse[0], y: input.mouse[1] })
+}
+
+priv fn canvas_press(mut a: App, input: CanvasInput) needs { Host } {
+    let x = input.mouse[0]
+    let y = input.mouse[1]
+    if input.pressed.middle || (input.pressed.left && (input.space || a.tool == .Hand)) {
+        a.gesture.kind = .Pan
+        a.gesture.start = input.mouse
+        a.gesture.camera = a.c.camera
+        cam_stop(mut a)
+        pan_start(mut a)
+        pan_sample(mut a, x, y)
+        return
+    }
+    if !input.pressed.left { return }
+
+    // The last click opened a link or closed a picker, so the second of a double click does nothing: the view may
+    // have moved under it.
+    let after_spent = a.click_spent && input.clicks >= 2
+    a.click_spent = false
+    if after_spent { return }
+
+    // A click outside an open picker only closes it: what it was picking for stays selected.
+    if a.over.picking {
+        ask(mut a, .ClosePickers)
+        a.click_spent = true
+        return
+    }
+
+    // Clicks in the edited text move its caret; elsewhere they end editing.
+    if a.c.text_edit.active {
+        if render.text_edit_contains(a.c, x, y) {
+            let link = if input.mods == CMD { render.text_edit_link_at(mut a.c, x, y) } else { "" }
+            if link != "" {
+                link_open(mut a, link)
+                return
+            }
+            let _ = render.text_edit_pointer(mut a.c, x, y, input.clicks, input.mods.shift)
+            a.cursor = .Text
+            a.gesture.kind = .TextSelect
+            a.clock.caret_time = a.clock.time
+            return
+        }
+        end_text_edit(mut a)
+    }
+
+    if a.tool == .Note {
+        note_press(mut a, input)
+        return
+    }
+    if input.clicks == 2 && note_room_at(mut a, input) {
+        note_write(mut a, x, y, 0.0)
+        return
+    }
+    if input.clicks >= 2 && a.selection.len() > 0 { if press_into(mut a, input) { return } }
+    press_picked(mut a, input)
+}
+
+/// A double click: into a text to edit it, or one layer deeper.
+priv fn press_into(mut a: App, input: CanvasInput) -> bool needs { Host } {
+    let picked = if pick_at(mut a, input, .Descend) is .Node { id } { id.clone() } else { "" }
+    let target = if picked != "" { picked.clone() } else { first_selected(a) }
+    if is_text(a, target) {
+        select_only(mut a, [target.clone()])
+        begin_text_edit(mut a, target, false)
+        let _ = render.text_edit_pointer(mut a.c, input.mouse[0], input.mouse[1], input.clicks - 1, false)
+        return true
+    }
+    if picked == "" { return false }
+    select_only(mut a, [picked])
+    true
+}
+
+priv fn press_picked(mut a: App, input: CanvasInput) needs { Host } {
+    let picked = pick_at(mut a, input, if input.mods.cmd { .Deep } else { .Same })
+    a.gesture.start = input.mouse
+
+    let id = if picked is .Node { id } { id.clone() } else if picked is .Label { id } { id.clone() } else { "" }
+    let plain = !input.mods.shift && !(picked is .Handle { .. })
+    if plain && !(id != "" && is_selected(a, id)) && in_selection_box(mut a, input) {
+        if id == "" { a.gesture.deselect = true } else { a.gesture.select_on_click = move id }
+        a.gesture.kind = .Press
+        a.gesture.node = first_selected(a)
+        a.gesture.ids = a.selection.clone()
+        return
+    }
+
+    match picked {
+        .Handle { handle, id: node } => {
+            a.gesture.kind = .Resize
+            a.gesture.handle = handle
+            a.gesture.node = node.clone()
+            a.gesture.edges = handle_edges(handle)
+            a.gesture.start_rect = render.node_world_rect(mut a.c, node) ?? NO_RECT
+            note_drag_start(mut a, node)
+        },
+        .Node { .. } | .Label { .. } => {
+            if picked is .Node { .. } { if input.mods == NO_MODS { a.gesture.link = link_at(mut a, input.mouse, id) } }
+            if input.mods.shift {
+                toggle_selected(mut a, id)
+                if !is_selected(a, id) { return }
+            } else if !is_selected(a, id) {
+                select_only(mut a, [id.clone()])
+            } else if a.selection.len() > 1 {
+                // A click without a drag on one of several selected narrows to it.
+                a.gesture.select_on_click = id.clone()
+            }
+            a.gesture.kind = .Press
+            a.gesture.node = move id
+            a.gesture.ids = a.selection.clone()
+        },
+        _ => {
+            if !input.mods.shift { clear_selection(mut a) }
+            a.gesture.base_selection = a.selection.clone()
+            a.gesture.kind = .Marquee
+        },
+    }
+}
+
+/// A click with the note tool: a note's text is edited where it was clicked, and anywhere else a new note starts.
+priv fn note_press(mut a: App, input: CanvasInput) needs { Host } {
+    let picked = render.pick(mut a.c, input.mouse[0].to_f64(), input.mouse[1].to_f64(), "", .Deep)
+    let id = if picked is .Node { id } { id.clone() } else { "" }
+    if id == "" || !frame_is_note(a, frame_of_node(a, id)) || !is_text(a, id) {
+        a.gesture.kind = .NoteNew
+        a.gesture.start = input.mouse
+        return
+    }
+
+    a.tool = .Move
+    select_only(mut a, [id.clone()])
+    begin_text_edit(mut a, id, false)
+    let _ = render.text_edit_pointer(mut a.c, input.mouse[0], input.mouse[1], 1, false)
+}
+
+/// Whether a double click is on the bare canvas or a section's, where it starts a note.
+priv fn note_room_at(mut a: App, input: CanvasInput) -> bool needs { Host } {
+    if input.mods != NO_MODS { return false }
+    let picked = pick_at(mut a, input, .Same)
+    match picked {
+        .None => true,
+        .Body { id } | .Node { id } => is_root(a, id) && frame_is_section(a, frame_of_node(a, id)),
+        _ => false,
+    }
+}
+
+priv fn in_selection_box(mut a: App, input: CanvasInput) -> bool needs { Host } {
+    if a.selection.len() < 2 { return false }
+    let at = world_at(a, input.mouse[0], input.mouse[1])
+    let all = selection_span(mut a) ?? { return false }
+    at[0] >= all.x0 && at[0] <= all.x1 && at[1] >= all.y0 && at[1] <= all.y1
+}
+
+priv fn selection_span(mut a: App) -> Option<render.Span4> needs { Host } {
+    let all: Option<render.Span4> = .None
+    for id in a.selection.clone() {
+        let rect = render.node_world_rect(mut a.c, id) ?? { continue }
+        let span = render.Span4 { x0: rect[0], y0: rect[1], x1: rect[0] + rect[2], y1: rect[1] + rect[3] }
+        all = .Some(if all is .Some(known) { render.span_union(known, span) } else { span })
+    }
+    all
+}
+
+pub fn is_text(a: App, id: str) -> bool { if a.c.node_ref(id) is .Some(ref) { a.c.frames[ref.frame].nodes[ref.node].kind == .Text } else { false } }
+
+pub fn begin_text_edit(mut a: App, id: str, select_all: bool) needs { Host } {
+    if !editable_text(mut a, id) {
+        toast(mut a, "This text is part of a component: edit it there, or make it a data-prop")
+        return
+    }
+    render.layout_dirty_frames(mut a.c)
+    text_session_begin(mut a)
+    if !text_edit_start(mut a, id) {
+        text_session_end(mut a)
+        return
+    }
+    a.session.version = a.c.text_edit.version
+    a.clock.caret_time = a.clock.time
+    if select_all { render.text_edit_select_all(mut a.c) }
+}
+
+/// A key for the canvas. False when it isn't one.
+pub fn canvas_key(mut a: App, key: Shortcut) -> bool needs { Host } {
+    if canvas_command(mut a, shortcut_command(a, key)) { return true }
+
+    let plain = key.mods == NO_MODS
+    let step: f64 = if key.mods.shift { 10.0 } else { 1.0 }
+    match key.key {
+        .Backspace | .Delete => { if plain { delete_selection(mut a) } else { return false } },
+        .Escape => { if plain { select_parent(mut a) } else { return false } },
+        .Enter => { if plain { select_inside(mut a) } else { return false } },
+        .Z => { if key.mods == CMD { undo(mut a) } else if key.mods == CMD_SHIFT { redo(mut a) } else { return false } },
+        .C => {
+            if key.mods != CMD { return false }
+            let _ = copy_selection(mut a)
+            show_copied(mut a)
+        },
+        .X => { if key.mods == CMD { cut_selection(mut a) } else { return false } },
+        .V => { if key.mods == CMD { ask(mut a, .Paste) } else { return false } },
+        .A => {
+            if key.mods != CMD { return false }
+            select_only(mut a, [frame_key(id) for id in a.frames])
+        },
+        .Tab => {
+            if !plain && key.mods != SHIFT { return false }
+            if a.selection.len() != 1 { return true }
+            let next = render.node_nav(mut a.c, a.selection[0].clone(), if plain { .Next } else { .Previous })
+            if next != "" { select_only(mut a, [next]) }
+        },
+        .Left | .Right | .Up | .Down => {
+            if !plain && key.mods != SHIFT { return false }
+            let dx = if key.key == .Left { -step } else if key.key == .Right { step } else { 0.0 }
+            let dy = if key.key == .Up { -step } else if key.key == .Down { step } else { 0.0 }
+            nudge(mut a, dx, dy)
+        },
+        _ => { return false },
+    }
+    true
+}
+
+priv fn select_parent(mut a: App) {
+    if a.tool != .Move {
+        a.tool = .Move
+        return
+    }
+    if a.selection.len() == 1 && !is_root(a, a.selection[0]) {
+        if a.c.node_ref(a.selection[0]) is .Some(ref) {
+            let parent = a.c.frames[ref.frame].nodes[ref.node].parent
+            select_only(mut a, [a.c.frames[ref.frame].nodes[parent].id.clone()])
+            return
+        }
+    }
+    clear_selection(mut a)
+}
+
+/// Edits the text selected, or selects what's inside.
+priv fn select_inside(mut a: App) needs { Host } {
+    if a.selection.len() != 1 { return }
+    let id = a.selection[0].clone()
+    // A note of one text is that text.
+    if note_only_text(mut a, frame_of_node(a, id)) is .Some(text) {
+        if text != id {
+            id = move text
+            select_only(mut a, [id.clone()])
+        }
+    }
+    if is_text(a, id) {
+        begin_text_edit(mut a, id, true)
+        return
+    }
+    let inside = render.node_children(mut a.c, id)
+    if inside.len() > 0 { select_only(mut a, inside) }
+}
+
+/// Runs a command if it's one of the canvas's own.
+pub fn canvas_command(mut a: App, command: Command) -> bool needs { Host } {
+    match command {
+        .MoveTool => { a.tool = .Move },
+        .HandTool => { a.tool = .Hand },
+        .NoteTool => { a.tool = .Note },
+        .Focus => { set_focus(mut a, !a.focus) },
+        .Sidebar => { toggle_sidebar(mut a) },
+        .ZoomIn => { zoom_center(mut a, ZOOM_STEP) },
+        .ZoomOut => { zoom_center(mut a, 1.0 / ZOOM_STEP) },
+        .ZoomFit => { fit_view(mut a) },
+        .ZoomSelection => { zoom_to_selection(mut a) },
+        .Zoom100 => { zoom_center(mut a, 1.0 / a.c.camera.zoom) },
+        .Duplicate => { duplicate_selection(mut a) },
+        _ => { return false },
+    }
+    true
+}
+
+/// Moves the selected frames and the layers placed by coordinates.
+pub fn nudge(mut a: App, dx: f64, dy: f64) needs { Host } {
+    if a.selection.len() == 0 { return }
+    let frames: Vec<str> = []
+    let nodes: Vec<str> = []
+    for id in a.selection {
+        let ref = a.c.node_ref(id) ?? { continue }
+        if ref.node == 0 { frames.push(id.clone()) } else if a.c.frames[ref.frame].nodes[ref.node].absolute { nodes.push(id.clone()) }
+    }
+    tx_begin(mut a)
+    if frames.len() > 0 { move_frames_by(mut a, frames, dx, dy) }
+    if nodes.len() > 0 { move_nodes_by(mut a, nodes, dx, dy) }
+    tx_commit(mut a)
+}

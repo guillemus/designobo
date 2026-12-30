@@ -1,0 +1,309 @@
+namespace settings
+
+// The palette, the settings with the licence and shortcuts, and updates.
+
+pub enum Msg {
+    /// From what only looks like a control.
+    Nothing
+    PaletteClose
+    PaletteGo(u64)
+    Section(core.SettingsSection)
+    WindowClose
+    OpenUrl(str)
+    /// The license key or the shortcuts' search as the field left it.
+    KeyText(str)
+    Query(str)
+    Activate
+    RemoveLicense
+    BannerSnooze
+    CardDown
+    CardUp
+    CardKey
+    Record { command: core.Command, at: ui.Rect }
+    RecordSave
+    ShortcutReset(core.Command)
+    ShortcutRemove(core.Command)
+    ShortcutsResetAll
+    UpdateCheck
+    UpdateDownload
+    UpdateCancel
+    UpdateRetry
+    UpdateRestart
+    Channel(UpdateChannel)
+}
+
+/// The app's message, which holds these screens'.
+pub trait Host { fn from_settings(move m: Msg) -> Self }
+
+/// What native/ does: the download, and the license card's drawing.
+pub shareable extern service Native {
+    fn begin() -> () = "dz_set_begin"
+    fn report(now: i64, total: i64) -> () = "dz_set_report"
+    fn progress(mut now: i64, mut total: i64) -> () = "dz_set_progress"
+    fn stop() -> () = "dz_set_stop"
+    fn stopped() -> u32 = "dz_set_stopped"
+    fn wait(ms: u32) -> () = "dz_set_wait"
+    fn writable(path: std.ffi.CStr) -> u32 = "dz_set_writable"
+    fn download(url: std.ffi.CStr, path: std.ffi.CStr) -> u32 = "dz_set_download"
+    fn card_pipeline(device: u64, format: u32) -> u64 = "dz_set_card_pipeline"
+    fn card_draw(pass: u64, pipeline: u64, face: u64, uniforms: [f32]) -> () = "dz_set_card_draw"
+}
+
+pub struct State {
+    palette: Palette = Palette {}
+    window: Window = Window {}
+    recorder: Recorder = Recorder {}
+    license: Licensing = Licensing {}
+    update: Update = Update {}
+    card: Card = Card {}
+    /// The license card's texture as ui calls it: see `card_draw`.
+    pub card_picture: ui.ImageId = ui.ImageId.none()
+    /// Pressed since the last tick, for these screens.
+    keys: Vec<core.Shortcut> = []
+    jobs: Vec<Job> = []
+}
+
+/// The settings window.
+struct Window {
+    open: bool = false
+    section: core.SettingsSection = .License
+    /// The license key typed, and the shortcuts' search. The fields take them again when the revision changes.
+    key_text: str = ""
+    key_revision: u64 = 0
+    query: str = ""
+    query_revision: u64 = 0
+    /// It just opened: the first control gets the focus.
+    focus: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum LicenseKind { Activate, Validate, Remove }
+
+/// What takes the network or files: `job_run` does one on a thread.
+pub enum Job {
+    Check { fake: str, nightly: bool, build: i64 }
+    Download { fake: str, bundle: str, tmp: str, latest: UpdateLatest }
+    /// Puts the update in the app's place, and opens it once this one has quit.
+    Restart { bundle: str }
+    Activate { env: config.Config, license: library.License, key: str }
+    Validate { env: config.Config, license: library.License }
+    Remove { env: config.Config, license: library.License }
+}
+
+pub enum Done {
+    Checked { latest: UpdateLatest, error: str }
+    Downloaded { error: str, stopped: bool }
+    Restarted { swapped: Swapped }
+    Licensed { kind: LicenseKind, license: library.License, result: library.LicenseResult }
+}
+
+/// Reads the license and starts looking for updates. Call it once, with the app's prefs read.
+pub fn start(mut s: State, mut a: core.App) needs { core.Host, std.sys.Env, std.sys.Process } {
+    license_start(mut s, mut a)
+    update_start(mut s.update, mut a)
+}
+
+/// What to run on threads since the last call: a license's and an update's job can go on at once. Call it each turn before
+/// `tick`: it also hears how far a download is, and stops the one that was cancelled.
+pub fn jobs_take(mut s: State) -> Vec<Job> needs { Native } {
+    if s.update.stop { Native.stop() }
+    s.update.stop = false
+    for job in s.jobs { if job is .Check { .. } || job is .Download { .. } { Native.begin() } }
+    if s.update.state == .Downloading { Native.progress(mut s.update.now, mut s.update.total) }
+    std.mem.take(mut s.jobs)
+}
+
+/// Ends a check or download that's running, as before quitting: nothing waits for them long then.
+pub fn jobs_stop() needs { Native } { Native.stop() }
+
+/// Does a job. It can take minutes.
+pub fn job_run(move job: Job) -> Done needs { Native, library.Native, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    match move job {
+        .Check { fake, nightly, build } => update_work_check(fake, nightly, build)
+        .Download { fake, bundle, tmp, latest } => update_work_download(fake, bundle, tmp, latest)
+        .Restart { bundle } => .Restarted { swapped: update_work_restart(bundle) }
+        .Activate { env, license, key } => license_work_activate(env, license, key)
+        .Validate { env, license } => {
+            let checked = license.clone()
+            let result = library.license_validate(env, mut checked)
+            .Licensed { kind: .Validate, license: checked, result }
+        }
+        .Remove { env, license } => {
+            let result = library.license_deactivate(env, license)
+            .Licensed { kind: .Remove, license, result }
+        }
+    }
+}
+
+pub fn job_done(mut s: State, mut a: core.App, move done: Done) needs { core.Host } {
+    match move done {
+        .Checked { latest, error } => update_checked(mut s, latest, error)
+        .Downloaded { error, stopped } => update_downloaded(mut s, error, stopped)
+        .Restarted { swapped } => update_restarted(mut s, mut a, swapped)
+        .Licensed { kind, license, result } => license_done(mut s, mut a, kind, license, result)
+    }
+}
+
+/// Another process wrote to the database, which may be a license of the command line.
+pub fn outside_changed(mut s: State, mut a: core.App) needs { core.Host } { license_reload(mut s.license, mut a) }
+
+/// Works out what the drawing needs. Call it once a turn, before the canvas is snapped for drawing.
+pub fn tick(mut s: State, mut a: core.App, mut k: kit.State) needs { core.Host } {
+    license_tick(mut s.license, mut a)
+    update_tick(mut s, mut a)
+    keys_tick(mut s, mut a, mut k)
+    palette_tick(mut s, mut a, mut k)
+    window_tick(mut s, mut a, mut k)
+}
+
+/// Gives these screens each event of the window before the widgets see it. When it answers true the event is used up;
+/// `tick` does what the key says.
+pub fn before_event(mut s: State, a: core.App, k: kit.State, event: ui.engine.HostEvent) -> bool {
+    let key_event = event.kind == ui.engine.EV_KEY
+    // The recorder hears its keys from `key_down`: here the ones that type come as text.
+    if s.recorder.command != .None { return key_event || event.kind == ui.engine.EV_TEXT }
+    if !key_event { return false }
+    let pressed = shortcut_of_event(event)
+    // Enter activates the license key typed, and stays in the field.
+    let takes = if s.palette.open { palette_takes(a, k, pressed) }
+        else { s.window.open && pressed == key_alone(.Enter) && live_text(k, key_field_id(), s.window.key_revision) is .Some(_) }
+    if takes { s.keys.push(pressed) }
+    takes
+}
+
+fn keys_tick(mut s: State, mut a: core.App, mut k: kit.State) needs { core.Host } {
+    for pressed in std.mem.take(mut s.keys) {
+        if s.recorder.command != .None { recorder_key(mut s, mut a, mut k, pressed) }
+        else if s.palette.open { palette_key(mut s, mut a, k, pressed) }
+        else if s.window.open && pressed == key_alone(.Enter) {
+            license_activate_typed(mut s, mut a, live_text(k, key_field_id(), s.window.key_revision) ?? s.window.key_text.clone())
+        }
+    }
+}
+
+/// Each key of the window that went down and isn't a repeat, whoever took it, for the shortcut recorder. Call it before `tick`.
+pub fn key_down(mut s: State, pressed: core.Shortcut) { if s.recorder.listening && pressed.key != .None { s.keys.push(pressed) } }
+
+/// The modifiers that are down, for the shortcut recorder. Call it before `tick`.
+pub fn mods(mut s: State, held: core.Mods) { s.recorder.held = held }
+
+/// A key nothing took: whether it's one of these screens'.
+pub fn key(mut s: State, mut a: core.App, mut k: kit.State, pressed: core.Shortcut) -> bool needs { core.Host } {
+    if s.palette.open { return true }
+    if s.window.open {
+        if pressed == core.shortcut_of(core.CMD, .W) { window_close(mut s, mut a, mut k) }
+        return true
+    }
+    let free = !a.over.typing && !a.over.dialog && !a.over.rules && !a.over.theme_editor && a.screen != .Welcome
+    if free && palette_shortcut(a, pressed) is .Some(scope) {
+        palette_open(mut s, mut a, scope)
+        return true
+    }
+    false
+}
+
+/// These have nothing under the overlays: the top bars call `update_button` and `work_banner` themselves.
+pub fn draw<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {}
+
+/// Menus, popovers and dialogs, over every screen.
+pub fn draw_over<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    if s.window.open { settings_window(s, a, k, mut v) }
+    if s.palette.open { palette_draw(s.palette, a, k, mut v) }
+}
+
+pub fn on(mut s: State, mut a: core.App, mut k: kit.State, move m: Msg) needs { core.Host } {
+    match move m {
+        .Nothing => {}
+        .PaletteClose => if a.clock.time > s.palette.opened_at { palette_shut(mut s, mut a) }
+        .PaletteGo(row) => palette_go(mut s, mut a, row)
+        .Section(section) => s.window.section = section
+        .WindowClose => window_close(mut s, mut a, mut k)
+        .OpenUrl(url) => core.ask(mut a, .OpenUrl(url))
+        .KeyText(text) => s.window.key_text = text
+        .Query(text) => s.window.query = text
+        .Activate => license_activate_typed(mut s, mut a, s.window.key_text.clone())
+        .RemoveLicense => license_remove(mut s, mut a)
+        .BannerSnooze => banner_snooze(mut s.license, mut a)
+        .CardDown => s.card.held = true
+        .CardUp => {
+            if s.card.held && s.card.hovered { core.ask(mut a, .OpenUrl(library.buy_url(a.config.sandbox))) }
+            s.card.held = false
+        }
+        .CardKey => core.ask(mut a, .OpenUrl(library.buy_url(a.config.sandbox)))
+        .Record { command, at } => {
+            recorder_open(mut s.recorder, mut a, command)
+            if s.recorder.command != .None { k.open(RECORDER, at) }
+        }
+        .RecordSave => recorder_save(mut s, mut a, mut k)
+        .ShortcutReset(command) => reset_ask(mut s, mut a, mut k, command)
+        .ShortcutRemove(command) => core.shortcut_set(mut a, command, NO_KEYS)
+        .ShortcutsResetAll => {
+            core.shortcuts_reset_all(mut a)
+            // Its button goes away, and the search takes the focus.
+            k.queue.push(.Focus { id: query_field_id() })
+        }
+        .UpdateCheck => update_check(mut s)
+        .UpdateDownload => update_download(mut s)
+        .UpdateCancel => update_cancel(mut s.update)
+        .UpdateRetry => update_retry(mut s)
+        .UpdateRestart => update_restart(mut s)
+        .Channel(channel) => update_set_channel(mut s, mut a, channel)
+    }
+}
+
+pub fn palette_open(mut s: State, mut a: core.App, scope: core.PaletteScope) needs { core.Host } {
+    palette_start(mut s, mut a, match scope { .Everywhere => .Everywhere, .Frames => .Frames }, core.LinkPick {})
+}
+
+/// The palette, to choose what a note's text links to.
+pub fn palette_pick_link(mut s: State, mut a: core.App, pick: core.LinkPick) needs { core.Host } { palette_start(mut s, mut a, .Link, pick) }
+
+pub fn palette_close(mut s: State) { s.palette.open = false }
+
+fn palette_shut(mut s: State, mut a: core.App) {
+    palette_close(mut s)
+    a.over.palette = false
+}
+
+pub fn open(mut s: State, mut a: core.App, section: core.SettingsSection) needs { core.Host } {
+    license_reload(mut s.license, mut a)
+    s.license.error = ""
+    s.window.open = true
+    a.over.settings = true
+    s.window.section = section
+    s.window.focus = section != .Shortcuts
+    s.window.query = ""
+    s.window.query_revision += 1
+}
+
+fn window_close(mut s: State, mut a: core.App, mut k: kit.State) {
+    recorder_close(mut s.recorder, mut k)
+    k.close(CHANNELS)
+    s.window.open = false
+    s.card.rect = .None
+    a.over.settings = false
+}
+
+/// The top bar's update button was asked for from elsewhere: goes on with whatever comes next.
+pub fn update(mut s: State, mut a: core.App) needs { core.Host } {
+    match s.update.state {
+        .Idle | .Current => if s.update.enabled { update_check(mut s) }
+        .Available => update_download(mut s)
+        .Ready => update_restart(mut s)
+        .Failed => update_retry(mut s)
+        .Checking | .Downloading => {}
+    }
+}
+
+/// What a field shows while it's being edited: the kit only tells it at the end.
+fn live_text(k: kit.State, id: ui.Id, revision: u64) -> Option<str> {
+    let e = k.edit ?? { return .None }
+    if e.id == id && e.revision == revision { .Some(e.f.value.clone()) } else { .None }
+}
+
+/// The id of a `kit.field`, inside what `path` names from the kit's root.
+fn field_id(path: [str], key: str) -> ui.Id {
+    let id = ui.Id.root().child("kit")
+    for name in path { id = id.child(name) }
+    id.child(key).child("box").child("line").child("text")
+}

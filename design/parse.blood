@@ -1,0 +1,1128 @@
+namespace design
+
+// Turning HTML into nodes.
+
+pub struct ListCount { pub number: i64 = 0, pub step: i64 = 1 }
+
+/// A node being replaced, by its layer name.
+pub struct OldNode { pub id: str, pub instance: bool }
+
+/// Turns one HTML fragment into nodes, numbering them from its counter.
+pub struct DocumentParser {
+    pub env: view Env
+    /// resolves component tags
+    pub lib: view Library
+    pub tree: HtmlTree
+    /// The declarations of each of the tree's elements: its style attribute's, unless replaced.
+    pub decls: Vec<Vec<Decl>> = []
+    /// The frame the nodes are for; 0 for text written with set_text, which is formatting only.
+    pub file_id: i64
+    pub next_id: i64
+    /// Ids of the nodes being replaced: an element that names one keeps it.
+    pub reusable: Set<str> = Set.new()
+    /// The layer names of reusable nodes, kept when an element gives none.
+    pub names: Map<str, str> = Map.new()
+    /// The reusable texts whose name was made from their old text, so they are named again after
+    /// their new one.
+    pub derived: Set<str> = Set.new()
+    /// The data-name each kept node's element must have, "" for none.
+    pub named: Map<str, str> = Map.new()
+    pub used: Set<str> = Set.new()
+    pub existing: Set<str> = Set.new()
+    /// How many nodes may still be added.
+    pub budget: u64 = MAX_NODES
+    /// The depth of the insertion parent.
+    pub depth: u64 = 0
+    pub lists: Map<u64, ListCount> = Map.new()
+    /// The id of the node whose content is being read: a text alone in it is its inner node "text".
+    pub holder: str = ""
+    /// What the children of the nearest positioned ancestor resolve against.
+    pub containing: ParentContext = ParentContext {}
+    /// Absolute elements below it whose parent has no position, which CSS places against that
+    /// ancestor.
+    pub hoisted: Vec<Node> = []
+    /// The reusable nodes by data-name. An element without an id whose name only one old and one
+    /// new node have keeps the old id, so overrides and settings that point at it survive a rewrite
+    /// that drops ids.
+    pub by_name: Map<str, Vec<OldNode>> = Map.new()
+    /// How many elements without an id give each name.
+    pub written: Map<str, u64> = Map.new()
+    /// Reads a frame as the database keeps it: absolute boxes stay where they are written, and what
+    /// its instances say is kept even when their components no longer take it (a prop or slot gone,
+    /// or the component itself), as it was valid when written.
+    pub stored: bool = false
+    /// The element of a component being read where an instance places it.
+    pub component_root: Option<u64> = .None
+}
+
+/// A parser for the nodes of `tree`.
+pub fn new_parser(env: view Env, lib: view Library, move tree: HtmlTree, file_id: i64, next_id: i64) -> DocumentParser from { env, lib } {
+    let decls: Vec<Vec<Decl>> = Vec.with_capacity(tree.nodes.len())
+    for node in tree.nodes { decls.push(element_decls(node)) }
+    DocumentParser { env, lib, tree: move tree, decls: move decls, file_id, next_id }
+}
+
+priv fn element_decls(node: HtmlNode) -> Vec<Decl> {
+    if node.type != .Element { return [] }
+    let decls = decls_of_attr(node)
+    // The type attribute of a list is a hint the style attribute overrides.
+    if node.data == "ol" || node.data == "li" {
+        let kind = trim_text(html_attr(node, "type") ?? "").to_owned()
+        if list_type(kind) is .Some(value) {
+            let all: Vec<Decl> = [Decl { prop: "list-style-type", value }]
+            let hinted: Vec<Decl> = []
+            hinted.append_move(move all)
+            hinted.append_move(move decls)
+            return move hinted
+        }
+    }
+    decls
+}
+
+pub fn decls_of_attr(node: HtmlNode) -> Vec<Decl> {
+    match html_attr(node, "style") { .Some(style) => parse_style_attr(style), .None => [] }
+}
+
+/// Adds an element the source doesn't have.
+pub fn DocumentParser.add(mut p: DocumentParser, move node: HtmlNode) -> u64 {
+    p.decls.push(element_decls(node))
+    html_add(mut p.tree, move node)
+}
+
+pub fn DocumentParser.attr(p: DocumentParser, el: u64, name: str) -> Option<str> {
+    match html_attr(p.tree.nodes[el], name) { .Some(value) => .Some(value.to_owned()), .None => .None }
+}
+
+pub fn DocumentParser.has_attr(p: DocumentParser, el: u64, name: str) -> bool { html_attr(p.tree.nodes[el], name).is_some() }
+
+/// Whom warnings are about, to go back to after a node inside.
+pub struct ScopePlace { pub element: str = "", pub node_id: str = "", pub node: Option<u64> = .None }
+
+pub fn scope_enter(mut scope: Scope, move place: ScopePlace) -> ScopePlace {
+    let ScopePlace { element, node_id, node } = move place
+    let outer = ScopePlace {
+        element: std.mem.replace(mut scope.element, move element),
+        node_id: std.mem.replace(mut scope.node_id, move node_id),
+        node: scope.node,
+    }
+    scope.node = node
+    outer
+}
+
+pub fn at_element(el: u64) -> ScopePlace { ScopePlace { node: .Some(el) } }
+
+/// Describes the elements that warnings so far are about, while their tree is at hand.
+pub fn settle_warnings(mut scope: Scope, tree: HtmlTree) {
+    for waiting in std.mem.take(mut scope.pending) {
+        let warning = waiting.warning.clone()
+        if waiting.node is .Some(node) {
+            if warning.element.is_empty() { warning.element = describe_node(tree, node) }
+            if warning.node_id.is_empty() { warning.node_id = (html_attr(tree.nodes[node], "id") ?? "").to_owned() }
+        }
+        warnings_add(mut scope.warnings, move warning)
+    }
+}
+
+pub fn describe_node(tree: HtmlTree, node: u64) -> str {
+    let el = tree.nodes[node]
+    let id = (html_attr(el, "id") ?? "").to_owned()
+    let name = (html_attr(el, "data-name") ?? "").to_owned()
+    let text: str = if id.is_empty() && name.is_empty() { text_content(tree, node) } else { "" }
+    describe_element(el.data, id, name, text)
+}
+
+pub fn text_content(tree: HtmlTree, node: u64) -> str {
+    let out = ""
+    write_content(mut out, tree, node)
+    out
+}
+
+priv fn write_content(mut out: str, tree: HtmlTree, node: u64) {
+    if tree.nodes[node].type == .Text { out.push(tree.nodes[node].data) }
+    let at = tree.nodes[node].first_child
+    while at is .Some(child) {
+        write_content(mut out, tree, child)
+        at = tree.nodes[child].next_sibling
+    }
+}
+
+priv fn is_blank(s: str) -> bool { trim_text(s).is_empty() }
+
+/// Whether some text is more than CSS white space.
+priv fn has_ink(s: str) -> bool {
+    let b: [u8] = s
+    for c in b { if !css_is_space(c) { return true } }
+    false
+}
+
+/// Takes out of a frame's or a component's root the line breaks its source has between the root's
+/// children, which nobody wrote as text, where `white_space` would show them. Elsewhere they
+/// collapse as in any element: to a space between inline children.
+pub fn drop_layout_space(mut tree: HtmlTree, root: u64, white_space: str) {
+    if !breaks_show(white_space) { return }
+    for child in html_children(tree, root) {
+        if tree.nodes[child].type != .Text { continue }
+        if tree.nodes[child].data.contains("\n") && is_blank(tree.nodes[child].data) { html_remove_child(mut tree, root, child) }
+    }
+}
+
+/// Converts HTML into the children of a box whose context is `parent`. The parser's tree is of `top`.
+pub fn parse_html(mut p: DocumentParser, top: [u64], parent: ParentContext, mut scope: Scope) -> Vec<Node> fails { Error } {
+    if p.by_name.len() > 0 { p.written = written_names(p.tree, top) }
+    // Whatever is written into is taken as positioned: its CSS is not known here.
+    let inside = parent.clone()
+    inside.positioned = true
+    let outer = scope_enter(mut scope, ScopePlace { element: "html" })
+    let nodes = parse_content(mut p, top, inside, 1, mut scope)?
+    let _ = scope_enter(mut scope, move outer)
+    if nodes.len() == 0 { fail Error { message: "$ERR_NO_NODES: write at least one element, such as <div style=\"...\">…</div>" } }
+    nodes
+}
+
+/// Converts the children of a container. In a flex container every element and every text run is its
+/// own item; in a block container consecutive inline content becomes one text.
+pub fn parse_content(mut p: DocumentParser, content: [u64], parent: ParentContext, depth: u64, mut scope: Scope) -> Vec<Node> fails { Error } {
+    if !parent.positioned { return content_nodes(mut p, content, parent, depth, mut scope)? }
+    let outer = std.mem.replace(mut p.containing, parent.clone())
+    let nodes = content_nodes(mut p, content, parent, depth, mut scope)?
+    p.containing = move outer
+    nodes
+}
+
+priv fn content_nodes(mut p: DocumentParser, content: [u64], parent: ParentContext, depth: u64, mut scope: Scope) -> Vec<Node> fails { Error } {
+    let out: Vec<Node> = []
+    let orders: Vec<i64> = []
+    let pending: Vec<u64> = []
+    let ordered = false
+
+    let nodes = if parent.flow { orphan_parts(mut p, content) } else { content.to_vec() }
+    if parent.flow { warn_inline_boxes(p, nodes, parent, mut scope) }
+
+    for node in nodes {
+        if p.tree.nodes[node].type == .Text {
+            if parent.flow {
+                pending.push(node)
+            } else if !is_blank(p.tree.nodes[node].data) {
+                push_text(mut out, mut p, [node], parent, depth, mut scope)?
+            }
+            continue
+        }
+        if p.tree.nodes[node].type != .Element { continue }
+        if parent.flow {
+            if is_inline_content(p, node, parent, false) {
+                pending.push(node)
+                continue
+            }
+        } else if p.tree.nodes[node].data != INSTANCE_TAG && element_display(p, node) == "contents" {
+            // The text of display: contents is in an item of its parent's font.
+            if p.has_attr(node, "hidden") { continue }
+            if holds_only_text(p.tree, node) {
+                push_text(mut out, mut p, [node], parent, depth, mut scope)?
+                continue
+            }
+        }
+
+        if pending.len() > 0 { push_pending(mut out, mut p, mut pending, parent, depth, mut scope)? }
+        let order: i64 = if parent.flow { 0 } else { order_of(p.decls[node]) }
+        if order != 0 { ordered = true }
+        let hoisted = p.hoisted.len()
+        let before = out.len()
+        if before == out.cap() { out.reserve(std.num.max(elements_from(p.tree, node), before)) }
+        parse_element(mut p, node, parent, depth, mut out, mut scope)?
+        pad_orders(mut orders, before)
+        for _ in before..out.len() { orders.push(order) }
+        if parent.positioned && p.hoisted.len() > hoisted { out.append_move(split_from(mut p.hoisted, hoisted)) }
+    }
+    if pending.len() > 0 { push_text(mut out, mut p, pending, parent, depth, mut scope)? }
+
+    if ordered {
+        pad_orders(mut orders, out.len())
+        let items: Vec<(i64, Node)> = Vec.with_capacity(out.len())
+        let i: u64 = 0
+        for node in move std.mem.take(mut out) {
+            items.push((orders[i], move node))
+            i += 1
+        }
+        items.sort_by_key({ item => item.0 })
+        out.reserve(items.len())
+        for item in move items {
+            let (_, node) = move item
+            out.push(move node)
+        }
+    }
+
+    if out.len() > 1 { warn_loose_text(out, mut scope) }
+    out
+}
+
+/// How many elements there are from `node` on among those beside it.
+priv fn elements_from(tree: HtmlTree, node: u64) -> u64 {
+    let count: u64 = 0
+    let at: Option<u64> = .Some(node)
+    while at is .Some(sibling) {
+        if tree.nodes[sibling].type == .Element { count += 1 }
+        at = tree.nodes[sibling].next_sibling
+    }
+    count
+}
+
+priv fn push_pending(mut out: Vec<Node>, mut p: DocumentParser, mut pending: Vec<u64>, parent: ParentContext, depth: u64, mut scope: Scope) fails { Error } {
+    let nodes = std.mem.take(mut pending)
+    push_text(mut out, mut p, nodes, parent, depth, mut scope)?
+}
+
+/// Takes the nodes from `at` on out of a list.
+priv fn split_from(mut nodes: Vec<Node>, at: u64) -> Vec<Node> {
+    let taken: Vec<Node> = []
+    while nodes.len() > at {
+        let node = nodes.pop() ?? { break }
+        taken.push(move node)
+    }
+    taken.reverse()
+    taken
+}
+
+priv fn pad_orders(mut v: Vec<i64>, len: u64) {
+    if v.len() < len {
+        v.reserve(len - v.len())
+        while v.len() < len { v.push(0) }
+    }
+}
+
+priv fn holds_only_text(tree: HtmlTree, node: u64) -> bool {
+    let at = tree.nodes[node].first_child
+    if at.is_none() { return false }
+    while at is .Some(child) {
+        if tree.nodes[child].type != .Text { return false }
+        at = tree.nodes[child].next_sibling
+    }
+    true
+}
+
+priv fn push_text(mut out: Vec<Node>, mut p: DocumentParser, nodes: [u64], parent: ParentContext, depth: u64, mut scope: Scope) fails { Error } {
+    match move anonymous_text(mut p, nodes, parent, depth, mut scope)? {
+        .Some(text) => out.push(move text)
+        .None => {}
+    }
+}
+
+/// Reports a text beside elements, which has no element to be a layer of.
+priv fn warn_loose_text(nodes: [Node], mut scope: Scope) {
+    if scope.discard { return }
+    let none = SourceSpan {}
+    for node in nodes {
+        let .Text(text) = node.kind else { continue }
+        if node.base.at != none || only_atoms(text, node.children) { continue }
+        warn(
+            mut scope,
+            "",
+            "",
+            "the text \"${preview(plain_text(text), 30)}\" sits beside elements, so it has no layer of its own",
+            "put it in its own element, such as a <span> or a <p>",
+        )
+        return
+    }
+}
+
+/// Reports inline boxes that CSS would place on a line with their neighbours: a block container
+/// stacks every box.
+priv fn warn_inline_boxes(p: DocumentParser, nodes: [u64], parent: ParentContext, mut scope: Scope) {
+    if scope.discard { return }
+    let boxes: u64 = 0
+    let inline_text = false
+    for node in nodes {
+        if p.tree.nodes[node].type == .Text {
+            if !is_blank(p.tree.nodes[node].data) { inline_text = true }
+        } else if p.tree.nodes[node].type != .Element {
+            continue
+        } else if is_atomic_inline(p, node, parent) {
+            inline_text = true
+        } else if is_inline_content(p, node, parent, false) {
+            if !is_blank(text_content(p.tree, node)) { inline_text = true }
+        } else if is_inline_box(p, node, parent) {
+            boxes += 1
+        }
+    }
+    if boxes >= 2 || (boxes == 1 && inline_text) {
+        warn(
+            mut scope,
+            "display",
+            "inline",
+            "inline elements with a box or a size are placed on their own line here",
+            "put display: flex on the parent to place them in a row",
+        )
+    }
+}
+
+pub fn computed(p: DocumentParser, el: u64, parent: ParentContext, mut scope: Scope) -> Style {
+    compute_style(p.env, p.tree.nodes[el].data, p.decls[el], parent, mut scope)
+}
+
+/// `computed` for looking ahead, which reports nothing.
+pub fn quiet_style(p: DocumentParser, el: u64, parent: ParentContext) -> Style {
+    let quiet = discard_scope()
+    computed(p, el, parent, mut quiet)
+}
+
+/// Why an element isn't read, and what to do instead.
+pub fn skipped_tag(tag: str) -> Option<(str, str)> {
+    match tag {
+        "style" => .Some(("<style> is not supported", "write every style inline in style=\"…\"")),
+        "script" => .Some(("scripts do not run in a design", "")),
+        "link" => .Some(("stylesheets are not supported", "write every style inline in style=\"…\"")),
+        "iframe" => .Some(("iframes are not supported", "use an img")),
+        "audio" => .Some(("audio is not supported", "")),
+        "canvas" => .Some(("canvas is not supported", "use an img or an svg")),
+        "object" | "embed" => .Some(("embedded objects are not supported", "use an img or an svg")),
+        _ => .None,
+    }
+}
+
+pub fn is_meta_tag(tag: str) -> bool { tag is "head" | "meta" | "title" | "base" | "noscript" | "template" }
+
+pub fn is_skipped(tag: str) -> bool { is_meta_tag(tag) || skipped_tag(tag).is_some() }
+
+/// Takes away what an inline element in a block doesn't use: its size, limits and vertical margins.
+priv fn drop_inline_size(mut style: Style) {
+    style.width = .None
+    style.height = .None
+    style.min_w = .None
+    style.max_w = .None
+    style.min_h = .None
+    style.max_h = .None
+    style.min_w_pct = 0.0
+    style.max_w_pct = 0.0
+    style.percent_min_h = PercentLength {}
+    style.percent_max_h = PercentLength {}
+    style.content_limits = [.None, .None, .None, .None]
+    style.aspect = .None
+    style.margin.px[0] = 0.0
+    style.margin.px[2] = 0.0
+}
+
+/// Whether an element flows as part of a text: inline, holding only text and other inline content.
+/// One with a box does where it shares its line, or an element around it does (`joined`); alone it
+/// is a layer of its own.
+pub fn is_inline_content(p: DocumentParser, el: u64, parent: ParentContext, joined: bool) -> bool {
+    let tag = p.tree.nodes[el].data.clone()
+    if tag == "br" { return true }
+    if is_skipped(tag) { return false }
+    if is_atomic_inline(p, el, parent) { return true }
+    if tag == INSTANCE_TAG { return false }
+
+    let style = quiet_style(p, el, parent)
+    // An absolutely positioned element leaves the text: CSS makes it a block. One with
+    // display: contents has no box, so only what it holds counts.
+    let shares = joined
+    if style.display == "contents" {
+        if p.has_attr(el, "hidden") { return false }
+    } else {
+        if style.display != "inline" || out_of_flow(style.position) { return false }
+        if style_has_box(style) {
+            shares = joined || shares_line(p, el, parent)
+            if !shares || has_percent_padding(style) || !has_line_content(p, el, parent) { return false }
+        }
+    }
+
+    let inside = parent.clone()
+    inside.inherit = style.inherit.clone()
+    let at = p.tree.nodes[el].first_child
+    while at is .Some(child) {
+        at = p.tree.nodes[child].next_sibling
+        if p.tree.nodes[child].type != .Element { continue }
+        shares = shares || shares_line(p, el, parent)
+        if !is_inline_content(p, child, inside, shares) { return false }
+    }
+    true
+}
+
+priv fn has_percent_padding(style: Style) -> bool {
+    for side in style.percent_padding { if side.percent != 0.0 || side.px != 0.0 { return true } }
+    false
+}
+
+/// Whether there is text or an atomic inline in an element, or it is one.
+priv fn has_line_content(p: DocumentParser, el: u64, parent: ParentContext) -> bool {
+    has_ink(text_content(p.tree, el)) || is_atomic_inline(p, el, parent) || has_atom(p, el, parent)
+}
+
+/// Whether an inline element has other inline content on its line: text or inline elements beside
+/// it, up to a block or a line break.
+priv fn shares_line(p: DocumentParser, el: u64, parent: ParentContext) -> bool {
+    for forward in [false, true] {
+        let at = if forward { p.tree.nodes[el].next_sibling } else { p.tree.nodes[el].prev_sibling }
+        while at is .Some(sibling) {
+            at = if forward { p.tree.nodes[sibling].next_sibling } else { p.tree.nodes[sibling].prev_sibling }
+            if p.tree.nodes[sibling].type == .Text {
+                if has_ink(p.tree.nodes[sibling].data) { return true }
+                continue
+            }
+            if p.tree.nodes[sibling].type != .Element { continue }
+            let tag = p.tree.nodes[sibling].data.clone()
+            if tag == "br" || is_skipped(tag) || !is_inline_box(p, sibling, parent) { break }
+            if has_line_content(p, sibling, parent) { return true }
+        }
+    }
+    false
+}
+
+/// Whether an element sits on a line of text as one piece: an inline-block, inline-flex or
+/// inline-grid element, an image or an svg.
+pub fn is_atomic_inline(p: DocumentParser, el: u64, parent: ParentContext) -> bool {
+    // Text written with set_text is formatting only.
+    if p.file_id == 0 || p.tree.nodes[el].type != .Element { return false }
+    let tag = p.tree.nodes[el].data.clone()
+    if is_skipped(tag) || tag is "br" | "source" | "picture" { return false }
+    if p.has_attr(el, "data-slot") { return false }
+
+    let style = quiet_style(p, el, parent)
+    if out_of_flow(style.position) { return false }
+    let display = if tag == INSTANCE_TAG { instance_display(p, el) } else { style.display.clone() }
+    match display {
+        "inline-block" | "inline-flex" | "inline-grid" | "inline-table" => true,
+        "inline" => tag is "img" | "svg" | "video",
+        _ => false,
+    }
+}
+
+/// How the component an instance element places displays there: as the tag's style says, or its
+/// root's.
+pub fn instance_display(p: DocumentParser, el: u64) -> str {
+    let own = display_of(p.decls[el])
+    if !own.is_empty() { return own }
+    let tag = p.attr(el, INSTANCE_TAG_ATTR) ?? ""
+    let of = p.attr(el, "of") ?? ""
+    let doc = try { resolve_component(p.lib, tag, of)?.doc.clone() } catch { Error { .. } => { return "" } }
+    let span = doc.root.base.at
+    if span.open_end.to_u64() > doc.source.len() { return "" }
+    let style = tag_value(doc.source[span.start.to_u64()..span.open_end.to_u64()], "style") ?? ""
+    display_of(parse_style_attr(style))
+}
+
+/// The display that declarations set, or "".
+pub fn display_of(decls: [Decl]) -> str {
+    let display = ""
+    for decl in decls { if decl.prop == "display" { display = trim_lower(decl.value) } }
+    display
+}
+
+/// The display an element's own CSS or tag gives it.
+pub fn element_display(p: DocumentParser, el: u64) -> str {
+    if p.tree.nodes[el].data == INSTANCE_TAG { return instance_display(p, el) }
+    let own = display_of(p.decls[el])
+    if own.is_empty() { default_display(p.tree.nodes[el].data) } else { own }
+}
+
+/// Whether there is an atomic inline among an element's inline content.
+priv fn has_atom(p: DocumentParser, el: u64, parent: ParentContext) -> bool {
+    let at = p.tree.nodes[el].first_child
+    while at is .Some(child) {
+        at = p.tree.nodes[child].next_sibling
+        if p.tree.nodes[child].type != .Element { continue }
+        if is_atomic_inline(p, child, parent) { return true }
+        if p.tree.nodes[child].first_child.is_none() { continue }
+        let inside = parent.clone()
+        inside.inherit = quiet_style(p, child, parent).inherit.clone()
+        if has_atom(p, child, inside) { return true }
+    }
+    false
+}
+
+priv fn is_inline_box(p: DocumentParser, el: u64, parent: ParentContext) -> bool {
+    let style = quiet_style(p, el, parent)
+    style_is_inline_level(style) && style.display != "none"
+}
+
+/// Tags that hold text in HTML: empty, one is an empty text to fill with set_text later, not a box.
+/// Other empty elements, and empty text elements with a size of their own (a dot, a spacer), are
+/// boxes.
+priv fn is_text_tag(tag: str) -> bool {
+    match tag {
+        "p" | "span" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "label" | "a" | "b" | "strong" => true,
+        "i" | "em" | "small" | "u" | "s" | "code" | "mark" | "figcaption" | "blockquote" => true,
+        _ => false,
+    }
+}
+
+/// Whether an element's content is a text: some text, and only inline content. A text element with
+/// no elements inside is an empty text; get_html writes a text without characters as an empty <p>.
+priv fn is_text_only(p: DocumentParser, el: u64, style: Style, parent: ParentContext) -> bool {
+    let children = html_children(p.tree, el)
+    let inside = parent.clone()
+    inside.inherit = style.inherit.clone()
+    // A <br> makes a line even without text, as in CSS.
+    let has_text = has_ink(text_content(p.tree, el)) || has_line_break(p.tree, el) || has_atom(p, el, inside)
+    if !has_text {
+        if !is_text_tag(p.tree.nodes[el].data) || style.width.is_some() || style.height.is_some() { return false }
+        for child in children { if p.tree.nodes[child].type == .Element { return false } }
+    }
+    for child in children {
+        if p.tree.nodes[child].type == .Element && !is_inline_content(p, child, inside, false) { return false }
+    }
+    true
+}
+
+priv fn has_line_break(tree: HtmlTree, el: u64) -> bool {
+    for child in html_children(tree, el) {
+        if tree.nodes[child].type != .Element { continue }
+        if tree.nodes[child].data == "br" || has_line_break(tree, child) { return true }
+    }
+    false
+}
+
+pub fn too_deep() -> Error { limit_error("elements nest more than $MAX_DEPTH levels deep; flatten the structure") }
+
+/// Elements drawn whole, without a marker as list items.
+pub fn is_markerless(tag: str) -> bool { tag is "button" | "img" | "input" | "select" | "svg" | "textarea" | "video" }
+
+/// Has the layers hoisted out of an element, those from `first` on, show, hide and be replaced with
+/// it. The element itself, when hoisted, isn't among them yet.
+pub fn mark_hoisted(mut p: DocumentParser, el: u64, first: u64) {
+    if p.hoisted.len() == first || p.component_root == .Some(el) { return }
+    let id = p.attr(el, "id") ?? ""
+    let slot = p.has_attr(el, "data-slot") && !id.is_empty()
+    let prop = trim_text(p.attr(el, "data-prop") ?? "").to_owned()
+    let hidden = p.has_attr(el, "hidden") || element_display(p, el) == "none"
+    for i in first..p.hoisted.len() {
+        if slot { p.hoisted[i].base.in_slots.push(id.clone()) }
+        if prop.is_empty() && !hidden { continue }
+        if p.hoisted[i].base.switches.len() == 0 {
+            let own = Switch { prop: p.hoisted[i].base.prop.clone(), hidden: p.hoisted[i].base.hidden }
+            p.hoisted[i].base.switches.push(move own)
+        }
+        p.hoisted[i].base.switches.push(Switch { prop: prop.clone(), hidden })
+        if hidden { p.hoisted[i].base.hidden = true }
+    }
+}
+
+/// Whether an absolute element is placed against the box around its parent that has a position.
+/// Without one around it stays in its parent.
+priv fn hoists(p: DocumentParser, decls: [Decl]) -> bool { p.containing.positioned && inset_axes(decls) == (true, true) }
+
+/// Adds the nodes an element makes to `out`: one, none, or for display: contents its children's.
+pub fn parse_element(mut p: DocumentParser, el: u64, parent: ParentContext, depth: u64, mut out: Vec<Node>, mut scope: Scope) fails { Error } {
+    let outer = scope_enter(mut scope, at_element(el))
+    element_nodes(mut p, el, parent, depth, mut out, mut scope)?
+    let _ = scope_enter(mut scope, move outer)
+}
+
+/// Reads an element against the box it is absolute in, for that box to take.
+priv fn hoist(mut p: DocumentParser, el: u64, parent: ParentContext, depth: u64, mut scope: Scope) fails { Error } {
+    let containing = p.containing.clone()
+    containing.inherit = parent.inherit.clone()
+    let nodes: Vec<Node> = Vec.with_capacity(1)
+    parse_element(mut p, el, containing, depth, mut nodes, mut scope)?
+    p.hoisted.append_move(move nodes)
+}
+
+priv fn element_nodes(mut p: DocumentParser, el: u64, parent: ParentContext, depth: u64, mut out: Vec<Node>, mut scope: Scope) fails { Error } {
+    let tag = p.tree.nodes[el].data.clone()
+    if is_meta_tag(tag) {
+        warn(mut scope, "", "", "<$tag> was ignored", "write only the visible elements")
+        return
+    }
+    if skipped_tag(tag) is .Some(why) {
+        warn(mut scope, "", "", why.0, why.1)
+        return
+    }
+    // A <picture> draws its <img>; its sources only choose among files.
+    if tag == "br" || tag == "source" { return }
+
+    let kind = control_kind(tag)
+    let input = ""
+    if tag == "input" {
+        let read = input_type(p.attr(el, "type") ?? "")
+        if !read.1 {
+            if read.0 != "hidden" { warn(mut scope, "type", read.0, "this input type is not supported", "use a text input, checkbox or radio") }
+            return
+        }
+        input = read.0.clone()
+        if is_button_input(input) { kind = .Some(.Button) }
+    }
+
+    if tag != "svg" {
+        if p.attr(el, "data-lucide") is .Some(icon) {
+            warn(mut scope, "data-lucide", icon, "no lucide icon has that name", "use a name from lucide.dev/icons, such as arrow-right or circle-check")
+        }
+    }
+
+    if tag == INSTANCE_TAG {
+        if p.depth + depth > MAX_DEPTH { fail too_deep() }
+        if position_of(p.decls[el]) == .Absolute && !parent.positioned && hoists(p, p.decls[el]) {
+            hoist(mut p, el, parent, depth, mut scope)?
+            return
+        }
+        out.push(parse_instance(mut p, el, parent, depth, mut scope)?)
+        return
+    }
+
+    if p.has_attr(el, "class") { warn(mut scope, "class", "", "classes are not supported", "write every style inline in style=\"…\"") }
+
+    let decls: Vec<Decl> = if tag == "svg" { [decl.clone() for decl in p.decls[el] if !is_svg_paint_prop(decl.prop)] } else { p.decls[el].clone() }
+    let control: Option<ControlStyle> = .None
+    if kind is .Some(of) {
+        let own = ControlStyle { kind: of, type: input.clone(), styled: styles_frame(decls), disabled: p.has_attr(el, "disabled"), accent: accent_of(decls) }
+        let all = control_defaults(own, p.has_attr(el, "checked"))
+        all.append_move(move decls)
+        decls = move all
+        control = .Some(move own)
+    }
+
+    let is_component = p.component_root == .Some(el)
+    let leaves_parent = position_of(decls) == .Absolute && !parent.positioned && !is_component
+    if leaves_parent && hoists(p, decls) {
+        hoist(mut p, el, parent, depth, mut scope)?
+        return
+    }
+
+    let hoisted = p.hoisted.len()
+    styled_element(mut p, el, tag, move decls, move control, parent, depth, leaves_parent, mut out, mut scope)?
+    mark_hoisted(mut p, el, hoisted)
+}
+
+priv fn styled_element(
+    mut p: DocumentParser,
+    el: u64,
+    tag: str,
+    move decls: Vec<Decl>,
+    move control: Option<ControlStyle>,
+    around: ParentContext,
+    depth: u64,
+    leaves_parent: bool,
+    mut out: Vec<Node>,
+    mut scope: Scope,
+) fails { Error } {
+    if leaves_parent {
+        warn(
+            mut scope,
+            "position",
+            "absolute",
+            "its parent has no position, so a browser would place it against another box",
+            "give its parent position: relative, or move it",
+        )
+    }
+    let is_component = p.component_root == .Some(el)
+    let style = compute_style(p.env, tag, decls, around, mut scope)
+    if link_href(p.tree.nodes[el]) is .Some(href) { style.inherit.link = href.to_owned() }
+    // A display: none element is a hidden layer laid out as without it, for a prop to show.
+    let hide = style.display == "none"
+
+    // A table's parts are blocks as flex and grid items and out of the flow, and orphan_parts
+    // gives the others a table. An image or a control is laid out as a block instead of a table.
+    let replaced = tag is "img" | "svg" | "video" || control.is_some()
+    if style.display == "inline-table" && replaced {
+        style.display = "inline-block"
+    } else if (style_is_table(style) && replaced) || style_is_table_part(style) {
+        style.display = "block"
+    }
+
+    if hide {
+        decls = [decl.clone() for decl in decls if decl.prop != "display"]
+        let quiet = discard_scope()
+        style = compute_style(p.env, tag, decls, around, mut quiet)
+    }
+
+    if style.display == "contents" {
+        if replaced || p.has_attr(el, "hidden") { return }
+        let inner = around.clone()
+        inner.inherit = style.inherit.clone()
+        out.append_move(parse_content(mut p, html_children(p.tree, el), inner, depth, mut scope)?)
+        return
+    }
+    if p.depth + depth > MAX_DEPTH { fail too_deep() }
+
+    let parent = around.clone()
+    parent.inline = parent.flow && style_is_inline_level(style) && !out_of_flow(style.position)
+    if parent.flow && style.display == "inline" && !replaced && !out_of_flow(style.position) { drop_inline_size(mut style) }
+
+    let is_slot = p.has_attr(el, "data-slot")
+    let table = style_is_table(style)
+    let laid_out = style_is_flex(style) || style_is_grid(style) || table
+    let textual = !laid_out && !is_slot && !is_component && !replaced && tag != "hr" && is_text_only(p, el, style, parent)
+    if style.ellipsis && !textual { check_ellipsis(style, false, mut scope) }
+
+    let made: Option<Node> = if tag == "img" {
+        parse_image(mut p, el, mut style, parent, mut scope)?
+    } else if tag == "video" {
+        parse_video(mut p, el, mut style, parent, mut scope)?
+    } else if tag == "svg" {
+        .Some(parse_svg(mut p, el, mut style, parent, mut scope)?)
+    } else if tag == "hr" {
+        let base = parser_base(mut p, el, "Divider", mut scope)?
+        let rect = RectNode {}
+        apply_rect(mut style, mut base, mut rect, parent, mut scope, true)
+        .Some(Node { base: move base, kind: .Rect(move rect) })
+    } else if control is .Some(own) {
+        .Some(parse_control(mut p, el, own, mut style, parent, depth, mut scope)?)
+    } else if table {
+        .Some(table_box(mut p, el, style, parent, depth, mut scope)?)
+    } else if textual {
+        .Some(text_element(mut p, el, style, parent, depth, mut scope)?)
+    } else {
+        .Some(box_element(mut p, el, style, parent, depth, hide, is_slot, mut scope)?)
+    }
+    let node = made ?? { return }
+
+    if hide { node.base.hidden = true }
+    if tag is "ul" | "ol" | "menu" && style.inherit.list_style != .None {
+        if node.kind is .Box(box) {
+            if box.padding[3] == 0.0 {
+                warn(
+                    mut scope,
+                    "padding-left",
+                    "",
+                    "list padding is reset, so the markers hang outside the list's box",
+                    "give the list padding-left, such as 24px",
+                )
+            }
+        }
+    }
+    let marker = list_marker(mut p, el, style, hide)
+    if marker.is_some() && !is_markerless(tag) { set_marker(mut node, move marker, mut scope) }
+    if style.line_clamp > 0 { clamp_inner_text(mut node, style.line_clamp, mut scope) }
+    warn_inert(node.kind, decls, mut scope, false)
+    out.push(move node)
+}
+
+/// A box of anything that isn't just a text.
+priv fn box_element(mut p: DocumentParser, el: u64, style: Style, parent: ParentContext, depth: u64, hide: bool, is_slot: bool, mut scope: Scope) -> Node fails { Error } {
+    let base = parser_base(mut p, el, box_name(p.tree.nodes[el].data), mut scope)?
+    let box = BoxNode {}
+    apply_box(style, mut base, mut box, parent, mut scope)
+    base.hidden = base.hidden || hide
+    if is_slot { box.slot = .Some(trim_text(p.attr(el, "data-slot") ?? "").to_owned()) }
+
+    let inside = parser_child_context(base, box, style, parent)
+    box.flow = inside.flow
+    // A component's root holds its absolute layers, as a frame does.
+    if p.component_root == .Some(el) { inside.positioned = true }
+    let children = held_content(mut p, base.id, html_children(p.tree, el), inside, depth + 1, mut scope)?
+    if inside.flow {
+        if style.ellipsis && style_max_lines(style) == 1 { truncate_lines(mut children) }
+        collapse_margins(mut base, box, mut children, parent, style)
+    }
+    Node { base: move base, children: move children, kind: .Box(move box) }
+}
+
+/// The content of the node `holder`.
+pub fn held_content(mut p: DocumentParser, holder: str, content: [u64], inside: ParentContext, depth: u64, mut scope: Scope) -> Vec<Node> fails { Error } {
+    let outer = std.mem.replace(mut p.holder, holder.clone())
+    let children = parse_content(mut p, content, inside, depth, mut scope)?
+    p.holder = move outer
+    children
+}
+
+priv fn set_marker(mut node: Node, move marker: Option<Box<Marker>>, mut scope: Scope) {
+    let is_layer = node.kind is .Box(_) || node.kind is .Text(_)
+    if !is_layer { return }
+    node.base.marker = move marker
+    let clamps = if node.kind is .Text(text) { text.max_lines > 1 } else { false }
+    if clamps {
+        warn(
+            mut scope,
+            "-webkit-line-clamp",
+            "",
+            "a list item does not clamp: that takes display: -webkit-box, which draws no marker",
+            "clamp a <p> inside the list item",
+        )
+        let _ = edit_text_node(mut node) { mut text => text.max_lines = 0 }
+    }
+}
+
+/// Gives the lines of a block container the ellipsis its style asks for.
+priv fn truncate_lines(mut children: Vec<Node>) {
+    let none = SourceSpan {}
+    for i in 0..children.len() {
+        if children[i].base.at != none { continue }
+        let _ = edit_text_node(mut children[i]) { mut text =>
+            text.max_lines = 1
+            text.no_wrap = false
+        }
+    }
+}
+
+/// Passes a box's line clamp to the only text in it.
+priv fn clamp_inner_text(mut node: Node, lines: i64, mut scope: Scope) {
+    let is_box = node.kind is .Box(_)
+    if !is_box { return }
+    if node.children.len() == 1 {
+        let is_text = edit_text_node(mut node.children[0]) { mut text => if text.max_lines == 0 { text.max_lines = lines } }
+        if is_text { return }
+    }
+    warn(mut scope, "-webkit-line-clamp", "", "clamps a box only when a text is all it holds, so it was ignored", "clamp each text instead")
+}
+
+/// Adjoining margins, as the largest and the most negative of them.
+priv struct MarginChain { most: f64 = 0.0, least: f64 = 0.0 }
+
+priv fn MarginChain.add(mut chain: MarginChain, margin: f64) {
+    chain.most = std.f64.max(chain.most, margin)
+    chain.least = std.f64.min(chain.least, margin)
+}
+
+priv fn margins_meet(node: Node) -> bool {
+    let .Box(box) = node.kind else { return false }
+    if node.children.len() > 0 || box.padding[0] != 0.0 || box.padding[2] != 0.0 { return false }
+    let base = node.base
+    let pads = base.percents.padding
+    if base.aspect > 0.0 || pads[0] > 0.0 || pads[2] > 0.0 || base.percents.min_h > 0.0 { return false }
+    let no_height = base.h.mode == .Hug || (base.h.mode == .Fixed && base.h.px == 0.0)
+    no_height && (base.min_h ?? 0.0) == 0.0
+}
+
+/// Gives a block container's children the vertical margins CSS collapses, as the flex column a block
+/// becomes needs them: adjoining margins of siblings join into one, an empty child's two join with
+/// those around it, and the first and last child's join the box's own when no padding, border or set
+/// height separates them and the box isn't a flex item or clipped.
+pub fn collapse_margins(mut base: Base, box: BoxNode, mut children: Vec<Node>, parent: ParentContext, style: Style) {
+    let contained = !parent.flow || parent.inline || out_of_flow(base.positioning) || box.clip || style.align_content.is_some() || style.display == "flow-root"
+    let through_top = !contained && box.padding[0] == 0.0
+    let own_height = base.h.mode != .Hug || base.aspect > 0.0 || (base.min_h ?? 0.0) != 0.0
+    let through_bottom = !contained && box.padding[2] == 0.0 && !own_height
+
+    let chain = MarginChain {}
+    if through_top { chain.add(base.margin.px[0]) }
+
+    // The margins since the last child that isn't empty: the first takes the whole chain.
+    let run: Vec<u64> = []
+    let last: Option<u64> = .None
+    for i in 0..children.len() {
+        if children[i].base.hidden || out_of_flow(children[i].base.positioning) { continue }
+        chain.add(children[i].base.margin.px[0])
+        run.push(i)
+        let below = children[i].base.margin.px[2]
+        if margins_meet(children[i]) {
+            chain.add(below)
+            continue
+        }
+        for member in run {
+            if member == i { continue }
+            children[member].base.margin.px[0] = 0.0
+            children[member].base.margin.px[2] = 0.0
+        }
+        children[i].base.margin.px[0] = 0.0
+        if last is .Some(before) { children[before].base.margin.px[2] = 0.0 }
+        if last.is_none() && through_top {
+            base.margin.px[0] = chain.most + chain.least
+        } else {
+            children[run[0]].base.margin.px[0] = chain.most + chain.least
+        }
+        run.clear()
+        last = .Some(i)
+        chain = MarginChain {}
+        chain.add(below)
+    }
+
+    for member in run {
+        children[member].base.margin.px[0] = 0.0
+        children[member].base.margin.px[2] = 0.0
+    }
+    if through_bottom {
+        chain.add(base.margin.px[2])
+        if last is .Some(before) { children[before].base.margin.px[2] = 0.0 }
+        base.margin.px[2] = chain.most + chain.least
+    } else if last is .Some(before) {
+        children[before].base.margin.px[2] = chain.most + chain.least
+    } else if run.len() > 0 {
+        children[run[0]].base.margin.px[0] = chain.most + chain.least
+    }
+}
+
+pub fn parser_child_context(base: Base, box: BoxNode, style: Style, parent: ParentContext) -> ParentContext {
+    let inside = box_context(base, box, parent)
+    inside.inherit = style.inherit.clone()
+    inside.flow = !style_is_flex(style) && !style_is_grid(style)
+    inside.positioned = style.position != .Static
+    if style_is_grid(style) { inside.areas = style.areas.clone() }
+    inside
+}
+
+const MAX_CLICK_TARGET_LENGTH: u64 = 100
+
+/// Starts a node for an element: its id and layer name.
+pub fn parser_base(mut p: DocumentParser, el: u64, fallback: str, mut scope: Scope) -> Base fails { Error } {
+    let id = id_for(mut p, el, mut scope)?
+    let name = name_for(p.tree.nodes[el])
+    let layer = fallback.clone()
+    if p.reusable.contains(id) {
+        if p.names.lookup_str(id) is .Some(old) {
+            if p.derived.contains(id) && (name.is_empty() || name == old) {
+                name = ""
+                p.named.insert(id.clone(), "")
+            } else if name.is_empty() {
+                if old != fallback { p.named.insert(id.clone(), old.clone()) }
+                layer = old.clone()
+            }
+        }
+    }
+    if !name.is_empty() { layer = move name }
+
+    let base = Base { id: move id, name: move layer, w: SIZE_HUG, h: SIZE_HUG }
+    // An element the parser added, such as a table's tbody, has an empty span: nothing to edit.
+    let at = p.tree.nodes[el].at
+    if at.open_end > at.start { base.at = at }
+    if p.attr(el, "data-prop") is .Some(written) {
+        let prop = trim_text(written).to_owned()
+        if valid_name(prop) { base.prop = move prop } else { warn(mut scope, "data-prop", prop, "a prop is a name like label or showIcon, so it was dropped", "") }
+    }
+    base.hidden = p.has_attr(el, "hidden")
+    if p.attr(el, "data-to") is .Some(written) {
+        let to = trim_text(written).to_owned()
+        if to.len() > MAX_CLICK_TARGET_LENGTH { warn(mut scope, "data-to", written, "names a frame, so it was dropped", "") } else { base.to = move to }
+    }
+    base
+}
+
+priv fn take_budget(mut p: DocumentParser) fails { Error } {
+    if p.budget == 0 { fail limit_error("the frame would have more than $MAX_NODES nodes; split the design into more frames") }
+    p.budget -= 1
+}
+
+priv fn DocumentParser.new_id(mut p: DocumentParser) -> str {
+    let id = node_id(p.file_id, p.next_id)
+    p.next_id += 1
+    id
+}
+
+/// The id of a node that `holder` holds without an element of its own: the holder's id, a dot and
+/// what it is, such as 12-3.text.
+pub fn inner_id(mut p: DocumentParser, holder: str, part: str) -> str fails { Error } {
+    take_budget(mut p)?
+    if holder.is_empty() { p.new_id() } else { "${holder}.${part}" }
+}
+
+priv fn id_for(mut p: DocumentParser, el: u64, mut scope: Scope) -> str fails { Error } {
+    take_budget(mut p)?
+    let id = p.attr(el, "id") ?? ""
+    if id.is_empty() { id = id_by_name(p, el) }
+    if p.reusable.contains(id) && !p.used.contains(id) {
+        p.used.insert(id.clone())
+        return id
+    }
+    if p.existing.contains(id) || p.used.contains(id) {
+        warn(
+            mut scope,
+            "id",
+            id,
+            "that node is already in the frame, so this element got a new id",
+            "use move_nodes or duplicate_nodes to reuse a node",
+        )
+    }
+    p.new_id()
+}
+
+/// The id of the replaced node an element without id takes by its data-name.
+priv fn id_by_name(p: DocumentParser, el: u64) -> str {
+    let name = clean_name(p.attr(el, "data-name") ?? { return "" })
+    if name.is_empty() || (p.written.lookup_str(name) ?? 0) != 1 { return "" }
+    let old = p.by_name.get_view_str(name) ?? { return "" }
+    if old.len() != 1 || old[0].instance != (p.tree.nodes[el].data == INSTANCE_TAG) { return "" }
+    old[0].id.clone()
+}
+
+priv fn written_names(tree: HtmlTree, top: [u64]) -> Map<str, u64> {
+    let counts: Map<str, u64> = Map.new()
+    for node in top { count_names(mut counts, tree, node) }
+    counts
+}
+
+priv fn count_names(mut counts: Map<str, u64>, tree: HtmlTree, node: u64) {
+    let el = tree.nodes[node]
+    if el.type == .Element && html_attr(el, "id").is_none() {
+        if html_attr(el, "data-name") is .Some(written) {
+            let name = clean_name(written)
+            counts.insert(name.clone(), (counts.lookup_str(name) ?? 0) + 1)
+        }
+    }
+    for child in html_children(tree, node) { count_names(mut counts, tree, child) }
+}
+
+/// The layer name an element gives, or "".
+priv fn name_for(el: HtmlNode) -> str {
+    for key in ["data-name", "aria-label", "alt"] {
+        if html_attr(el, key) is .Some(name) { if !trim_text(name).is_empty() { return clean_name(name) } }
+    }
+    if html_attr(el, "id") is .Some(id) {
+        let is_node = try { let _ = parse_node_id(id)?; true } catch { Error { .. } => false }
+        if !is_node && !trim_text(id).is_empty() { return clean_name(id) }
+    }
+    ""
+}
+
+pub fn clean_name(name: str) -> str { cap_name(std.text.join(text_words(name), " ")) }
+
+pub fn cap_name(name: str) -> str {
+    let out = std.text.Builder.new()
+    let count: u64 = 0
+    for c in name.chars() {
+        if count == MAX_NAME_RUNES { break }
+        out.push_char(c)
+        count += 1
+    }
+    move out.finish()
+}
+
+pub fn box_name(tag: str) -> str {
+    match tag {
+        "header" | "footer" | "nav" | "main" | "section" | "article" | "aside" | "button" | "a" | "ul" | "ol" | "menu" | "li" => tag.clone(),
+        "form" | "label" | "figure" | "figcaption" | "blockquote" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "dl" | "dt" | "dd" => tag.clone(),
+        _ => "Box",
+    }
+}
+
+/// Which axes declarations set an inset on: horizontal, vertical.
+pub fn inset_axes(decls: [Decl]) -> (bool, bool) {
+    let axes = (false, false)
+    for decl in decls {
+        if trim_lower(decl.value) == "auto" { continue }
+        match decl.prop {
+            "inset" => { axes = (true, true) },
+            "left" | "right" | "inset-inline" | "inset-inline-start" | "inset-inline-end" => { axes.0 = true },
+            "top" | "bottom" | "inset-block" | "inset-block-start" | "inset-block-end" => { axes.1 = true },
+            _ => {},
+        }
+    }
+    axes
+}
+
+pub fn order_of(decls: [Decl]) -> i64 {
+    let order: i64 = 0
+    for decl in decls { if decl.prop == "order" { order = css_int(trim_text(decl.value)) ?? order } }
+    order
+}
+
+/// Counts a list item among its list's, from the list's start (or, reversed, its item count) and each
+/// item's value. A hidden item takes the number it would show with, without counting.
+priv fn list_number(mut p: DocumentParser, el: u64, hidden: bool) -> i64 {
+    let list = p.tree.nodes[el].parent ?? { return 1 }
+    let count = ListCount {}
+    if p.lists.get_view(list) is .Some(known) {
+        count = ListCount { number: known.number, step: known.step }
+    } else {
+        if p.has_attr(list, "reversed") && p.tree.nodes[list].data == "ol" {
+            count.step = -1
+            count.number = 1
+            for sibling in html_children(p.tree, list) {
+                if p.tree.nodes[sibling].type != .Element { continue }
+                let own = display_of(p.decls[sibling])
+                let is_item = own == "list-item" || (own.is_empty() && p.tree.nodes[sibling].data == "li")
+                if is_item { count.number += 1 }
+            }
+        }
+        if p.attr(list, "start") is .Some(start) { if css_int(trim_text(start)) is .Some(first) { count.number = first - count.step } }
+    }
+    count.number += count.step
+    if p.attr(el, "value") is .Some(value) { if css_int(trim_text(value)) is .Some(set) { count.number = set } }
+    let number = count.number
+    if !hidden { p.lists.insert(list, move count) }
+    number
+}
+
+/// A list item's marker; every list item counts, also one without a marker.
+priv fn list_marker(mut p: DocumentParser, el: u64, style: Style, hidden: bool) -> Option<Box<Marker>> {
+    if style.display != "list-item" { return .None }
+    let number = list_number(mut p, el, hidden)
+    let kind = style.inherit.list_style
+    if kind == .None { return .None }
+    .Some(Box.new(Marker { kind, number, typography: marker_typography(kind, inherited_typography(style.inherit)) }))
+}

@@ -1,0 +1,179 @@
+namespace core
+
+// Pictures, videos and fonts brought to the canvas: dropped, pasted or opened.
+
+pub const IMAGE_GAP: f64 = 40.0
+
+priv struct Stored { name: str, video: str, url: str, w: f64, h: f64 }
+
+priv fn store_images(mut a: App, items: Vec<library.ImageIn>) -> Vec<Stored> needs { Host } {
+    let stored: Vec<Stored> = []
+    for item in items {
+        match try library.store_item(mut a.db, item) {
+            .Ok(made) => stored.push(Stored { name: item.name.clone(), video: item.video.clone(), url: made.url.clone(), w: made.w, h: made.h }),
+            .Err(error) => toast(mut a, "${item.name} ${error.message}"),
+        }
+    }
+    stored
+}
+
+/// Makes a frame of each picture: from a point rightwards, or around it when it isn't the pointer's.
+pub fn place_images(mut a: App, items: Vec<library.ImageIn>, at: [f64; 2], at_pointer: bool = true) needs { Host } {
+    if !page_writable(mut a) { return }
+    end_text_edit(mut a)
+    let images = store_images(mut a, items)
+    if images.len() == 0 { return }
+
+    let total = -IMAGE_GAP
+    for image in images { total += image.w + IMAGE_GAP }
+    let x = if at_pointer { at[0] } else { at[0] - total / 2.0 }
+    let picked: Vec<str> = []
+    tx_begin(mut a)
+    for image in images {
+        let y = if at_pointer { at[1] } else { at[1] - image.h / 2.0 }
+        if place_image(mut a, image, x.round(), y.round()) is .Some(id) { picked.push(frame_key(id)) }
+        x += image.w + IMAGE_GAP
+    }
+    tx_commit(mut a)
+    if picked.len() > 0 { select_only(mut a, move picked) }
+}
+
+priv fn place_image(mut a: App, image: Stored, x: f64, y: f64) -> Option<i64> needs { Host } {
+    let styles = if image.video != "" { library.video_frame_styles(image.w, image.h) } else { library.image_frame_styles(image.url, image.w, image.h) }
+    match try library.new_design(mut a.designs, mut a.db, a.page, image.name, x, y, library.NewDesign { styles: move styles }) {
+        .Ok(at) => {
+            let id = a.designs.frames[at].id
+            if image.video != "" { let _ = edited(mut a, at, try library.video_fill_frame(a.designs, a.designs.doc(at), image.name, image.video)) }
+            tx_made(mut a, id)
+            .Some(id)
+        },
+        .Err(error) => {
+            toast(mut a, error.message)
+            .None
+        },
+    }
+}
+
+/// Puts pictures in the middle of a frame that's read, no bigger than it.
+pub fn place_images_in_frame(mut a: App, frame: i64, items: Vec<library.ImageIn>) needs { Host } {
+    end_text_edit(mut a)
+    let images = store_images(mut a, items)
+    if images.len() == 0 { return }
+    let picked: Vec<str> = []
+    tx_begin(mut a)
+    if editing(mut a, frame) is .Some(at) {
+        let size = design.frame_size(a.designs.doc(at))
+        for image in images {
+            let scale = (size.w / image.w).min(size.h / image.h).min(1.0)
+            let w = (image.w * scale).round()
+            let h = (image.h * scale).round()
+            let left = design.css_px(((size.w - w) / 2.0).round())
+            let top = design.css_px(((size.h - h) / 2.0).round())
+            let style = "position: absolute; left: $left; top: $top; width: ${design.css_px(w)}; height: ${design.css_px(h)}"
+            let html = if image.video != "" { library.video_tag(image.name, image.video, style) } else { "<img data-name=\"${design.escape_attr(image.name)}\" src=\"${image.url}\" style=\"$style; object-fit: cover\">" }
+            let root = a.designs.doc(at).root.base.id.clone()
+            match try design.insert_html(a.designs.env, a.designs.library, a.designs.doc(at), .Into(root, .None), html) {
+                .Ok(written) => {
+                    library.set_doc(mut a.designs, at, written.doc.clone())
+                    for id in written.ids { picked.push(id.clone()) }
+                },
+                .Err(error) => {
+                    toast(mut a, error.message)
+                    break
+                },
+            }
+        }
+    }
+    tx_commit(mut a)
+    if picked.len() > 0 { select_only(mut a, move picked) }
+}
+
+/// Reads pictures and the stills of videos.
+pub fn read_image_files(mut a: App, paths: Vec<str>) -> Vec<library.ImageIn> needs { Host } {
+    let images: Vec<library.ImageIn> = []
+    for path in paths {
+        if movie.path_is_video(path) {
+            match try library.video_in(path) {
+                .Ok(video) => images.push(move video),
+                .Err(error) => toast(mut a, library.video_problem(path, error)),
+            }
+            continue
+        }
+        match try std.sys.Fs.read(path) {
+            .Ok(bytes) => images.push(library.ImageIn { name: library.image_name(path), bytes: move bytes }),
+            .Err(_) => toast(mut a, "Can't read ${library.file_name(path)}"),
+        }
+    }
+    images
+}
+
+/// Installs the font files among some paths and gives the others back.
+pub fn install_font_files(mut a: App, paths: Vec<str>) -> Vec<str> needs { Host } {
+    let others: Vec<str> = []
+    let families: Vec<str> = []
+    for path in paths {
+        if !library.is_font_path(path) {
+            others.push(path.clone())
+            continue
+        }
+        let bytes: Vec<u8> = match try std.sys.Fs.read(path) {
+            .Ok(read) => read.clone(),
+            .Err(_) => {
+                toast(mut a, "Can't read ${library.file_name(path)}")
+                continue
+            },
+        }
+        match try library.install_font(mut a.files, mut a.env, mut a.db, bytes) {
+            .Ok(family) => families.push(family.clone()),
+            .Err(error) => toast(mut a, "${library.file_name(path)} ${error.message}"),
+        }
+    }
+
+    if families.len() > 0 {
+        a.designs.env.fonts = a.env.fonts.clone()
+        for family in families { text.font_family_arrived(mut a.c.p.text.fonts, family) }
+        toast(mut a, "Installed ${std.text.join(families, ", ")}")
+        if a.screen == .Editor { reload_page(mut a) }
+    }
+    others
+}
+
+/// Files dropped on the window or opened from the Finder or the Dock. Pictures go to a point of the window, or to the
+/// middle of the canvas without one: dropped on a panel or opened from the Dock.
+pub fn take_files(mut a: App, paths: Vec<str>, at: Option<[f32; 2]>) needs { Host } {
+    let pictures = install_font_files(mut a, paths)
+    if pictures.len() == 0 || a.screen != .Editor { return }
+    let images = read_image_files(mut a, pictures)
+    let point = if at is .Some(dropped) { world_at(a, dropped[0], dropped[1]) } else { canvas_center(a) }
+    place_images(mut a, images, point)
+}
+
+/// The middle of what the panels leave free, in the world.
+pub fn canvas_center(a: App) -> [f64; 2] {
+    let canvas = canvas_rect(a)
+    world_at(a, canvas.x + canvas.w / 2.0, canvas.y + canvas.h / 2.0)
+}
+
+/// Where a paste goes, and whether that's the pointer.
+pub fn paste_point(a: App) -> ([f64; 2], bool) {
+    let canvas = canvas_rect(a)
+    let mouse = a.pointer
+    if mouse[0] >= canvas.x && mouse[0] < canvas.x + canvas.w && mouse[1] >= canvas.y && mouse[1] < canvas.y + canvas.h { return (world_at(a, mouse[0], mouse[1]), true) }
+    (canvas_center(a), false)
+}
+
+/// Pictures pasted: into the frame selected, or as frames of their own.
+fn paste_images(mut a: App, items: Vec<library.ImageIn>) needs { Host } {
+    if items.len() == 0 { return }
+    if a.selection.len() == 1 {
+        let id = frame_of_node(a, a.selection[0])
+        if design_at(a, id) is .Some(at) {
+            if library.read_design(mut a.designs, mut a.db, at) && !library.is_image_frame(a.designs.frames[at]) {
+                place_images_in_frame(mut a, id, items)
+                return
+            }
+        }
+    }
+    let point = paste_point(a)
+    place_images(mut a, items, point.0, point.1)
+}

@@ -1,0 +1,244 @@
+namespace core
+
+// Export: a PNG per frame in the Downloads folder, drawn off screen a tile a frame. The app's window saves each file on
+// another thread: it takes one with `export_file` and says how that went with `export_saved`.
+
+/// How long fonts and images may take before a picture is drawn without them.
+priv const PICTURE_WAIT_S: f64 = 15.0
+
+/// What Export draws: a frame whole, or a layer's box in it, in the frame's px.
+pub struct ExportItem {
+    pub frame: i64
+    pub name: str
+    pub crop: Option<[f64; 4]> = .None
+}
+
+priv struct ExportFile { frame: i64, path: str, crop: Option<[f64; 4]> }
+
+pub struct ExportJob {
+    folder: str
+    scale: f64
+    files: Vec<ExportFile>
+    at: u64 = 0
+    failed: u64 = 0
+    /// The project as saved, read as the job starts.
+    designs: library.Designs
+    picture: Option<render.Picture> = .None
+    late: f64 = 0.0
+    crop: [f64; 4] = NO_RECT
+    pixels: pagemap.Pixels = pagemap.Pixels {}
+    x: u64 = 0
+    y: u64 = 0
+    saving: SaveState = .None
+}
+
+@derive(Copy, Eq)
+priv enum SaveState { None, Ready, Saving }
+
+/// What the export card shows.
+@derive(Copy, Eq, Show)
+pub struct ExportSummary {
+    pub count: u64 = 0
+    pub selected: bool = false
+    pub layers: bool = false
+    pub components: bool = false
+}
+
+/// The files that frames of the project place.
+pub fn placed_files(a: App) -> Map<i64, bool> {
+    let placed: Map<i64, bool> = Map.new()
+    for frame in a.designs.frames { for file in frame.uses { placed.insert(file, true) } }
+    placed
+}
+
+/// The designs among the frames selected whole, and the layers selected in other designs.
+priv fn export_selected(mut a: App) -> (Vec<i64>, Vec<str>) needs { Host } {
+    let whole: Vec<i64> = []
+    let layers: Vec<str> = []
+    for id in a.selection {
+        let frame = frame_of_node(a, id)
+        if is_root(a, id) && frame_is_design(a, frame) && !whole.contains(frame) { whole.push(frame) }
+    }
+    for id in a.selection.clone() {
+        let frame = frame_of_node(a, id)
+        if is_root(a, id) || !frame_is_design(a, frame) || whole.contains(frame) { continue }
+        let at = design_at(a, frame) ?? { continue }
+        if library.read_design(mut a.designs, mut a.db, at) && render.node_world_rect(mut a.c, id).is_some() { layers.push(id.clone()) }
+    }
+    (move whole, move layers)
+}
+
+pub fn export_summary(mut a: App) -> ExportSummary needs { Host } {
+    let (whole, layers) = export_selected(mut a)
+    let selected = whole.len() + layers.len() > 0
+    let shown = if selected { whole.clone() } else { [id for id in a.frames if frame_is_design(a, id)] }
+    let placed = placed_files(a)
+    let components = shown.len() > 0 && layers.len() == 0
+    for id in shown { if !placed.contains(id) { components = false } }
+    ExportSummary { count: if selected { whole.len() + layers.len() } else { shown.len() }, selected, layers: selected && whole.len() == 0, components }
+}
+
+/// The selected frames whole and the selected layers as their boxes, a frame selected whole needing no layers of its
+/// own. With nothing selected, every design of the page.
+pub fn export_items(mut a: App) -> Vec<ExportItem> needs { Host } {
+    let (whole, layers) = export_selected(mut a)
+    if whole.len() + layers.len() == 0 { whole = [id for id in a.frames if frame_is_design(a, id)] }
+    let items: Vec<ExportItem> = []
+    for id in whole { if design_at(a, id) is .Some(at) { items.push(ExportItem { frame: id, name: a.designs.frames[at].name.clone() }) } }
+    for id in layers {
+        let frame = frame_of_node(a, id)
+        let rect = render.node_world_rect(mut a.c, id) ?? { continue }
+        let origin = render.node_world_rect(mut a.c, frame_key(frame)) ?? NO_RECT
+        let crop: Option<[f64; 4]> = .Some([rect[0] - origin[0], rect[1] - origin[1], rect[2], rect[3]])
+        items.push(ExportItem { frame, name: layer_name(a, frame, id), crop })
+    }
+    items
+}
+
+/// A layer's name, or its id without one.
+priv fn layer_name(a: App, frame: i64, id: str) -> str {
+    let at = design_at(a, frame) ?? { return id.clone() }
+    let node = node_of(a, at, id) ?? { return id.clone() }
+    if node.base.name == "" { id.clone() } else { node.base.name.clone() }
+}
+
+pub fn export_running(a: App) -> bool { a.export.is_some() }
+
+pub fn export_start(mut a: App, items: Vec<ExportItem>, scale: f64) needs { Host } {
+    if a.export.is_some() || items.len() == 0 { return }
+    let page = if a.pages.find_index({ page => page.row.id == a.page }) is .Some(i) { a.pages[i].row.name.clone() } else { "" }
+    let folder = "${a.config.home}/Downloads/Designobo/${file_safe(a.project.name)} · ${file_safe(page)}"
+    if (try std.sys.Fs.make_dir_all(folder)) is .Err(_) {
+        toast(mut a, "Can't make $folder")
+        return
+    }
+
+    // By lowercase name, as the disk doesn't tell Card from card.
+    let used: Vec<str> = []
+    let files: Vec<ExportFile> = []
+    for item in items {
+        let base = file_safe(item.name)
+        let name = base.clone()
+        let number: u64 = 2
+        while used.contains(name.lower()) {
+            name = "$base $number"
+            number += 1
+        }
+        used.push(name.lower())
+        files.push(ExportFile { frame: item.frame, path: "$folder/${name}.png", crop: item.crop })
+    }
+    let project = a.project.id
+    let designs = library.load_designs(mut a.db, a.env, project)
+    a.export = .Some(ExportJob { folder: move folder, scale, files: move files, designs: move designs })
+}
+
+/// A name without the characters a file's can't have.
+pub fn file_safe(name: str) -> str {
+    let trimmed = name.trim()
+    if trimmed == "" { return "Untitled" }
+    let out = trimmed.clone()
+    for bad in ["/", ":", ";", "\\", "\u{0}"] { out = out.replace(bad, "-") }
+    out
+}
+
+/// Draws what fits of the export in this frame, before anything else draws.
+pub fn export_step(mut a: App) needs { Host } {
+    let job = std.mem.take(mut a.export) ?? { return }
+    a.clock.busy = true
+    if job.saving != .None {
+        a.export = .Some(move job)
+        return
+    }
+    if job.at >= job.files.len() {
+        export_finish(mut a, job)
+        return
+    }
+    if job.picture.is_none() && !export_open(mut a, mut job) {
+        export_next(mut job, false)
+        a.export = .Some(move job)
+        return
+    }
+
+    let picture = std.mem.take(mut job.picture) ?? { return }
+    if export_draw(mut a, mut job, mut picture) {
+        render.picture_stop(mut a.c.p, move picture)
+        if job.pixels.bytes.len() == 0 { export_next(mut job, false) } else { job.saving = .Ready }
+    } else {
+        job.picture = .Some(move picture)
+    }
+    a.export = .Some(move job)
+}
+
+priv fn export_open(mut a: App, mut job: ExportJob) -> bool needs { Host } {
+    let at = library.find_design(job.designs, job.files[job.at].frame) ?? { return false }
+    if !library.read_design(mut job.designs, mut a.db, at) { return false }
+    let doc = design.expand_frame(job.designs.env, job.designs.library, job.designs.doc(at))
+    videos_check(mut a, doc)
+    job.picture = .Some(render.picture_start(mut a.c.p, doc))
+    job.late = a.clock.time + PICTURE_WAIT_S
+    true
+}
+
+/// Draws what it can of the picture, a tile at a time, and says whether it's whole. A picture of nothing has no pixels.
+priv fn export_draw(mut a: App, mut job: ExportJob, mut picture: render.Picture) -> bool needs { Host } {
+    let late = a.clock.time > job.late
+    if text.fonts_pending(a.c.p.text.fonts) > 0 && !late { return false }
+    if job.pixels.bytes.len() == 0 {
+        let size = render.picture_size(mut a.c.p, mut picture)
+        if !size.settled && !late { return false }
+        job.crop = job.files[job.at].crop ?? [0.0, 0.0, size.w, size.h]
+        let w = (job.crop[2] * job.scale + 0.5).to_i64()
+        let h = (job.crop[3] * job.scale + 0.5).to_i64()
+        if w <= 0 || h <= 0 { return true }
+        job.pixels = pagemap.Pixels { w: w.to_u64(), h: h.to_u64(), bytes: Vec.filled((w * h * 4).to_u64(), 0u8) }
+    }
+
+    let w = std.num.min(job.pixels.w - job.x, render.PICTURE_MAX)
+    let h = std.num.min(job.pixels.h - job.y, render.PICTURE_MAX)
+    let left = (job.crop[0] * job.scale + 0.5).to_i64() + job.x.to_i64()
+    let top = (job.crop[1] * job.scale + 0.5).to_i64() + job.y.to_i64()
+    let tile = render.picture_draw(mut a.c.p, mut picture, job.scale, left, top, w, h, late) ?? { return false }
+    for row in 0..h { job.pixels.bytes.copy_from_slice(((job.y + row) * job.pixels.w + job.x) * 4, tile, row * w * 4, w * 4) }
+    job.x += w
+    if job.x >= job.pixels.w {
+        job.x = 0
+        job.y += h
+    }
+    job.y >= job.pixels.h
+}
+
+/// The path and pixels of a picture to save, for another thread.
+pub fn export_file(mut a: App) -> Option<(str, pagemap.Pixels)> {
+    let job = std.mem.take(mut a.export) ?? { return .None }
+    let file: Option<(str, pagemap.Pixels)> = .None
+    if job.saving == .Ready {
+        job.saving = .Saving
+        file = .Some((job.files[job.at].path.clone(), std.mem.take(mut job.pixels)))
+    }
+    a.export = .Some(move job)
+    file
+}
+
+/// Goes on once the picture `export_file` gave is saved, or couldn't be.
+pub fn export_saved(mut a: App, ok: bool) {
+    let job = std.mem.take(mut a.export) ?? { return }
+    export_next(mut job, ok)
+    a.export = .Some(move job)
+}
+
+priv fn export_next(mut job: ExportJob, ok: bool) {
+    job.saving = .None
+    job.pixels = pagemap.Pixels {}
+    job.x = 0
+    job.y = 0
+    if !ok { job.failed += 1 }
+    job.at += 1
+}
+
+priv fn export_finish(mut a: App, job: ExportJob) {
+    let count = job.files.len()
+    let exported = count - job.failed
+    let said = if exported == 0 { "Couldn't export the frames" } else if job.failed > 0 { "Exported $exported of $count frames to Downloads/Designobo" } else if exported == 1 { "Exported 1 frame to Downloads/Designobo" } else { "Exported $exported frames to Downloads/Designobo" }
+    toast(mut a, said)
+    if exported > 0 { ask(mut a, .OpenFolder(job.folder.clone())) }
+}

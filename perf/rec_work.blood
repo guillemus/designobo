@@ -1,0 +1,252 @@
+namespace perf
+
+// The recorder's threads: one encodes the video, one samples the process, and one waits for them and writes the files.
+
+priv const CURSOR_RADIUS: i64 = 7
+priv const SHEET_FRAMES: u64 = 12
+priv const REC_STILLS: u64 = 6
+/// How long `sample` may take to write its report.
+priv const SAMPLE_WAIT_MS: u64 = 120_000
+/// How often it's asked again to end.
+priv const SAMPLE_ASK_MS: u64 = 1000
+priv const SIGINT: i32 = 2
+priv const SIGKILL: i32 = 9
+
+/// What the process was at one time.
+pub struct RecSample {
+    pub time: f64
+    pub footprint: u64 = 0
+    pub cpu_us: i64 = 0
+    pub metal: u64 = 0
+    /// How busy the device, the renderer and the tiler are, in percent.
+    pub gpu: [i64; 3] = [0, 0, 0]
+    pub gpu_mem: u64 = 0
+    pub clients: Vec<prof.GpuClient> = []
+    pub threads: Vec<prof.ThreadCpu> = []
+}
+
+/// All there is to write about a recording.
+pub struct Recording {
+    pub session: Session
+    pub samples: Vec<RecSample> = []
+    pub zones: Vec<prof.Zones> = []
+    /// Frames in the video, 0 without one.
+    pub video_frames: u64 = 0
+    /// What the threads and the GPU's users are called.
+    pub names: Map<u64, str> = Map.new()
+    pub gpu_names: Map<i32, str> = Map.new()
+}
+
+/// Makes the recordings, one after the other, until `rec_close`. Run it in a fork; it does nothing unless `dev`.
+pub fn rec_work(r: Recorder, dev: bool) needs { Native, prof.Prof, shell.Waker, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    if !dev { return }
+    while true {
+        let start = r.starts.recv() ?? { break }
+        let pid = std.sys.Process.pid()
+        let sampler = sampler_start(pid, "${start.dir}/sample.txt")
+        let video_frames: u64 = 0
+        let samples: Vec<RecSample> = []
+        scope {
+            let video = fork { video_work(r, start) }
+            let sampling = fork { sample_work(r, start.start_ns) }
+            video_frames = std.tasks.Task.join_ok(move video)
+            samples = std.tasks.Task.join_ok(move sampling)
+        }
+        let session = r.stops.recv() ?? { sampler_drop(move sampler); break }
+        prof.thread_label("perf save")
+        rec_finish(recording_new(move session, move samples, prof.take(), video_frames), move sampler)
+        let _ = r.saved.send(start.dir.clone())
+        shell.Waker.wake()
+    }
+}
+
+/// The CPU sampler, or None when it can't start.
+priv fn sampler_start(pid: u32, out_path: str) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+    let words = prof.cpu_sampler_command(pid, out_path)
+    let command = std.sys.command(words[0].clone())
+    for word in words[1..words.len()] { command.args.push(word.clone()) }
+    match (try std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true })) {
+        .Ok(child) => .Some(child),
+        .Err(_) => .None,
+    }
+}
+
+/// Ends the sampler when the recorder stops without saving.
+priv fn sampler_drop(move sampler: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    let .Some(child) = move sampler else { return }
+    child.abort()
+}
+
+/// Sends `sig` to the sampler, if it's still running.
+priv fn sampler_kill(child: std.sys.IoChild, sig: i32) needs { Native } {
+    let pid = child.pid().to_i32()
+    if pid > 0 { let _ = Native.kill(pid, sig) }
+}
+
+/// Waits for the sampler to write its report, asking it to end as it may have missed the first interrupt.
+priv fn sampler_wait(move sampler: Option<std.sys.IoChild>) needs { Native, std.sys.Clock, std.sys.Process } {
+    let .Some(child) = move sampler else { return }
+    let waited: u64 = 0
+    while true {
+        let found = match (try child.try_wait()) {
+            .Ok(found) => found,
+            .Err(_) => { child.abort(); return },
+        }
+        if found is .Some(_) { break }
+        if waited == SAMPLE_WAIT_MS {
+            sampler_kill(child, SIGKILL)
+            child.abort()
+            return
+        }
+        // `sample` loses an interrupt that comes while it starts, and would go on for its hour.
+        if waited % SAMPLE_ASK_MS == 0 { sampler_kill(child, SIGINT) }
+        std.time.sleep(std.time.millis(20))
+        waited += 20
+    }
+    let _ = try child.close_exit()
+}
+
+/// A command whose words are its program and arguments.
+priv fn command_words(program: str, args: [str]) -> std.sys.Command {
+    let command = std.sys.command(program)
+    for arg in args { command.args.push(arg.clone()) }
+    command
+}
+
+pub fn recording_new(move session: Session, move samples: Vec<RecSample>, move zones: Vec<prof.Zones>, video_frames: u64) -> Recording {
+    let names: Map<u64, str> = Map.new()
+    let gpu_names: Map<i32, str> = Map.new()
+    for sample in samples {
+        for thread in sample.threads { if thread.name != "" { names.insert(thread.id, thread.name.clone()) } }
+        for client in sample.clients { gpu_names.insert(client.pid, client.name.clone()) }
+    }
+    for track in zones { if track.name != "" { names.insert(track.thread_id, track.name.clone()) } }
+    Recording { session: move session, samples: move samples, zones: move zones, video_frames, names: move names, gpu_names: move gpu_names }
+}
+
+/// Every so often, what the process uses.
+priv fn sample_work(r: Recorder, start_ns: u64) -> Vec<RecSample> needs { Native, prof.Prof, std.sys.Clock } {
+    let samples: Vec<RecSample> = []
+    while r.ended_ns.load(.Acquire) == 0 {
+        prof.thread_label("perf sampler")
+        let time = (std.perf.now_ns() - start_ns).to_f64() / 1e6
+        let gpu_now = prof.gpu_stats()
+        samples.push(RecSample {
+            time
+            footprint: prof.footprint()
+            cpu_us: cpu_us()
+            metal: prof.gpu_allocated()
+            gpu: gpu_now.utilization
+            gpu_mem: gpu_now.mem
+            clients: prof.gpu_clients()
+            threads: prof.threads()
+        })
+        std.time.sleep(std.time.millis(REC_SAMPLE_MS))
+    }
+    samples
+}
+
+/// Encodes the pictures at 30 a second, each until the next comes; how many frames it wrote.
+priv fn video_work(r: Recorder, start: RecStart) -> u64 needs { prof.Prof, std.sys.Clock, std.sys.Process } {
+    if start.ffmpeg == "" { return 0 }
+    let w = start.video[0]
+    let h = start.video[1]
+    let command = command_words(start.ffmpeg, ["-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "${w}x$h", "-framerate", "$REC_FPS", "-i", "-", "-c:v", prof.VIDEO_ENCODER, "-b:v", "10M", "-g", "${REC_FPS * 2}", "-pix_fmt", "yuv420p", "${start.dir}/video.mp4"])
+    let pipe = match (try std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true })) {
+        .Ok(child) => child,
+        .Err(_) => return 0,
+    }
+
+    let shown: Vec<u8> = []
+    let periods: u64 = 0
+    let written: u64 = 0
+    let ok = true
+    while true {
+        let due = start.start_ns + periods * REC_PERIOD_NS
+        let ended = r.ended_ns.load(.Acquire)
+        if ended != 0 && due > ended { break }
+        let now = std.perf.now_ns()
+        if ended == 0 && now < due {
+            std.time.sleep(std.time.nanos(due - now))
+            continue
+        }
+        prof.thread_label("perf video")
+        let latest: Option<render.VideoFrame> = .None
+        while r.pictures.try_recv() is .Ok(picture) { latest = .Some(move picture) }
+        if move latest is .Some(picture) {
+            let render.VideoFrame { pixels, at: _, mouse } = move picture
+            shown = move pixels
+            draw_cursor(mut shown, [w, h], mouse, start.density * start.video_scale)
+        }
+        periods += 1
+        if shown.len() == 0 { continue }
+        // The first picture also stands for the frames before it came.
+        while ok && written < periods {
+            ok = (try pipe.write_all(shown)) is .Ok(_)
+            if ok { written += 1 }
+        }
+    }
+    let _ = try pipe.close_exit()
+    written
+}
+
+/// A dot where the mouse is, red while it's pressed.
+priv fn draw_cursor(mut pixels: Vec<u8>, size: [u32; 2], mouse: [f32; 3], scale: f32) {
+    let x = mouse[0] * scale
+    let y = mouse[1] * scale
+    let fill: [u8; 3] = if mouse[2] > 0.0 { [0xef, 0x44, 0x44] } else { [255, 255, 255] }
+    let r = CURSOR_RADIUS.to_f32()
+    for row in y.to_i64() - CURSOR_RADIUS..y.to_i64() + CURSOR_RADIUS + 1 {
+        if row < 0 || row >= size[1].to_i64() { continue }
+        for column in x.to_i64() - CURSOR_RADIUS..x.to_i64() + CURSOR_RADIUS + 1 {
+            if column < 0 || column >= size[0].to_i64() { continue }
+            let dx = column.to_f32() + 0.5 - x
+            let dy = row.to_f32() + 0.5 - y
+            let far = dx * dx + dy * dy
+            if far > r * r { continue }
+            let color: [u8; 3] = if far > (r - 2.0) * (r - 2.0) { [0, 0, 0] } else { fill }
+            let at = (row.to_u64() * size[0].to_u64() + column.to_u64()) * 4
+            for i in 0..3u64 { pixels[at + i] = color[i] }
+            pixels[at + 3] = 255
+        }
+    }
+}
+
+/// Writes the files, and points `latest` at them.
+priv fn rec_finish(r: Recording, move sampler: Option<std.sys.IoChild>) needs { Native, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    if sampler is .Some(child) { sampler_kill(child, SIGINT) }
+    let dir = r.session.dir
+    let video = "$dir/video.mp4"
+    let has_video = r.video_frames > 0 && library.file_there(video)
+    for table in [("frames.tsv", frames_table(r)), ("inputs.tsv", inputs_table(r)), ("resources.tsv", resources_table(r)), ("threads.tsv", threads_table(r)), ("trace.json", trace_json(r)), ("memory.txt", memory_table(r))] {
+        save(r, table.0, table.1)
+    }
+
+    let late = late_frames(r)
+    let stills: Vec<str> = []
+    if has_video {
+        let ffmpeg = r.session.ffmpeg
+        let every = std.num.max(r.video_frames / SHEET_FRAMES, 1)
+        let _ = try std.sys.Process.run_status(command_words(ffmpeg, ["-nostdin", "-loglevel", "error", "-y", "-i", video.clone(), "-vf", "select=not(mod(n\\,$every)),scale=640:-2,tile=4x3", "-frames:v", "1", "-fps_mode", "vfr", "$dir/sheet.png"]))
+
+        let shown = if late.len() > 0 { [one.index for one in late] } else { slowest(r) }
+        for i in 0..std.num.min(shown.len(), REC_STILLS) {
+            let at = frame_shown(r.session.frames[shown[i]]) / 1000.0
+            let name = "late-${i + 1}-${fixed(at, 2)}s.png"
+            let last = (r.video_frames.to_f64() / REC_FPS.to_f64() - 0.04).max(0.0)
+            let _ = try std.sys.Process.run_status(command_words(ffmpeg, ["-nostdin", "-loglevel", "error", "-y", "-ss", fixed(at.min(last), 3), "-i", video.clone(), "-frames:v", "1", "$dir/$name"]))
+            stills.push(name)
+        }
+    }
+
+    sampler_wait(move sampler)
+    let sampled: Option<str> = match (try std.sys.Fs.read("$dir/sample.txt")) {
+        .Ok(bytes) => .Some(std.text.from_utf8_lossy(bytes))
+        .Err(_) => .None
+    }
+    save(r, "report.md", report(r, late, stills, has_video, sampled))
+    let _ = try std.sys.Fs.remove("$REC_ROOT/latest")
+    let _ = try std.sys.Fs.symlink(r.session.stamp, "$REC_ROOT/latest")
+}
+
+priv fn save(r: Recording, name: str, text: str) needs { std.sys.Fs } { std.sys.Fs.write_atomic("${r.session.dir}/$name", std.bytes.of_str(text)) ?? {} }

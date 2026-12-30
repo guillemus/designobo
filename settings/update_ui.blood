@@ -1,0 +1,182 @@
+namespace settings
+
+// What updates and the license draw in the top bars and on the dashboard, and the updates card of Settings › About.
+
+/// The menu of the update channels.
+const CHANNELS: str = "update_channel"
+priv const ACCENT_LINE: design.Color = design.Color { r: 13, g: 153, b: 255, a: 115 }
+priv const BANNER_ICON_FILL: design.Color = design.Color { r: 242, g: 124, b: 90, a: 40 }
+
+/// The look of a square icon button in the dashboard's top bar, 36 points wide and tall.
+pub fn top_bar_button_box<M: std.Storable>(mut v: ui.View<M>) -> ui.Box { square(mut v, theme.SURFACE, theme.SURFACE_RAISED, theme.LINE) }
+
+priv fn square<M: std.Storable>(mut v: ui.View<M>, fill: design.Color, hover: design.Color, line: design.Color) -> ui.Box {
+    let style = v.style(ui.Style { radius: theme.RADIUS_MD, bg: .Some(kit.ink(fill)), hover_bg: .Some(kit.ink(hover)), border_w: 1.0, border: .Some(kit.ink(line)) })
+    ui.Box { w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 36.0 }, align: .Center, justify: .Center, style }
+}
+
+/// The top bar's update button: check, then download, then restart, all in place. Nothing for a build that doesn't
+/// update itself, which `updates_shown` tells.
+pub fn update_button<M: Host + kit.Host + std.Clone + std.Storable>(s: State, k: kit.State, mut v: ui.View<M>) {
+    let u = s.update
+    if !u.enabled { return }
+    let name = latest_name(u)
+    match u.state {
+        .Ready => {
+            kit.button(mut v, "update", "Restart to update", kit.Button { kind: .Primary, icon: .Refresh, pad: 12.0 }, Host.from_settings<M>(.UpdateRestart))
+            kit.tip(mut v, "Designobo $name is downloaded")
+        }
+        .Downloading => progress_pill(u, k, mut v)
+        .Available => {
+            let box = square(mut v, theme.ACCENT_SOFT, design.Color { a: 70, ..ACCENT_LINE }, ACCENT_LINE)
+            v.row("update", box) { mut v => kit.icon(mut v, .Download, 15.0, theme.ACCENT) }
+            v.on_click(Host.from_settings<M>(.UpdateDownload))
+            kit.tip(mut v, "Download Designobo $name")
+        }
+        .Checking => {
+            let box = square(mut v, theme.SURFACE, theme.SURFACE, theme.LINE)
+            v.row("update", box) { mut v => kit.spinner(mut v, k, 16.0, theme.MUTED) }
+            v.on_input { move _ => .Pass }
+            kit.tip(mut v, "Checking for updates…")
+        }
+        .Failed => {
+            let box = top_bar_button_box(mut v)
+            v.row("update", box) { mut v => kit.icon(mut v, .Refresh, 16.0, theme.BRAND) }
+            v.on_click(Host.from_settings<M>(.UpdateRetry))
+            kit.tip(mut v, u.error)
+        }
+        .Idle | .Current => {
+            let box = top_bar_button_box(mut v)
+            v.row("update", box) { mut v => kit.icon(mut v, .Refresh, 16.0, theme.INK_SECONDARY) }
+            v.on_click(Host.from_settings<M>(.UpdateCheck))
+            kit.tip(mut v, "Check for updates")
+        }
+    }
+}
+
+/// Whether `update_button` draws anything.
+pub fn updates_shown(s: State) -> bool { s.update.enabled }
+
+priv fn progress_text(u: Update) -> str {
+    if u.total <= 0 { "Downloading…" } else if u.now >= u.total { "Verifying…" } else { "Downloading ${u.now * 100 / u.total}%" }
+}
+
+priv fn progress_pill<M: Host + kit.Host + std.Storable + std.Clone>(u: Update, k: kit.State, mut v: ui.View<M>) {
+    let style = v.style(ui.Style { radius: theme.RADIUS_MD, bg: .Some(kit.ink(theme.ACCENT_SOFT)), border_w: 1.0, border: .Some(kit.ink(ACCENT_LINE)) })
+    v.row("update", ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), align: .Center, style }) { mut v =>
+        kit.spinner(mut v, k, 14.0, theme.ACCENT)
+        kit.label(mut v, progress_text(u), kit.Text { color: theme.ACCENT, weight: .Medium })
+    }
+    v.on_input { move _ => .Pass }
+    kit.tip(mut v, "Downloading Designobo ${latest_name(u)}")
+}
+
+/// Whether `work_banner` draws anything.
+pub fn work_banner_due(s: State) -> bool { s.license.banner }
+
+/// The dashboard's banner once the commercial trial is over, until "Not now" puts it off for a week.
+pub fn work_banner<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, mut v: ui.View<M>) {
+    if !work_banner_due(s) { return }
+    let style = v.style(ui.Style { radius: 8.0, bg: .Some(kit.ink(theme.CANVAS)), border_w: 1.0, border: .Some(kit.ink(theme.LINE)) })
+    v.row("work_banner", ui.Box { w: .Fill, h: .Fixed { pt: 56.0 }, gap: 12.0, pad: ui.Insets { left: 16.0, right: 10.0 }, align: .Center, style }) { mut v =>
+        let badge = v.style(ui.Style { radius: 6.0, bg: .Some(kit.ink_over(theme.CANVAS, BANNER_ICON_FILL)) })
+        v.col("badge", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center, style: badge }) { mut v =>
+            kit.icon(mut v, .Briefcase, 16.0, theme.BRAND)
+        }
+        kit.label(mut v, "Using Designobo at work?", kit.Text { weight: .Semibold })
+        kit.role(mut v, "banner", "Using Designobo at work?")
+        kit.label(mut v, "A license is $$89 a year. Personal use stays free.", kit.Text { tone: .Muted, width: .Fill })
+        kit.button(mut v, "later", "Not now", kit.Button { kind: .Ghost, height: 32.0 }, Host.from_settings<M>(.BannerSnooze))
+        kit.button(mut v, "buy", "Buy license", kit.Button { kind: .Inverse, height: 32.0 }, Host.from_settings<M>(.OpenUrl(library.buy_url(a.config.sandbox))))
+    }
+}
+
+/// The updates card in Settings › About.
+fn update_card<M: Host + kit.Host + std.Clone + std.Storable>(u: Update, k: kit.State, width: f32, mut v: ui.View<M>) {
+    let style = v.style(ui.Style { radius: theme.RADIUS_LG, bg: .Some(kit.ink(theme.SURFACE)), border_w: 1.0, border: .Some(kit.ink(theme.LINE)) })
+    v.col("update_card", ui.Box { w: .Fill, h: .Hug, style }) { mut v =>
+        v.col("body", ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets.xy(14.0, 12.0) }) { mut v => update_card_body(u, width - 28.0, mut v) }
+        if u.enabled {
+            kit.rule(mut v, theme.LINE)
+            channel_row(u, width - 28.0, mut v)
+        }
+    }
+}
+
+/// The card's title, the line under it and that line's look.
+fn update_words(u: Update) -> (str, str, kit.Text) {
+    let muted = kit.Text { variant: .Label, tone: .Muted, width: .Fill }
+    let bright = kit.Text { tone: .Secondary, ..muted }
+    let mine = update_name(u.build.version, u.build.build)
+    match u.state {
+        .Idle | .Current => {
+            if !u.build.released && u.fake == "" { return ("Dev build", "Built from source, so it doesn't update itself.", muted) }
+            if !u.enabled { return ("Designobo $mine", "This build doesn't update itself.", muted) }
+            if u.channel == .Stable && u.latest.build > 0 && u.latest.build < u.build.build {
+                return ("You're ahead of stable", "You'll move over with the next stable release.", muted)
+            }
+            ("Up to date", u.checked_text.clone(), muted)
+        }
+        .Checking => ("Designobo $mine", "Checking for updates…", muted)
+        .Available => ("${update_title(u.latest.version, u.latest.build)} is available", "You have $mine.", bright)
+        .Downloading => {
+            let detail = if u.total <= 0 { "Starting…" } else if u.now >= u.total { "Checking the download…" } else { "${megabytes(u.now)} of ${megabytes(u.total)} MB" }
+            ("Downloading ${latest_name(u)}", detail, muted)
+        }
+        .Ready => ("${update_title(u.latest.version, u.latest.build)} is ready", "Restart Designobo to finish updating.", bright)
+        .Failed => ("Designobo $mine", u.error.clone(), kit.Text { color: theme.BRAND, ..muted })
+    }
+}
+
+/// With one decimal.
+priv fn megabytes(bytes: i64) -> str {
+    let tenths = (bytes + 50_000) / 100_000
+    "${tenths / 10}.${tenths % 10}"
+}
+
+priv fn update_card_body<M: Host + std.Clone + std.Storable>(u: Update, width: f32, mut v: ui.View<M>) {
+    let (title, detail, look) = update_words(u)
+    let small = kit.Button { height: 32.0, pad: 12.0 }
+    let strong = kit.Button { kind: .Primary, height: 32.0, pad: 12.0 }
+    let button: Option<(str, kit.Button, Msg)> = match u.state {
+        .Idle | .Current => if u.enabled { .Some(("Check for updates", small, .UpdateCheck)) } else { .None }
+        .Checking => .Some(("Checking…", small, .Nothing))
+        .Available => .Some(("Download", kit.Button { icon: .Download, ..strong }, .UpdateDownload))
+        .Downloading => .Some(("Cancel", small, .UpdateCancel))
+        .Ready => .Some(("Restart to update", kit.Button { icon: .Refresh, ..strong }, .UpdateRestart))
+        .Failed => .Some(("Try again", small, .UpdateRetry))
+    }
+    let room = width - match button { .Some(b) => kit.text_width(mut v, b.0, kit.Text { weight: .Semibold }) + 24.0 + 12.0 + if b.1.icon != .None { 24.0 } else { 0.0 }, .None => 0.0 }
+    v.row("words", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+        v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            kit.label(mut v, title, kit.Text { weight: .Medium, width: .Fill })
+            kit.text(mut v, detail, room, look)
+        }
+        if button is .Some(b) { kit.button(mut v, "go", b.0, b.1, Host.from_settings<M>(b.2.clone())) }
+    }
+    if u.state != .Downloading { return }
+    let share = if u.total > 0 { (u.now.to_f32() / u.total.to_f32()).min(1.0) } else { 0.0 }
+    v.row("track", ui.Box { w: .Fill, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { radius: 2.0, bg: .Some(kit.ink(theme.LINE)) }) }) { mut v =>
+        v.rect("bar", ui.Box { w: .Fixed { pt: share * width }, h: .Fill, style: v.style(ui.Style { radius: 2.0, bg: .Some(kit.ink(theme.ACCENT)) }) })
+    }
+}
+
+priv fn channel_row<M: Host + kit.Host + std.Clone + std.Storable>(u: Update, width: f32, mut v: ui.View<M>) {
+    v.row("channel", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets.xy(14.0, 12.0), align: .Center }) { mut v =>
+        let nightly = u.channel == .Nightly
+        let name = if nightly { "Nightly" } else { "Stable" }
+        let room = width - kit.text_width(mut v, name, kit.Text { weight: .Semibold }) - 24.0 - 24.0 - 12.0
+        v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            kit.label(mut v, "Update channel", kit.Text { weight: .Medium, width: .Fill })
+            kit.text(mut v, if nightly { "Latest work in progress. May break." } else { "Finished releases only." }, room, kit.Text { variant: .Label, tone: .Muted, width: .Fill })
+        }
+        kit.menu_button(mut v, "pick", name, kit.Button { height: 32.0, pad: 12.0, chevron: true }, CHANNELS)
+    }
+}
+
+priv fn channel_menu<M: Host + kit.Host + std.Clone + std.Storable>(u: Update, k: kit.State, mut v: ui.View<M>) {
+    kit.menu(mut v, k, CHANNELS, kit.MenuBox { width: 282.0, item_height: 48.0, align: .End }) { mut m =>
+        m.item("Stable", kit.Item { checked: .Some(u.channel == .Stable), detail: "Finished releases." }, Host.from_settings<M>(.Channel(.Stable)))
+        m.item("Nightly", kit.Item { checked: .Some(u.channel == .Nightly), detail: "Latest work in progress." }, Host.from_settings<M>(.Channel(.Nightly)))
+    }
+}

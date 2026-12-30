@@ -1,6 +1,6 @@
 #!/usr/bin/env nu
 # Render times per kind of design, compared with baseline.json or with another commit (README.md).
-use ../../tools/lib.nu [repo collections]
+use ../../tools/lib.nu [repo]
 use lib.nu [out claim builds report]
 
 const here = path self .
@@ -34,21 +34,23 @@ const times = [
 ]
 const counts = [nodes instances draw_calls]
 
+# The workspace folder of a tree: the root here, or blood/ in an older commit.
+def workspace-of [tree: string] {
+    if ($tree | path join workspace.blood | path exists) { $tree } else { $tree | path join blood }
+}
+
 def build [tree: string, bin: string] {
-    let flags = [
-        ...(collections $tree | where { not ($in | str starts-with "-define") })
-        $"-out:($bin)"
-        -o:speed
-        -use-separate-modules
-        "-extra-linker-flags:-Wl,-no_warn_duplicate_libraries"
-    ]
-    ^odin build $here ...$flags
+    let native = $tree | path join tools/blood-native.nu
+    if ($native | path exists) { ^$nu.current-exe --no-config-file $native }
+    cd (workspace-of $tree)
+    let built = ^blood build perf.bench.main --release -o $bin | complete
+    if $built.exit_code != 0 { error make {msg: $"blood build perf.bench.main failed\n($built.stdout)($built.stderr)"} }
 }
 
 def seed-projects [] {
     let db = $"($out)/seed.db"
     rm -f $db
-    open --raw $"($repo)/src/db/schema.sql" | ^sqlite3 $db
+    open --raw $"($repo)/db/schema.sql" | ^sqlite3 $db
     open --raw $"($repo)/tests/fixtures/seed.sql" | ^sqlite3 $db
 
     for project in ($seed_cases.project | uniq) {
@@ -112,8 +114,9 @@ def main [
 
     claim
     seed-projects
-    let harness = open --raw $"($here)/main.odin" | hash sha256 | str substring 0..7
-    let to_measure = builds $against $harness {|tree, bin| build $tree $bin }
+    let harness = open --raw $"($repo)/perf/bench/package.blood" | hash sha256 | str substring 0..7
+    let builder = {|tree, bin| build $tree $bin }
+    let to_measure = builds $against $harness $builder
 
     if $shots {
         for case in $cases {

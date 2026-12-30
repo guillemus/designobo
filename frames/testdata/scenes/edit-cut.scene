@@ -1,0 +1,13 @@
+# A text whose second line isn't drawn: deleting to a line's end or start leaves the rest, as in Odin's
+# bug_02 tests.
+put 1 frames/testdata/scenes-pages/edit.html 0 0
+settle
+edit @1.t5 plain
+lines
+frame
+delete 5
+undo
+delete 4
+frame
+lines
+endedit

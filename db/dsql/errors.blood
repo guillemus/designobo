@@ -1,0 +1,57 @@
+namespace db.dsql
+
+fn error_is_logged(error: db.Error) -> bool {
+    match error {
+        .NoRows | .Unique | .ForeignKey | .Constraint => false,
+        .Sql | .Scan | .Busy | .ReadOnly | .Full | .Io | .Corrupt | .NoMemory | .Other => true,
+    }
+}
+
+fn error_from_code(code: i32) -> db.Error {
+    match code {
+        2067 | 1555 => return .Unique, // SQLITE_CONSTRAINT_UNIQUE, SQLITE_CONSTRAINT_PRIMARYKEY
+        787 => return .ForeignKey, // SQLITE_CONSTRAINT_FOREIGNKEY
+        _ => {}
+    }
+    match code & 0xff {
+        1 => .Sql, // SQLITE_ERROR
+        19 | 20 => .Constraint, // SQLITE_CONSTRAINT, SQLITE_MISMATCH
+        5 | 6 => .Busy, // SQLITE_BUSY, SQLITE_LOCKED
+        8 => .ReadOnly, // SQLITE_READONLY
+        13 => .Full, // SQLITE_FULL
+        10 | 14 => .Io, // SQLITE_IOERR, SQLITE_CANTOPEN
+        11 | 26 => .Corrupt, // SQLITE_CORRUPT, SQLITE_NOTADB
+        7 => .NoMemory, // SQLITE_NOMEM
+        // Never a success: a failure that reads as one would be worse than a vague one.
+        _ => .Other,
+    }
+}
+
+/// Turns a failed result code into an `Error`, logging it when it's the machine's.
+fn error_report(db: Db, code: i32, sql: str) -> db.Error needs { Sqlite, std.Log } {
+    let error = error_from_code(code)
+    if error_is_logged(error) {
+        let shown = if sql == "" { "" } else { "\n\t${sql.trim_view()}" }
+        std.Log.error("dsql: ${error_message(db)}${shown}")
+    }
+    error
+}
+
+/// SQLite's message for the connection's last failure, such as
+/// "UNIQUE constraint failed: pages.name". It lasts until the next call. `.Scan` isn't SQLite's: its
+/// message is in the log.
+pub fn error_message(db: Db) -> str needs { Sqlite } { message_text(Sqlite.errmsg(db.handle)) }
+
+fn message_text(message: std.ffi.CStr) -> str { message.to_str() ?? "a message that isn't UTF-8" }
+
+/// Logs why a row doesn't fit where it's read into, with the SQL.
+fn scan_fail(sql: str, message: str) -> db.Error needs { std.Log } {
+    std.Log.error("dsql: ${message}\n\t${sql.trim_view()}")
+    .Scan
+}
+
+/// A mistake in the calling code, not a state to recover from.
+fn bug(message: str) needs { std.Log } {
+    std.Log.error(message)
+    assert false
+}

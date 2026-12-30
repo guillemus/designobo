@@ -1,5 +1,5 @@
 #!/usr/bin/env nu
-# The map of the database, drawn from src/db/schema.sql: a card per table, arrows for the links.
+# The map of the database, drawn from db/schema.sql: a card per table, arrows for the links.
 #   tools/schema.nu                       bring the page up to date
 #       --project NAME --page NAME        where it goes: Database schema in Designobo
 #       --db FILE                         in another database than the installed app's
@@ -7,8 +7,8 @@
 # SQLite reads the schema; here is only what SQL can't say. Frames keep their ids between runs.
 use lib.nu [repo use-cli cli find-page]
 
-const about = "The database, drawn by tools/schema.nu from src/db/schema.sql: cards for tables, arrows for links."
-const rules = "Made by `mise run schema`, which puts back anything changed by hand. Tables and columns come from src/db/schema.sql; places, notes and links only the code knows from tools/schema.nu.
+const about = "The database, drawn by tools/schema.nu from db/schema.sql: cards for tables, arrows for links."
+const rules = "Made by `mise run schema`, which puts back anything changed by hand. Tables and columns come from db/schema.sql; places, notes and links only the code knows from tools/schema.nu.
 It shows what is on main, never planned tables; those go on their feature's page.
 A solid arrow is a foreign key, a dashed one a link only the code knows. Its label is the column's exact name."
 
@@ -91,7 +91,7 @@ GROUP BY i.name
 ORDER BY i.rowid"
 
 def ask-schema [query: string] {
-    let sql = open --raw $"($repo)/src/db/schema.sql"
+    let sql = open --raw $"($repo)/db/schema.sql"
     let run = $"($sql)\n.mode json\n($query);\n" | ^sqlite3 -bail :memory: | complete
     if $run.exit_code != 0 { error make {msg: $"schema.sql: ($run.stderr)"} }
 
@@ -118,7 +118,7 @@ def read-schema [] {
     let columns = ask-schema $columns_query
     let found = problems $columns
     if ($found | is-not-empty) {
-        error make --unspanned {msg: $"tools/schema.nu doesn't match src/db/schema.sql:\n  ($found | str join "\n  ")"}
+        error make --unspanned {msg: $"tools/schema.nu doesn't match db/schema.sql:\n  ($found | str join "\n  ")"}
     }
 
     {columns: $columns, indexes: (ask-schema $indexes_query)}

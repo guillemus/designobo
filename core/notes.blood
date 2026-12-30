@@ -1,0 +1,88 @@
+namespace core
+
+// Writing notes on the canvas.
+
+/// Read on a board seen from afar: what agents write, and people who are zoomed out.
+priv const BOARD_NOTE_SIZE: f64 = 56.0
+priv const BOARD_NOTE_ZOOM: f64 = 0.5
+/// A new note's letters are at least this tall on screen, zooming in if need be.
+priv const MIN_TYPING_PX: f64 = 9.0
+
+/// Makes a note as a change of its own, and says its id.
+fn note_make(mut a: App, x: f64, y: f64, size: f64, width: f64, text: str, title: bool = false) -> Option<i64> needs { Host } {
+    tx_begin(mut a)
+    let made: i64 = match try library.note_new_at(mut a.designs, mut a.db, a.page, x, y, size, width, text, title) {
+        .Ok(at) => a.designs.frames[at].id,
+        .Err(error) => {
+            toast(mut a, error.message)
+            0
+        },
+    }
+    if made != 0 { tx_made(mut a, made) }
+    tx_commit(mut a)
+    if made != 0 && design_at(a, made).is_some() { .Some(made) } else { .None }
+}
+
+/// Makes a note with its first line's middle at a point of the canvas. `width` 0 is the usual one.
+priv fn note_new(mut a: App, at: [f64; 2], text: str, width: f64) -> Option<i64> needs { Host } {
+    let afar = a.c.camera.zoom < BOARD_NOTE_ZOOM
+    let size = if afar { BOARD_NOTE_SIZE } else { library.HAND_NOTE_SIZE }
+    let wide = width.round()
+    if wide <= 0.0 { wide = if afar { library.NOTE_W } else { library.HAND_NOTE_W } }
+    note_make(mut a, at[0], at[1] - size * library.NOTE_LINE_HEIGHT / 2.0, size, wide, text)
+}
+
+/// A page's canvas takes new frames.
+fn page_writable(mut a: App) -> bool needs { Host } { a.designs.project != 0 && a.page != 0 && !shown_page_gone(mut a) }
+
+/// Makes a note at a point of the window and starts writing in it. `width` 0 is the usual one.
+pub fn note_write(mut a: App, x: f32, y: f32, width: f64) needs { Host } {
+    a.tool = .Move
+    if !page_writable(mut a) { return }
+    end_text_edit(mut a)
+    text_session_begin(mut a)
+    let made = note_new(mut a, world_at(a, x, y), "", width) ?? {
+        text_session_end(mut a)
+        return
+    }
+
+    let key = frame_key(made)
+    let text = if design_at(a, made) is .Some(at) { a.designs.doc(at).root.children[0].base.id.clone() } else { "" }
+    adopt_into_sections(mut a, [key.clone()])
+    select_only(mut a, [text.clone()])
+    begin_text_edit(mut a, text, false)
+
+    let size = a.c.text_edit.base.font_size
+    if size > 0.0 && size * a.c.camera.zoom < MIN_TYPING_PX { zoom_to_nodes(mut a, [key], library.HAND_NOTE_SIZE / size) }
+}
+
+/// Makes a note of the text pasted on the canvas.
+pub fn paste_note(mut a: App, text: str) needs { Host } {
+    let cleaned = clean_text(text)
+    if cleaned.trim() == "" { return }
+    end_text_edit(mut a)
+    let at = paste_point(a).0
+    while cleaned.ends_with("\n") { cleaned = cleaned[0..cleaned.len() - 1].clone() }
+    let made = note_new(mut a, at, cleaned, 0.0) ?? { return }
+    adopt_into_sections(mut a, [frame_key(made)])
+    select_only(mut a, [frame_key(made)])
+    prune_selection(mut a)
+}
+
+/// Pasted text with its line ends as \n and without control characters but tabs.
+pub fn clean_text(text: str) -> str {
+    let out = std.text.Builder.with_capacity(text.len())
+    for c in text.replace("\r\n", "\n").replace("\r", "\n").chars() {
+        if (c >= ' ' && c != '\u{7f}') || c == '\n' || c == '\t' { out.push_char(c) }
+    }
+    out.finish()
+}
+
+/// The text of a note that holds nothing else.
+priv fn note_only_text(mut a: App, frame: i64) -> Option<str> needs { Host } {
+    if !frame_is_note(a, frame) { return .None }
+    let at = design_at(a, frame) ?? { return .None }
+    if !library.read_design(mut a.designs, mut a.db, at) || a.designs.doc(at).root.children.len() != 1 { return .None }
+    let node = a.designs.doc(at).root.children[0].clone()
+    if node.kind is .Text(_) { .Some(node.base.id.clone()) } else { .None }
+}

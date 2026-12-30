@@ -1,0 +1,387 @@
+namespace render
+
+// Text as instances of the painter's batch.
+
+/// Below this em size (device px) text lines are drawn as bars.
+priv const GREEK_PX: f32 = 4.0
+
+/// Text drawn in one color instead of its own: shadows and background-clip: text masks.
+@derive(Copy)
+priv struct Ink {
+    color: Option<design.Color> = .None
+    /// 1 + the only span of the text to draw, 0 for all of them.
+    span: u16 = 0
+    /// 1 + the inline box of the text to draw, 0 for all of it.
+    box: u16 = 0
+}
+
+priv const INK_NONE: Ink = Ink {}
+
+priv fn solid(rect: [f32; 4], radius: f32, color: design.Color, opacity: f32, clip: ClipFrame) -> gfx.Instance {
+    clipped(gfx.Instance {
+        rect
+        radii: [radius; 4]
+        color0: rgba(color)
+        params: [1.0, 0.0, 0.0, opacity]
+        meta: [gfx.InstanceKind.Rect.code(), FILL_SOLID, 0, 0]
+    }, clip)
+}
+
+/// Baselines snap where the box edges do.
+@inline
+priv fn text_y(node_y: f32, box_y: f32, y: f32, scale_y: f32, density: f32) -> f32 {
+    box_y + (edge_snapped(node_y + y, density) - node_y) * scale_y
+}
+
+priv fn draw_text(mut p: Painter, frame: Frame, idx: u64, transform: Xform, box: Rect, clip: ClipFrame, opacity: f32, cull: Rect, ink: Ink) needs { gfx.Metal, text.TextLib } {
+    let node = frame.nodes[idx]
+    let .Some(block) = node.text else { return }
+    let info = frame.texts[block].info
+    let laid = frame.texts[block].laid
+    let scale = transform.scale
+    let scale_y = transform.scale_y
+    let em = info.font_size * scale
+    let first_line = laid.line_first.to_u64()
+    let lines = frame.laid.lines[first_line..first_line + laid.line_count.to_u64()]
+    let node_ready = text.font_drawable(mut p.text.fonts, info.font.to_u64())
+
+    if em < GREEK_PX {
+        if !node_ready { return }
+
+        let exact = info.font_size * 0.55 * scale
+        let bar_h = exact.max(0.5)
+        let color = with_alpha(ink.color ?? node.fill, 0.45 * exact / bar_h)
+        for line in lines {
+            if line.w <= 0.0 { continue }
+            let bar = [box.x + line.x * scale, box.y + line.baseline * scale - bar_h, line.w * scale, bar_h]
+            gfx.batch_push(mut p.batch, solid(bar, 0.0, color, opacity, clip))
+        }
+        return
+    }
+
+    let density = p.density()
+    let spans = info.spans
+    let cull_right = cull.x + cull.w
+    let cull_reach = em * 1.5
+    // The strokes go over all the glyphs.
+    let stroked = info.stroke_width > 0.0
+    for span in spans { if span.stroke_width > 0.0 { stroked = true } }
+
+    for pass in 0..(if stroked { 2u64 } else { 1 }) {
+        for line in lines {
+            let baseline = box.y + line.baseline * scale_y
+            if baseline + em * 0.6 < cull.y || baseline - em * 1.3 > cull.y + cull.h { continue }
+
+            let first = line.glyph_first.to_u64()
+            for glyph in frame.laid.glyphs[first..first + line.glyph_count.to_u64()] {
+                let pen_x = box.x + glyph.x * scale
+                if pen_x > cull_right || pen_x + cull_reach < cull.x { continue }
+                if ink.span > 0 && glyph.span != ink.span - 1 { continue }
+
+                let color = node.fill
+                let glyph_em = em
+                let stroke_width = info.stroke_width
+                let stroke = info.stroke
+                if spans.len() > 0 {
+                    let span = spans[glyph.span.to_u64()]
+                    if ink.box > 0 && !text.inline_box_holds(info, ink.box, span.box) { continue }
+                    color = span.color
+                    glyph_em = span.size * scale
+                    stroke_width = span.stroke_width
+                    stroke = span.stroke
+                }
+
+                let y = text_y(node.box.y, box.y, glyph.y, scale_y, density)
+                if pass == 1 {
+                    if stroke_width <= 0.0 { continue }
+                    push_glyph_stroke(mut p, glyph.font, glyph.id, glyph_em, stroke_width * scale / glyph_em, pen_x, y, ink.color ?? stroke, clip, opacity)
+                } else {
+                    push_glyph(mut p, glyph.font, glyph.id, glyph_em, pen_x, y, ink.color ?? color, clip, opacity)
+                }
+            }
+        }
+    }
+    if !node_ready { return }
+
+    let decoration_first = laid.decoration_first.to_u64()
+    let gaps: Vec<[f32; 2]> = []
+    for at in decoration_first..decoration_first + laid.decoration_count.to_u64() {
+        let line = frame.laid.decorations[at]
+        if line.box || (ink.span > 0 && line.span != ink.span - 1) { continue }
+        if ink.box > 0 && !text.inline_box_holds(info, ink.box, spans[line.span.to_u64()].box) { continue }
+
+        gaps.clear()
+        if line.skip_h > 0.0 { decoration_gaps(mut p, frame, block, line, mut gaps) }
+        for i in 0..gaps.len() { gaps[i] = [box.x + gaps[i][0] * scale, box.x + gaps[i][1] * scale] }
+
+        let y = text_y(node.box.y, box.y, line.y, scale_y, density)
+        draw_decoration(mut p, line, ink.color ?? line.color, box, y, transform, gaps, clip, opacity)
+    }
+}
+
+/// A line under, over or through a text, whose top is at y; gaps are in device px.
+priv fn draw_decoration(mut p: Painter, line: text.DecorationRect, color: design.Color, box: Rect, top: f32, transform: Xform, gaps: Vec<[f32; 2]>, clip: ClipFrame, opacity: f32) {
+    let scale = transform.scale
+    let h = (line.h * transform.scale_y).max(1.0)
+    let y = if h < 3.0 { top.round() } else { top }
+    let x = box.x + line.x * scale
+    let w = line.w * scale
+
+    match line.style {
+        .Solid | .Double => push_cut(mut p, [x, y, w, h], gaps, color, clip, opacity),
+        .Dotted | .Dashed => {
+            let dash = if line.style == .Dotted { h } else { 2.0 * h }
+            let along: f32 = 0.0
+            while along < w {
+                push_cut(mut p, [x + along, y, dash.min(w - along), h], gaps, color, clip, opacity)
+                along += dash + h
+            }
+        },
+        .Wavy => {
+            // A chain of overlapping dots along the wave strokes it h thick, cut at its ends and gaps.
+            let (length, amplitude) = text.decoration_wave(line.h)
+            let thick = line.h * scale
+            let step = (thick * 0.2).max(0.35).max(w / 4000.0)
+            let mid = box.y + (line.y + line.h / 2.0 + amplitude) * transform.scale_y
+            let cuts = is_zero(clip.radii) && !gfx.batch_rotated(p.batch)
+
+            let left = x
+            for i in 0..gaps.len() + 1 {
+                let right = x + w
+                if i < gaps.len() { right = gaps[i][0].min(right) }
+                let piece = clip
+                if cuts {
+                    let band = Rect { x: left, y: mid - 1e4, w: right - left, h: 2e4 }
+                    piece.clip = rect_array(rect_intersect(array_rect(clip.clip), band))
+                }
+
+                let along = left - x - thick
+                while right > left && along <= right - x + thick {
+                    // How far along its wave the dot is, 0 to 1.
+                    let turn = along / (length * scale)
+                    let t = wave_time(turn - turn.floor())
+                    let offset = amplitude * 6.0 * 3.0f32.sqrt() * t * (1.0 - t) * (1.0 - 2.0 * t)
+                    let dot = [x + along - thick * 0.5, mid + offset * transform.scale_y - thick * 0.5, thick, thick]
+                    gfx.batch_push(mut p.batch, solid(dot, thick * 0.5, color, opacity, piece))
+                    along += step
+                }
+                if i < gaps.len() { left = left.max(gaps[i][1]) }
+            }
+        },
+    }
+}
+
+/// The parts of a bar the gaps leave.
+priv fn push_cut(mut p: Painter, bar: [f32; 4], gaps: Vec<[f32; 2]>, color: design.Color, clip: ClipFrame, opacity: f32) {
+    let left = bar[0]
+    let right = bar[0] + bar[2]
+    for gap in gaps {
+        if gap[0] > left {
+            let end = gap[0].min(right)
+            if end > left { gfx.batch_push(mut p.batch, solid([left, bar[1], end - left, bar[3]], 0.0, color, opacity, clip)) }
+        }
+        left = left.max(gap[1])
+    }
+    if right > left { gfx.batch_push(mut p.batch, solid([left, bar[1], right - left, bar[3]], 0.0, color, opacity, clip)) }
+}
+
+/// The parameter of a cubic whose control points are both halfway along it where it has gone that part of
+/// its length.
+priv fn wave_time(part: f32) -> f32 {
+    let t = part
+    for _ in 0..4 {
+        let at = t * (1.5 + t * (t - 1.5))
+        let slope = 1.5 + t * (3.0 * t - 3.0)
+        t = (t - (at - part) / slope).max(0.0).min(1.0)
+    }
+    t
+}
+
+priv const MAX_SKIP_REACH: f32 = 13.0
+
+/// Adds where a decoration makes way for the glyphs that reach into its band (text-decoration-skip-ink),
+/// in the text's px, sorted: each glyph's reach in it, and a thickness more on both sides.
+priv fn decoration_gaps(mut p: Painter, frame: Frame, block: u64, decoration: text.DecorationRect, mut gaps: Vec<[f32; 2]>) needs { text.TextLib } {
+    let info = frame.texts[block].info
+    let laid = frame.texts[block].laid
+    if decoration.line >= laid.line_count { return }
+
+    let line = frame.laid.lines[(laid.line_first + decoration.line).to_u64()]
+    let reach = decoration.h.min(MAX_SKIP_REACH)
+    let first = line.glyph_first.to_u64()
+    for glyph in frame.laid.glyphs[first..first + line.glyph_count.to_u64()] {
+        let size = if info.spans.len() > 0 { info.spans[glyph.span.to_u64()].size } else { info.font_size }
+        if size <= 0.0 || glyph.x > decoration.x + decoration.w || glyph.x + 2.0 * size < decoration.x { continue }
+        if p.text.fonts.fonts[glyph.font.to_u64()].colr { continue }
+
+        let .Ready(vector) = glyph_vector(mut p, glyph.font, glyph.id) else { continue }
+        let top = (glyph.y - decoration.skip_y) / size
+        let bottom = top - decoration.skip_h / size
+        let .Some((left, right)) = text.vector_span(p.glyphs, vector, bottom, top) else { continue }
+        gaps.push([glyph.x + left * size - reach, glyph.x + right * size + reach])
+    }
+    gaps.sort_by { a, b => if a[0] < b[0] { std.Ordering.Less } else if a[0] > b[0] { std.Ordering.Greater } else { std.Ordering.Equal } }
+}
+
+/// A glyph's curves, built on first use: pending while the frame has no room for it.
+priv fn glyph_vector(mut p: Painter, font: u16, glyph: u32) -> text.GlyphDraw needs { text.TextLib } {
+    let found = text.vector_glyph(p.glyphs, p.text.fonts, font, glyph)
+    if found != .Pending { return found }
+    if !build_begin(mut p) { return .Pending }
+
+    let made = text.vector_glyph_build(mut p.glyphs, p.text.fonts, font, glyph)
+    gfx.sched_unit_end(mut p.gpu.sched, 1)
+    if made.base == text.NO_VECTOR { .Nothing } else { .Ready(made) }
+}
+
+/// Whether the frame has room to build a glyph, which it then starts.
+priv fn build_begin(mut p: Painter) -> bool {
+    if raster_budget_spent(mut p, gfx.UNIT_GLYPH) {
+        p.unready += 1
+        return false
+    }
+    gfx.sched_unit_begin(mut p.gpu.sched, gfx.UNIT_GLYPH)
+    true
+}
+
+/// Draws a glyph's outline `width` em wide, always from its curves.
+priv fn push_glyph_stroke(mut p: Painter, font: u16, glyph: u32, em: f32, width: f32, pen_x: f32, baseline: f32, color: design.Color, clip: ClipFrame, opacity: f32) needs { text.TextLib } {
+    if font.to_u64() >= p.text.fonts.fonts.len() || p.text.fonts.fonts[font.to_u64()].colr { return }
+
+    let found = text.stroke_glyph(p.glyphs, p.text.fonts, font, glyph, width)
+    if found == .Pending {
+        if !build_begin(mut p) { return }
+        let made = text.stroke_glyph_build(mut p.glyphs, p.text.fonts, font, glyph, width)
+        gfx.sched_unit_end(mut p.gpu.sched, 1)
+        found = if made.base == text.NO_VECTOR { .Nothing } else { .Ready(made) }
+    }
+    let .Ready(vector) = found else { return }
+    push_vector_glyph(mut p, vector, em, pen_x, vector_y(p, em, baseline), color, clip, opacity)
+}
+
+/// Whole-pixel baselines like the bitmaps below SUBPIXEL_MAX, so crossing the threshold moves nothing; x
+/// stays exact (the bitmaps' quarter-pixel bins are within 1/8 px).
+@inline
+priv fn vector_y(p: Painter, em: f32, baseline: f32) -> f32 {
+    if em <= SUBPIXEL_MAX && !gfx.batch_rotated(p.batch) { baseline.round() } else { baseline }
+}
+
+/// The quad of a glyph with its pen at x, y.
+@inline
+priv fn em_rect(bbox: [f32; 4], em: f32, x: f32, y: f32) -> [f32; 4] {
+    [x + bbox[0] * em, y - bbox[3] * em, (bbox[2] - bbox[0]) * em, (bbox[3] - bbox[1]) * em]
+}
+
+priv fn push_vector_glyph(mut p: Painter, vector: text.VectorGlyph, em: f32, x: f32, y: f32, color: design.Color, clip: ClipFrame, opacity: f32) {
+    p.stats.glyphs_drawn += 1
+    p.stats.glyphs_vector += 1
+    push_curves(mut p, gfx.InstanceKind.Vector.code(), vector, em, x, y, color, clip, opacity)
+}
+
+priv fn push_curves(mut p: Painter, kind: u8, vector: text.VectorGlyph, em: f32, x: f32, y: f32, color: design.Color, clip: ClipFrame, opacity: f32) {
+    let bbox = vector.bbox
+    gfx.batch_push(mut p.batch, clipped(gfx.Instance {
+        rect: em_rect(bbox, em, x, y)
+        uv: [bbox[0], bbox[3], bbox[2], bbox[1]]
+        color0: rgba(color)
+        params: [1.0, 0.0, 0.0, opacity]
+        meta: [kind, 0, 0, 0]
+        extra: at_words(vector.base)
+    }, clip))
+}
+
+/// A cell of an atlas page as an instance, drawn at `ratio` of its px.
+priv fn cell_instance(entry: GlyphEntry, ratio: f32, x: f32, y: f32, page_size: f32) -> gfx.Instance {
+    let texel = 1.0 / page_size
+    let cx = entry.x.to_f32()
+    let cy = entry.y.to_f32()
+    let w = entry.w.to_f32()
+    let h = entry.h.to_f32()
+    gfx.Instance {
+        rect: [x + entry.offset_x.to_f32() * ratio, y + entry.offset_y.to_f32() * ratio, w * ratio, h * ratio]
+        uv: [cx * texel, cy * texel, (cx + w) * texel, (cy + h) * texel]
+    }
+}
+
+/// Small glyphs come from the bitmap atlas (Chrome-like coverage, subpixel bins), large and rotated ones
+/// from their curves. Color glyphs (COLR v1 emoji) are one quad running their paint program at any size.
+pub fn push_glyph(mut p: Painter, font: u16, glyph: u32, em: f32, pen_x: f32, baseline: f32, color: design.Color, clip: ClipFrame, opacity: f32) needs { gfx.Metal, text.TextLib } {
+    if font.to_u64() >= p.text.fonts.fonts.len() { return }
+
+    let rotated = gfx.batch_rotated(p.batch)
+    if p.text.fonts.fonts[font.to_u64()].colr {
+        let found = text.color_glyph(p.glyphs, p.text.fonts, font, glyph)
+        if found == .Pending {
+            if !build_begin(mut p) { return }
+            let made = text.color_glyph_build(mut p.glyphs, p.text.fonts, font, glyph)
+            gfx.sched_unit_end(mut p.gpu.sched, 1)
+            found = if made.base == text.NO_VECTOR { .Nothing } else { .Ready(made) }
+        }
+        if found is .Ready(program) {
+            push_color_glyph(mut p, font, glyph, program, em, pen_x.round(), baseline.round(), color, clip, opacity)
+            return
+        }
+    }
+
+    if em >= text.VECTOR_MIN_EM || rotated {
+        let found = text.vector_glyph(p.glyphs, p.text.fonts, font, glyph)
+        if found == .Pending && !raster_budget_spent(mut p, gfx.UNIT_GLYPH) {
+            gfx.sched_unit_begin(mut p.gpu.sched, gfx.UNIT_GLYPH)
+            let made = text.vector_glyph_build(mut p.glyphs, p.text.fonts, font, glyph)
+            gfx.sched_unit_end(mut p.gpu.sched, 1)
+            found = if made.base == text.NO_VECTOR { .Nothing } else { .Ready(made) }
+        }
+        match found {
+            .Ready(vector) => {
+                push_vector_glyph(mut p, vector, em, pen_x, vector_y(p, em, baseline), color, clip, opacity)
+                return
+            },
+            .Nothing => return,
+            .Pending => {},
+        }
+    }
+
+    let bin: u64 = 0
+    let x = pen_x
+    let y = baseline
+    if em <= SUBPIXEL_MAX {
+        // Nearest of the subpixel positions, like Chrome; the last one rounds up to the next pixel.
+        x = pen_x.floor()
+        bin = ((pen_x - x) * SUBPIXEL_BINS.to_f32()).to_u64()
+        if bin == SUBPIXEL_BINS {
+            x += 1.0
+            bin = 0
+        }
+        y = baseline.round()
+    }
+
+    let .Some(entry) = atlas_glyph(mut p, font, glyph, em, bin) else { return }
+    note_cell(mut p, em, entry.size)
+    let ratio = em / entry.size
+    let slot = gfx.batch_slot(mut p.batch, p.atlas.shelf.pages[entry.page.to_u64()].texture)
+    p.stats.glyphs_drawn += 1
+    gfx.batch_push(mut p.batch, clipped(gfx.Instance {
+        color0: rgba(color)
+        params: [0.0, 0.0, if ratio > 1.05 { ratio } else { 0.0 }, opacity]
+        meta: [gfx.InstanceKind.Glyph.code(), 0, slot, 0]
+        ..cell_instance(entry, ratio, x, y, ATLAS_SIZE.to_f32())
+    }, clip))
+}
+
+priv fn push_color_glyph(mut p: Painter, font: u16, glyph: u32, program: text.VectorGlyph, em: f32, x: f32, y: f32, color: design.Color, clip: ClipFrame, opacity: f32) needs { gfx.Metal } {
+    p.stats.glyphs_drawn += 1
+    if em < COLOR_CELL_MAX_EM && !gfx.batch_rotated(p.batch) {
+        if color_cell(mut p, font, glyph, program, em, color) is .Some(entry) {
+            note_cell(mut p, em, entry.size)
+            let slot = gfx.batch_slot(mut p.batch, p.colors.shelf.pages[entry.page.to_u64()].texture)
+            gfx.batch_push(mut p.batch, clipped(gfx.Instance {
+                color0: rgba(color)
+                params: [0.0, 0.0, 0.0, opacity]
+                meta: [gfx.InstanceKind.ColorCell.code(), 0, slot, 0]
+                ..cell_instance(entry, em / entry.size, x, y, COLOR_PAGE_SIZE.to_f32())
+            }, clip))
+            return
+        }
+    }
+    push_curves(mut p, gfx.InstanceKind.Color.code(), program, em, x, y, color, clip, opacity)
+}

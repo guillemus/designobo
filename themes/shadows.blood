@@ -1,0 +1,173 @@
+namespace themes
+
+// The theme's shadows: written from their softness, strength and colour, and drawn in the previews. `ui` only draws
+// black ones, so the others are painted here as rings.
+
+/// The values, from small to large, and what the tab calls them.
+const SHADOW_LEVELS: [(str, str); 8] = [
+    ("shadow-2xs", "2xs"), ("shadow-xs", "xs"), ("shadow-sm", "sm"), ("shadow", "base"),
+    ("shadow-md", "md"), ("shadow-lg", "lg"), ("shadow-xl", "xl"), ("shadow-2xl", "2xl"),
+]
+
+@derive(Copy)
+struct ShadowLayer { y: f64, blur: f64, spread: f64, alpha: f64 }
+
+priv fn of(y: f64, blur: f64, spread: f64, alpha: f64) -> ShadowLayer { ShadowLayer { y, blur, spread, alpha } }
+
+priv fn ladder(level: u64) -> Vec<ShadowLayer> {
+    match level {
+        0 => [of(1.0, 1.0, 0.0, 0.05)]
+        1 => [of(1.0, 2.0, 0.0, 0.05)]
+        2 | 3 => [of(1.0, 3.0, 0.0, 0.1), of(1.0, 2.0, -1.0, 0.1)]
+        4 => [of(4.0, 6.0, -1.0, 0.1), of(2.0, 4.0, -2.0, 0.1)]
+        5 => [of(10.0, 15.0, -3.0, 0.1), of(4.0, 6.0, -4.0, 0.1)]
+        6 => [of(20.0, 25.0, -5.0, 0.1), of(8.0, 10.0, -6.0, 0.1)]
+        _ => [of(25.0, 50.0, -12.0, 0.25)]
+    }
+}
+
+/// The CSS of the shadow at `level`.
+fn shadow_css(level: u64, softness: f64, strength: f64, color: design.Color) -> str {
+    let parts: Vec<str> = []
+    for layer in ladder(level) {
+        let alpha = ((layer.alpha * strength / 100.0).min(1.0) * 1000.0).round() / 1000.0
+        let blur = (layer.blur * softness / 50.0 * 10.0).round() / 10.0
+        let spread = if layer.spread != 0.0 { " ${pickers.format_num(layer.spread)}px" } else { "" }
+        parts.push("0 ${pickers.format_num(layer.y)}px ${pickers.format_num(blur)}px$spread rgba(${color.r}, ${color.g}, ${color.b}, ${pickers.format_num(alpha)})")
+    }
+    std.text.join(parts, ", ")
+}
+
+const SHADOW_LAYERS_MAX: u64 = 6
+
+/// What a value such as "shadow-md" draws outside its box, the first on top.
+fn theme_shadow(vars: Option<design.Theme>, name: str, dark: bool) -> Vec<design.Shadow> {
+    let none: Vec<design.Shadow> = []
+    let value = resolved(vars, name, dark) ?? { return none }
+    let read = design.parse_shadows(value, design.Lengths { font_size: ROOT_FONT_SIZE }, theme.BLACK) ?? { return none }
+    for shadow in read.0 { if !shadow.inset && none.len() < SHADOW_LAYERS_MAX { none.push(shadow) } }
+    none
+}
+
+/// `top` as it looks over `under`.
+fn color_over(top: design.Color, under: design.Color) -> design.Color {
+    let share = top.a.to_f32() / 255.0
+    design.Color { r: mixed(top.r, under.r, share), g: mixed(top.g, under.g, share), b: mixed(top.b, under.b, share), a: under.a }
+}
+
+priv fn mixed(top: u8, under: u8, share: f32) -> u8 { (top.to_f32() * share + under.to_f32() * (1.0 - share) + 0.5).to_u8() }
+
+/// A box with a fill, a line and shadows. `under` is the colour it's on, `size` how large it is.
+@inline
+fn shadow_box<M>(mut v: ui.View<M>, key: str, size: ui.Size, look: ShadowLook, body: |mut ui.View<M>| -> ()) {
+    let w: ui.Sizing = .Fixed { pt: size.w }
+    let h: ui.Sizing = .Fixed { pt: size.h }
+    v.stack(key, ui.Box { w, h }) { mut v =>
+        for n in 0..look.shadows.len() {
+            // The first is on top of the others.
+            let shadow = look.shadows[look.shadows.len() - 1 - n]
+            v.stack_ix(n, ui.Box { w, h }) { mut v => shadow_layer(mut v, size, shadow, look.radius, look.under) }
+            v.decorative()
+        }
+        let style = v.style(ui.Style { radius: look.radius, bg: .Some(kit.ink(look.fill)), border_w: if look.line.a > 0 { 1.0 } else { 0.0 }, border: .Some(kit.ink(look.line)) })
+        v.col("box", ui.Box { w, h, style }) { mut v => body(mut v) }
+    }
+}
+
+struct ShadowLook {
+    shadows: Vec<design.Shadow>
+    fill: design.Color
+    line: design.Color = kit.CLEAR
+    radius: f32
+    under: design.Color
+}
+
+priv fn shadow_layer<M>(mut v: ui.View<M>, size: ui.Size, shadow: design.Shadow, radius: f32, under: design.Color) {
+    let c = shadow.color
+    if c.a == 0 { return }
+    let black = c.r == 0 && c.g == 0 && c.b == 0
+    if black && shadow.spread <= 0.0 && shadow.x == 0.0 {
+        let inside = (0.0 - shadow.spread).to_f32()
+        if inside * 2.0 >= size.w.min(size.h) { return }
+        let bg: Option<ui.Color> = .Some(kit.ink(under))
+        let style = v.style(ui.Style { bg, radius: (radius - inside).max(0.0), shadow_blur: shadow.blur.to_f32(), shadow_dy: shadow.y.to_f32(), shadow_alpha: ink_on(under, c).a })
+        v.stack("at", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(inside) }) { mut v => v.rect("shadow", ui.Box { w: .Fill, h: .Fill, style }) }
+        return
+    }
+    v.canvas("rings", size) { mut c, _ => paint_shadow(mut c, size, shadow, radius, under) }
+}
+
+const RINGS: u64 = 24
+
+/// The blur is a normal curve half as wide as `blur`: rings around the edge follow it, each as strong as it is there.
+priv fn paint_shadow(mut c: ui.canvas.Ctx, size: ui.Size, s: design.Shadow, radius: f32, under: design.Color) {
+    let spread = s.spread.to_f32()
+    let half = std.num.min(size.w, size.h) / 2.0 + spread
+    if half <= 0.0 { return }
+    let blur = s.blur.to_f32().max(0.5)
+    let reach = blur.min(half)
+    let step = (blur + reach) / RINGS.to_f32()
+    let x = s.x.to_f32()
+    let y = s.y.to_f32()
+    for n in 0..RINGS {
+        // How far out of the shadow's edge the middle of the ring is.
+        let out = blur - (n.to_f32() + 0.5) * step
+        let share = shadow_share(out / blur)
+        let ink = ink_on(under, design.Color { a: (s.color.a.to_f32() * share + 0.5).to_u8(), ..s.color })
+        if ink.a <= 0.0 { continue }
+        let far = spread + out
+        let rect = ui.Rect.new(x - far, y - far, size.w + far * 2.0, size.h + far * 2.0)
+        ring(mut c, rect, (radius + far).max(0.0), ui.canvas.StrokeStyle { width: step, ink })
+    }
+    let inner = reach - spread
+    let w = size.w - inner * 2.0
+    let h = size.h - inner * 2.0
+    if w <= 0.0 || h <= 0.0 { return }
+    let middle = y + size.h / 2.0
+    c.line(ui.canvas.Pt { x: x + inner, y: middle }, ui.canvas.Pt { x: x + inner + w, y: middle }, ui.canvas.StrokeStyle { width: h, ink: ink_on(under, s.color) })
+}
+
+/// How strong a shadow is `at` blurs out of its edge: 0.5 on it, nothing at 1 and all of it at -1.
+fn shadow_share(at: f32) -> f32 {
+    // Close to the normal curve's sum, with its middle at 0 and a deviation of a half.
+    let sum = 1.0 / (1.0 + std.f32.exp(1.702 * 2.0 * at))
+    if at >= 1.0 { 0.0 } else if at <= -1.0 { 1.0 } else { sum }
+}
+
+priv fn at(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
+
+priv const QUARTER: f32 = 1.5707964
+
+priv fn ring(mut c: ui.canvas.Ctx, r: ui.Rect, radius: f32, st: ui.canvas.StrokeStyle) {
+    if r.w <= 0.0 || r.h <= 0.0 { return }
+    let q = radius.min(r.w / 2.0).min(r.h / 2.0)
+    let right = r.x + r.w
+    let bottom = r.y + r.h
+    c.line(at(r.x + q, r.y), at(right - q, r.y), st)
+    c.line(at(right, r.y + q), at(right, bottom - q), st)
+    c.line(at(right - q, bottom), at(r.x + q, bottom), st)
+    c.line(at(r.x, bottom - q), at(r.x, r.y + q), st)
+    if q <= 0.0 { return }
+    c.arc(at(right - q, r.y + q), q, 0.0 - QUARTER, 0.0, st)
+    c.arc(at(right - q, bottom - q), q, 0.0, QUARTER, st)
+    c.arc(at(r.x + q, bottom - q), q, QUARTER, QUARTER * 2.0, st)
+    c.arc(at(r.x + q, r.y + q), q, QUARTER * 2.0, QUARTER * 3.0, st)
+}
+
+/// A translucent colour that looks right laid over `under`, as `kit.ink` does over the app's own surfaces: `ui` blends
+/// in linear light.
+fn ink_on(under: design.Color, c: design.Color) -> ui.Color {
+    if c.a == 0 { return ui.Color.clear() }
+    let over = kit.ink_over(under, c)
+    if c.a == 255 { return over }
+    let from = ui.Color.srgb(under.r, under.g, under.b, 1.0)
+    let full = ui.Color.srgb(c.r, c.g, c.b, 1.0)
+    let share = needed(from.r, over.r, full.r).max(needed(from.g, over.g, full.g)).max(needed(from.b, over.b, full.b)).max(0.001).min(1.0)
+    ui.Color { r: made(from.r, over.r, share), g: made(from.g, over.g, share), b: made(from.b, over.b, share), a: share }
+}
+
+priv fn made(was: f32, to: f32, share: f32) -> f32 { ((to - (1.0 - share) * was) / share).max(0.0).min(1.0) }
+
+priv fn needed(under: f32, over: f32, full: f32) -> f32 {
+    if over > under { (over - under) / (full - under).max(0.0001) } else { (under - over) / under.max(0.0001) }
+}

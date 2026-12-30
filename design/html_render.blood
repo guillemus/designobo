@@ -1,0 +1,123 @@
+namespace design
+
+/// Writes `text` with its special characters as entities.
+pub fn html_escape(mut out: std.text.Builder, text: str) {
+    let b: [u8] = text
+    let from: u64 = 0
+    for i in 0..b.len() {
+        let entity = match b[i] {
+            '&' => "&amp;",
+            '\'' => "&#39;",
+            '<' => "&lt;",
+            '>' => "&gt;",
+            '"' => "&#34;",
+            '\r' => "&#13;",
+            _ => { continue },
+        }
+        out.push_str(text[from..i])
+        out.push_str(entity)
+        from = i + 1
+    }
+    out.push_str(text[from..b.len()])
+}
+
+priv fn html_escape_comment(mut out: std.text.Builder, text: str) {
+    let b: [u8] = text
+    let from: u64 = 0
+    for i in 0..b.len() {
+        let closes = b[i] == '>' && (i == 0 || b[i - 1] == '!' || b[i - 1] == '-')
+        if b[i] != '&' && !closes { continue }
+        out.push_str(text[from..i])
+        out.push_str(if closes { "&gt;" } else { "&amp;" })
+        from = i + 1
+    }
+    out.push_str(text[from..b.len()])
+}
+
+/// Whether the text in `node` is written as it is.
+priv fn html_child_text_literal(tree: HtmlTree, node: u64) -> bool {
+    if !tree.nodes[node].namespace.is_empty() { return false }
+    match tree.nodes[node].data {
+        "iframe" | "noembed" | "noframes" | "noscript" | "plaintext" | "script" | "style" | "xmp" => {},
+        _ => { return false },
+    }
+    let at = tree.nodes[node].parent
+    while at is .Some(ancestor) {
+        if !tree.nodes[ancestor].namespace.is_empty() { return html_integration_point(tree, ancestor) }
+        at = tree.nodes[ancestor].parent
+    }
+    true
+}
+
+/// Writes `node` as x/net/html's Render does.
+pub fn html_render(mut out: std.text.Builder, tree: HtmlTree, node: u64) fails { Error } {
+    let _ = html_render_node(mut out, tree, node)?
+}
+
+/// Whether to go on: a <plaintext> ends the output.
+priv fn html_render_node(mut out: std.text.Builder, tree: HtmlTree, id: u64) -> bool fails { Error } {
+    let node = tree.nodes[id]
+    match node.type {
+        .Text => {
+            html_escape(mut out, node.data)
+            return true
+        }
+        .Comment => {
+            out.push_str("<!--")
+            html_escape_comment(mut out, node.data)
+            out.push_str("-->")
+            return true
+        }
+        .Doctype => {
+            out.push_str("<!DOCTYPE ")
+            html_escape(mut out, node.data)
+            out.push_byte('>')
+            return true
+        }
+        .Marker => { fail Error { message: "html: unknown node type" } }
+        .Element => {}
+    }
+
+    out.push_byte('<')
+    out.push_str(node.data)
+    for attr in node.attrs {
+        out.push_byte(' ')
+        if !attr.namespace.is_empty() {
+            out.push_str(attr.namespace)
+            out.push_byte(':')
+        }
+        out.push_str(attr.key)
+        out.push_str("=\"")
+        html_escape(mut out, attr.value)
+        out.push_byte('"')
+    }
+    if html_is_void(node.data) {
+        if node.first_child.is_some() { fail Error { message: "html: void element <${node.data}> has child nodes" } }
+        out.push_str("/>")
+        return true
+    }
+    out.push_byte('>')
+
+    if node.data == "pre" || node.data == "listing" || node.data == "textarea" {
+        if node.first_child is .Some(first) {
+            if tree.nodes[first].type == .Text && tree.nodes[first].data.starts_with("\n") { out.push_byte('\n') }
+        }
+    }
+
+    let literal = html_child_text_literal(tree, id)
+    let at = node.first_child
+    while at is .Some(child) {
+        if literal && tree.nodes[child].type == .Text {
+            out.push_str(tree.nodes[child].data)
+        } else if !html_render_node(mut out, tree, child)? {
+            return false
+        }
+        at = tree.nodes[child].next_sibling
+    }
+    if literal && node.data == "plaintext" { return false }
+
+    out.push_str("</")
+    out.push_str(node.data)
+    out.push_byte('>')
+    true
+}

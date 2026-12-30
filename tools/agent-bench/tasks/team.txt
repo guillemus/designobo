@@ -1,2 +1,0 @@
-acme
-In the Acme project, add a Team screen: the sidebar with Team selected, a list of five members (name, email and role each) and a button to invite someone.

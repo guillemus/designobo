@@ -1,0 +1,87 @@
+namespace library
+
+/// A text that macOS says.
+priv enum HostText { HostName, LoginShell }
+
+priv const HOST_TEXT_SIZE: u64 = 16 << 10
+/// `_SC_NPROCESSORS_ONLN` on macOS.
+priv const SC_NPROCESSORS_ONLN: i32 = 58
+
+priv fn host_text(which: HostText) -> str needs { Native } {
+    let bytes = Vec.filled(HOST_TEXT_SIZE, 0u8)
+    let len = match which {
+        .HostName => {
+            if Native.gethostname(mut bytes, HOST_TEXT_SIZE) != 0 { 0u64 } else {
+                let n: u64 = 0
+                while n < HOST_TEXT_SIZE && bytes[n] != 0u8 { n += 1 }
+                n
+            }
+        }
+        .LoginShell => Native.login_shell(mut bytes),
+    }
+    std.text.from_utf8_lossy(bytes.view_of()[0..len])
+}
+
+/// The themes the app comes with: their names and CSS.
+pub fn theme_presets() -> Vec<(str, str)> needs { embed.Assets } {
+    [
+        ("Neutral", embed.text(.ThemeNeutral)),
+        ("Sorbet", embed.text(.ThemeSorbet)),
+        ("Terminal", embed.text(.ThemeTerminal)),
+        ("Editorial", embed.text(.ThemeEditorial)),
+    ]
+}
+
+/// The fonts the app comes with, in the order of text's file ids.
+pub fn bundled_fonts() -> Vec<std.bytes.Bytes> needs { embed.Assets } {
+    [
+        std.bytes.Bytes.from_vec(embed.bytes(.FontUpright)),
+        std.bytes.Bytes.from_vec(embed.bytes(.FontItalic)),
+        std.bytes.Bytes.from_vec(embed.bytes(.FontEmoji)),
+        std.bytes.Bytes.from_vec(embed.bytes(.FontFunnel)),
+    ]
+}
+
+/// Whether launchd started the program, as the Finder and the Dock have it do.
+pub fn started_by_launchd() -> bool needs { Native } { Native.getppid() == 1 }
+
+/// How many threads the computer runs at once.
+pub fn cores() -> u64 needs { Native } { std.num.max(Native.sysconf(SC_NPROCESSORS_ONLN), 1).to_u64() }
+
+/// Build metadata from Designobo.app/Contents/Info.plist (resolving symlinks like ~/.local/bin/designobo).
+pub fn build_info() -> config.BuildInfo needs { mac.Foundation, mac.Runtime, std.sys.Fs, std.sys.Process } {
+    let exe = setup_exe()
+    let bundle = if (try exe.find(".app/Contents/MacOS/")) is .Ok(at) { exe[0..at + 4].clone() } else { "" }
+    let vals = mac.bundle_info_strings(bundle, ["DesignoboVersion", "CFBundleVersion", "DesignoboCommit", "DesignoboChannel", "DesignoboReleased"])
+    let version = vals[0].clone()
+    let build = std.num.parse_i64(vals[1]) ?? 0
+    let commit = vals[2].clone()
+    let channel = vals[3].clone()
+    let released = vals[4] == "1"
+    config.BuildInfo {
+        version: if version == "" { "dev" } else { version }
+        build
+        commit
+        channel: if channel == "" { "nightly" } else { channel }
+        released
+    }
+}
+
+/// Starts the app at `exe` on the database at `path`, without waiting for it.
+pub fn start_app(exe: str, path: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(exe)
+    cmd.args.push("--db")
+    cmd.args.push(path.clone())
+    cmd.args.push("app")
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true, detached: true }) ?? { return false }
+    match move child.detach() {
+        .Ok(_) => true
+        .Err(left) => {
+            let std.sys.IoDetachError { child: held, .. } = move left
+            held.abort()
+            false
+        }
+    }
+}

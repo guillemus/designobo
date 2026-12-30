@@ -1,0 +1,134 @@
+namespace db
+
+/// A page's row with its camera, ready to use.
+@derive(Eq, Show)
+pub struct Page {
+    pub row: PageRow
+    /// x, y, zoom; zoom 0 when never opened.
+    pub camera: [f64; 3]
+}
+
+pub fn page_list(mut c: Conn, project: i64) -> Vec<Page> needs { Sql } fails { Error } {
+    let query = "
+        SELECT id, project, name, position, cam_x, cam_y, zoom, rules, description, opened_at
+        FROM pages
+        WHERE project = ?
+        ORDER BY position, id"
+    let pages: Vec<Page> = []
+    for row in move c.sql.select<PageRow>(query, [.Int(project)])? {
+        let camera = [row.cam_x ?? 0.0, row.cam_y ?? 0.0, row.zoom ?? 0.0]
+        pages.push(Page { row, camera })
+    }
+    move pages
+}
+
+pub fn page_get(mut c: Conn, id: i64) -> PageRow needs { Sql } fails { Error } {
+    let query = "
+        SELECT id, project, name, position, cam_x, cam_y, zoom, rules, description, opened_at
+        FROM pages
+        WHERE id = ?"
+    c.sql.get<PageRow>(query, [.Int(id)])?
+}
+
+pub fn page_create(mut c: Conn, project: i64, name: str) -> i64 needs { Sql } fails { Error } {
+    let position = "
+        SELECT coalesce(max(position), -1) + 1
+        FROM pages
+        WHERE project = ?"
+    let query = "
+        INSERT INTO pages (project, name, position)
+        VALUES (?, ?, ?)"
+    let next_position = c.sql.get<i64>(position, [.Int(project)])?
+    c.sql.insert(query, [.Int(project), .Text(name), .Int(next_position)])?
+}
+
+pub fn page_rename(mut c: Conn, page: i64, name: str) needs { Sql } fails { Error } {
+    let query = "
+        UPDATE pages
+        SET name = ?
+        WHERE id = ?"
+    c.sql.exec(query, [.Text(name), .Int(page)])?
+}
+
+pub fn page_delete(mut c: Conn, page: i64) needs { Sql } fails { Error } {
+    let delete_frames = "
+        DELETE FROM frames
+        WHERE page = ?"
+    let delete_arrows = "
+        DELETE FROM arrows
+        WHERE page = ?"
+    let delete_page = "
+        DELETE FROM pages
+        WHERE id = ?"
+
+    let opened = begin_unless_open(mut c)?
+    errdefer rollback_if(mut c, opened)
+
+    c.sql.exec(delete_arrows, [.Int(page)])?
+    page_drop_images(mut c, page)?
+    page_drop_links(mut c, page)?
+    page_drop_videos(mut c, page)?
+    c.sql.exec(delete_frames, [.Int(page)])?
+    c.sql.exec(delete_page, [.Int(page)])?
+
+    if opened { commit(mut c)? }
+}
+
+pub fn page_move(mut c: Conn, project: i64, page: i64, to_index: i64) needs { Sql } fails { Error } {
+    let others = "
+        SELECT id
+        FROM pages
+        WHERE project = ? AND id != ?
+        ORDER BY position, id"
+    let set_position = "
+        UPDATE pages
+        SET position = ?
+        WHERE id = ?"
+
+    let page_ids = c.sql.select<i64>(others, [.Int(project), .Int(page)])?
+    insert_clamped(mut page_ids, to_index, page)
+    for position in 0..page_ids.len() {
+        c.sql.exec(set_position, [.Int(position.to_i64()), .Int(page_ids[position])])?
+    }
+}
+
+pub fn page_save_camera(mut c: Conn, page: i64, camera: [f64; 3]) needs { Sql } fails { Error } {
+    let query = "
+        UPDATE pages
+        SET cam_x = ?, cam_y = ?, zoom = ?
+        WHERE id = ?"
+    c.sql.exec(query, [.Real(camera[0]), .Real(camera[1]), .Real(camera[2]), .Int(page)])?
+}
+
+/// Later than every other page, so pages opened within a second keep their order.
+pub fn page_set_opened(mut c: Conn, page: i64) needs { Sql, std.sys.Clock } fails { Error } {
+    let query = "
+        UPDATE pages
+        SET opened_at = max(?, (SELECT coalesce(max(opened_at), 0) + 1 FROM pages))
+        WHERE id = ?"
+    c.sql.exec(query, [.Int(now_unix()), .Int(page)])?
+}
+
+@derive(dsql.Read, Eq, Show)
+pub struct PageFind {
+    pub page: i64
+    pub project: i64
+    pub name: str
+    pub project_name: str
+    pub opened: bool
+    /// The pages in its project.
+    pub pages: i64
+}
+
+/// Every page of every project, the last opened first.
+pub fn page_find(mut c: Conn) -> Vec<PageFind> needs { Sql } fails { Error } {
+    let query = "
+        SELECT g.id AS page, g.name AS name, p.id AS project,
+            coalesce(nullif(p.name, ''), 'Untitled project') AS project_name,
+            g.opened_at IS NOT NULL AS opened,
+            (SELECT count(*) FROM pages h WHERE h.project = p.id) AS pages
+        FROM pages g
+        JOIN projects p ON p.id = g.project
+        ORDER BY g.opened_at DESC NULLS LAST, p.updated_at DESC, g.position, g.id"
+    c.sql.select<PageFind>(query, [])?
+}

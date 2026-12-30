@@ -17,11 +17,12 @@ export def rm-db [file: string] {
     rm -f $file $"($file)-wal" $"($file)-shm"
 }
 
-# Builds build/designobo-fast unless it's up to date, which tools/build.nu knows from everything it reads.
+# Builds build/designobo-test (optimized dev/test entrypoint) directly with Blood.
 export def ensure-built [] {
     cd $repo
-    let built = ^mise run build:fast | complete
-    if $built.exit_code != 0 { error make {msg: $"build:fast failed\n($built.stdout)($built.stderr)"} }
+    mkdir build
+    let built = ^blood build desktop.dev.main --release -o build/designobo-test | complete
+    if $built.exit_code != 0 { error make {msg: $"blood build desktop.dev.main failed\n($built.stdout)($built.stderr)"} }
 }
 
 # A file for lockf in this checkout, for what only one run at a time may use here.
@@ -66,27 +67,19 @@ export def --wrapped exit-code [...cmd: string] {
     }
 }
 
-export def collections [root: string = $repo] {
-    [
-        $"-collection:libs=($root)/libs"
-        $"-collection:app=($root)/src"
-        "-define:DSQL_SQLITE_LIB=../../build/lib/libsqlite3.a"
-    ]
-}
-
 # Points `cli` at a database: the installed app's, or db. The installed app's own CLI writes to its
 # database, so a newer checkout never migrates it.
 export def --env use-cli [db?: path] {
     let installed = "/Applications/Designobo.app/Contents/MacOS/designobo"
     let own = $db == null and ($installed | path exists)
-    let built = $env.DESIGNOBO_BIN? | default $"($repo)/build/designobo-fast"
+    let built = $env.DESIGNOBO_BIN? | default $"($repo)/build/designobo-test"
 
     $env.DESIGNOBO_DB = $db | default ($env.HOME | path join "Library/Application Support/Designobo/main.db")
     $env.DESIGNOBO_CLI = if $own { $installed } else { $built }
 }
 
 export def --wrapped cli [...args: string] {
-    let run = ^($env.DESIGNOBO_CLI) ...$args | complete
+    let run = ^($env.DESIGNOBO_CLI) --db $env.DESIGNOBO_DB ...$args | complete
     if $run.exit_code != 0 { error make {msg: $"designobo ($args | str join ' '): ($run.stderr)"} }
     $run.stdout
 }
@@ -108,9 +101,10 @@ export def find-page [project: string, name: string, about: string] {
 }
 
 # Runs every job, {name, run}, at the same time. A job's run returns {exit_code, stdout, stderr}, as
-# complete does. Prints what each said, in order, and says how many failed.
-export def run-together [jobs: list, --quiet]: nothing -> int {
-    let results = $jobs | par-each --keep-order --threads ([($jobs | length) 1] | math max) {|job|
+# complete does. Prints what each said, in order, and says how many failed. --most: how many at the same time.
+export def run-together [jobs: list, --quiet, --most: int]: nothing -> int {
+    let threads = [($most | default ($jobs | length)) 1] | math max
+    let results = $jobs | par-each --keep-order --threads $threads {|job|
         let began = date now
         let result = try { do $job.run } catch {|err| {exit_code: 1, stdout: "", stderr: $err.rendered} }
         {name: $job.name, took: ((date now) - $began), ...$result}
@@ -154,8 +148,8 @@ export def port-locks [first: int, count: int] {
     ($first // $port_block)..($last // $port_block) | each {|block| $"($folder)/($block * $port_block)" }
 }
 
-# As many as src/testing.odin's GPU_APPS and as long as its GPU_SLOT_WAIT: they share the locks.
-const gpu_apps = 5
+# As many as drive/testing.blood's GPU_APPS and as long as its GPU_SLOT_WAIT: they share the locks.
+export const gpu_apps = 5
 const gpu_slot_wait = 180sec
 
 # Runs a command that draws, which doesn't take a slot itself, once it has one. Gives what complete does.

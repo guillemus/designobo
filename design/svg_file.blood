@@ -1,0 +1,91 @@
+namespace design
+
+// An svg file drawn as an image, unlike an <svg> in a page, keeps its own stylesheet and filters:
+// nothing outside reaches into it. resvg draws them as a browser does.
+
+priv fn svg_file_drops(node: HtmlNode) -> bool {
+    if node.type == .Text { return false }
+    if node.type != .Element || index_byte(node.data, ':').is_some() { return true }
+    match node.data {
+        "script" | "title" | "desc" | "metadata" | "foreignObject" | "image" | "feImage" => true,
+        _ => false,
+    }
+}
+
+pub fn is_svg_file(bytes: [u8]) -> bool { svg_file_root(bytes).is_some() }
+
+priv fn bytes_at(bytes: [u8], at: u64, prefix: [u8]) -> bool {
+    bytes.len() - at >= prefix.len() && bytes[at..at + prefix.len()] == prefix
+}
+
+priv fn skip_space(bytes: [u8], from: u64) -> u64 {
+    let at = from
+    while at < bytes.len() && (css_is_space(bytes[at]) || bytes[at] == 11) { at += 1 }
+    at
+}
+
+/// Where the <svg> of an svg file starts, past an XML declaration, a doctype and comments.
+priv fn svg_file_root(bytes: [u8]) -> Option<u64> {
+    let n = bytes.len()
+    let at = skip_space(bytes, if bytes_at(bytes, 0, b"\xEF\xBB\xBF") { 3 } else { 0 })
+    while bytes_at(bytes, at, b"<?") || bytes_at(bytes, at, b"<!") {
+        let comment = bytes_at(bytes, at, b"<!--")
+        let end = if comment { std.bytes.find(bytes, at, n, b"-->") } else { std.bytes.find_byte(bytes, at, n, '>') }
+        if end == n { return .None }
+        at = skip_space(bytes, end + (if comment { 3 } else { 1 }))
+    }
+    if bytes_at(bytes, at, b"<svg") { .Some(at) } else { .None }
+}
+
+/// An svg file as the renderer draws it: without what it can't draw or would load from elsewhere,
+/// and with its size on the root.
+pub fn svg_file_markup(bytes: [u8]) -> Option<(str, Dimensions)> {
+    let start = svg_file_root(bytes) ?? { return .None }
+    let source = std.text.from_utf8_lossy(bytes[start..bytes.len()])
+    let tree = try { html_parse_fragment(source)? } catch { Error { .. } => { return .None } }
+    let first = tree.nodes[0].first_child ?? { return .None }
+    if tree.nodes[first].data != "svg" { return .None }
+
+    let copy = HtmlTree {}
+    let root = svg_file_copy(mut copy, tree, first)
+    let size = svg_natural(copy.nodes[root])
+    let w = css_format_number(size.w)
+    let h = css_format_number(size.h)
+    let has_view = html_attr(copy.nodes[root], "viewBox").is_some()
+    set_attr(mut copy.nodes[root].attrs, "xmlns", "http://www.w3.org/2000/svg")
+    set_attr(mut copy.nodes[root].attrs, "width", w.clone())
+    set_attr(mut copy.nodes[root].attrs, "height", h.clone())
+    if !has_view { set_attr(mut copy.nodes[root].attrs, "viewBox", "0 0 $w $h") }
+
+    let out = std.text.Builder.with_capacity(source.len())
+    try { html_render(mut out, copy, root)? } catch { Error { .. } => { return .None } }
+    .Some((move out.finish(), size))
+}
+
+priv fn svg_file_copy(mut copy: HtmlTree, tree: HtmlTree, from: u64) -> u64 {
+    let node = tree.nodes[from]
+    let to = html_add(mut copy, HtmlNode { type: node.type, data: node.data.clone(), r#namespace: node.namespace.clone() })
+
+    // SVG2 gives href precedence even when we discard its external URL.
+    let plain = html_attr(node, "href").is_some()
+    let written = false
+    for attr in node.attrs {
+        if attr.key == "href" || attr.key == "xlink:href" {
+            if written || (plain && (!attr.namespace.is_empty() || attr.key != "href")) { continue }
+            if !attr.value.trim_view().starts_with("#") { continue }
+            written = true
+            copy.nodes[to].attrs.push(HtmlAttr { key: "href", value: attr.value.clone() })
+        } else if attr.namespace.is_empty() && index_byte(attr.key, ':').is_none() {
+            copy.nodes[to].attrs.push(attr.clone())
+        }
+    }
+
+    let at = node.first_child
+    while at is .Some(child) {
+        at = tree.nodes[child].next_sibling
+        if svg_file_drops(tree.nodes[child]) { continue }
+        let copied = svg_file_copy(mut copy, tree, child)
+        html_append_child(mut copy, to, copied)
+    }
+    to
+}

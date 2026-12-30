@@ -1,0 +1,669 @@
+namespace frames
+
+// Runs a script of what a canvas is told and says what each frame draws, in these
+// words. A line is one thing to do, its words apart by spaces, and ids by commas. "@2.7" is the id of the 7th node of
+// the frame f2, counted around, "@2.t7" that of its 7th text, and "-" is none.
+
+priv struct SceneArrow {
+    arrow: render.ArrowDraw
+    label: str
+}
+
+priv struct Stage {
+    c: render.Canvas
+    target: u32 = 0
+    size: [u64; 2] = [0, 0]
+    now: f64 = 1000.0
+    arrows: Vec<SceneArrow> = []
+    views: u64 = 0
+    keep: Option<str> = .None
+    /// By the frame's id.
+    docs: Map<str, design.Document> = Map.new()
+    /// The way to the repo's root, which the script's paths start from.
+    root: str = ""
+}
+
+priv fn stage_new(root: str, keep: Option<str>) -> Stage needs { gfx.Metal, media.Svg, text.TextLib } {
+    let p = render.painter_new(gfx.offscreen_init() ?? gfx.Renderer {}, 2.0)
+    Stage { c: render.canvas_new(move p, 1200.0, 900.0), keep: keep.clone(), root: root.clone() }
+}
+
+priv fn put_scene(mut out: std.text.Builder, host: Host, env: design.Env, root: str, script: str, keep: Option<str>) needs { gfx.Metal, media.ImageIo, media.Svg, text.TextLib, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let s = stage_new(root, keep)
+    for line in script.split("\n") {
+        let words: Vec<str> = [word.clone() for word in line.split_whitespace()]
+        if words.len() == 0 || words[0].starts_with("#") { continue }
+        out.push_str("> $line\n")
+        scene_step(mut out, mut s, host, env, words)?
+    }
+}
+
+priv fn word_f(words: [str], i: u64) -> f64 { if i < words.len() { std.num.parse_f64(words[i]) ?? 0.0 } else { 0.0 } }
+
+priv fn word_f32(words: [str], i: u64) -> f32 { word_f(words, i).to_f32() }
+
+priv fn word_id(c: render.Canvas, words: [str], i: u64) -> str {
+    if i >= words.len() || words[i] == "-" { return "" }
+    node_named(c, words[i])
+}
+
+priv fn word_ids(c: render.Canvas, words: [str], i: u64) -> Vec<str> {
+    if i >= words.len() || words[i] == "-" { return [] }
+    [node_named(c, word) for word in words[i].split(",")]
+}
+
+priv fn node_named(c: render.Canvas, word: str) -> str {
+    if !word.starts_with("@") { return word.clone() }
+    let parts = word[1..word.len()].clone().split(".")
+    let slot = c.frame_slot("f${parts[0]}") ?? { return "gone" }
+    if parts[1].starts_with("t") {
+        let texts: Vec<str> = [node.id.clone() for node in c.frames[slot].nodes if node.kind == .Text]
+        if texts.is_empty() { return "gone" }
+        let n = std.num.parse_u64(parts[1][1..parts[1].len()]) ?? 0
+        return texts[n % texts.len()].clone()
+    }
+    let at = std.num.parse_u64(parts[1]) ?? 0
+    c.frames[slot].nodes[at % c.frames[slot].nodes.len()].id.clone()
+}
+
+priv fn word_edges(word: str) -> render.SnapEdges {
+    render.SnapEdges { left: word.contains("l"), right: word.contains("r"), top: word.contains("t"), bottom: word.contains("b"), moved: word.contains("m") }
+}
+
+priv fn word_rect(words: [str], i: u64) -> [f64; 4] { [word_f(words, i), word_f(words, i + 1), word_f(words, i + 2), word_f(words, i + 3)] }
+
+priv fn word_root(words: [str], x: u64) -> render.FrameRoot { render.FrameRoot { id: "f${words[1]}", name: "Screen ${words[1]}", x: word_f(words, x), y: word_f(words, x + 1) } }
+
+/// A frame made by a maker, put on the canvas once the maker can't do more.
+priv fn scene_made(mut out: std.text.Builder, mut s: Stage, host: Host, doc: design.Document, root: render.FrameRoot) needs { text.TextLib } {
+    let fonts = render.maker_fonts_new()
+    let maker = render.maker_new()
+    render.maker_fonts_publish(fonts, s.c.p.text.fonts)
+    let made = render.frame_make_from(mut maker, fonts, doc)
+    while true {
+        let again = render.made_wants_maker(mut s.c, mut made)
+        out.push_str("made laid=${if made.laid_out { 1u64 } else { 0 }} again=${if again { 1u64 } else { 0 }}\n")
+        if !again { break }
+        if host_poll(mut s.c.p.text.fonts, host) { render.layout_dirty_frames(mut s.c) }
+        render.maker_fonts_publish(fonts, s.c.p.text.fonts)
+        render.frame_make_again(mut maker, fonts, mut made)
+    }
+    let slot = render.put_made(mut s.c, move made, root)
+    say_yes(mut out, s.c.frames[slot].dirty)
+    render.layout_one(mut s.c, slot)
+    render.maker_free(mut maker)
+    render.maker_fonts_free(move fonts)
+}
+
+priv fn scene_card(mut out: std.text.Builder, mut s: Stage, card: render.CardGeometry, root: render.FrameRoot) {
+    out.push_str("card")
+    for rect in [card.root.box, card.root.bounds] { say_floats(mut out, "", [rect.x, rect.y, rect.w, rect.h]) }
+    say_c(mut out, "fill", card.root.fill ?? design.Color {})
+    say_c(mut out, "tint", card.tint)
+    say_flags(mut out, [card.root.fill.is_some(), card.root.kids, render.card_geometry_ok(card)])
+    out.push_str("\n")
+    say_yes(mut out, render.put_card_geometry(mut s.c, card, root))
+}
+
+priv fn say_yes(mut out: std.text.Builder, value: bool) { out.push_str(if value { "1\n" } else { "0\n" }) }
+
+priv fn say_ids(mut out: std.text.Builder, ids: Vec<str>) { out.push_str("${std.text.join(ids, "\n")}\n") }
+
+priv fn say_rect(mut out: std.text.Builder, r: [f64; 4]) {
+    out.push_str("rect")
+    for value in r { say_f(mut out, "", value.to_f32()) }
+    out.push_str("\n")
+}
+
+priv fn scene_step(mut out: std.text.Builder, mut s: Stage, host: Host, env: design.Env, words: [str]) needs { gfx.Metal, media.ImageIo, media.Svg, text.TextLib, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    match words[0] {
+        "put" => {
+            let html = std.sys.Fs.read_text("${s.root}${words[2]}")?
+            let file = std.num.parse_i64(words[1]) ?? 1
+            let drawn: Option<design.Document> = try { .Some(pages.page_drawn_as(env, html, file)?) } catch { design.Error { message } => {
+                out.push_str("error: $message\n")
+                .None
+            } }
+            if move drawn is .Some(doc) {
+                let root = render.FrameRoot { lazy: words.len() > 5, ..word_root(words, 3) }
+                let _ = render.put_frame(mut s.c, doc, root)
+                s.docs.insert(root.id.clone(), move doc)
+            }
+        }
+        "stub" => {
+            let box = render.Rect { x: 0.0, y: 0.0, w: word_f32(words, 2), h: word_f32(words, 3) }
+            let fill: Option<design.Color> = if words[7] == "-" { .None } else { design.parse_color(words[7]) }
+            let _ = render.put_stub(mut s.c, render.StubRoot { box, bounds: box, fill, kids: words[6] == "1" }, render.FrameRoot { version: 77, ..word_root(words, 4) })
+        }
+        "made" => {
+            let html = std.sys.Fs.read_text("${s.root}${words[2]}")?
+            let file = std.num.parse_i64(words[1]) ?? 1
+            let drawn: Option<design.Document> = try { .Some(pages.page_drawn_as(env, html, file)?) } catch { design.Error { message } => {
+                out.push_str("error: $message\n")
+                .None
+            } }
+            if drawn is .Some(doc) { scene_made(mut out, mut s, host, doc, render.FrameRoot { lazy: words.len() > 5, ..word_root(words, 3) }) }
+        }
+        "card" => {
+            let found = render.card_of_frame(s.c, s.c.frame_slot(words[2]) ?? std.u64.MAX)
+            say_yes(mut out, found.is_some())
+            let (card, _) = found ?? (render.CardGeometry {}, 0)
+            scene_card(mut out, mut s, card, render.FrameRoot { version: 77, ..word_root(words, 3) })
+        }
+        "cardhtml" => {
+            let card = render.card_from_html(word_f32(words, 2), word_f32(words, 3), design.parse_color(words[4]) ?? design.Color {})
+            scene_card(mut out, mut s, card, render.FrameRoot { version: 77, ..word_root(words, 5) })
+        }
+        "memory" => {
+            for line in render.memory_report(s.c, 0, 0) {
+                // Gradients are a texture, and the totals include it.
+                let alone = line.area != "gpu" || line.name == "gradient ramps" || line.name.contains("total")
+                if !alone { out.push_str("${line.name}\t${line.bytes}\t${line.count}\n") }
+            }
+        }
+        "video" => {
+            let frame = [s.size[0].to_u32(), s.size[1].to_u32()]
+            match words[1] {
+                "start" => {
+                    let size = render.video_start(mut s.c, frame, word_f(words, 2).to_u32())
+                    out.push_str("video ${size[0]} ${size[1]}\n")
+                }
+                "frame" => {
+                    s.c.video.mouse = [word_f32(words, 2), word_f32(words, 3), 1.0]
+                    render.video_blit(mut s.c, s.target, frame)
+                    say_yes(mut out, render.video_frame(mut s.c))
+                }
+                "tick" => {
+                    render.video_blit(mut s.c, s.target, frame)
+                    say_yes(mut out, render.video_tick(mut s.c).is_some())
+                }
+                _ => {
+                    render.video_stop(mut s.c)
+                    say_yes(mut out, render.video_tick(mut s.c).is_some())
+                    // Only now: when a frame arrives depends on the GPU.
+                    for one in render.video_take(mut s.c) {
+                        out.push_str("video frame ${one.pixels.len()} ${std.hash.fnv1a(one.pixels)}")
+                        say_floats(mut out, "", one.mouse)
+                        out.push_str("\n")
+                    }
+                }
+            }
+        }
+        "move" => { say_yes(mut out, render.move_frame(mut s.c, words[1], word_f(words, 2), word_f(words, 3))) }
+        "order" => { render.order_frames(mut s.c, word_ids(s.c, words, 1)) }
+        "raise" => { render.raise_frames(mut s.c, word_ids(s.c, words, 1), true) }
+        "remove" => {
+            let ids = word_ids(s.c, words, 1)
+            out.push_str("${render.remove_frames(mut s.c, ids)}\n")
+        }
+        "clear" => { render.clear_frames(mut s.c) }
+        "closed" => { render.canvas_closed(mut s.c) }
+        "camera" => { render.camera_set_view(mut s.c, word_f(words, 1), word_f(words, 2), word_f(words, 3)) }
+        "pan" => { render.camera_pan_by(mut s.c, word_f(words, 1), word_f(words, 2)) }
+        "zoom" => { render.camera_zoom(mut s.c, word_f(words, 1), word_f(words, 2), word_f(words, 3)) }
+        "fit" => { render.camera_fit_all(mut s.c, word_f(words, 1)) }
+        "fitbox" => {
+            let span = render.Span4 { x0: word_f(words, 1), y0: word_f(words, 2), x1: word_f(words, 3), y1: word_f(words, 4) }
+            render.camera_fit_box(mut s.c, span, word_f(words, 5))
+        }
+        "heading" => { s.c.camera_target = render.Camera { x: word_f(words, 1), y: word_f(words, 2), zoom: word_f(words, 3) } }
+        "size" => {
+            s.c.css_w = word_f32(words, 1)
+            s.c.css_h = word_f32(words, 2)
+            s.c.p.pixel_ratio = word_f32(words, 3)
+        }
+        "back" => { s.c.p.background = design.parse_color(words[1]) ?? design.Color {} }
+        "screens" => { s.c.page_screens = word_f(words, 1).to_u64() }
+        "layered" => { s.c.layered = words[1] == "1" }
+        "hover" => { render.set_hover(mut s.c, word_ids(s.c, words, 1)) }
+        "select" => { render.set_selection(mut s.c, word_ids(s.c, words, 1)) }
+        "around" => { render.set_around(mut s.c, word_ids(s.c, words, 1)) }
+        "saving" => { render.set_saving(mut s.c, word_ids(s.c, words, 1)) }
+        "presence" => {
+            let shown: Vec<render.Presence> = []
+            for id in word_ids(s.c, words, 1) {
+                let one = render.Presence { id: id.clone() }
+                if words.len() > 2 { if design.parse_color(words[2]) is .Some(color) { one.color = color } }
+                shown.push(move one)
+            }
+            render.set_presence(mut s.c, move shown)
+        }
+        "flash" => { s.c.marks.flash_armed = true }
+        "solo" => {
+            s.c.solo = word_id(s.c, words, 1)
+            render.scene_changed(mut s.c)
+        }
+        "opts" => { s.c.options = render.CanvasOptions { hide_labels: words[1].contains("l"), hide_highlights: words[1].contains("h"), readonly: words[1].contains("r") } }
+        "plain" => {
+            let ids = word_ids(s.c, words, 1)
+            render.set_plain(mut s.c, ids)
+        }
+        "broken" => {
+            let span = word_f(words, 2).to_u64()
+            let runs: Vec<render.TextRun> = [render.TextRun { id: id.clone(), span } for id in word_ids(s.c, words, 1)]
+            render.set_broken_runs(mut s.c, move runs)
+        }
+        "arrow" => {
+            let points: Vec<[f64; 2]> = []
+            let i: u64 = 3
+            while i + 1 < words.len() {
+                points.push([word_f(words, i), word_f(words, i + 1)])
+                i += 2
+            }
+            let flags = words[1].clone()
+            let color = design.Color { r: 90, g: 100, b: 240, a: 255 }
+            let arrow = render.ArrowDraw { points: move points, color, dashed: flags.contains("d"), head_start: flags.contains("s"), head_end: flags.contains("e"), dot_end: flags.contains("o") }
+            s.arrows.push(SceneArrow { arrow: move arrow, label: if words[2] == "-" { "" } else { words[2].replace("_", " ") } })
+        }
+        "arrows" => { s.arrows.clear() }
+        "time" => { s.now += word_f(words, 1) }
+        "frame" => { let _ = put_view(mut out, mut s, host)? }
+        "settle" => {
+            for _ in 0..12u64 {
+                if !put_view(mut out, mut s, host)? && render.painter_pending(s.c.p) == 0 { break }
+                s.now += 16.0
+            }
+        }
+        "marquee" => { render.marquee_set(mut s.c, word_f32(words, 1), word_f32(words, 2), word_f32(words, 3), word_f32(words, 4)) }
+        "inmarquee" => {
+            let scope = word_id(s.c, words, 1)
+            say_ids(mut out, render.marquee_pick(mut s.c, scope))
+        }
+        "measure" => { s.c.editor.measure = words[1] == "1" }
+        "pick" => {
+            let from = word_id(s.c, words, 3)
+            let depth: render.PickDepth = match words[4] { "deep" => .Deep, "descend" => .Descend, _ => .Same }
+            match render.pick(mut s.c, word_f(words, 1), word_f(words, 2), from, depth) {
+                .None => { out.push_str("0 0 \n") }
+                .Node { id } => { out.push_str("1 0 $id\n") }
+                .Label { id } => { out.push_str("2 0 $id\n") }
+                .Handle { handle, id } => { out.push_str("3 $handle $id\n") }
+                .Body { id } => { out.push_str("4 0 $id\n") }
+            }
+        }
+        "nav" => {
+            let id = word_id(s.c, words, 1)
+            let to: render.Nav = match words[2] { "0" => .Parent, "1" => .FirstChild, "2" => .Next, _ => .Previous }
+            out.push_str("${render.node_nav(mut s.c, id, to)}\n")
+        }
+        "children" => {
+            let id = word_id(s.c, words, 1)
+            say_ids(mut out, render.node_children(mut s.c, id))
+        }
+        "rows" => {
+            let rows = render.layer_rows(s.c, word_id(s.c, words, 1))
+            let lines: Vec<str> = ["${row.id}\t${row.name}\t${row.icon}\t${row.depth}\t${if row.children { 1u64 } else { 0 }}\t${if row.visible { 1u64 } else { 0 }}" for row in rows]
+            say_ids(mut out, lines)
+        }
+        "snap" => {
+            let id = word_id(s.c, words, 1)
+            say_rect(mut out, render.snap_rect(mut s.c, id, word_rect(words, 2), word_edges(words[6]), word_f(words, 7)))
+            for guide in s.c.editor.guides { say_rect(mut out, guide) }
+        }
+        "resize" => {
+            let id = word_id(s.c, words, 1)
+            say_yes(mut out, render.resize_frame(mut s.c, id, word_rect(words, 2)))
+        }
+        "resizenode" => {
+            let id = word_id(s.c, words, 1)
+            say_yes(mut out, render.resize_node(mut s.c, id, word_rect(words, 2), word_edges(words[6])))
+        }
+        "run" => {
+            let id = word_id(s.c, words, 1)
+            match render.text_run_at(mut s.c, id, word_f(words, 2), word_f(words, 3)) {
+                .Some(run) => { out.push_str("$run\n") }
+                .None => { out.push_str("-1\n") }
+            }
+        }
+        "rect" => {
+            let id = word_id(s.c, words, 1)
+            if render.node_world_rect(mut s.c, id) is .Some(rect) { say_rect(mut out, rect) }
+        }
+        "about" => {
+            let id = words[1].clone()
+            say_yes(mut out, render.frame_label_shown(mut s.c, id))
+            if render.frame_label_span(mut s.c, id) is .Some(span) { say_rect(mut out, [span.x0, span.y0, span.x1, span.y1]) }
+            let sizes = render.frame_text_px(s.c, id)
+            say_rect(mut out, [sizes[0].to_f64(), sizes[1].to_f64(), 0.0, 0.0])
+            if render.frame_content_extent(mut s.c, id) is .Some(e) { say_rect(mut out, [e.top, e.bottom, e.height, if e.cropped { 1.0 } else { 0.0 }]) }
+        }
+        "wanted" => {
+            let (keys, fresh) = render.take_wanted(mut s.c)
+            out.push_str("${if fresh { 1u64 } else { 0 }} ${std.text.join(keys, " ")}\n")
+        }
+        "tints" => {
+            render.tints_wait(mut s.c)
+            for tint in render.take_tints(mut s.c) { out.push_str("tint ${tint.key} ${tint.color.r},${tint.color.g},${tint.color.b},${tint.color.a}\n") }
+        }
+        _ => { edit_step(mut out, mut s, env, words) }
+    }
+}
+
+/// The test pages' images; others are missing.
+priv fn scene_image(root: str, url: str, max_px: i32) -> Option<media.Decoded> needs { media.ImageIo, media.Svg, std.sys.Fs } fails { std.sys.IoError } {
+    if !url.starts_with("/assets/") { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded("${root}tests/css$url", 1 << 26)?
+    if design.svg_file_markup(bytes.view_of()) is .Some(read) { return media.image_decode(std.bytes.of_str(read.0), max_px, true) }
+    media.image_decode(bytes.view_of(), max_px, true)
+}
+
+/// Draws a frame as the app does and says it. Whether another is wanted.
+priv fn put_view(mut out: std.text.Builder, mut s: Stage, host: Host) -> bool needs { gfx.Metal, media.ImageIo, media.Svg, text.TextLib, std.sys.Fs } fails { std.sys.IoError } {
+    render.clock_set(mut s.c, s.now)
+    // As in the golden fixtures: what a layout asks for is answered too as long as images come.
+    let waiting = true
+    while waiting {
+        let jobs = std.mem.take(mut s.c.p.images.cache.loads)
+        waiting = jobs.len() > 0
+        for job in jobs {
+            let decoded = scene_image(s.root, job.src, job.max_px)? ?? media.Decoded {}
+            if render.image_arrive(mut s.c.p, media.Decoded { image: job.image, ticket: job.ticket, ..decoded }) { render.scene_moved(mut s.c) }
+        }
+        if host_poll(mut s.c.p.text.fonts, host) || waiting {
+            render.layout_dirty_frames(mut s.c)
+            render.scene_moved(mut s.c)
+        }
+    }
+    render.camera_snap(mut s.c)
+    render.canvas_begin(mut s.c)
+
+    gfx.offscreen_frame(mut s.c.p.gpu)
+    let ratio = s.c.p.pixel_ratio
+    let size = [(s.c.css_w * ratio + 0.5).to_u64(), (s.c.css_h * ratio + 0.5).to_u64()]
+    if size != s.size {
+        if s.target != 0 { gfx.texture_destroy(mut s.c.p.gpu, s.target) }
+        s.target = gfx.target_create(mut s.c.p.gpu, size[0], size[1])
+        s.size = size
+    }
+    let back = s.c.p.background
+    render.draw_begin(mut s.c, s.target, .Some(back))
+    render.scene_push(mut s.c)
+    put_arrows(mut s)
+
+    let mark = render.draw_mark(s.c)
+    out.push_str("frame ${s.views}")
+    say_b(mut out, "settled", mark.is_some())
+    say_i(mut out, "builds", s.c.cache.builds)
+    say_i(mut out, "refs", s.c.cache.refs.len())
+    say_i(mut out, "visited", s.c.p.stats.nodes_visited)
+    say_i(mut out, "glyphs", s.c.p.stats.glyphs_drawn)
+    say_i(mut out, "vector", s.c.p.stats.glyphs_vector)
+    say_i(mut out, "loads", s.c.p.loads)
+    let pics: u64 = 0
+    for screen in s.c.previews.screens { for pic in screen.pics { if pic.is_some() { pics += 1 } } }
+    say_i(mut out, "pics", pics)
+    say_f(mut out, "", s.c.cache.reuse[1])
+    say_f(mut out, "", s.c.cache.reuse[2])
+    out.push_str("\n")
+    for ref in s.c.cache.refs {
+        out.push_str("ref command=${ref.command} fallback=${if ref.fallback { 1u64 } else { 0 }} slot=${ref.slot} entry=")
+        match ref.entry {
+            .Some(entry) => { out.push_str("$entry") }
+            .None => { out.push_str("-1") }
+        }
+        say_floats(mut out, "at", ref.transform)
+        if ref.entry is .Some(entry) {
+            say_i(mut out, "count", s.c.lives.entries[entry].count)
+            say_i(mut out, "commands", s.c.lives.entries[entry].commands.len())
+            say_i(mut out, "bake", render.bake_bytes(s.c.p, entry))
+        }
+        out.push_str("\n")
+    }
+    gfx.batch_close(mut s.c.p.batch)
+    out.push_str("scene\n")
+    say_batch(mut out, s.c.cache.batch)
+    out.push_str("over\n")
+    say_batch(mut out, s.c.p.batch)
+
+    render.draw_end(mut s.c)
+    let pixels: Vec<u8> = []
+    let _ = gfx.texture_read(mut s.c.p.gpu, s.target, mut pixels)
+    out.push_str("pixels ${std.hash.fnv1a(pixels)}")
+    say_i(mut out, "moves", s.c.p.stats.layer_moves)
+    out.push_str("\n")
+    if s.keep is .Some(folder) { std.sys.Fs.write_atomic("$folder/b${s.views}.${size[0]}x${size[1]}.rgba", pixels)? }
+    s.views += 1
+    let busy = render.canvas_end(mut s.c)
+    render.camera_unsnap(mut s.c)
+    busy
+}
+
+priv fn put_arrows(mut s: Stage) needs { gfx.Metal, media.Svg, text.TextLib } {
+    if s.arrows.len() == 0 { return }
+    render.arrow_gaps_begin(mut s.c)
+    for one in s.arrows {
+        if one.label.is_empty() { continue }
+        let at = arrow_middle(s.c, one.arrow)
+        render.arrow_label_gap(mut s.c, one.label, at[0], at[1])
+    }
+    for one in s.arrows { render.draw_arrow(mut s.c, one.arrow) }
+    for one in s.arrows {
+        if one.label.is_empty() { continue }
+        let at = arrow_middle(s.c, one.arrow)
+        render.arrow_label(mut s.c, one.label, at[0], at[1], design.Color { r: 40, g: 40, b: 60, a: 255 })
+    }
+}
+
+priv fn arrow_middle(c: render.Canvas, arrow: render.ArrowDraw) -> [f32; 2] {
+    let a = arrow.points[0]
+    let b = arrow.points[1]
+    [c.device_x((a[0] + b[0]) / 2.0), c.device_y((a[1] + b[1]) / 2.0)]
+}
+
+// Editing a text
+
+priv fn edit_step(mut out: std.text.Builder, mut s: Stage, env: design.Env, words: [str]) needs { text.TextLib } {
+    match words[0] {
+        "edit" => {
+            let id = word_id(s.c, words, 1)
+            say_yes(mut out, scene_edit(mut s, id, words[2]))
+        }
+        "endedit" => {
+            render.text_edit_stop(mut s.c)
+            return
+        }
+        "redrawn" => {
+            render.text_edit_redrawn(mut s.c)
+            return
+        }
+        "save" => {
+            if try { scene_save(mut s, env)? } catch { design.Error { message } => {
+                out.push_str("error: $message\n")
+                false
+            } } { out.push_str("saved\n") }
+            return
+        }
+        "type" => { render.text_edit_insert(mut s.c, word_text(words, 1), true) }
+        "paste" => { render.text_edit_insert(mut s.c, word_text(words, 1), false) }
+        "enter" => { render.text_edit_newline(mut s.c, words[1] == "1") }
+        "delete" => {
+            let ops = [render.TeDelete.Back, .Forward, .WordBack, .WordForward, .LineBack, .LineForward]
+            render.text_edit_delete(mut s.c, ops[word_f(words, 1).to_u64()])
+        }
+        "go" => {
+            let ops = [render.TeMove.Left, .Right, .Up, .Down, .WordLeft, .WordRight, .LineStart, .LineEnd, .TextStart, .TextEnd, .ParaStart, .ParaEnd]
+            render.text_edit_move(mut s.c, ops[word_f(words, 1).to_u64()], words[2] == "1")
+        }
+        "all" => { render.text_edit_select_all(mut s.c) }
+        "range" => {
+            let from = edit_byte(s.c, words, 1)
+            let to = edit_byte(s.c, words, 2)
+            render.text_edit_select(mut s.c, from, to)
+        }
+        "press" => {
+            let at = edit_point(mut s.c, words, 1)
+            render.text_edit_pointer(mut s.c, at[0].to_f32(), at[1].to_f32(), word_f(words, 3).to_u64(), words[4] == "1")
+        }
+        "at" => {
+            let at = edit_point(mut s.c, words, 1)
+            say_yes(mut out, render.text_edit_contains(s.c, at[0].to_f32(), at[1].to_f32()))
+            out.push_str("${render.text_edit_link_at(mut s.c, at[0].to_f32(), at[1].to_f32())}\n")
+            return
+        }
+        "compose" => {
+            let ime = render.text_edit_ime(mut s.c)
+            scene_mark(mut s.c, ime.marked ?? ime.selection, words, 1)
+        }
+        "markat" => {
+            scene_mark(mut s.c, edit_part(s.c, words), words, 3)
+        }
+        "unmark" => { render.text_edit_unmark(mut s.c) }
+        "blink" => {
+            render.text_edit_blink(mut s.c, words[1] == "1")
+            return
+        }
+        "bold" => { render.text_edit_mark_toggle(mut s.c, .Bold) }
+        "italic" => { render.text_edit_mark_toggle(mut s.c, .Italic) }
+        "level" => { render.text_edit_heading(mut s.c, word_f(words, 1).to_u64()) }
+        "list" => { render.text_edit_list(mut s.c, words[1] == "1") }
+        "link" => {
+            let part = edit_part(s.c, words)
+            render.text_edit_link_set(mut s.c, part[0], part[1], word_text(words, 3))
+        }
+        "linkin" => {
+            let part = edit_part(s.c, words)
+            render.text_edit_link_insert(mut s.c, part[0], part[1], word_text(words, 3), word_text(words, 4))
+        }
+        "linked" => {
+            if render.text_edit_link_range(s.c) is .Some(found) { out.push_str("${found.link} ${found.from} ${found.to}") }
+            out.push_str("\n")
+            return
+        }
+        "undo" => { render.text_edit_undo(mut s.c) }
+        "redo" => { render.text_edit_redo(mut s.c) }
+        "copy" => {
+            out.push_str("${one_line(render.text_edit_selection(s.c))}\n")
+            return
+        }
+        "spans" => {
+            say_spans(mut out, render.text_edit_spans(s.c))
+            return
+        }
+        "lines" => {
+            say_edit_lines(mut out, s.c.p.text.edit)
+            return
+        }
+        _ => {
+            out.push_str("no such step\n")
+            return
+        }
+    }
+    say_edit(mut out, mut s.c)
+}
+
+/// "_" is a space, "\n" a line break and "-" nothing.
+priv fn word_text(words: [str], i: u64) -> str {
+    if i >= words.len() || words[i] == "-" { "" } else { words[i].replace("_", " ").replace("\\n", "\n") }
+}
+
+priv fn one_line(s: str) -> str { s.replace("\n", "\\n") }
+
+priv fn scene_edit(mut s: Stage, id: str, mode: str) -> bool needs { text.TextLib } {
+    if mode != "plain" && s.c.node_ref(id) is .Some(ref) {
+        if s.docs.get_view(s.c.frames[ref.frame].id().to_owned()) is .Some(doc) {
+            if design.find_path(doc.root, id) is .Some(path) {
+                if design.node_at(doc.root, path).kind is .Text(node) {
+                    return render.text_edit_begin(mut s.c, id, design.text_base(node), design.text_formats(node), mode == "note")
+                }
+            }
+        }
+    }
+    render.text_edit_begin(mut s.c, id)
+}
+
+/// Saves the edited text as the app does, and puts its frame again. Whether it did.
+priv fn scene_save(mut s: Stage, env: design.Env) -> bool needs { text.TextLib } fails { design.Error } {
+    let id = s.c.text_edit.id.clone()
+    let ref = s.c.node_ref(id) ?? { return false }
+    if !s.c.text_edit.active { return false }
+    let frame = s.c.frames[ref.frame]
+    let root = render.FrameRoot { id: frame.id().to_owned(), name: "Saved", x: frame.x, y: frame.y }
+    let saved: design.Document = {
+        let doc = s.docs.get_view(root.id) ?? { return false }
+        let path = design.find_path(doc.root, id) ?? { return false }
+        let .Text(node) = design.node_at(doc.root, path).kind else { return false }
+        design.edit_text(env, design.Library.new(), doc, id, design.plain_text(node), s.c.text_edit.text, if s.c.text_edit.rich { .Some(render.text_edit_spans(s.c)) } else { .None })?
+    }
+    let _ = render.put_frame(mut s.c, saved, root)
+    s.docs.insert(root.id.clone(), move saved)
+    render.text_edit_redrawn(mut s.c)
+    true
+}
+
+/// The byte of the edited text's nth character, counted around.
+priv fn edit_byte(c: render.Canvas, words: [str], i: u64) -> u64 {
+    let edited = c.text_edit.text
+    char_byte(edited, word_f(words, i).to_u64() % (edited.char_count() + 1))
+}
+
+priv fn char_byte(s: str, n: u64) -> u64 {
+    let at: u64 = 0
+    for _ in 0..n { if at < s.len() { at += s.decode_char(at).len } }
+    at
+}
+
+/// The part of the edited text a step's first two words are about.
+priv fn edit_part(c: render.Canvas, words: [str]) -> [u64; 2] {
+    let from = edit_byte(c, words, 1)
+    let to = edit_byte(c, words, 2)
+    [std.num.min(from, to), std.num.max(from, to)]
+}
+
+/// A point of the window as parts of the edited text's box.
+priv fn edit_point(mut c: render.Canvas, words: [str], i: u64) -> [f64; 2] needs { text.TextLib } {
+    let r = render.node_world_rect(mut c, c.text_edit.id.clone()) ?? [0.0f64; 4]
+    [(r[0] + r[2] * word_f(words, i) - c.camera.x) * c.camera.zoom, (r[1] + r[3] * word_f(words, i + 1) - c.camera.y) * c.camera.zoom]
+}
+
+priv fn scene_mark(mut c: render.Canvas, range: [u64; 2], words: [str], i: u64) needs { text.TextLib } {
+    let marked = word_text(words, i)
+    render.text_edit_mark(mut c, marked, range[0], range[1], [char_byte(marked, word_f(words, i + 1).to_u64()), char_byte(marked, word_f(words, i + 2).to_u64())])
+}
+
+priv fn say_edit(mut out: std.text.Builder, mut c: render.Canvas) {
+    let edit = c.text_edit
+    if !edit.active {
+        out.push_str("not editing\n")
+        return
+    }
+    out.push_str("edit")
+    say_b(mut out, "rich", edit.rich)
+    say_b(mut out, "blocks", edit.blocks)
+    say_i(mut out, "version", edit.version)
+    say_b(mut out, "dirty", c.dirty)
+    out.push_str(" ${one_line(render.text_edit_state(c))}\n")
+    let ime = render.text_edit_ime(mut c)
+    let marked = ime.marked ?? [0, 0]
+    let caret = ime.caret ?? render.Rect {}
+    out.push_str("ime ${ime.selection[0]},${ime.selection[1]} marked ${marked[0]},${marked[1]}")
+    say_floats(mut out, "caret", [caret.x, caret.y, caret.w, caret.h])
+    out.push_str("\n")
+}
+
+priv fn say_spans(mut out: std.text.Builder, spans: [design.Span]) {
+    for span in spans {
+        out.push_str("span ${one_line(span.text)}|${span.font_family ?? ""}|${span.font_weight ?? 0}|${if span.italic ?? false { 1u64 } else { 0 }}")
+        say_c(mut out, "color", span.color ?? design.Color {})
+        let lines = (span.decoration ?? design.Decoration {}).lines
+        let count: u64 = 0
+        for line in [design.DecorationLine.Underline, .Overline, .LineThrough] { if design.has_line(lines, line) { count += 1 } }
+        say_i(mut out, "lines", count)
+        say_f(mut out, "size", (span.font_size ?? 0.0).to_f32())
+        say_f(mut out, "letter", (span.letter_spacing ?? 0.0).to_f32())
+        out.push_str(" box=${span.box} ${span.font_features ?? ""}|${span.link}\n")
+    }
+}
+
+priv fn say_edit_lines(mut out: std.text.Builder, edit: text.TextEdit) {
+    for line in edit.lines {
+        out.push_str("line")
+        say_floats(mut out, "", [line.x, line.y, line.h, line.baseline])
+        out.push_str(" ${line.start}-${line.end}")
+        say_b(mut out, "end", line.para_end)
+        for stop in edit.stops[line.first..line.first + line.count] {
+            out.push_str(" ${stop.offset}${if stop.rtl { "<" } else { "" }}")
+            say_floats(mut out, "", [stop.x0, stop.x1])
+        }
+        out.push_str("\n")
+    }
+}

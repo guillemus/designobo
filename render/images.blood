@@ -1,0 +1,282 @@
+namespace render
+
+priv const PLACEHOLDER_COLOR: design.Color = design.Color { r: 226, g: 232, b: 240, a: 255 }
+
+/// The scene's images: media's cache, and by its ids whether some frame uses one and whether its last
+/// load failed.
+pub struct ImageStore {
+    pub cache: media.ImageCache = media.ImageCache { shrink: 8.0 }
+    pub used: Vec<bool> = []
+    pub missing: Vec<bool> = []
+    /// Something besides the frames uses it, such as a picture being drawn.
+    pub held: Vec<bool> = []
+}
+
+pub fn image_intern(mut images: ImageStore, url: str) -> u64 {
+    let id = media.image_cache_intern(mut images.cache, url)
+    while images.used.len() <= id {
+        images.used.push(false)
+        images.missing.push(false)
+        images.held.push(false)
+    }
+    images.used[id] = true
+    id
+}
+
+/// Takes a finished decode, and gives whether something was waiting for it.
+pub fn image_arrive(mut p: Painter, decoded: media.Decoded) -> bool needs { gfx.Metal } {
+    p.loads += 1
+    let id = decoded.image.to_u64()
+    let list = p.images.cache.list
+    let awaited = decoded.image >= 0 && id < list.len() && list[id].ticket == decoded.ticket
+
+    gfx.sched_unit_begin(mut p.gpu.sched, gfx.UNIT_IMAGE)
+    let texture: u32 = 0
+    if media.image_cache_uploads(p.images.cache, decoded) {
+        texture = gfx.texture_create_image(mut p.gpu, decoded.w.to_u64(), decoded.h.to_u64(), decoded.levels.to_u64(), decoded.pixels)
+    }
+    media.image_cache_arrive(mut p.images.cache, decoded, texture)
+    images_release(mut p)
+    gfx.sched_unit_end(mut p.gpu.sched, media.decoded_weight(decoded))
+    if !awaited { return false }
+
+    match p.images.cache.list[id].state {
+        .Failed => p.images.missing[id] = true,
+        .Ready => {
+            if p.images.missing[id] { p.recovered_at = p.loads }
+            p.images.missing[id] = false
+        },
+        .Idle | .Loading => {},
+    }
+    true
+}
+
+/// Drops an image nothing uses; its place goes to another.
+fn image_forget(mut p: Painter, id: u64) {
+    if p.images.cache.list[id].src.is_empty() { return }
+    media.image_cache_forget(mut p.images.cache, id)
+    p.images.missing[id] = false
+}
+
+/// Lets go of the textures nothing draws any more.
+pub fn images_release(mut p: Painter) {
+    for texture in std.mem.take(mut p.images.cache.released) {
+        if texture == 0 { continue }
+        gfx.texture_destroy(mut p.gpu, texture)
+        p.resource_gen += 1
+    }
+}
+
+/// Whether something drawn after `loads` loads, with a missing image in it, can show that image now.
+priv fn image_recovered(p: Painter, missing: bool, loads: u64) -> bool { missing && loads < p.recovered_at }
+
+/// Fills an instance with a node's image, or its background image. Until it is there it is grey.
+priv fn image_fill(mut p: Painter, frame: Frame, look: Look, box: Rect, mut instance: gfx.Instance) {
+    // A background image is sized and placed in its origin box, and repeats around it.
+    let border = if look.fill_kind == .Image { origin_inset(look) } else { [0.0f32; 4] }
+    let origin = inset_rect(look.box, border)
+    let ready = false
+    let missing = false
+
+    if look.playing {
+        if p.playing is .Some(video) {
+            instance.meta[1] = FILL_IMAGE
+            instance.meta[2] = gfx.batch_slot(mut p.batch, video.texture)
+            instance.uv = fitted_uv(look, origin, [video.w, video.h])
+            ready = true
+        }
+    } else if look.image is .Some(of) {
+        let id = of.to_u64()
+        // Images load lazily the first time they are drawn, so off-screen frames fetch nothing.
+        let image = p.images.cache.list[id]
+        let own_size = fit_natural(look, image.size)
+        let sized = (look.tile.sized || own_size || (look.fill_kind == .Image && look.fit == .Contain)) && look.box.w > 0.0
+        let tile = [0.0f32, 0.0]
+        let drawn = image_drawn_px([image.w, image.h], box.w, box.h, look.fit)
+        if sized {
+            tile = bg_tile(look, origin, image.size, [image.w, image.h])
+            let device = box.w / look.box.w
+            drawn = (tile[0] * device).max(tile[1] * device)
+        }
+        if media.image_cache_draw(mut p.images.cache, id, drawn) is .Some(texture) {
+            let size = [p.images.cache.list[id].w, p.images.cache.list[id].h]
+            instance.meta[1] = FILL_IMAGE
+            instance.meta[2] = gfx.batch_slot(mut p.batch, texture)
+            instance.uv = if sized { tile_uv(look, origin, tile) } else { fitted_uv(look, origin, size) }
+            if !is_zero(border) && origin.w > 0.0 && origin.h > 0.0 {
+                let uv = instance.uv
+                let per_x = (uv[2] - uv[0]) / origin.w
+                let per_y = (uv[3] - uv[1]) / origin.h
+                instance.uv = [uv[0] - per_x * border[3], uv[1] - per_y * border[0], uv[2] + per_x * border[1], uv[3] + per_y * border[2]]
+            }
+            if look.fill_kind == .Image {
+                instance.extra[0] = (if look.tile.repeat[0] { 1u16 } else { 0u16 }) | (if look.tile.repeat[1] { 2u16 } else { 0u16 })
+            }
+            if !gfx.batch_rotated(p.batch) { snap_image(mut instance, size) }
+            ready = true
+        }
+        missing = p.images.missing[id]
+    } else {
+        // An image without a src.
+        missing = true
+    }
+
+    if !ready {
+        // A missing image may never come: pictures waiting for it would be drawn again for ever.
+        if missing { p.missing_drawn += 1 } else { p.unready += 1 }
+        instance.meta[1] = FILL_SOLID
+        instance.color0 = rgba(PLACEHOLDER_COLOR)
+    }
+
+    let .Some(at) = look.effect else { return }
+    let effect = frame.effects[at]
+    if !filter_inline(look, effect) { return }
+
+    let colors = filter_inline_matrix(effect)
+    if ready {
+        instance.color0 = at_bytes(effect_record(mut p.glyphs, EffectRecord { flags: EFFECT_MATRIX, colors }))
+        instance.extra[0] = instance.extra[0] | IMAGE_FILTERED
+    } else {
+        instance.color0 = color_filtered(PLACEHOLDER_COLOR, colors)
+    }
+}
+
+/// Longest side of the whole image as drawn in a box_w*box_h box, in device px.
+priv fn image_drawn_px(image: [i32; 2], box_w: f32, box_h: f32, fit: design.Fit) -> f32 {
+    let w = image[0].to_f32()
+    let h = image[1].to_f32()
+    if w <= 0.0 || h <= 0.0 { return box_w.max(box_h) }
+
+    match fit {
+        .Cover => w.max(h) * (box_w / w).max(box_h / h),
+        .Contain | .None | .ScaleDown => w.max(h) * (box_w / w).min(box_h / h),
+        .Fill => box_w.max(box_h),
+    }
+}
+
+priv fn fitted_uv(look: Look, origin: Rect, size: [i32; 2]) -> [f32; 4] {
+    let uv = fit_uv(look.fit, fit_position(look, origin, size), origin.w, origin.h, size)
+    let shift = fit_shift(look, origin, size)
+    [uv[0] + shift[0], uv[1] + shift[1], uv[2] + shift[0], uv[3] + shift[1]]
+}
+
+/// UV rect mapping the node box onto the image. Contain yields coordinates outside [0, 1], which the
+/// shader leaves transparent (letterboxing). pos is the CSS position as fractions of the free space: the
+/// image's offset in the box is (box - image) × pos on each axis.
+priv fn fit_uv(fit: design.Fit, pos: [f32; 2], box_w: f32, box_h: f32, image: [i32; 2]) -> [f32; 4] {
+    if fit == .Fill || box_w <= 0.0 || box_h <= 0.0 || image[0] <= 0 || image[1] <= 0 { return [0.0, 0.0, 1.0, 1.0] }
+
+    let box_aspect = box_w / box_h
+    let image_aspect = image[0].to_f32() / image[1].to_f32()
+    let wider = image_aspect > box_aspect
+    // The fraction of the image the box shows on the cropped axis, or of the box the image covers on the
+    // letterboxed one.
+    let part = if wider { box_aspect / image_aspect } else { image_aspect / box_aspect }
+    if fit == .Cover {
+        if wider {
+            let u = (1.0 - part) * pos[0]
+            return [u, 0.0, u + part, 1.0]
+        }
+        let v = (1.0 - part) * pos[1]
+        return [0.0, v, 1.0, v + part]
+    }
+    if wider {
+        let top = (1.0 - part) * pos[1]
+        return [0.0, -top / part, 1.0, (1.0 - top) / part]
+    }
+    let left = (1.0 - part) * pos[0]
+    [-left / part, 0.0, (1.0 - left) / part, 1.0]
+}
+
+/// The size a background image, or an image at its own size, is drawn at, in CSS px.
+priv fn bg_tile(look: Look, origin: Rect, size: [i32; 2], decoded: [i32; 2]) -> [f32; 2] {
+    let natural = [size[0].to_f32(), size[1].to_f32()]
+    if natural[0] <= 0.0 || natural[1] <= 0.0 { natural = [decoded[0].to_f32(), decoded[1].to_f32()] }
+    let box = [origin.w, origin.h]
+
+    if !look.tile.sized && look.fit == .Contain {
+        let scale = (box[0] / natural[0]).min(box[1] / natural[1])
+        // The side that follows the other is a whole number of px, as in Chrome.
+        if natural[0] * scale < box[0] - 0.01 {
+            return [(natural[0] * scale).round().max(1.0), box[1].max(0.01)]
+        }
+        return [box[0].max(0.01), (natural[1] * scale).round().max(1.0)]
+    }
+
+    let tile = look.tile.size
+    for axis in 0..2 { if look.tile.percent[axis] { tile[axis] = tile[axis] * box[axis] } }
+    let ratio = natural[0] / natural[1].max(1.0)
+    if tile[0] <= 0.0 && tile[1] <= 0.0 {
+        tile = natural
+    } else if tile[0] <= 0.0 {
+        tile[0] = tile[1] * ratio
+    } else if tile[1] <= 0.0 {
+        tile[1] = tile[0] / ratio
+    }
+    [tile[0].max(0.01), tile[1].max(0.01)]
+}
+
+/// Whether an image is drawn at its own size in a box: object-fit: none, or scale-down when it fits.
+priv fn fit_natural(look: Look, size: [i32; 2]) -> bool {
+    look.fit == .None || (look.fit == .ScaleDown && size[0].to_f32() <= look.box.w && size[1].to_f32() <= look.box.h)
+}
+
+priv fn fit_scale(look: Look, origin: Rect, size: [f32; 2]) -> f32 {
+    let x = origin.w / size[0]
+    let y = origin.h / size[1]
+    if look.fit == .Cover { x.max(y) } else { x.min(y) }
+}
+
+/// A node's px position offsets folded into fractions of a cover or contain image's free space.
+priv fn fit_position(look: Look, origin: Rect, image: [i32; 2]) -> [f32; 2] {
+    if (look.image_px[0] == 0.0 && look.image_px[1] == 0.0) || image[0] <= 0 || image[1] <= 0 { return look.image_pos }
+
+    let size = [image[0].to_f32(), image[1].to_f32()]
+    let box = [origin.w, origin.h]
+    let scale = fit_scale(look, origin, size)
+    let pos = look.image_pos
+    for axis in 0..2 {
+        let free = box[axis] - size[axis] * scale
+        if free.abs() > 0.01 { pos[axis] += look.image_px[axis] / free }
+    }
+    pos
+}
+
+/// Moves an image by its px offsets, in uv, on the axes where it fills its box exactly: there is no free
+/// space there for fit_position to use.
+priv fn fit_shift(look: Look, origin: Rect, image: [i32; 2]) -> [f32; 2] {
+    let shift = [0.0f32, 0.0]
+    if (look.image_px[0] == 0.0 && look.image_px[1] == 0.0) || image[0] <= 0 || image[1] <= 0 { return shift }
+
+    let size = [image[0].to_f32(), image[1].to_f32()]
+    let box = [origin.w, origin.h]
+    let scale = fit_scale(look, origin, size)
+    for axis in 0..2 {
+        let drawn = if look.fit == .Fill { box[axis] } else { size[axis] * scale }
+        if (box[axis] - drawn).abs() <= 0.01 && drawn > 0.0 { shift[axis] = -look.image_px[axis] / drawn }
+    }
+    shift
+}
+
+priv fn tile_uv(look: Look, origin: Rect, tile: [f32; 2]) -> [f32; 4] {
+    let x = (origin.w - tile[0]) * look.image_pos[0] + look.image_px[0]
+    let y = (origin.h - tile[1]) * look.image_pos[1] + look.image_px[1]
+    [-x / tile[0], -y / tile[1], (origin.w - x) / tile[0], (origin.h - y) / tile[1]]
+}
+
+priv const SNAP_DRIFT: f32 = 0.25
+
+/// Moves an image drawn at its own size onto whole px, so it isn't resampled.
+priv fn snap_image(mut instance: gfx.Instance, image: [i32; 2]) {
+    let size = [image[0].to_f32(), image[1].to_f32()]
+    for axis in 0..2 {
+        let texels = (instance.uv[axis + 2] - instance.uv[axis]) * size[axis]
+        if (texels - instance.rect[axis + 2]).abs() > SNAP_DRIFT { continue }
+
+        instance.rect[axis] = std.f32.ceil(instance.rect[axis] - 0.5)
+        let offset = instance.rect[axis] - instance.uv[axis] * size[axis]
+        let correction = (offset - offset.round()) / size[axis]
+        instance.uv[axis] += correction
+        instance.uv[axis + 2] += correction
+    }
+}

@@ -8,3 +8,4 @@ libs/dui/*.lib
 libs/dui/*.spv
 libs/dui/*.dxil
 .claude/
+.blood/

@@ -1,0 +1,408 @@
+namespace core
+
+// The edits the canvas and panels make, each as one undoable change of the frames' designs, through the same
+// operations the command line uses.
+
+/// Nodes of the selection in one frame.
+pub struct FrameNodes {
+    pub frame: i64
+    pub nodes: Vec<str>
+    /// The frame itself is among them.
+    pub whole: bool
+}
+
+priv const DUPLICATE_FRAME_GAP: f64 = 40.0
+priv const DUPLICATE_LAYER_OFFSET: f64 = 10.0
+priv const FALLBACK_FRAME_WIDTH: f64 = 400.0
+
+pub fn group_by_frame(a: App, ids: Vec<str>) -> Vec<FrameNodes> {
+    let groups: Vec<FrameNodes> = []
+    for id in ids {
+        let frame = frame_of_node(a, id)
+        if frame == 0 { continue }
+        let at = groups.find_index({ group => group.frame == frame }) ?? {
+            groups.push(FrameNodes { frame, nodes: [], whole: false })
+            groups.len() - 1
+        }
+        groups[at].nodes.push(id.clone())
+        if is_root(a, id) { groups[at].whole = true }
+    }
+    groups
+}
+
+/// Where frame `id` is, read and remembered by the open change.
+pub fn editing(mut a: App, id: i64) -> Option<u64> needs { Host } {
+    let at = design_at(a, id) ?? { return .None }
+    if !library.read_design(mut a.designs, mut a.db, at) {
+        toast(mut a, "Can't edit ${a.designs.frames[at].name}: ${a.designs.frames[at].err}")
+        return .None
+    }
+    tx_touch(mut a, id)
+    .Some(at)
+}
+
+/// Gives a frame what an operation made of its document, or says why it couldn't.
+pub fn edited(mut a: App, at: u64, move made: Result<design.Document, design.Error>) -> bool {
+    match move made {
+        .Ok(doc) => {
+            library.set_doc(mut a.designs, at, move doc)
+            true
+        },
+        .Err(error) => {
+            toast(mut a, error.message)
+            false
+        },
+    }
+}
+
+/// The node of a frame's document that a canvas id names; layers drawn from components aren't the frame's own.
+pub fn node_of(a: App, at: u64, id: str) -> Option<design.Node> {
+    if design.find_path(a.designs.doc(at).root, id) is .Some(path) { .Some(design.node_at(a.designs.doc(at).root, path).to_owned()) } else { .None }
+}
+
+pub fn set_styles(mut a: App, id: str, styles: Vec<(str, str)>) needs { Host } {
+    tx_begin(mut a)
+    if editing(mut a, frame_of_node(a, id)) is .Some(at) { let _ = style_nodes(mut a, at, [id.clone()], styles) }
+    tx_commit(mut a)
+}
+
+/// Styles layers of a frame being edited.
+pub fn style_nodes(mut a: App, at: u64, ids: [str], styles: Vec<(str, str)>) -> bool {
+    edited(mut a, at, try styled_doc(a, at, ids, styles))
+}
+
+priv fn styled_doc(a: App, at: u64, ids: [str], styles: Vec<(str, str)>) -> design.Document fails { design.Error } {
+    design.update_styles(a.designs.env, a.designs.library, a.designs.doc(at), ids, styles)?.doc.clone()
+}
+
+pub fn move_frames_by(mut a: App, ids: Vec<str>, dx: f64, dy: f64) needs { Host } {
+    if dx == 0.0 && dy == 0.0 { return }
+    tx_begin(mut a)
+    for id in with_children(a, ids) {
+        let frame = frame_of_node(a, id)
+        let at = design_at(a, frame) ?? { continue }
+        tx_touch(mut a, frame)
+        a.designs.frames[at].x = (a.designs.frames[at].x + dx).round()
+        a.designs.frames[at].y = (a.designs.frames[at].y + dy).round()
+    }
+    tx_commit(mut a)
+}
+
+/// Puts the frames of these root ids above the rest of their page, keeping their order.
+pub fn bring_to_front(mut a: App, ids: Vec<str>) needs { Host } {
+    let picked: Vec<i64> = []
+    for id in ids {
+        let frame = frame_of_node(a, id)
+        if is_root(a, id) && !picked.contains(frame) { picked.push(frame) }
+    }
+
+    let top: i64 = -1
+    let already_on_top = true
+    for i in 0..a.frames.len() {
+        let id = a.frames[i]
+        if design_at(a, id) is .Some(at) { if a.designs.frames[at].position > top { top = a.designs.frames[at].position } }
+        if !picked.contains(id) && i + picked.len() >= a.frames.len() { already_on_top = false }
+    }
+    if picked.len() == 0 || already_on_top { return }
+
+    tx_begin(mut a)
+    for id in a.frames.clone() {
+        if !picked.contains(id) { continue }
+        let at = design_at(a, id) ?? { continue }
+        tx_touch(mut a, id)
+        top += 1
+        a.designs.frames[at].position = top
+    }
+    tx_commit(mut a)
+}
+
+/// Moves absolutely positioned layers by an offset, as they were dragged.
+pub fn move_nodes_by(mut a: App, ids: Vec<str>, dx: f64, dy: f64) needs { Host } {
+    tx_begin(mut a)
+    for group in group_by_frame(a, ids) {
+        let at = editing(mut a, group.frame) ?? { continue }
+        for id in group.nodes {
+            let node = node_of(a, at, id) ?? { continue }
+            let styles = [shift_edge(node.base.x, node.base.right, "left", "right", dx), shift_edge(node.base.y, node.base.bottom, "top", "bottom", dy)]
+            if !style_nodes(mut a, at, [id.clone()], styles.to_vec()) { break }
+        }
+    }
+    tx_commit(mut a)
+}
+
+priv fn shift_edge(near: Option<f64>, far: Option<f64>, near_key: str, far_key: str, delta: f64) -> (str, str) {
+    if near is .None { if far is .Some(value) { return (far_key.clone(), design.css_px(value - delta)) } }
+    (near_key.clone(), design.css_px((near ?? 0.0) + delta))
+}
+
+/// Saves the size (and place, if absolute) the canvas's copy of a layer has after a resize.
+pub fn commit_node_box(mut a: App, id: str, edges: render.SnapEdges) needs { Host } {
+    let ref = a.c.node_ref(id) ?? { return }
+    set_styles(mut a, id, box_styles(a.c.frames[ref.frame].nodes[ref.node], edges))
+}
+
+priv fn box_styles(node: render.Node, edges: render.SnapEdges) -> Vec<(str, str)> {
+    let absolute = node.absolute
+    let at = [node.x.to_f64(), node.y.to_f64(), node.w.to_f64(), node.h.to_f64()]
+    let styles: Vec<(str, str)> = []
+    if edges.left || edges.right {
+        styles.push(("width", design.css_px(at[2])))
+        if absolute {
+            styles.push(("left", design.css_px(at[0])))
+            styles.push(("right", ""))
+        }
+    }
+    if edges.top || edges.bottom {
+        styles.push(("height", design.css_px(at[3])))
+        if absolute {
+            styles.push(("top", design.css_px(at[1])))
+            styles.push(("bottom", ""))
+        }
+    }
+    styles
+}
+
+/// A frame resized: its place on the canvas and its root's size.
+pub fn commit_frame_box(mut a: App, id: i64, x: f64, y: f64, w: f64, h: f64) needs { Host } {
+    tx_begin(mut a)
+    if editing(mut a, id) is .Some(at) {
+        a.designs.frames[at].x = x
+        a.designs.frames[at].y = y
+        let root = a.designs.doc(at).root.base.id.clone()
+        let _ = style_nodes(mut a, at, [root], [("width", design.css_px(w)), ("height", design.css_px(h))].to_vec())
+    }
+    tx_commit(mut a)
+}
+
+/// Takes a frame off the page; the open change deletes it.
+pub fn remove_design(mut a: App, id: i64) needs { Host } {
+    tx_touch(mut a, id)
+    if a.frames.find_index({ shown => shown == id }) is .Some(i) {
+        if design_at(a, id) is .Some(at) { if library.is_design(a.designs.frames[at]) { a.page_designs -= 1 } }
+        let _ = a.frames.remove(i) ?? 0
+    }
+    library.drop_design(mut a.designs, id)
+}
+
+/// The notes about a frame, which go with it.
+priv fn captions_of(a: App, id: i64) -> Vec<i64> {
+    [other for other in a.frames if frame_is_note(a, other) && parent_of(a, other) == id]
+}
+
+pub fn parent_of(a: App, id: i64) -> i64 { if design_at(a, id) is .Some(at) { a.designs.frames[at].parent } else { 0 } }
+
+pub fn delete_selection(mut a: App) needs { Host } {
+    if a.selection.len() == 0 { return }
+    tx_begin(mut a)
+
+    let groups = group_by_frame(a, a.selection)
+    let gone: Vec<i64> = []
+    for group in groups {
+        if !group.whole { continue }
+        gone.push(group.frame)
+        for caption in captions_of(a, group.frame) { gone.push(caption) }
+    }
+    if !detach_deleted(mut a, gone) {
+        tx_commit(mut a)
+        return
+    }
+
+    for group in groups {
+        if group.whole {
+            for caption in captions_of(a, group.frame) { remove_design(mut a, caption) }
+            remove_design(mut a, group.frame)
+            continue
+        }
+        let at = editing(mut a, group.frame) ?? { continue }
+        let _ = edited(mut a, at, try cut_doc(a, at, group.nodes))
+    }
+
+    clear_selection(mut a)
+    tx_commit(mut a)
+}
+
+priv fn cut_doc(a: App, at: u64, ids: Vec<str>) -> design.Document fails { design.Error } {
+    design.delete_nodes(a.designs.env, a.designs.library, a.designs.doc(at), ids)?.doc.clone()
+}
+
+/// Detaches the frames the open change deletes in the frames that place them and stay, as part of it.
+pub fn detach_deleted(mut a: App, gone: Vec<i64>) -> bool needs { Host } {
+    if gone.len() == 0 { return true }
+    let detaching = library.Detaching {}
+    let failed = try { library.detach_users(mut a.designs, mut a.db, gone, mut detaching)?; "" } catch {
+        design.Error { message } => message,
+        e => library.cli_db_error(a.db, e),
+    }
+    if failed != "" {
+        toast(mut a, "Can't delete: $failed")
+        return false
+    }
+    detached_take(mut a, detaching)
+    true
+}
+
+priv fn detached_take(mut a: App, detaching: library.Detaching) needs { Host } {
+    for id in detaching.frames { tx_touch(mut a, id) }
+    let _ = library.detached_frames(mut a.designs, detaching)
+    tx_detached(mut a, detaching.moved)
+}
+
+/// Puts the layers an instance draws in its place, as one undoable change.
+pub fn detach_instance(mut a: App, id: str) needs { Host } {
+    tx_begin(mut a)
+    if editing(mut a, frame_of_node(a, id)) is .Some(at) {
+        let detaching = library.Detaching {}
+        if (try library.detach_in(mut a.designs, mut a.db, at, id, mut detaching)) is .Err(error) { toast(mut a, error.message) } else { detached_take(mut a, detaching) }
+    }
+    tx_commit(mut a)
+}
+
+pub fn rename_node(mut a: App, node: str, name: str) needs { Host } {
+    tx_begin(mut a)
+    let id = frame_of_node(a, node)
+    if editing(mut a, id) is .Some(at) {
+        if is_root(a, node) { rename_frame(mut a, at, name) } else {
+            let _ = edited(mut a, at, try design.rename(a.designs.env, a.designs.library, a.designs.doc(at), node, name))
+        }
+    }
+    tx_commit(mut a)
+}
+
+/// Renames a frame being edited, and the tags of its instances with it.
+priv fn rename_frame(mut a: App, at: u64, name: str) needs { Host } {
+    let id = a.designs.frames[at].id
+    // Read under the old name, which their tags still say.
+    let placers = library.placing(mut a.designs, mut a.db, id)
+    library.set_name(mut a.designs, at, name)
+    a.designs.frames[at].edited = true
+    names_changed(mut a)
+    let new_name = a.designs.frames[at].name.clone()
+    for placer in placers {
+        match try design.retag_instances(a.designs.env, a.designs.library, a.designs.doc(placer), id, new_name) {
+            .Ok(retagged) => {
+                if retagged is .Some(doc) { if editing(mut a, a.designs.frames[placer].id).is_some() { library.set_doc(mut a.designs, placer, doc) } }
+            },
+            .Err(error) => toast(mut a, error.message),
+        }
+    }
+}
+
+/// Duplicates the selection beside itself: frames to the right, layers just after themselves.
+pub fn duplicate_selection(mut a: App) needs { Host } {
+    if a.selection.len() == 0 { return }
+    end_text_edit(mut a)
+    tx_begin(mut a)
+    let picked: Vec<str> = []
+    for group in group_by_frame(a, a.selection) {
+        let at = editing(mut a, group.frame) ?? { continue }
+        if group.whole {
+            if duplicate_frame(mut a, at) is .Some(id) { picked.push(frame_key(id)) }
+            continue
+        }
+        for id in group.nodes { picked.push(duplicate_layer(mut a, at, id) ?? { break }) }
+    }
+    tx_commit(mut a)
+    select_only(mut a, move picked)
+}
+
+priv fn duplicate_frame(mut a: App, at: u64) -> Option<i64> needs { Host } {
+    let stored: Option<design.StoredFrame> = .None
+    if !a.designs.frames[at].edited {
+        library.load_stored(mut a.designs, mut a.db, at)
+        stored = .Some(a.designs.frames[at].stored.clone())
+    }
+    let x = a.designs.frames[at].x + frame_width(mut a, frame_key(a.designs.frames[at].id)) + DUPLICATE_FRAME_GAP
+    let start = library.NewDesign { doc: .Some(a.designs.frames[at].doc_cloned()), stored: move stored }
+    let y = a.designs.frames[at].y
+    let name = a.designs.frames[at].name.clone()
+    match try library.new_design(mut a.designs, mut a.db, a.page, name, x, y, move start) {
+        .Ok(made) => {
+            let id = a.designs.frames[made].id
+            tx_made(mut a, id)
+            .Some(id)
+        },
+        .Err(error) => {
+            toast(mut a, error.message)
+            .None
+        },
+    }
+}
+
+priv fn duplicate_layer(mut a: App, at: u64, id: str) -> Option<str> needs { Host } {
+    let copied: str = match try design.duplicate(a.designs.env, a.designs.library, a.designs.doc(at), id, .None) {
+        .Ok(copy) => {
+            library.set_doc(mut a.designs, at, copy.doc.clone())
+            copy.id.clone()
+        },
+        .Err(error) => {
+            toast(mut a, error.message)
+            return .None
+        },
+    }
+
+    // A copy placed by coordinates lands beside the original, not on it.
+    if node_of(a, at, copied) is .Some(node) {
+        let styles: Vec<(str, str)> = []
+        if design.out_of_flow(node.base.positioning) {
+            if node.base.x is .Some(left) { styles.push(("left", design.css_px(left + DUPLICATE_LAYER_OFFSET))) }
+            if node.base.y is .Some(top) { styles.push(("top", design.css_px(top + DUPLICATE_LAYER_OFFSET))) }
+        }
+        if styles.len() > 0 { let _ = style_nodes(mut a, at, [copied.clone()], styles) }
+    }
+    .Some(copied)
+}
+
+pub fn frame_width(mut a: App, key: str) -> f64 needs { Host } { if render.node_world_rect(mut a.c, key) is .Some(rect) { rect[2] } else { FALLBACK_FRAME_WIDTH } }
+
+/// `ids` and, after them, the frames in and about those that are frames.
+pub fn with_children(a: App, ids: Vec<str>) -> Vec<str> {
+    let result: Vec<str> = []
+    let queue: Vec<i64> = []
+    for id in ids {
+        let frame = key_frame(id)
+        if !id.ends_with("-0") || frame == 0 {
+            result.push(id.clone())
+            continue
+        }
+        if queue.contains(frame) { continue }
+        queue.push(frame)
+        result.push(id.clone())
+    }
+
+    let i: u64 = 0
+    while i < queue.len() {
+        for id in a.frames {
+            if parent_of(a, id) != queue[i] || queue.contains(id) { continue }
+            queue.push(id)
+            result.push(frame_key(id))
+        }
+        i += 1
+    }
+    result
+}
+
+/// Puts frames in the sections they were moved into, and out of those they left.
+pub fn adopt_into_sections(mut a: App, ids: Vec<str>) needs { Host } {
+    let moved = [key_frame(id) for id in ids]
+    tx_begin(mut a)
+    for id in moved {
+        let at = design_at(a, id) ?? { continue }
+        let parent = a.designs.frames[at].parent
+        if frame_is_section(a, id) || moved.contains(parent) { continue }
+        if design_at(a, parent).is_some() && !frame_is_section(a, parent) { continue }
+
+        let box = render.node_world_rect(mut a.c, frame_key(id)) ?? { continue }
+        let x = box[0] + box[2] / 2.0
+        let y = box[1] + box[3] / 2.0
+        let into: i64 = 0
+        for other in a.frames.clone() {
+            if other == id || !frame_is_section(a, other) { continue }
+            let section = render.node_world_rect(mut a.c, frame_key(other)) ?? { continue }
+            if x >= section[0] && x <= section[0] + section[2] && y >= section[1] && y <= section[1] + section[3] { into = other }
+        }
+        if into == parent { continue }
+        tx_touch(mut a, id)
+        a.designs.frames[at].parent = into
+    }
+    tx_commit(mut a)
+}

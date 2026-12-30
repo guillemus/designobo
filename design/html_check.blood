@@ -1,0 +1,162 @@
+namespace design
+
+// Checks that html as written is the tree a parser builds from it, and gives each element where it
+// is written.
+
+priv struct HtmlCheck {
+    /// The places in `written` of the elements still open.
+    open: Vec<u64> = []
+    foreign_open: u64 = 0
+    written: Vec<HtmlWritten> = []
+    problem: str = ""
+}
+
+priv struct HtmlWritten {
+    tag: str
+    /// The element it is in, by its place in `written`; none for the frame.
+    parent: Option<u64> = .None
+    depth: u64 = 0
+    at: SourceSpan = SourceSpan {}
+    /// implicit marks the tbody a browser adds around rows written directly in a table.
+    implicit: bool = false
+}
+
+/// The innermost open element.
+priv fn HtmlCheck.last(c: HtmlCheck) -> Option<u64> { if c.open.len() == 0 { .None } else { .Some(c.open[c.open.len() - 1]) } }
+
+priv fn HtmlCheck.open_implicit(c: HtmlCheck) -> bool { if c.last() is .Some(last) { c.written[last].implicit } else { false } }
+
+/// Checks the next token, which is at src[start..end].
+priv fn html_check_token(mut c: HtmlCheck, src: str, token: HtmlToken, start: u64, end: u64, duplicate_attr: str) {
+    let tag: view str = token.data
+    match token.type {
+        .StartTag | .SelfClosing => {
+            if !duplicate_attr.is_empty() {
+                c.problem = "${html_where(src, start)}: <$tag> sets $duplicate_attr twice; keep one"
+                return
+            }
+
+            // A browser closes an implicit tbody when a row group starts, and an implicit colgroup when
+            // anything but a column does. It adds a tbody around rows written directly in a table, and a
+            // colgroup around columns.
+            if c.last() is .Some(last) {
+                let row_group = tag == "thead" || tag == "tbody" || tag == "tfoot"
+                if c.written[last].implicit && (row_group || (c.written[last].tag == "colgroup" && tag != "col")) { let _ = c.open.try_pop() }
+            }
+            let at = start.to_i64()
+            if tag == "tr" || tag == "col" {
+                if c.last() is .Some(last) {
+                    if c.written[last].tag == "table" {
+                        let group = if tag == "tr" { "tbody" } else { "colgroup" }
+                        let depth = c.open.len()
+                        c.open.push(c.written.len())
+                        c.written.push(HtmlWritten { tag: move group, parent: .Some(last), depth, at: SourceSpan { start: at, open_end: at, close_start: at, end: at }, implicit: true })
+                    }
+                }
+            }
+
+            let to = end.to_i64()
+            let index = c.written.len()
+            c.written.push(HtmlWritten { tag: tag.to_owned(), parent: c.last(), depth: c.open.len(), at: SourceSpan { start: at, open_end: to, close_start: to, end: to } })
+            if html_is_void(tag) { return }
+
+            let foreign = tag == "svg" || tag == "math"
+            if token.type == .SelfClosing {
+                if c.foreign_open == 0 && !foreign {
+                    c.problem = "${html_where(src, start)}: <$tag/> does not close itself in HTML; write <$tag></$tag>"
+                }
+                return
+            }
+            c.open.push(index)
+            if foreign { c.foreign_open += 1 }
+        }
+        .EndTag => {
+            if html_is_void(tag) {
+                c.problem = "${html_where(src, start)}: </$tag> closes nothing: <$tag> has no end tag"
+                return
+            }
+            while c.open_implicit() { let _ = c.open.try_pop() }
+            if c.last() is .Some(last) {
+                if std.text.eq_ignore_ascii_case(c.written[last].tag, tag) {
+                    c.written[last].at.close_start = start.to_i64()
+                    c.written[last].at.end = end.to_i64()
+                    let _ = c.open.try_pop()
+                    if tag == "svg" || tag == "math" { c.foreign_open -= 1 }
+                    return
+                }
+                if c.open.find_index({ i => std.text.eq_ignore_ascii_case(c.written[i].tag, tag) }).is_some() {
+                    let inner: view str = c.written[last].tag
+                    let place = html_where(src, c.written[last].at.start.to_u64())
+                    c.problem = "${html_where(src, start)}: </$tag> comes while <$inner> ($place) is still open; close the <$inner> first"
+                    return
+                }
+            }
+            c.problem = "${html_where(src, start)}: </$tag> closes nothing: no <$tag> is open"
+        }
+        _ => {}
+    }
+}
+
+/// Fails with the first problem found, or gives the elements of `tree` where they are written.
+priv fn html_check_end(mut c: HtmlCheck, src: str, mut tree: HtmlTree) fails { Error } {
+    if !c.problem.is_empty() { fail Error { message: c.problem.clone() } }
+
+    while c.open_implicit() { let _ = c.open.try_pop() }
+    if c.last() is .Some(last) {
+        let tag: view str = c.written[last].tag
+        fail Error { message: "${html_where(src, c.written[last].at.start.to_u64())}: <$tag> is never closed; add </$tag>" }
+    }
+
+    // Walks the elements built, in the order they are written.
+    let i: u64 = 0
+    let depth: u64 = 0
+    let at = tree.nodes[0].first_child
+    while at is .Some(id) {
+        if tree.nodes[id].type == .Element {
+            if i == c.written.len() {
+                fail Error { message: "the HTML parser added <${tree.nodes[id].data}>, which is not written; write the full structure" }
+            }
+            if depth != c.written[i].depth || !std.text.eq_ignore_ascii_case(tree.nodes[id].data, c.written[i].tag) { fail html_misplaced(c, src, i) }
+            tree.nodes[id].at = c.written[i].at
+            i += 1
+        }
+        if tree.nodes[id].first_child is .Some(child) {
+            at = .Some(child)
+            depth += 1
+            continue
+        }
+        let from = id
+        while tree.nodes[from].next_sibling is .None && depth > 0 {
+            from = tree.nodes[from].parent ?? 0
+            depth -= 1
+        }
+        at = tree.nodes[from].next_sibling
+    }
+    if i < c.written.len() { fail html_misplaced(c, src, i) }
+}
+
+priv fn html_misplaced(c: HtmlCheck, src: str, index: u64) -> Error {
+    let written = c.written[index]
+    let parent = if written.parent is .Some(p) { "<${c.written[p].tag}>" } else { "the frame" }
+    let place = html_where(src, written.at.start.to_u64())
+    Error { message: "$place: <${written.tag}> can't go in $parent here: an HTML parser would move or close elements around it, so the result would not be what is written. Restructure it, such as a <div> in place of a <p> or <a> that holds blocks" }
+}
+
+/// The line and column of a place in `src`, in characters from 1.
+pub fn html_where(src: str, at: u64) -> str {
+    let line: u64 = 1
+    let column: u64 = 1
+    let b: [u8] = src
+    for i in 0..std.num.min(at, b.len()) {
+        if b[i] == '\n' {
+            line += 1
+            column = 1
+        } else if b[i] & 0xC0 != 0x80 {
+            column += 1
+        }
+    }
+    "line $line, col $column"
+}
+
+/// The error of a document past one of the limits.
+pub fn limit_error(message: str) -> Error { Error { message: "$ERR_LIMIT: $message" } }

@@ -1,0 +1,1466 @@
+namespace text
+
+// Text layout over shaped paragraphs (shape.blood): measuring, greedy line breaking at the
+// opportunities Unicode gives (UAX #14), bidi reordering per line, alignment, ellipsis and
+// decorations. All widths are em advances from the font times the font size, plus letter spacing.
+
+/// The fonts, and what shaping and laying out text keeps, owned by the renderer. A
+/// thread that lays out text has its own, from text_for_maker.
+pub struct Text {
+    pub fonts: FontStore = FontStore {}
+    pub shaper: Shaper = Shaper {}
+    pub scratch: TextScratch = TextScratch {}
+    pub edit: TextEdit = TextEdit {}
+    /// Text measured or laid out since the caller last cleared it was waiting for a font: it is stale
+    /// once FontStore.arrived changes.
+    pub pending: bool = false
+}
+
+pub fn text_for_maker(t: Text) -> Text { Text { fonts: fonts_for_maker(t.fonts) } }
+
+/// Frees what the libraries hold for it, the faces too unless it is a maker's.
+pub fn text_free(mut t: Text) needs { TextLib } {
+    shaper_free(mut t.shaper)
+    fonts_free(mut t.fonts)
+}
+
+priv const ELLIPSIS: str = "…"
+
+// Decoration geometry as Chrome's, the thickness in em.
+priv const DECO_THICKNESS: f32 = 0.1
+/// Of the ascent, from its top.
+priv const STRIKE_POSITION: f32 = 0.6666667
+
+priv const SQRT_3: f32 = 1.7320508
+
+/// Chrome's wave for a line this thick: how long one is, and how far it goes up and down from its
+/// middle. Each is a cubic whose control points are both halfway along it.
+pub fn decoration_wave(thickness: f32) -> (f32, f32) {
+    let thick = std.f32.max(thickness, 1.0)
+    let control = 0.5 + std.f32.floor(3.0 * thick + 1.0)
+    (1.0 + 2.0 * std.f32.floor(2.0 * thick + 1.0), control * SQRT_3 / 6.0)
+}
+
+priv const SLASH: u32 = 0x2f
+priv const WIDTH_TOLERANCE: f32 = 0.01
+
+/// A glyph ready to be placed on a line.
+@derive(Copy)
+priv struct LineItem {
+    id: u32 = 0
+    /// Byte of the text.
+    cluster: u64 = 0
+    /// The "…", which has no cluster.
+    ellipsis: bool = false
+    font: u16 = 0
+    span: u16 = 0
+    level: u8 = 0
+    hidden: bool = false
+    /// False for the ellipsis and atoms, which are not underlined.
+    decorated: bool = false
+    /// px, letter spacing included.
+    advance: f32 = 0.0
+    /// em.
+    offset_x: f32 = 0.0
+    offset_y: f32 = 0.0
+    /// px.
+    size: f32 = 0.0
+    letter: f32 = 0.0
+    /// Baseline raised, px.
+    shift: f32 = 0.0
+    /// 1 + its index in TextScratch.atoms, 0 for a glyph.
+    atom: u64 = 0
+    /// px of the advance the edges of inline boxes take at its sides.
+    left: f32 = 0.0
+    right: f32 = 0.0
+    /// Where it starts on the line.
+    x: f32 = 0.0
+}
+
+/// An atomic inline of the text being laid out (an inline-block, image or svg child), where the text
+/// has U+FFFC. Sizes are of its margin box.
+@derive(Copy)
+pub struct Atom {
+    /// Byte of the text.
+    pub offset: u64 = 0
+    /// The caller's name for it.
+    pub node: u64 = 0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    /// Margin box top to its baseline.
+    pub ascent: f32 = 0.0
+    /// From its margin box to its border box.
+    pub margin_left: f32 = 0.0
+    pub margin_top: f32 = 0.0
+    pub align: Option<design.InlineAlign> = .None
+    /// px its baseline is raised.
+    pub shift: f32 = 0.0
+    /// layout_text's answer: where its border box is in the text's box, unless cut, when its line isn't
+    /// shown.
+    pub cut: bool = false
+    pub line_x: f32 = 0.0
+    pub line_y: f32 = 0.0
+}
+
+/// What a glyph's advance depends on besides the glyph, px, and the inline boxes that start before it
+/// and end after it: the innermost boxes of the glyphs around it and its own, and the px their edges
+/// take.
+@derive(Copy)
+priv struct GlyphMetrics {
+    size: f32 = 0.0
+    letter: f32 = 0.0
+    word: f32 = 0.0
+    before: f32 = 0.0
+    after: f32 = 0.0
+    previous: u16 = 0
+    box: u16 = 0
+    next: u16 = 0
+}
+
+pub struct TextScratch {
+    priv runs: Vec<ShapeRun> = []
+    /// Where each glyph starts from the paragraph's start, and where the last one ends.
+    priv glyph_x: Vec<f32> = []
+    /// Each glyph's when spans set their own (glyph_metrics), else empty.
+    priv metrics: Vec<GlyphMetrics> = []
+    priv items: Vec<LineItem> = []
+    priv order: Vec<u64> = []
+    priv levels: Vec<u8> = []
+    /// Where each line of the paragraph after the first starts.
+    priv breaks: Vec<u64> = []
+    priv trial: Vec<u64> = []
+    /// "…" in the font of the text and of each span.
+    priv ellipses: Vec<(u64, ShapedGlyph)> = []
+    /// The atomic inlines of the text being measured or laid out, by offset, set by the caller.
+    pub atoms: Vec<Atom> = []
+    /// Indents the lines of the paragraph being laid out after its first, px (para_hang).
+    priv hang: f32 = 0.0
+}
+
+/// What the text editor needs of the text being typed in, which layout_text fills when typed_in.
+pub struct TextEdit {
+    /// The caller's name for the text to set typed_in for.
+    pub node: Option<u64> = .None
+    /// The next text laid out is being typed in: it keeps its empty last line.
+    pub typed_in: bool = false
+    /// Where the caret is, and the format the next typed text takes there when it isn't its
+    /// surroundings'.
+    pub typing: Option<(u64, Span)> = .None
+    pub stops: Vec<EditStop> = []
+    pub lines: Vec<EditLine> = []
+}
+
+/// A character's place on its line.
+@derive(Copy, Eq, Show)
+pub struct EditStop {
+    pub offset: u64 = 0
+    pub x0: f32 = 0.0
+    pub x1: f32 = 0.0
+    pub rtl: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub struct EditLine {
+    pub y: f32 = 0.0
+    pub h: f32 = 0.0
+    pub baseline: f32 = 0.0
+    /// Where an empty line's caret goes.
+    pub x: f32 = 0.0
+    pub start: u64 = 0
+    pub end: u64 = 0
+    /// Its stops.
+    pub first: u64 = 0
+    pub count: u64 = 0
+    /// The paragraph's last line: its end is before a '\n' or the text's end.
+    pub para_end: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum BreakKind { Grapheme, Word }
+
+/// For each byte of a text, 0 when a character, as its readers see them, or a word ends there (UAX #29).
+pub fn text_breaks(text: str, kind: BreakKind) -> Vec<u8> needs { TextLib } {
+    let breaks: Vec<u8> = std.Vec.filled(text.len(), 0)
+    if text.is_empty() { return breaks }
+    match kind {
+        .Grapheme => TextLib.graphemebreaks(text, mut breaks),
+        .Word => TextLib.wordbreaks(text, mut breaks),
+    }
+    breaks
+}
+
+/// The atom whose U+FFFC is at a byte of the text.
+priv fn atom_at(atoms: [Atom], offset: u64) -> Option<u64> {
+    let low: u64 = 0
+    let high = atoms.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if atoms[mid].offset < offset { low = mid + 1 } else { high = mid }
+    }
+    if low < atoms.len() && atoms[low].offset == offset { .Some(low) } else { .None }
+}
+
+/// A glyph's advance, px: an atom's width where the text has one.
+@inline
+priv fn object_adv(atoms: [Atom], glyph: ShapedGlyph, para_from: u64, advance: f32) -> f32 {
+    if !glyph.has(OBJECT) { return advance }
+    if atom_at(atoms, para_from + glyph.cluster.to_u64()) is .Some(atom) { atoms[atom].w } else { 0.0 }
+}
+
+/// Where the paragraph from a byte ends. Paragraphs are separated by '\n'; the text after a final
+/// '\n' is an empty paragraph.
+priv fn para_end(text: [u8], from: u64) -> u64 {
+    let at = from
+    while at < text.len() && text[at] != '\n' { at += 1 }
+    at
+}
+
+/// Shapes text[from:to] of a node with the font of each span (or the node's font).
+priv fn shape_node_para(mut t: Text, info: TextInfo, from: u64, to: u64) -> Shaped needs { TextLib } {
+    if from == to { return Shaped {} }
+
+    let size = to - from
+    let has_letter_spacing = info.letter_spacing != 0.0
+    t.scratch.runs.clear()
+    for span in info.spans {
+        if span.letter != 0.0 { has_letter_spacing = true }
+
+        let run_from = std.num.max(span.start.to_u64(), from) - from
+        let run_to = std.num.min(span.end.to_u64(), to)
+        if run_to <= from + run_from { continue }
+
+        run_to -= from
+        let last = t.scratch.runs.len()
+        let same_style = last > 0 && t.scratch.runs[last - 1].font == span.font.to_u64() && t.scratch.runs[last - 1].features == span.features
+        if same_style {
+            t.scratch.runs[last - 1].to = run_to
+        } else {
+            t.scratch.runs.push(ShapeRun { from: run_from, to: run_to, font: span.font.to_u64(), features: span.features })
+        }
+    }
+    let count = t.scratch.runs.len()
+    if count == 0 {
+        t.scratch.runs.push(ShapeRun { to: size, font: info.font.to_u64(), features: info.features })
+    } else {
+        t.scratch.runs[0].from = 0
+        t.scratch.runs[count - 1].to = size
+    }
+
+    let text: [u8] = info.text
+    let shaped = shape_paragraph(mut t.fonts, mut t.shaper, text[from..to], t.scratch.runs, has_letter_spacing, info.direction)
+    if shaped.pending { t.pending = true }
+    shaped
+}
+
+/// The span holding a byte of the text; cursor walks them in order.
+priv fn span_at(spans: [Span], mut cursor: u64, offset: u64) -> u64 {
+    if spans.len() == 0 { return 0 }
+
+    let at = offset.to_u32()
+    if cursor >= spans.len() || at < spans[cursor].start { cursor = 0 }
+    while cursor + 1 < spans.len() && at >= spans[cursor].end { cursor += 1 }
+    cursor
+}
+
+@inline
+priv fn text_metrics(info: TextInfo) -> GlyphMetrics {
+    GlyphMetrics { size: info.font_size, letter: info.letter_spacing, word: info.word_spacing }
+}
+
+@inline
+priv fn span_metrics(span: Span) -> GlyphMetrics { GlyphMetrics { size: span.size, letter: span.letter, word: span.word } }
+
+/// Whether the inline box `outer` (1 + its index) is `inner` or around it.
+pub fn inline_box_holds(info: TextInfo, outer: u16, inner: u16) -> bool {
+    let box = inner
+    while box != 0 {
+        if box == outer { return true }
+        box = info.boxes[box.to_u64() - 1].parent
+    }
+    false
+}
+
+@derive(Copy, Eq)
+priv enum Side { Left, Right }
+
+/// The px the edges of a box and the boxes around it take on a side, up to the one that also holds the
+/// text beyond that side, which is in `beyond`.
+priv fn inline_box_edge(info: TextInfo, box: u16, beyond: u16, side: Side) -> f32 {
+    let edge: f32 = 0.0
+    let held = box
+    while held != 0 && !inline_box_holds(info, held, beyond) {
+        let holder = info.boxes[held.to_u64() - 1]
+        edge += if side == .Left { holder.margin_left + holder.padding[3] } else { holder.margin_right + holder.padding[1] }
+        held = holder.parent
+    }
+    edge
+}
+
+/// Gives each glyph of a paragraph the edges of the inline boxes around it.
+priv fn box_edges_set(info: TextInfo, glyphs: [ShapedGlyph], para_from: u64, para_to: u64, mut metrics: Vec<GlyphMetrics>) {
+    let cursor: u64 = 0
+    for i in 0..glyphs.len() {
+        let at = span_at(info.spans, mut cursor, para_from + glyphs[i].cluster.to_u64())
+        let span = info.spans[at]
+        let previous = span.box
+        let next = span.box
+        if i > 0 {
+            previous = metrics[i - 1].box
+            metrics[i - 1].next = span.box
+        } else if para_from <= span.start.to_u64() {
+            previous = if at > 0 { info.spans[at - 1].box } else { 0 }
+        }
+        if i == glyphs.len() - 1 && para_to >= span.end.to_u64() {
+            next = if at + 1 < info.spans.len() { info.spans[at + 1].box } else { 0 }
+        }
+        metrics[i].previous = previous
+        metrics[i].box = span.box
+        metrics[i].next = next
+    }
+
+    for metric in mut metrics {
+        metric.before = inline_box_edge(info, metric.box, metric.previous, .Left)
+        metric.after = inline_box_edge(info, metric.box, metric.next, .Right)
+    }
+}
+
+/// Fills scratch.metrics with each glyph's metrics when spans set some of their own; empty when every
+/// glyph has the text's.
+priv fn glyph_metrics(mut scratch: TextScratch, info: TextInfo, glyphs: [ShapedGlyph], para_from: u64, para_to: u64) {
+    scratch.metrics.clear()
+    let varied = for span in info.spans {
+        if span.box != 0 || span.size != info.font_size || span.letter != info.letter_spacing || span.word != info.word_spacing { break true }
+    } else { false }
+    if !varied { return }
+
+    let cursor: u64 = 0
+    for glyph in glyphs {
+        scratch.metrics.push(span_metrics(info.spans[span_at(info.spans, mut cursor, para_from + glyph.cluster.to_u64())]))
+    }
+    if info.boxes.len() > 0 { box_edges_set(info, glyphs, para_from, para_to, mut scratch.metrics) }
+}
+
+@inline
+priv fn metrics_at(metrics: [GlyphMetrics], i: u64, base: GlyphMetrics) -> GlyphMetrics {
+    if metrics.len() > 0 { metrics[i] } else { base }
+}
+
+/// Advance of glyph i in px: letter spacing goes after the last glyph of each character.
+@inline
+pub fn glyph_adv(glyphs: [ShapedGlyph], i: u64, size: f32, letter_spacing: f32, word_spacing: f32) -> f32 {
+    let advance = glyphs[i].advance * size
+    if letter_spacing != 0.0 && (i + 1 == glyphs.len() || glyphs[i + 1].has(GRAPHEME_START)) { advance += letter_spacing }
+    if glyphs[i].has(WORD_SEP) { advance += word_spacing }
+    advance
+}
+
+/// Glyph i's advance with the inline box edges and atom it stands for.
+@inline
+priv fn laid_adv(scratch: TextScratch, glyphs: [ShapedGlyph], i: u64, para_from: u64, base: GlyphMetrics) -> f32 {
+    let own = metrics_at(scratch.metrics, i, base)
+    let advance = glyph_adv(glyphs, i, own.size, own.letter, own.word)
+    object_adv(scratch.atoms, glyphs[i], para_from, advance) + own.before + own.after
+}
+
+/// The width of a control's size probe, as Chrome sizes a field: its first line (cols characters, the
+/// last one wide) at the rounded advance of each. Text fields and textareas size by their size or cols
+/// attribute this way.
+priv fn probe_width(mut t: Text, info: TextInfo) -> f32 needs { TextLib } {
+    let to = para_end(info.text, 0)
+    let shaped = shape_node_para(mut t, info, 0, to)
+    let glyphs = shaped_glyphs(t.shaper, shaped)
+    if glyphs.len() == 0 { return 0.0 }
+
+    let last = glyphs.len() - 1
+    glyph_metrics(mut t.scratch, info, glyphs, 0, to)
+    let base = text_metrics(info)
+    let first_own = metrics_at(t.scratch.metrics, 0, base)
+    let last_own = metrics_at(t.scratch.metrics, last, base)
+    let average = std.f32.round(glyph_adv(glyphs, 0, first_own.size, first_own.letter, 0.0))
+    let widest = std.f32.round(glyph_adv(glyphs, last, last_own.size, last_own.letter, 0.0))
+    last.to_f32() * average + widest
+}
+
+/// Widest hard line (only '\n' breaks), i.e. the max-content width. Reads scratch.atoms.
+pub fn text_max_content(mut t: Text, info: TextInfo) -> f32 needs { TextLib } {
+    if info.size_probe { return probe_width(mut t, info) }
+
+    let text: [u8] = info.text
+    let base = text_metrics(info)
+    let widest: f32 = 0.0
+    let from: u64 = 0
+    while from <= text.len() {
+        let to = para_end(text, from)
+        let shaped = shape_node_para(mut t, info, from, to)
+        let glyphs = shaped_glyphs(t.shaper, shaped)
+        glyph_metrics(mut t.scratch, info, glyphs, from, to)
+
+        let pen_x: f32 = 0.0
+        let ink: f32 = 0.0
+        for i in 0..glyphs.len() {
+            pen_x += laid_adv(t.scratch, glyphs, i, from, base)
+            if !glyphs[i].has(SPACE) { ink = pen_x }
+        }
+        if from == 0 && ink > 0.0 { ink += info.indent_px }
+        widest = std.f32.max(widest, ink)
+        from = to + 1
+    }
+    if info.round_up { std.f32.ceil(widest) } else { widest }
+}
+
+/// Widest piece that never breaks, i.e. the min-content width. Text that never wraps is as wide as its
+/// max-content, which the caller has. Reads scratch.atoms.
+pub fn text_min_content(mut t: Text, info: TextInfo, max_content: f32) -> f32 needs { TextLib } {
+    if info.size_probe || info.max_lines == 1 || info.nowrap { return max_content }
+
+    let text: [u8] = info.text
+    let base = text_metrics(info)
+    let widest: f32 = 0.0
+    let from: u64 = 0
+    while from <= text.len() {
+        let to = para_end(text, from)
+        let shaped = shape_node_para(mut t, info, from, to)
+        let glyphs = shaped_glyphs(t.shaper, shaped)
+        glyph_metrics(mut t.scratch, info, glyphs, from, to)
+
+        let para = text[from..to]
+        let pen_x: f32 = 0.0
+        let ink: f32 = 0.0
+        for i in 0..glyphs.len() {
+            let anywhere = info.wrap.overflow_wrap == .Anywhere && glyphs[i].has(GRAPHEME_START) && !glyphs[i].has(SPACE)
+            if i > 0 && (anywhere || can_break_before(glyphs, para, i, info.wrap.word_break)) {
+                widest = std.f32.max(widest, ink)
+                pen_x = 0.0
+                ink = 0.0
+            }
+            pen_x += laid_adv(t.scratch, glyphs, i, from, base)
+            if !glyphs[i].has(SPACE) { ink = pen_x }
+        }
+        widest = std.f32.max(widest, ink)
+        from = to + 1
+    }
+    widest
+}
+
+/// How far a baseline is raised by vertical-align, px: a length, or for the keywords, where Chrome puts
+/// a box of `font` at `size` against the text's font metrics.
+priv fn align_shift(mut fonts: FontStore, info: TextInfo, align: Option<design.InlineAlign>, shift: f32, font: u16, size: f32) -> f32 needs { TextLib } {
+    let .Some(keyword) = align else { return shift }
+
+    let parent = font_metrics(mut fonts, info.font.to_u64())
+    let child = font_metrics(mut fonts, font.to_u64())
+    let child_ascent = std.f32.round(child.ascent * size)
+    let child_descent = std.f32.round(child.descent * size)
+    match keyword {
+        .Middle => std.f32.round(x_height(mut fonts, info.font.to_u64()) * info.font_size) / 2.0 - (child_ascent - child_descent) / 2.0,
+        .TextTop => std.f32.round(parent.ascent * info.font_size) - child_ascent,
+        .TextBottom => child_descent - std.f32.round(parent.descent * info.font_size),
+        // Placed once the line box is known (emit_line).
+        .Top | .Bottom => 0.0,
+    }
+}
+
+priv fn span_shift(mut fonts: FontStore, info: TextInfo, span: Span) -> f32 needs { TextLib } {
+    align_shift(mut fonts, info, span.align, span.shift, span.font, span.size)
+}
+
+@inline
+priv fn aligns_to_line(align: Option<design.InlineAlign>) -> bool {
+    match align { .Some(keyword) => keyword == .Top || keyword == .Bottom, .None => false }
+}
+
+/// How far an atom's margin box reaches above and below the line's baseline; `.None` for one aligned to
+/// the line's top or bottom, placed once the line is known. Its keywords align it against its parent
+/// inline box: its span's font, raised by the span's shift.
+priv fn atom_extent(mut fonts: FontStore, info: TextInfo, atom: Atom, item: LineItem) -> Option<(f32, f32)> needs { TextLib } {
+    let font = info.font.to_u64()
+    let size = info.font_size
+    if info.spans.len() > 0 {
+        let span = info.spans[item.span.to_u64()]
+        font = span.font.to_u64()
+        size = span.size
+    }
+
+    let above = match atom.align {
+        .None => atom.ascent + atom.shift,
+        .Some(keyword) => match keyword {
+            .Top | .Bottom => { return .None }
+            // Unlike a span's, in LayoutUnits from the unrounded x-height.
+            .Middle => std.f32.floor((atom.h + x_height(mut fonts, font) * size) / 2.0 * 64.0) / 64.0,
+            .TextTop => std.f32.round(font_metrics(mut fonts, font).ascent * size),
+            .TextBottom => atom.h - std.f32.round(font_metrics(mut fonts, font).descent * size),
+        },
+    }
+    above += item.shift
+    .Some((above, atom.h - above))
+}
+
+/// A span's inline box above and below its baseline: its font at its size, a unitless line height
+/// scaled to that size.
+priv fn span_extent(mut fonts: FontStore, info: TextInfo, span: Span, line_height: f32) -> (f32, f32) needs { TextLib } {
+    let own_height = if span.line_height_own {
+        if span.line_height_px { span.line_height } else { std.f32.floor(span.line_height * span.size * 64.0) / 64.0 }
+    } else if info.line_height_px {
+        line_height
+    } else {
+        line_height * span.size / std.f32.max(info.font_size, 1e-3)
+    }
+    line_extent(font_metrics(mut fonts, span.font.to_u64()), span.size, own_height)
+}
+
+/// A font's part of a line box above and below the baseline. CSS half-leading centers the
+/// ascent+descent box (each rounded to whole px, like Blink) in the line height; line_height 0 is
+/// line-height: normal, the font's ascent + descent + line gap.
+priv fn line_extent(metrics: FontMetrics, size: f32, line_height: f32) -> (f32, f32) {
+    let ascent = std.f32.round(metrics.ascent * size)
+    let descent = std.f32.round(metrics.descent * size)
+    let height = if line_height > 0.0 { line_height } else { ascent + descent + std.f32.round(metrics.line_gap * size) }
+    let above = std.f32.floor((height - (ascent + descent)) * 0.5) + ascent
+    (above, height - above)
+}
+
+/// The line box of items: with line-height normal it fits the font of the text and of each span on the
+/// line, as Chrome's inline boxes do. Fallback faces stand in for OS fonts whose metrics differ (Noto
+/// Sans Symbols is twice Inter's height), so they do not count.
+priv fn line_box(mut fonts: FontStore, info: TextInfo, atoms: [Atom], items: [LineItem], line_height: f32) -> (f32, f32) needs { TextLib } {
+    let (above, below) = line_extent(font_metrics(mut fonts, info.font.to_u64()), info.font_size, line_height)
+
+    // Each atom's margin box, and each span's inline box raised by its baseline shift. Those aligned to
+    // the line's top or bottom come after (emit_line).
+    let last_span: Option<u16> = .None
+    for item in items {
+        if item.atom > 0 && atom_extent(mut fonts, info, atoms[item.atom - 1], item) is .Some(extent) {
+            above = std.f32.max(above, extent.0)
+            below = std.f32.max(below, extent.1)
+        }
+        if info.spans.len() == 0 || last_span == .Some(item.span) { continue }
+
+        last_span = .Some(item.span)
+        let span = info.spans[item.span.to_u64()]
+        let plain = span.size == info.font_size && span.shift == 0.0 && span.align is .None && !span.line_height_own
+        if (line_height > 0.0 && plain) || aligns_to_line(span.align) { continue }
+
+        let extent = span_extent(mut fonts, info, span, line_height)
+        let shift = span_shift(mut fonts, info, span)
+        above = std.f32.max(above, extent.0 + shift)
+        below = std.f32.max(below, extent.1 - shift)
+    }
+    (above, below)
+}
+
+/// How a text is laid out, for the functions below.
+@derive(Copy)
+priv struct Job {
+    box_w: f32 = 0.0
+    line_height: f32 = 0.0
+    wrap: bool = false
+    /// 0 for no limit.
+    max_lines: u64 = 0
+    /// The text's first line in TextOutput.lines.
+    line_first: u64 = 0
+}
+
+/// Greedy line breaking (wrap_lines), with word-break, overflow-wrap and text-wrap-style. max_lines 1
+/// is `white-space: nowrap; text-overflow: ellipsis`; max_lines n > 1 is `-webkit-line-clamp: n`. Adds
+/// glyphs, lines and decorations to `out`, and places scratch.atoms.
+pub fn layout_text(mut t: Text, info: TextInfo, box_w: f32, wrap: bool, mut out: TextOutput) -> TextLaid needs { TextLib } {
+    let laid = TextLaid {
+        glyph_first: out.glyphs.len().to_u32(),
+        line_first: out.lines.len().to_u32(),
+        decoration_first: out.decorations.len().to_u32(),
+    }
+    for atom in mut t.scratch.atoms { atom.cut = true }
+    if t.edit.typed_in {
+        t.edit.stops.clear()
+        t.edit.lines.clear()
+    }
+
+    // Like an empty element in CSS, an empty text has no line box, unless it is being typed in.
+    let text: [u8] = info.text
+    if text.len() == 0 && !t.edit.typed_in { return laid }
+
+    // 0: normal. In 1/64 px like Blink, which floors a multiple; a px line height stored as a ratio is
+    // rounded, so it comes back whole.
+    let line_height = info.line_height * info.font_size * 64.0
+    line_height = (if info.line_height_px { std.f32.round(line_height) } else { std.f32.floor(line_height + 1e-3) }) / 64.0
+    let job = Job {
+        box_w,
+        line_height,
+        wrap: wrap && info.max_lines != 1 && !info.nowrap,
+        max_lines: info.max_lines.to_u64(),
+        line_first: out.lines.len(),
+    }
+
+    if info.max_lines > 0 { ellipses_shape(mut t, info) }
+
+    // As in CSS, a final line break ends its line without starting another; while typing, the caret
+    // needs that line.
+    let laid_out = text.len()
+    if !t.edit.typed_in && text[laid_out - 1] == '\n' { laid_out -= 1 }
+
+    let from: u64 = 0
+    while from <= laid_out {
+        let to = para_end(text[0..laid_out], from)
+        let shaped = shape_node_para(mut t, info, from, to)
+        if layout_para(mut t, info, job, shaped, from, to, mut out) { break }
+        from = to + 1
+    }
+
+    laid.glyph_count = out.glyphs.len().to_u32() - laid.glyph_first
+    laid.line_count = out.lines.len().to_u32() - laid.line_first
+    laid.decoration_count = out.decorations.len().to_u32() - laid.decoration_first
+    if laid.line_count == 0 { return laid }
+
+    if info.trim[0] != .None || info.trim[1] != .None { text_lines_trim(mut t, info, laid, mut out) }
+
+    let last_line = out.lines[out.lines.len() - 1]
+    laid.height = last_line.y + last_line.h
+    laid
+}
+
+/// Cuts the top of a text's first line and the bottom of its last to the edges text-box-trim asks for,
+/// in the text's own font.
+priv fn text_lines_trim(mut t: Text, info: TextInfo, laid: TextLaid, mut out: TextOutput) needs { TextLib } {
+    let metrics = font_metrics(mut t.fonts, info.font.to_u64())
+    let first = laid.line_first.to_u64()
+    let last = out.lines.len() - 1
+
+    if info.trim[1] != .None {
+        let below = edge_height(mut t.fonts, info, info.trim[1], metrics.descent)
+        out.lines[last].h = out.lines[last].baseline - out.lines[last].y + below
+    }
+    if info.trim[0] == .None { return }
+
+    let above = edge_height(mut t.fonts, info, info.trim[0], metrics.ascent)
+    let cut = out.lines[first].baseline - out.lines[first].y - above
+    out.lines[first].h -= cut
+    for i in first..out.lines.len() {
+        out.lines[i].baseline -= cut
+        if i > first { out.lines[i].y -= cut }
+    }
+    for i in laid.glyph_first.to_u64()..out.glyphs.len() { out.glyphs[i].y -= cut }
+    for i in laid.decoration_first.to_u64()..out.decorations.len() {
+        out.decorations[i].y -= cut
+        out.decorations[i].skip_y -= cut
+    }
+    for atom in mut t.scratch.atoms { atom.line_y -= cut }
+}
+
+priv fn edge_height(mut fonts: FontStore, info: TextInfo, edge: design.TextEdge, text_edge: f32) -> f32 needs { TextLib } {
+    match edge {
+        .None | .Text => std.f32.round(text_edge * info.font_size),
+        .Cap => cap_height(mut fonts, info.font.to_u64()) * info.font_size,
+        .Ex => x_height(mut fonts, info.font.to_u64()) * info.font_size,
+        .Alphabetic => 0.0,
+    }
+}
+
+/// Shapes the "…" of the text's font and its spans' up front.
+priv fn ellipses_shape(mut t: Text, info: TextInfo) needs { TextLib } {
+    t.scratch.ellipses.clear()
+    ellipsis_add(mut t, info.font.to_u64())
+    for span in info.spans { ellipsis_add(mut t, span.font.to_u64()) }
+}
+
+priv fn ellipsis_add(mut t: Text, font: u64) needs { TextLib } {
+    for known in t.scratch.ellipses { if known.0 == font { return } }
+
+    let shaped = shape_plain(mut t.fonts, mut t.shaper, font, ELLIPSIS)
+    if shaped.pending { t.pending = true }
+    let glyph = if shaped.count > 0 { t.shaper.pool[shaped.first] } else { ShapedGlyph {} }
+    t.scratch.ellipses.push((font, glyph))
+}
+
+priv fn ellipsis_glyph(ellipses: [(u64, ShapedGlyph)], font: u64) -> ShapedGlyph {
+    for known in ellipses { if known.0 == font { return known.1 } }
+    ShapedGlyph {}
+}
+
+/// Lays out one paragraph; returns whether the line limit was reached.
+priv fn layout_para(mut t: Text, info: TextInfo, job: Job, shaped: Shaped, from: u64, to: u64, mut out: TextOutput) -> bool needs { TextLib } {
+    let text: [u8] = info.text
+    let para = text[from..to]
+    let glyphs = shaped_glyphs(t.shaper, shaped)
+    glyph_metrics(mut t.scratch, info, glyphs, from, to)
+
+    let base = text_metrics(info)
+    let x: f32 = 0.0
+    t.scratch.glyph_x.clear()
+    t.scratch.glyph_x.push(x)
+    for i in 0..glyphs.len() {
+        x += laid_adv(t.scratch, glyphs, i, from, base)
+        t.scratch.glyph_x.push(x)
+    }
+
+    let indent = if out.lines.len() == job.line_first { first_line_indent(info, job.box_w) } else { 0.0 }
+    t.scratch.hang = if info.lists && job.wrap { para_hang(glyphs, t.scratch.glyph_x, info.text[from..to], job.box_w) } else { 0.0 }
+    t.scratch.breaks.clear()
+    if job.wrap { wrap_lines(mut t.scratch, glyphs, para, job.box_w, indent, info.wrap) }
+
+    let line = Line { para_from: from, para_to: to, base_level: shaped.base_level }
+    for i in 0..t.scratch.breaks.len() {
+        line.to = t.scratch.breaks[i]
+        line.ellipsis = out.lines.len() - job.line_first + 1 == job.max_lines
+        emit_line(mut t.fonts, mut t.scratch, mut t.edit, info, job, glyphs, line, mut out)
+        if line.ellipsis { return true }
+        line.from = line.to
+    }
+
+    let line_count = out.lines.len() - job.line_first
+    let last_indent = if line.from > 0 { t.scratch.hang } else if line_count == 0 { indent } else { 0.0 }
+    let overflows = line_ink(t.scratch.glyph_x, glyphs, line.from, glyphs.len()) > job.box_w - last_indent + WIDTH_TOLERANCE
+    let limit_reached = false
+    if to < text.len() {
+        limit_reached = line_count + 1 == job.max_lines
+        line.ellipsis = limit_reached && (to + 1 < text.len() || overflows)
+    } else {
+        line.ellipsis = info.max_lines == 1 && overflows
+    }
+    line.to = glyphs.len()
+    line.paragraph_end = true
+    emit_line(mut t.fonts, mut t.scratch, mut t.edit, info, job, glyphs, line, mut out)
+    limit_reached
+}
+
+/// Puts in scratch.breaks where each line after the first starts, for lines box_w wide: the first one
+/// indented by indent and the others by hang. text-wrap: balance narrows the lines as far as it can
+/// without adding one, as Chrome does for up to 6 lines; pretty keeps a lone word off the last line.
+priv fn wrap_lines(mut scratch: TextScratch, glyphs: [ShapedGlyph], para: [u8], box_w: f32, indent: f32, wrap: design.TextWrap) {
+    let max_w = box_w - scratch.hang + WIDTH_TOLERANCE
+    greedy_breaks(scratch.glyph_x, glyphs, para, max_w, box_w - indent + WIDTH_TOLERANCE, wrap, mut scratch.breaks)
+    let lines = scratch.breaks.len() + 1
+    if lines < 2 { return }
+
+    match wrap.style {
+        .Auto => {}
+        .Balance => {
+            if lines > 6 { return }
+
+            let high = balanced_width(mut scratch, glyphs, para, box_w, indent, wrap, lines)
+            scratch.breaks.clear()
+            greedy_breaks(scratch.glyph_x, glyphs, para, high + WIDTH_TOLERANCE, high - indent + WIDTH_TOLERANCE, wrap, mut scratch.breaks)
+        }
+        .Pretty => {
+            let last_start = scratch.breaks[lines - 2]
+            let prev_start = if lines > 2 { scratch.breaks[lines - 3] } else { 0 }
+            for i in last_start + 1..glyphs.len() {
+                if can_break_before(glyphs, para, i, wrap.word_break) { return }
+            }
+
+            let moved: Option<u64> = .None
+            for i in prev_start + 1..last_start {
+                if can_break_before(glyphs, para, i, wrap.word_break) { moved = .Some(i) }
+            }
+            if moved is .Some(at) && line_ink(scratch.glyph_x, glyphs, at, glyphs.len()) <= box_w + WIDTH_TOLERANCE {
+                scratch.breaks[lines - 2] = at
+            }
+        }
+    }
+}
+
+/// The narrowest box, to half a px, that takes no more lines.
+priv fn balanced_width(mut scratch: TextScratch, glyphs: [ShapedGlyph], para: [u8], box_w: f32, indent: f32, wrap: design.TextWrap, lines: u64) -> f32 {
+    // No narrower than the longest word: past that it would only overflow.
+    let word: f32 = 0.0
+    if wrap.overflow_wrap == .Normal {
+        let word_start: u64 = 0
+        for i in 1..=glyphs.len() {
+            if i < glyphs.len() && !can_break_before(glyphs, para, i, wrap.word_break) { continue }
+            word = std.f32.max(word, line_ink(scratch.glyph_x, glyphs, word_start, i))
+            word_start = i
+        }
+    }
+
+    let low = std.f32.min(word, box_w)
+    let high = box_w
+    while high - low > 0.5 {
+        let mid = (low + high) / 2.0
+        scratch.trial.clear()
+        greedy_breaks(scratch.glyph_x, glyphs, para, mid + WIDTH_TOLERANCE, mid - indent + WIDTH_TOLERANCE, wrap, mut scratch.trial)
+        if scratch.trial.len() + 1 <= lines { high = mid } else { low = mid }
+    }
+    high
+}
+
+/// Breaks each line at the last opportunity that fits max_w. A word wider than a line overflows, unless
+/// overflow-wrap lets it break between any two characters.
+priv fn greedy_breaks(glyph_x: [f32], glyphs: [ShapedGlyph], para: [u8], max_w: f32, first_max_w: f32, wrap: design.TextWrap, mut breaks: Vec<u64>) {
+    let line_start: u64 = 0
+    let break_at: u64 = 0
+    let line_max = first_max_w
+    for i in 0..glyphs.len() {
+        if i > line_start && can_break_before(glyphs, para, i, wrap.word_break) { break_at = i }
+        if glyphs[i].has(SPACE) || glyph_x[i + 1] - glyph_x[line_start] <= line_max { continue }
+
+        if break_at <= line_start {
+            if wrap.overflow_wrap == .Normal { continue }
+
+            break_at = i
+            while break_at > line_start && !glyphs[break_at].has(GRAPHEME_START) { break_at -= 1 }
+            // A character wider than the line stays on it alone.
+            if break_at <= line_start {
+                break_at = i + 1
+                while break_at < glyphs.len() && !glyphs[break_at].has(GRAPHEME_START) { break_at += 1 }
+                if break_at >= glyphs.len() { continue }
+            }
+        }
+
+        breaks.push(break_at)
+        line_start = break_at
+        break_at = 0
+        line_max = max_w
+    }
+}
+
+/// A line break opportunity before glyph i, which isn't the first. word-break: break-all breaks between
+/// any two letters or digits; keep-all never does, even in CJK text.
+priv fn can_break_before(glyphs: [ShapedGlyph], para: [u8], i: u64, word_break: design.WordBreak) -> bool {
+    let glyph = glyphs[i]
+    let soft = glyph.has(BREAK_BEFORE)
+    // Like Blink, never after a slash before a letter, so URLs and paths keep together.
+    if soft && char_in(para, glyphs[i - 1].cluster) == SLASH && design.is_letter(char_in(para, glyph.cluster)) { return false }
+
+    match word_break {
+        .Normal => soft,
+        .BreakAll => soft || (glyph.has(GRAPHEME_START) && in_word(para, glyphs, i)),
+        .KeepAll => soft && !in_word(para, glyphs, i),
+    }
+}
+
+/// Whether the characters before and at glyph i are letters or digits.
+priv fn in_word(para: [u8], glyphs: [ShapedGlyph], i: u64) -> bool {
+    design.is_letter_or_digit(char_in(para, glyphs[i].cluster)) && design.is_letter_or_digit(char_in(para, glyphs[i - 1].cluster))
+}
+
+@inline
+priv fn char_in(para: [u8], cluster: u32) -> u32 {
+    let at = cluster.to_u64()
+    if at < para.len() { char_at(para, at).0 } else { 0 }
+}
+
+/// Width of glyphs[from:to] up to its last non-space glyph, letter spacing included.
+priv fn line_ink(glyph_x: [f32], glyphs: [ShapedGlyph], from: u64, to: u64) -> f32 {
+    glyph_x[spaces_before(glyphs, from, to)] - glyph_x[from]
+}
+
+/// Where the spaces that end glyphs[from:to] start.
+priv fn spaces_before(glyphs: [ShapedGlyph], from: u64, to: u64) -> u64 {
+    let end = to
+    while end > from && glyphs[end - 1].has(SPACE) { end -= 1 }
+    end
+}
+
+/// text-indent in px for the text's first line, `box_w` wide.
+pub fn first_line_indent(info: TextInfo, box_w: f32) -> f32 { info.indent_px + info.indent_pct * box_w }
+
+/// A marker wider than this part of its text doesn't indent the lines after it.
+priv const MAX_HANG: f32 = 0.5
+
+/// How far the lines a list item wraps to are indented: the width of its marker.
+priv fn para_hang(glyphs: [ShapedGlyph], glyph_x: [f32], para: str, box_w: f32) -> f32 {
+    let marker = design.line_marker(para)
+    if marker.length == 0 { return 0.0 }
+
+    for i in 0..glyphs.len() {
+        if glyphs[i].level & 1 == 1 { return 0.0 }
+        if glyphs[i].cluster.to_u64() < marker.length { continue }
+
+        return if glyph_x[i] > box_w * MAX_HANG { 0.0 } else { glyph_x[i] }
+    }
+    0.0
+}
+
+/// One line to lay out: glyphs from:to of a paragraph.
+@derive(Copy)
+priv struct Line {
+    para_from: u64 = 0
+    para_to: u64 = 0
+    base_level: u8 = 0
+    from: u64 = 0
+    to: u64 = 0
+    /// The line is cut so that it plus "…" fits the box (CSS text-overflow: ellipsis).
+    ellipsis: bool = false
+    paragraph_end: bool = false
+}
+
+/// A paragraph's last line, and the one before a forced break, takes text-align-last.
+priv fn line_align(info: TextInfo, paragraph_end: bool) -> design.TextAlign {
+    if !paragraph_end { return info.align }
+
+    match info.align_last {
+        .Auto => if info.align == .Justify { .Left } else { info.align },
+        .Left => .Left,
+        .Center => .Center,
+        .Right => .Right,
+        .Justify => .Justify,
+    }
+}
+
+/// Lays out one line, in visual order.
+priv fn emit_line(mut fonts: FontStore, mut scratch: TextScratch, mut edit: TextEdit, info: TextInfo, job: Job, glyphs: [ShapedGlyph], line: Line, mut out: TextOutput) needs { TextLib } {
+    let width = line_ink(scratch.glyph_x, glyphs, line.from, line.to)
+    let first_line = out.lines.len() == job.line_first
+    let indent = if line.from > 0 { scratch.hang } else if first_line { first_line_indent(info, job.box_w) } else { 0.0 }
+    let avail = job.box_w - indent
+
+    // The spaces a line breaks at hang; an ellipsis goes right after its last word.
+    let end = line.to
+    if !line.ellipsis || line.to < glyphs.len() { end = spaces_before(glyphs, line.from, line.to) }
+
+    let ellipsis = LineItem {}
+    if line.ellipsis {
+        ellipsis = ellipsis_item(scratch, info, glyphs, line)
+        end = ellipsis_cut(scratch.glyph_x, glyphs, line.from, end, avail - ellipsis.advance)
+    }
+
+    // text-align: justify spreads the words of the line, which then starts.
+    let align = line_align(info, line.paragraph_end)
+    let justify_extra: f32 = 0.0
+    if align == .Justify && !line.ellipsis && width < avail {
+        let words: u64 = 0
+        for i in line.from..end { if glyphs[i].has(WORD_SEP) { words += 1 } }
+        if words > 0 { justify_extra = (avail - width) / words.to_f32() }
+    }
+
+    items_set(mut fonts, mut scratch, info, glyphs, line, end, justify_extra)
+    if line.ellipsis {
+        for item in scratch.items { if !item.hidden { ellipsis.span = item.span } }
+        scratch.items.push(ellipsis)
+    }
+
+    let top: f32 = 0.0
+    if !first_line {
+        let previous = out.lines[out.lines.len() - 1]
+        top = previous.y + previous.h
+    }
+    let (above, below) = line_box(mut fonts, info, scratch.atoms, scratch.items, job.line_height)
+    if edit.typed_in && glyphs.len() == 0 && edit.typing is .Some(typing) && typing.0 == line.para_from {
+        let extent = span_extent(mut fonts, info, typing.1, job.line_height)
+        above = std.f32.max(above, extent.0)
+        below = std.f32.max(below, extent.1)
+    }
+    let grown = line_aligned_grow(mut fonts, info, scratch.atoms, mut scratch.items, job.line_height, above, below)
+    above = grown.0
+    below = grown.1
+    let baseline = top + above
+
+    scratch.levels.clear()
+    for item in scratch.items { scratch.levels.push(item.level) }
+    visual_order(scratch.levels, mut scratch.order)
+
+    let first_glyph = out.glyphs.len()
+    let first_decoration = out.decorations.len()
+    let place = Placed { baseline, above, below, line: (out.lines.len() - job.line_first).to_u32() }
+    let pen_x = items_place(mut fonts, mut scratch, info, place, mut out)
+
+    if info.boxes.len() > 0 {
+        // An ellipsis covers a box that goes on past it, which its text clips.
+        let cut_right = if line.ellipsis { job.box_w } else { 0.0 }
+        inline_boxes_place(mut fonts, info, scratch.items, scratch.metrics, line.from, place, cut_right, mut out.decorations)
+    }
+
+    let line_w = if line.ellipsis || justify_extra > 0.0 { pen_x } else { width }
+    let rtl = line.base_level & 1 == 1
+    // A line wider than its box is start aligned, as in CSS.
+    if width > avail + WIDTH_TOLERANCE { align = if rtl { .Right } else { .Left } }
+    let shift_x = match align {
+        .Left | .Justify => indent,
+        .Center => indent + (avail - line_w) * 0.5,
+        .Right => job.box_w - line_w,
+    }
+    if shift_x != 0.0 {
+        for i in first_glyph..out.glyphs.len() { out.glyphs[i].x += shift_x }
+        for i in first_decoration..out.decorations.len() { out.decorations[i].x += shift_x }
+        for item in scratch.items { if item.atom > 0 { scratch.atoms[item.atom - 1].line_x += shift_x } }
+    }
+
+    if edit.typed_in {
+        let capture_to = if line.ellipsis { end } else { line.to }
+        let caret_line = EditLine { y: top, h: above + below, baseline, x: shift_x }
+        text_edit_capture_line(mut edit, scratch, info, glyphs, line, capture_to, end, caret_line)
+    }
+
+    out.lines.push(TextLine {
+        x: shift_x,
+        y: top,
+        w: line_w,
+        h: above + below,
+        baseline,
+        glyph_first: first_glyph.to_u32(),
+        glyph_count: (out.glyphs.len() - first_glyph).to_u32(),
+        start: offset_of(glyphs, line, line.from).to_u32(),
+        end: offset_of(glyphs, line, end).to_u32(),
+        ellipsis: line.ellipsis,
+        rtl,
+    })
+}
+
+/// The byte of the text glyph i starts at, the paragraph's end past the last.
+priv fn offset_of(glyphs: [ShapedGlyph], line: Line, i: u64) -> u64 {
+    if i < glyphs.len() { line.para_from + glyphs[i].cluster.to_u64() } else { line.para_to }
+}
+
+/// The "…" that ends a line, in the font its last glyph's span asks for.
+priv fn ellipsis_item(scratch: TextScratch, info: TextInfo, glyphs: [ShapedGlyph], line: Line) -> LineItem {
+    let font = info.font.to_u64()
+    if line.to > line.from && info.spans.len() > 0 {
+        let cursor: u64 = 0
+        font = info.spans[span_at(info.spans, mut cursor, line.para_from + glyphs[line.to - 1].cluster.to_u64())].font.to_u64()
+    }
+    let glyph = ellipsis_glyph(scratch.ellipses, font)
+    LineItem {
+        id: glyph.id,
+        ellipsis: true,
+        font: glyph.font,
+        level: line.base_level,
+        advance: glyph.advance * info.font_size,
+        offset_x: glyph.offset_x,
+        offset_y: glyph.offset_y,
+        size: info.font_size,
+    }
+}
+
+/// Where glyphs[from:end] are cut to fit a width: between characters, never inside one.
+priv fn ellipsis_cut(glyph_x: [f32], glyphs: [ShapedGlyph], from: u64, end: u64, limit: f32) -> u64 {
+    let cut = from
+    while cut < end && !(glyph_x[cut + 1] - glyph_x[from] > limit + WIDTH_TOLERANCE) { cut += 1 }
+    while cut > from && cut < end && !glyphs[cut].has(GRAPHEME_START) { cut -= 1 }
+    cut
+}
+
+/// The line's items in logical order, but for its ellipsis.
+priv fn items_set(mut fonts: FontStore, mut scratch: TextScratch, info: TextInfo, glyphs: [ShapedGlyph], line: Line, end: u64, justify_extra: f32) needs { TextLib } {
+    scratch.items.clear()
+    let cursor: u64 = 0
+    // Consecutive glyphs of a span share its shift.
+    let shift_of: Option<(u64, f32)> = .None
+    for i in line.from..end {
+        let glyph = glyphs[i]
+        let cluster = line.para_from + glyph.cluster.to_u64()
+        let span = span_at(info.spans, mut cursor, cluster)
+        let item = LineItem {
+            id: glyph.id,
+            cluster,
+            font: glyph.font,
+            span: span.to_u16(),
+            level: glyph.level,
+            hidden: glyph.has(HIDDEN | SPACE),
+            decorated: true,
+            offset_x: glyph.offset_x,
+            offset_y: glyph.offset_y,
+            size: info.font_size,
+            letter: info.letter_spacing,
+        }
+        let word = info.word_spacing
+        if info.spans.len() > 0 {
+            let own = info.spans[span]
+            item.letter = own.letter
+            item.size = own.size
+            word = own.word
+            item.shift = match shift_of {
+                .Some(known) if known.0 == span => known.1,
+                _ => span_shift(mut fonts, info, own),
+            }
+            shift_of = .Some((span, item.shift))
+        }
+
+        item.advance = glyph_adv(glyphs, i, item.size, item.letter, word)
+        if glyph.has(OBJECT) {
+            let atom = atom_at(scratch.atoms, cluster)
+            item.advance = if atom is .Some(at) { scratch.atoms[at].w } else { 0.0 }
+            item.atom = if atom is .Some(at) { at + 1 } else { 0 }
+            item.decorated = false
+        }
+        if glyph.has(WORD_SEP) { item.advance += justify_extra }
+        if info.boxes.len() > 0 {
+            // There are none when a text's boxes are all empty.
+            let edges = metrics_at(scratch.metrics, i, GlyphMetrics {})
+            let ltr = item.level & 1 == 0
+            item.left = if ltr { edges.before } else { edges.after }
+            item.right = if ltr { edges.after } else { edges.before }
+            item.advance += edges.before + edges.after
+        }
+        scratch.items.push(item)
+    }
+}
+
+/// What is aligned to the line's top or bottom grows the line to fit, in order, as in Chrome; then the
+/// spans that are get their shift. Returns the line above and below its baseline.
+priv fn line_aligned_grow(mut fonts: FontStore, info: TextInfo, atoms: [Atom], mut items: Vec<LineItem>, line_height: f32, line_above: f32, line_below: f32) -> (f32, f32) needs { TextLib } {
+    let above = line_above
+    let below = line_below
+    for item in items {
+        let align: Option<design.InlineAlign> = .None
+        let h: f32 = 0.0
+        if item.atom > 0 {
+            align = atoms[item.atom - 1].align
+            h = atoms[item.atom - 1].h
+        } else if info.spans.len() > 0 {
+            let span = info.spans[item.span.to_u64()]
+            align = span.align
+            if aligns_to_line(align) {
+                let extent = span_extent(mut fonts, info, span, line_height)
+                h = extent.0 + extent.1
+            }
+        }
+        if !aligns_to_line(align) || above + below >= h { continue }
+
+        if align == .Some(design.InlineAlign.Top) { below = h - above } else { above = h - below }
+    }
+
+    if info.spans.len() == 0 { return (above, below) }
+    for item in mut items {
+        let span = info.spans[item.span.to_u64()]
+        if item.atom > 0 || !aligns_to_line(span.align) { continue }
+
+        let extent = span_extent(mut fonts, info, span, line_height)
+        item.shift = if span.align == .Some(design.InlineAlign.Top) { above - extent.0 } else { extent.1 - below }
+    }
+    (above, below)
+}
+
+/// Where a line is.
+@derive(Copy)
+priv struct Placed {
+    baseline: f32 = 0.0
+    above: f32 = 0.0
+    below: f32 = 0.0
+    /// Its number in the text.
+    line: u32 = 0
+}
+
+/// Adds the line's glyphs and the lines under them in visual order, and places its atoms. Returns the
+/// line's width.
+priv fn items_place(mut fonts: FontStore, mut scratch: TextScratch, info: TextInfo, place: Placed, mut out: TextOutput) -> f32 needs { TextLib } {
+    let pen_x: f32 = 0.0
+    let ink: f32 = 0.0
+    let run = DecorationRun {}
+    for at in scratch.order {
+        scratch.items[at].x = pen_x
+        let item = scratch.items[at]
+        pen_x += item.advance
+        let item_x = pen_x - item.advance + item.left
+        let item_end = pen_x - item.right
+
+        if item.left != 0.0 { decoration_close(mut fonts, info, mut run, ink, place, mut out.decorations) }
+        if !item.decorated {
+            decoration_close(mut fonts, info, mut run, ink, place, mut out.decorations)
+        } else {
+            if !item.hidden { ink = item_end - item.letter }
+            decoration_step(mut fonts, info, mut run, item.span, item_x, item_end, ink, place, mut out.decorations)
+        }
+        if item.right != 0.0 { decoration_close(mut fonts, info, mut run, ink, place, mut out.decorations) }
+
+        if item.atom > 0 {
+            let atom = scratch.atoms[item.atom - 1]
+            let atom_above = match atom_extent(mut fonts, info, atom, item) {
+                .Some(extent) => extent.0,
+                .None => if atom.align == .Some(design.InlineAlign.Top) { place.above } else { atom.h - place.below },
+            }
+            atom.cut = false
+            atom.line_x = item_x + atom.margin_left
+            atom.line_y = place.baseline - atom_above + atom.margin_top
+            scratch.atoms[item.atom - 1] = atom
+        }
+
+        if !item.hidden {
+            out.glyphs.push(Glyph {
+                x: item_x + item.offset_x * item.size,
+                y: place.baseline - item.offset_y * item.size - item.shift,
+                id: item.id,
+                font: item.font,
+                span: item.span,
+            })
+        }
+    }
+    // Like Chrome: the ellipsis follows whatever was kept (a trailing space included) and is not
+    // decorated.
+    decoration_close(mut fonts, info, mut run, ink, place, mut out.decorations)
+    pen_x
+}
+
+/// Adds the parts of a text's inline boxes on the line of `items`, which starts at glyph line_from, the
+/// outer boxes first. A box that goes on past an ellipsis reaches cut_right, 0 without one.
+priv fn inline_boxes_place(mut fonts: FontStore, info: TextInfo, items: [LineItem], metrics: [GlyphMetrics], line_from: u64, place: Placed, cut_right: f32, mut decorations: Vec<DecorationRect>) needs { TextLib } {
+    // No text is in a box: they are all empty.
+    if metrics.is_empty() { return }
+
+    for index in 0..info.boxes.len() {
+        let box = (index + 1).to_u16()
+        let own = info.boxes[index]
+        let left = std.f32.MAX
+        let right = -std.f32.MAX
+        let ends: u8 = 0
+        for i in 0..items.len() {
+            let item = items[i]
+            if item.ellipsis { continue }
+
+            let edges = metrics[line_from + i]
+            if !inline_box_holds(info, box, edges.box) { continue }
+
+            let starts: f32 = 0.0
+            let stops: f32 = 0.0
+            let item_ends: u8 = 0
+            if !inline_box_holds(info, box, edges.previous) {
+                starts = own.margin_left + inline_box_edge(info, own.parent, edges.previous, .Left)
+                item_ends |= BOX_LEFT
+            }
+            if !inline_box_holds(info, box, edges.next) {
+                stops = own.margin_right + inline_box_edge(info, own.parent, edges.next, .Right)
+                item_ends |= BOX_RIGHT
+            }
+            if item.level & 1 == 1 {
+                std.mem.swap(mut starts, mut stops)
+                if item_ends == BOX_LEFT || item_ends == BOX_RIGHT { item_ends ^= BOX_LEFT | BOX_RIGHT }
+            }
+
+            left = std.f32.min(left, item.x + starts)
+            right = std.f32.max(right, item.x + item.advance - stops)
+            ends |= item_ends
+        }
+        if right <= left { continue }
+
+        if ends & BOX_RIGHT == 0 && right_most(items, right) { right = std.f32.max(right, cut_right) }
+
+        let font = font_metrics(mut fonts, own.font.to_u64())
+        let above = std.f32.round(font.ascent * own.size) + own.padding[0]
+        let below = std.f32.round(font.descent * own.size) + own.padding[2]
+        decorations.push(DecorationRect {
+            x: left,
+            y: place.baseline - align_shift(mut fonts, info, own.align, own.shift, own.font, own.size) - above,
+            w: right - left,
+            h: above + below,
+            box: true,
+            span: box - 1,
+            line: place.line,
+            ends,
+        })
+    }
+}
+
+/// Whether x is the end of the line's items before its ellipsis.
+priv fn right_most(items: [LineItem], x: f32) -> bool {
+    for item in items { if !item.ellipsis && item.x + item.advance > x { return false } }
+    true
+}
+
+/// Consecutive characters with the same decoration and color become one segment, spaces included,
+/// ending at the line's last ink so trailing spaces are not underlined.
+@derive(Copy)
+priv struct DecorationRun {
+    active: bool = false
+    decoration: TextDecoration = TextDecoration {}
+    color: design.Color = design.Color {}
+    span: u16 = 0
+    x0: f32 = 0.0
+    x1: f32 = 0.0
+}
+
+priv fn decoration_step(mut fonts: FontStore, info: TextInfo, mut run: DecorationRun, span: u16, x0: f32, x1: f32, ink: f32, place: Placed, mut out: Vec<DecorationRect>) needs { TextLib } {
+    let decoration = info.decoration
+    let color = info.color
+    if info.spans.len() > 0 {
+        decoration = info.spans[span.to_u64()].decoration
+        color = info.spans[span.to_u64()].color
+    }
+
+    // Spans with shadows of their own don't share a line.
+    let own_shadows = info.shadows.len() > 0 && info.shadows[0].span > 0
+    let style_changed = run.decoration != decoration || run.color != color || (run.span != span && own_shadows)
+    if run.active && style_changed { decoration_close(mut fonts, info, mut run, ink, place, mut out) }
+    if decoration.lines.bits == 0 { return }
+
+    if !run.active { run = DecorationRun { active: true, decoration, color, span, x0 } }
+    run.x1 = x1
+}
+
+priv fn decoration_close(mut fonts: FontStore, info: TextInfo, mut run: DecorationRun, ink: f32, place: Placed, mut out: Vec<DecorationRect>) needs { TextLib } {
+    if !run.active { return }
+
+    run.active = false
+    let x1 = std.f32.min(run.x1, ink)
+    if x1 <= run.x0 { return }
+
+    let decoration = run.decoration
+    let baseline = place.baseline
+    let size = info.font_size
+    let wavy = decoration.style == .Wavy
+    let double = decoration.style == .Double
+
+    // Chrome places a line by its exact thickness and paints it in whole px.
+    let exact = std.f32.max(1.0, if decoration.thickness <= 0.0 { size * DECO_THICKNESS } else { std.f32.round(decoration.thickness) })
+    let thickness = std.f32.max(1.0, std.f32.floor(exact))
+    let ascent = std.f32.round(font_metrics(mut fonts, info.font.to_u64()).ascent * size)
+
+    let line = DecorationRect {
+        x: run.x0,
+        w: x1 - run.x0,
+        h: if wavy { exact } else { thickness },
+        color: decoration.color ?? run.color,
+        style: if double { .Solid } else { decoration.style },
+        span: run.span,
+        line: place.line,
+    }
+    // A wave's middle is a thickness further from the text than a plain line, and its rect is all of it.
+    let wave_top = 0.5 - decoration_wave(exact).1 - exact / 2.0
+
+    if design.has_line(decoration.lines, .Underline) {
+        line.y = baseline + std.f32.max(1.0, std.f32.ceil(exact / 2.0))
+        if decoration.underline_offset is .Some(offset) { line.y = baseline + std.f32.round(offset) }
+        if wavy { line.y += exact + 1.0 + wave_top }
+
+        let second_y = line.y + exact + 1.0
+        if !decoration.no_skip {
+            line.skip_y = line.y
+            line.skip_h = decoration_reach(decoration.style, exact, second_y - line.y)
+        }
+        out.push(line)
+        if double {
+            line.y = baseline + std.f32.round(second_y - baseline)
+            out.push(line)
+        }
+    }
+
+    if design.has_line(decoration.lines, .Overline) {
+        line.y = baseline - ascent - thickness
+        if wavy { line.y += wave_top - exact - 1.0 }
+
+        let second_y = line.y - exact - 1.0
+        line.skip_h = 0.0
+        if !decoration.no_skip {
+            line.skip_h = decoration_reach(decoration.style, exact, line.y - second_y)
+            line.skip_y = if double { second_y } else { line.y }
+        }
+        out.push(line)
+        if double {
+            line.y = baseline + std.f32.round(second_y - baseline)
+            out.push(line)
+        }
+    }
+
+    // A line through goes over the text, whole.
+    if design.has_line(decoration.lines, .LineThrough) {
+        line.skip_h = 0.0
+        let strike = ascent * STRIKE_POSITION - exact / 2.0 - ascent
+        line.y = if wavy { baseline + strike + wave_top } else { baseline + std.f32.round(strike) }
+        out.push(line)
+        if double {
+            line.y = baseline + std.f32.round(strike + thickness + 1.0)
+            out.push(line)
+        }
+    }
+}
+
+/// How tall a decoration is, both lines of a double one spacing apart.
+priv fn decoration_reach(style: design.DecorationStyle, thickness: f32, spacing: f32) -> f32 {
+    match style {
+        .Double => spacing + thickness,
+        .Wavy => thickness + 2.0 * decoration_wave(thickness).1,
+        _ => thickness,
+    }
+}
+
+/// Records where the characters of the line in scratch.items are, for the caret: glyphs from:to, the
+/// spaces from trimmed_to on hanging past its end. `place` has where the line is.
+priv fn text_edit_capture_line(mut edit: TextEdit, scratch: TextScratch, info: TextInfo, glyphs: [ShapedGlyph], line: Line, to: u64, trimmed_to: u64, place: EditLine) {
+    let shift_x = place.x
+    let first = edit.stops.len()
+    let x: f32 = 0.0
+    for at in scratch.order {
+        let item = scratch.items[at]
+        if !item.ellipsis {
+            edit.stops.push(EditStop {
+                offset: item.cluster,
+                x0: x + item.left + shift_x,
+                x1: x + item.advance - item.right + shift_x,
+                rtl: item.level & 1 == 1,
+            })
+        }
+        x += item.advance
+    }
+
+    let rtl = line.base_level & 1 == 1
+    if rtl { x = 0.0 }
+    for i in trimmed_to..to {
+        let advance = glyph_adv(glyphs, i, info.font_size, info.letter_spacing, info.word_spacing)
+        if rtl { x -= advance }
+        edit.stops.push(EditStop { offset: line.para_from + glyphs[i].cluster.to_u64(), x0: x + shift_x, x1: x + advance + shift_x, rtl })
+        if !rtl { x += advance }
+    }
+
+    edit.lines.push(EditLine {
+        start: offset_of(glyphs, line, line.from),
+        end: offset_of(glyphs, line, to),
+        first,
+        count: edit.stops.len() - first,
+        para_end: to >= glyphs.len(),
+        ..place
+    })
+}
+
+/// The span drawn at a point of the text's box, 0 for a text without spans.
+pub fn text_run_at(out: TextOutput, laid: TextLaid, x: f32, y: f32) -> Option<u64> {
+    let first_line = laid.line_first.to_u64()
+    for i in first_line..first_line + laid.line_count.to_u64() {
+        let line = out.lines[i]
+        if y < line.y || y >= line.y + line.h { continue }
+
+        let first = line.glyph_first.to_u64()
+        let end = first + line.glyph_count.to_u64()
+        if first == end || x < out.glyphs[first].x || x > line.x + line.w { return .None }
+
+        let span: u64 = 0
+        for at in first..end {
+            if out.glyphs[at].x > x { break }
+            span = out.glyphs[at].span.to_u64()
+        }
+        return .Some(span)
+    }
+    .None
+}
+
+/// A line through a run of a text, relative to the text's box.
+@derive(Copy, Eq, Show)
+pub struct RunStrike {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub thickness: f32 = 0.0
+}
+
+// Of the font size.
+priv const STRIKE_HEIGHT: f32 = 0.32
+priv const STRIKE_THICKNESS: f32 = 0.08
+
+/// Where a run is struck through, as links that go nowhere are: one for each time it is on a line.
+pub fn run_strikes(info: TextInfo, out: TextOutput, laid: TextLaid, span: u64) -> Vec<RunStrike> {
+    let size = if info.spans.len() > 0 { info.spans[span].size } else { info.font_size }
+    let strikes: Vec<RunStrike> = []
+    let first_line = laid.line_first.to_u64()
+    for line_at in first_line..first_line + laid.line_count.to_u64() {
+        let line = out.lines[line_at]
+        let at = line.glyph_first.to_u64()
+        let end = at + line.glyph_count.to_u64()
+        while at < end {
+            if out.glyphs[at].span.to_u64() != span { at += 1; continue }
+
+            let from = out.glyphs[at].x
+            while at < end && out.glyphs[at].span.to_u64() == span { at += 1 }
+            let to = underlined_to(out, laid, line, from, if at < end { out.glyphs[at].x } else { line.x + line.w })
+            strikes.push(RunStrike { x: from, y: line.baseline - size * STRIKE_HEIGHT, w: to - from, thickness: size * STRIKE_THICKNESS })
+        }
+    }
+    strikes
+}
+
+/// The space after a run has no glyph, but the run's underline ends before it.
+priv fn underlined_to(out: TextOutput, laid: TextLaid, line: TextLine, from: f32, to: f32) -> f32 {
+    let end = to
+    let first = laid.decoration_first.to_u64()
+    for i in first..first + laid.decoration_count.to_u64() {
+        let underline = out.decorations[i]
+        if underline.box || underline.y < line.y || underline.y >= line.y + line.h { continue }
+        if underline.x >= from - 1.0 && underline.x < end { end = std.f32.min(end, underline.x + underline.w) }
+    }
+    end
+}

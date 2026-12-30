@@ -1,0 +1,39 @@
+namespace db
+
+// What the tests share. They use ":memory:" or a TempDir, never the app's database.
+
+priv const SCHEMA_V0: str = "db/testdata/schema_v0.sql"
+
+/// A connection to an empty database, without its pragmas or tables.
+priv fn open_bare() -> Conn needs { Sql } fails { Error } {
+    Conn { sql: dsql.open(":memory:")?, file: ":memory:" }
+}
+
+/// The oldest database there is, taken `steps` of the way to the schema.
+priv fn open_v0(steps: [str]) -> Conn needs { Sql, std.sys.Fs } fails { Error, SchemaError, std.sys.IoError, std.Malformed } {
+    let script = std.sys.Fs.read_text(SCHEMA_V0)?
+    let c = open_bare()?
+    errdefer close_quiet(move c)
+    exec_script(mut c, script)?
+    if steps.len() > 0 { migrate(mut c, 0, steps)? }
+    c
+}
+
+/// The rows a count(*) query counts.
+priv fn count(mut c: Conn, query: str) -> i64 needs { Sql } fails { Error } {
+    c.sql.get<i64>(query, [])?
+}
+
+/// Project 1, its page 2 and frame 3 on it.
+priv const FILL: str = "
+    INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (1, 'p', 0, 0, 2);
+    INSERT INTO pages (id, project, name, position) VALUES (2, 1, 'Page 1', 0);
+    INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at, rev)
+    VALUES (3, 2, 'A', 0, 0, 0, '', 1, 0, 1);"
+
+priv fn open_filled() -> Conn needs { Sql, std.sys.Fs } fails { Error, SchemaError } {
+    let c = open_at(":memory:")?
+    errdefer close_quiet(move c)
+    exec_script(mut c, FILL)?
+    c
+}

@@ -1,0 +1,161 @@
+/// Fonts given as bytes, at any weight of theirs, for ui's face slots. ui asks CoreText for a face
+/// by family name; the call comes to `CTFontDescriptorCreateMatchingFontDescriptor` below, which
+/// knows the names we made up ("dz-face <font> <weight>") and passes on the others.
+namespace shell
+
+extern service FontsNative {
+    fn cf_release(handle: u64) = "CFRelease";
+    fn ct_descriptor_from_data(data: u64) -> u64 = "CTFontManagerCreateFontDescriptorFromData";
+    fn ct_descriptor_copy_attribute(desc: u64, key: u64) -> u64 = "CTFontDescriptorCopyAttribute";
+    fn ct_descriptor_copy_with_attributes(desc: u64, attrs: u64) -> u64 = "CTFontDescriptorCreateCopyWithAttributes";
+    fn dlsym(handle: u64, symbol: std.ffi.CStr) -> u64 = "dlsym";
+
+    @c_symbol("kCTFontFamilyNameAttribute") fn key_family() -> std.ffi.Ptr<u64>;
+    @c_symbol("kCTFontNameAttribute") fn key_name() -> std.ffi.Ptr<u64>;
+    @c_symbol("kCTFontVariationAttribute") fn key_variation() -> std.ffi.Ptr<u64>;
+    @c_symbol("kCTFontCascadeListAttribute") fn key_cascade() -> std.ffi.Ptr<u64>;
+}
+
+extern service FontsCall {
+    @indirect
+    fn call_matching(fp: u64, want: u64, mandatory: u64) -> u64;
+}
+
+priv fn global_u64(p: std.ffi.Ptr<u64>) -> u64 needs { std.Unsafe } { p.read() }
+
+priv fn fonts_key() -> mac.Sel needs { mac.Runtime } { mac.sel_static(std.ffi.cstr_static("dz.shell.fonts.list")) }
+priv fn fallbacks_key() -> mac.Sel needs { mac.Runtime } { mac.sel_static(std.ffi.cstr_static("dz.shell.fonts.fallbacks")) }
+priv fn real_key() -> mac.Sel needs { mac.Runtime } { mac.sel_static(std.ffi.cstr_static("dz.shell.fonts.real")) }
+
+priv fn fonts_list() -> mac.Obj needs { mac.Runtime, mac.Foundation } {
+    let raw = mac.state_get(fonts_key())
+    if raw != 0u64 { return mac.obj_from(raw) }
+    let list = mac.nsarray_new()
+    mac.state_set(fonts_key(), mac.obj_raw(list))
+    list
+}
+
+priv fn fallbacks_list() -> mac.Obj needs { mac.Runtime, mac.Foundation } {
+    mac.obj_from(mac.state_get(fallbacks_key()))
+}
+
+/// CTFontDescriptorCreateCopyWithAttributes, +1.
+priv fn varied(font: u64, weight: f64, fallbacks: Option<mac.Obj>) -> u64 needs { std.Unsafe, mac.Runtime, mac.Foundation, FontsNative } {
+    let attrs = mac.Foundation.init(mac.Foundation.alloc(mac.Foundation.nsdict_cls()))
+    defer mac.release_obj(attrs)
+    if weight > 0.0 {
+        let variation = mac.Foundation.init(mac.Foundation.alloc(mac.Foundation.nsdict_cls()))
+        let key = mac.Foundation.number_int(mac.Foundation.nsnumber_cls(), 0x77676874i32)
+        let value = mac.Foundation.number_double(mac.Foundation.nsnumber_cls(), weight)
+        mac.Foundation.dict_set(variation, value, key)
+        mac.Foundation.dict_set(attrs, variation, mac.obj_from(global_u64(FontsNative.key_variation())))
+        mac.release_obj(variation)
+    }
+    if fallbacks is .Some(list) {
+        if mac.nsarray_count(list) > 0 {
+            mac.Foundation.dict_set(attrs, list, mac.obj_from(global_u64(FontsNative.key_cascade())))
+        }
+    }
+    FontsNative.ct_descriptor_copy_with_attributes(font, mac.obj_raw(attrs))
+}
+
+priv fn face_named(name: mac.Obj) -> u64 needs { std.Unsafe, mac.Runtime, mac.Foundation, FontsNative } {
+    let sep = mac.nsstring_str(" ") ?? { return 0 }
+    defer mac.release_obj(sep)
+    let parts = mac.string_components(name, sep)
+    let count = mac.nsarray_count(parts)
+    if count != 3u64 { return 0 }
+    let font_num = mac.string_integer_value(mac.nsarray_at(parts, 1))
+    if font_num <= 0 { return 0 }
+    let fonts = fonts_list()
+    if font_num.to_u64() > mac.nsarray_count(fonts) { return 0 }
+    let weight = mac.string_double_value(mac.nsarray_at(parts, 2))
+
+    let fallbacks = mac.nsarray_new()
+    defer mac.release_obj(fallbacks)
+    let old = fallbacks_list()
+    if !mac.obj_is_nil(old) {
+        let n = mac.nsarray_count(old)
+        let i: u64 = 0
+        while i < n {
+            let one = varied(mac.obj_raw(mac.nsarray_at(old, i)), weight, .None)
+            if one != 0u64 {
+                mac.nsarray_add(fallbacks, mac.obj_from(one))
+                FontsNative.cf_release(one)
+            }
+            i += 1
+        }
+    }
+    let base = mac.obj_raw(mac.nsarray_at(fonts, font_num.to_u64() - 1))
+    varied(base, weight, .Some(fallbacks))
+}
+
+/// The font's number from 1, or 0 when the bytes aren't one.
+@export("dz_font_load")
+pub fn dz_font_load(bytes: [u8]) -> u32 {
+    provide { mac.Runtime, mac.Foundation, FontsNative } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let data = mac.nsdata_from_bytes(bytes)
+        defer mac.release_obj(data)
+        let font = FontsNative.ct_descriptor_from_data(mac.obj_raw(data))
+        if font == 0u64 { return 0 }
+        let list = fonts_list()
+        mac.nsarray_add(list, mac.obj_from(font))
+        FontsNative.cf_release(font)
+        mac.nsarray_count(list).to_u32()
+    }
+}
+
+/// The fonts that draw what a face lacks, before the system's. Counts for the faces set afterwards.
+@export("dz_font_fallbacks")
+pub fn dz_font_fallbacks(fonts: [u32]) -> () {
+    provide { mac.Runtime, mac.Foundation, FontsNative } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let list = mac.nsarray_new()
+        let source = fonts_list()
+        let total = mac.nsarray_count(source)
+        for index in fonts {
+            if index >= 1 && index.to_u64() <= total {
+                mac.nsarray_add(list, mac.nsarray_at(source, index.to_u64() - 1))
+            }
+        }
+        let old = fallbacks_list()
+        if !mac.obj_is_nil(old) { mac.release_obj(old) }
+        mac.state_set(fallbacks_key(), mac.obj_raw(list))
+    }
+}
+
+/// Interposed CoreText lookup: faces named "dz-face <font> <weight>" are ours; the rest go to the
+/// real CoreText function.
+@export("CTFontDescriptorCreateMatchingFontDescriptor")
+pub fn dz_font_matching(want: u64, mandatory: u64) -> u64 {
+    provide { std.Unsafe } { provide { mac.Runtime, mac.Foundation, FontsNative, FontsCall } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let prefix = mac.nsstring_str("dz-face ") ?? { return 0 }
+        defer mac.release_obj(prefix)
+        let keys: [u64; 2] = [global_u64(FontsNative.key_family()), global_u64(FontsNative.key_name())]
+        for key in keys {
+            let attr = FontsNative.ct_descriptor_copy_attribute(want, key)
+            if attr == 0u64 { continue }
+            let name = mac.obj_from(attr)
+            let ours = mac.string_has_prefix(name, prefix)
+            if ours {
+                let result = face_named(name)
+                mac.release_obj(name)
+                return result
+            }
+            mac.release_obj(name)
+        }
+        let real = mac.state_get(real_key())
+        if real == 0u64 {
+            let found = FontsNative.dlsym(std.u64.MAX, std.ffi.cstr_static("CTFontDescriptorCreateMatchingFontDescriptor"))
+            mac.state_set(real_key(), found)
+        }
+        let addr = mac.state_get(real_key())
+        if addr == 0u64 { return 0 }
+        FontsCall.call_matching(addr, want, mandatory)
+    } }
+}

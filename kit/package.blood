@@ -1,0 +1,21 @@
+/// Designobo's widgets on Blood's `ui`. How to use them is in README.md.
+Package {
+    name: "kit"
+    caps: []
+    deps: [
+        Dep { name: "mac", source: .Path { path: "../mac" }, allow_ffi: true },
+        Dep { name: "design", source: .Path { path: "../design" } },
+        Dep { name: "look", source: .Path { path: "../look" }, allow_ffi: true },
+        Dep { name: "theme", source: .Path { path: "../theme" } },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.tokens", source: .Blood },
+    ]
+    ffi: Ffi {
+        symbols: [
+            "dz_kit_*",
+            "CFRelease", "CFErrorGetCode", "CTFontManagerRegisterFontsForURL",
+            "writeToURL:atomically:",
+        ]
+        macos: Link { frameworks: ["Foundation", "CoreText"] }
+    }
+}

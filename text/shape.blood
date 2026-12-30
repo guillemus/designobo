@@ -1,0 +1,622 @@
+namespace text
+
+// Shaping one paragraph (text between hard breaks) at a time: libunibreak finds line break
+// opportunities (UAX #14) and grapheme clusters (UAX #29), SheenBidi the bidi levels (UAX #9) and
+// script runs (UAX #24), each grapheme gets the first font of its span's fallback list that covers
+// it, and HarfBuzz shapes every run of one font, level and script with the paragraph as context
+// (ligatures, kerning, mark positioning, Arabic joining, Indic reordering). The result is the
+// paragraph's glyphs in logical order with everything line layout needs, in em units, so it does not
+// depend on the font size or the box width and is cached across layouts.
+
+// ShapedGlyph.flags.
+/// Collapsible blank: hangs at line ends.
+pub const SPACE: u8 = 1
+/// A line may break before this glyph (UAX #14).
+pub const BREAK_BEFORE: u8 = 2
+/// First glyph of a user-perceived character (letter spacing goes after the last).
+pub const GRAPHEME_START: u8 = 4
+/// Nothing to draw (control characters, tabs, a glyph whose fallback is still loading).
+pub const HIDDEN: u8 = 8
+/// A space or no-break space: word-spacing goes after it.
+pub const WORD_SEP: u8 = 16
+/// U+FFFC, where an atomic inline sits: as wide as it (Atom).
+pub const OBJECT: u8 = 32
+
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct ShapedGlyph {
+    /// Glyph index in font.
+    pub id: u32 = 0
+    /// Byte of the paragraph the glyph's first character is at.
+    pub cluster: u32 = 0
+    /// em; offset_y is up.
+    pub advance: f32 = 0.0
+    pub offset_x: f32 = 0.0
+    pub offset_y: f32 = 0.0
+    pub font: u16 = 0
+    /// Bidi embedding level: even is left to right.
+    pub level: u8 = 0
+    pub flags: u8 = 0
+}
+
+@inline
+pub fn ShapedGlyph.has(glyph: ShapedGlyph, flag: u8) -> bool { glyph.flags & flag != 0 }
+
+/// A paragraph's glyphs, in Shaper.pool.
+@derive(Copy, Eq, Show)
+pub struct Shaped {
+    pub first: u64 = 0
+    pub count: u64 = 0
+    /// 1 when the paragraph is right to left.
+    pub base_level: u8 = 0
+    /// A fallback font is still loading: glyphs that need it are hidden.
+    pub pending: bool = false
+}
+
+/// A byte range of the paragraph shaped with one font.
+@derive(Copy, Eq, Show)
+pub struct ShapeRun {
+    pub from: u64 = 0
+    pub to: u64 = 0
+    pub font: u64 = 0
+    pub features: u16 = 0
+}
+
+/// Shaped paragraphs, for one thread. A Shaped is good until the next shape_cache_trim or change of
+/// FontStore.gen.
+pub struct Shaper {
+    priv handle: u64 = 0
+    priv cache: Map<u64, Shaped> = Map.new()
+    pub pool: Vec<ShapedGlyph> = []
+    /// The FontStore.gen and arrived the cache is of.
+    priv gen: u64 = 0
+    priv arrived: u64 = 0
+
+    // Scratch, per byte of the paragraph: BF_* bits of the character starting there, its bidi level,
+    // script and font.
+    priv char_flags: Vec<u8> = []
+    priv levels: Vec<u8> = []
+    priv script: Vec<u32> = []
+    priv font: Vec<u32> = []
+    priv breaks: Vec<u8> = []
+    /// A grapheme's fallback styles, best first.
+    priv families: Vec<u64> = []
+    /// The paragraph's features, by byte range.
+    priv features: Vec<Feature> = []
+}
+
+/// A line may break before the character (UAX #14).
+priv const BF_SOFT: u8 = 1
+/// The character starts a user-perceived character.
+priv const BF_GRAPHEME: u8 = 2
+/// No loaded font covers the character yet.
+priv const BF_HIDDEN: u8 = 4
+
+// libunibreak's answers.
+priv const LINEBREAK_ALLOWBREAK: u8 = 1
+priv const GRAPHEMEBREAK_BREAK: u8 = 0
+
+/// SheenBidi's level for a paragraph that takes its direction from its text.
+priv const LEVEL_DEFAULT_LTR: u32 = 0xFE
+
+/// Glyphs; the cache restarts empty past this at the next shape_cache_trim.
+pub const SHAPE_POOL_MAX: u64 = 600_000
+
+/// In Shaper.font and ShapedGlyph.font: no face has the character.
+priv const NO_FACE: u32 = 0xFFFF
+
+/// Interns features as the document writes them, "tnum cv11=2 liga=0", for TextInfo.features and
+/// Span.features. Sets are few and never freed, so their ids can key the shape cache.
+pub fn feature_intern(mut fonts: FontStore, text: str) -> u16 {
+    if text.len() == 0 { return 0 }
+    if fonts.feature_ids.get_view_str(text) is .Some(id) { return id }
+
+    if fonts.feature_sets.len() > 0xFFFF || maker_stops(mut fonts) { return 0 }
+
+    fonts.known += 1
+    let set: Vec<Feature> = []
+    for part in text.split_whitespace() {
+        let equals = part.find("=") ?? part.len()
+        if equals != 4 { continue }
+
+        let value: u32 = 1
+        if part.len() > equals + 1 {
+            // A feature whose value isn't a number is left out, as CSS ignores what it can't read.
+            value = try { std.num.parse_u64(part[equals + 1..part.len()])?.to_u32() } catch {
+                std.Malformed { .. } => continue
+                std.Overflow { .. } => continue
+            }
+        }
+        set.push(Feature { tag: tag_of(part[0..4]), value, start: 0, end: 0xFFFF_FFFF })
+    }
+
+    let id = fonts.feature_sets.len().to_u16()
+    fonts.feature_sets.push(move set)
+    fonts.feature_ids.insert(text.clone(), id)
+    id
+}
+
+pub fn shape_cache_clear(mut shaper: Shaper) {
+    shaper.cache.clear()
+    shaper.pool.clear()
+}
+
+/// How many paragraphs are kept shaped.
+pub fn shaped_count(shaper: Shaper) -> u64 { shaper.cache.len() }
+
+/// Drops the paragraphs that were waiting for a font.
+pub fn shaper_forget_pending(mut shaper: Shaper) { shaper.cache.retain { _, shaped => !shaped.pending } }
+
+/// Between frames: empties a cache that grew too big.
+pub fn shape_cache_trim(mut shaper: Shaper) {
+    if shaper.pool.len() > SHAPE_POOL_MAX { shape_cache_clear(mut shaper) }
+}
+
+@inline
+pub fn shaped_glyphs(shaper: Shaper, shaped: Shaped) -> [ShapedGlyph] {
+    shaper.pool[shaped.first..shaped.first + shaped.count]
+}
+
+pub fn shaper_free(mut shaper: Shaper) needs { TextLib } {
+    TextLib.shaper_free(shaper.handle)
+    shaper.handle = 0
+}
+
+// XXH64 constants and round; the final avalanche makes the key's distribution as strong as any 64-bit
+// hash, so collisions stay improbable.
+priv const XXH_P1: u64 = 11400714785074694791
+priv const XXH_P2: u64 = 14029467366897019727
+priv const XXH_P3: u64 = 1609587929392839161
+priv const XXH_P4: u64 = 9650029242287828579
+priv const XXH_P5: u64 = 2870177450012600261
+
+@inline
+@overflow(wrap)
+priv fn xxh_round(acc: u64, input: u64) -> u64 {
+    let h = acc + input * XXH_P2
+    (h << 31 | h >> 33) * XXH_P1
+}
+
+@overflow(wrap)
+priv fn shape_key(text: [u8], runs: [ShapeRun], no_ligatures: bool, direction: TextDir) -> u64 {
+    let hash = XXH_P5 ^ (text.len() + XXH_P5)
+    let at: u64 = 0
+    while at + 8 <= text.len() {
+        hash = xxh_round(hash, std.bytes.load_u64_le(text, at))
+        at += 8
+    }
+    if at < text.len() {
+        let rest: u64 = 0
+        let shift: u64 = 0
+        while at < text.len() {
+            rest |= text[at].to_u64() << shift
+            shift += 8
+            at += 1
+        }
+        hash = xxh_round(hash, rest)
+    }
+
+    hash = xxh_round(hash, runs.len() * XXH_P4)
+    for run in runs {
+        hash = xxh_round(hash, run.from << 32 | run.font)
+        hash = xxh_round(hash, run.features.to_u64())
+    }
+
+    let dir: u64 = match direction { .Auto => 0, .Ltr => 1, .Rtl => 2 }
+    let ligatures: u64 = if no_ligatures { 1 } else { 0 }
+    hash = xxh_round(hash, dir << 1 | ligatures)
+    hash ^= hash >> 33
+    hash *= XXH_P2
+    hash ^= hash >> 29
+    hash *= XXH_P3
+    hash ^ hash >> 32
+}
+
+/// Drops what the fonts have changed under: everything after font_invalidate, and the paragraphs that
+/// were waiting for a font once one arrived.
+priv fn shaper_sync(mut shaper: Shaper, fonts: FontStore) {
+    if shaper.gen != fonts.gen {
+        shape_cache_clear(mut shaper)
+        shaper.gen = fonts.gen
+    }
+    if shaper.arrived != fonts.arrived {
+        shaper_forget_pending(mut shaper)
+        shaper.arrived = fonts.arrived
+    }
+}
+
+/// Shapes one paragraph. `runs` cover `text` from byte 0 to its end without gaps.
+pub fn shape_paragraph(mut fonts: FontStore, mut shaper: Shaper, text: [u8], runs: [ShapeRun], no_ligatures: bool, direction: TextDir) -> Shaped needs { TextLib } {
+    shaper_sync(mut shaper, fonts)
+    let key = shape_key(text, runs, no_ligatures, direction)
+    if shaper.cache.get_view(key) is .Some(cached) { return cached.to_owned() }
+
+    let result = Shaped { first: shaper.pool.len() }
+    if text.len() > 0 { shape_text(mut fonts, mut shaper, text, runs, no_ligatures, direction, mut result) }
+    result.count = shaper.pool.len() - result.first
+
+    // A face that opened meanwhile leaves this paragraph as it is: it asked for it.
+    shaper_sync(mut shaper, fonts)
+    shaper.cache.insert(key, result)
+    result
+}
+
+priv fn shape_text(mut fonts: FontStore, mut shaper: Shaper, text: [u8], runs: [ShapeRun], no_ligatures: bool, direction: TextDir, mut result: Shaped) needs { TextLib } {
+    if shaper.handle == 0 { shaper.handle = TextLib.shaper_new() }
+
+    let size = text.len()
+    shaper.char_flags.clear()
+    shaper.char_flags.resize_u8(size, 0)
+    shaper.levels.resize_u8(size, 0)
+    shaper.breaks.resize_u8(size, 0)
+    if shaper.script.len() < size {
+        shaper.script.reserve(size - shaper.script.len())
+        while shaper.script.len() < size { shaper.script.push(0) }
+    }
+    if shaper.font.len() < size {
+        shaper.font.reserve(size - shaper.font.len())
+        while shaper.font.len() < size { shaper.font.push(0) }
+    }
+
+    // The opportunity after a character is at its last byte.
+    TextLib.linebreaks(text, mut shaper.breaks)
+    for at in 1..size {
+        if starts_char(text[at]) && shaper.breaks[at - 1] <= LINEBREAK_ALLOWBREAK { shaper.char_flags[at] |= BF_SOFT }
+    }
+    TextLib.graphemebreaks(text, mut shaper.breaks)
+    shaper.char_flags[0] |= BF_GRAPHEME
+    for at in 1..size {
+        if starts_char(text[at]) && shaper.breaks[at - 1] == GRAPHEMEBREAK_BREAK { shaper.char_flags[at] |= BF_GRAPHEME }
+    }
+
+    if fonts.maker { TextLib.maker_shaping_begin() } else { TextLib.shaping_begin() }
+    defer { if fonts.maker { TextLib.maker_shaping_end() } else { TextLib.shaping_end() } }
+    let base_level: u32 = match direction { .Auto => LEVEL_DEFAULT_LTR, .Ltr => 0, .Rtl => 1 }
+    result.base_level = TextLib.bidi(text, base_level, mut shaper.levels).to_u8()
+    TextLib.scripts(shaper.handle, text, mut shaper.script)
+
+    let han = han_preference(text)
+    for run in runs { assign_fonts(mut fonts, mut shaper, text, run, han, mut result.pending) }
+
+    shaper.features.clear()
+    if no_ligatures {
+        shaper.features.push(Feature { tag: tag_of("liga"), value: 0, start: 0, end: 0xFFFF_FFFF })
+        shaper.features.push(Feature { tag: tag_of("clig"), value: 0, start: 0, end: 0xFFFF_FFFF })
+    }
+    // HarfBuzz matches the ranges against clusters, which are byte offsets of the paragraph.
+    for run in runs {
+        for feature in fonts.feature_sets[run.features.to_u64()] {
+            shaper.features.push(Feature { start: run.from.to_u32(), end: run.to.to_u32(), ..feature })
+        }
+    }
+
+    // One HarfBuzz run per maximal range of the same font, level and script.
+    let from: u64 = 0
+    while from < size {
+        let to = from + 1
+        while to < size {
+            let same_run = shaper.font[to] == shaper.font[from] && shaper.levels[to] == shaper.levels[from]
+                && shaper.script[to] == shaper.script[from]
+            if !same_run && starts_char(text[to]) { break }
+            to += 1
+        }
+        shape_run(fonts, mut shaper, text, from, to)
+        from = to
+    }
+}
+
+/// Picks a face per grapheme of the span: the first, in the order of pick_face, that serves all of the
+/// grapheme's characters (in its slice's ranges and cmap), else one that has its first character, else
+/// the span's metrics face (.notdef). Faces are asked for as the text needs them.
+priv fn assign_fonts(mut fonts: FontStore, mut shaper: Shaper, text: [u8], run: ShapeRun, han: HanPref, mut pending: bool) needs { TextLib } {
+    let primary = font_primary(mut fonts, run.font)
+    let drawable = font_drawable(mut fonts, primary)
+    if !drawable || fonts.styles[primary].state != .Ready {
+        // Still loading, or the default font failed too: nothing to draw with yet.
+        pending = pending || !drawable
+        for i in run.from..run.to {
+            shaper.font[i] = NO_FACE
+            shaper.char_flags[i] |= BF_HIDDEN
+        }
+        return
+    }
+
+    let emoji: Option<EmojiStyles> = .None
+    let start = run.from
+    while start < run.to {
+        let end = start + 1
+        while end < run.to && shaper.char_flags[end] & BF_GRAPHEME == 0 { end += 1 }
+
+        let picked = pick_face(mut fonts, mut shaper.families, mut emoji, text[start..end], primary, han)
+        if picked is .None { pending = true }
+        let face = picked ?? NO_FACE
+        for i in start..end {
+            shaper.font[i] = face
+            if picked is .None { shaper.char_flags[i] |= BF_HIDDEN }
+        }
+        start = end
+    }
+}
+
+/// Characters every face can stand in for: controls and invisible format characters.
+@inline
+priv fn ignorable(codepoint: u32) -> bool { codepoint < 0x20 || is_invisible(codepoint) }
+
+priv fn font_covers(fonts: FontStore, face: u64, grapheme: [u8]) -> bool needs { TextLib } {
+    let at: u64 = 0
+    while at < grapheme.len() {
+        let (c, size) = char_at(grapheme, at)
+        if !ignorable(c) && !font_has(fonts, face, c) { return false }
+        at += size
+    }
+    true
+}
+
+priv fn serves_any(file: FontFile, grapheme: [u8]) -> bool {
+    let at: u64 = 0
+    while at < grapheme.len() {
+        let (c, size) = char_at(grapheme, at)
+        if !ignorable(c) && file_has(file, c) { return true }
+        at += size
+    }
+    false
+}
+
+priv struct Pick {
+    /// The grapheme's first character that isn't ignorable.
+    first: u32 = 0
+    /// A face (or manifest) before the current one is still loading.
+    blocked: bool = false
+    /// The first ready face with the first character.
+    base: Option<u32> = .None
+}
+
+/// Like Chrome with unicode-range faces: a face is only tried, and fetched, when its ranges serve a
+/// character of the grapheme, and only once every face before it is known not to cover the grapheme, so
+/// a page downloads no slice it ends up not drawing with. Manifests are asked for eagerly (they are
+/// small) so the next face is known when its turn comes.
+priv fn pick_in(mut fonts: FontStore, mut pick: Pick, grapheme: [u8], style: u64) -> Option<u32> needs { TextLib } {
+    if fonts.styles[style].state == .Idle { style_request(mut fonts, style) }
+
+    match fonts.styles[style].state {
+        .Idle | .Loading => { pick.blocked = true; return .None }
+        .Failed => { return .None }
+        .Ready => {}
+    }
+
+    for i in 0..fonts.styles[style].faces.len() {
+        let face = fonts.styles[style].faces[i].to_u64()
+        if !serves_any(fonts.files[fonts.fonts[face].file], grapheme) { continue }
+
+        if fonts.fonts[face].state == .Idle && !pick.blocked { face_request(mut fonts, face) }
+
+        match fonts.fonts[face].state {
+            .Idle | .Loading => { pick.blocked = true }
+            .Failed => {}
+            .Ready => {
+                if font_covers(fonts, face, grapheme) { return .Some(face.to_u32()) }
+                if pick.base is .None && font_has(fonts, face, pick.first) { pick.base = .Some(face.to_u32()) }
+            }
+        }
+    }
+    .None
+}
+
+/// The emoji fonts of a span, looked up once for all of its graphemes.
+@derive(Copy)
+priv struct EmojiStyles {
+    color: u64 = 0
+    mono: u64 = 0
+}
+
+/// The face for one grapheme, trying in order: the span's style (after the color emoji font for VS16,
+/// skin tones and tag sequences), Noto Sans, script faces and symbol faces for what the span lacks,
+/// then the emoji fonts (VS15 puts the monochrome one first). `.None` while a face that comes first is
+/// still loading.
+priv fn pick_face(mut fonts: FontStore, mut families: Vec<u64>, mut emoji: Option<EmojiStyles>, grapheme: [u8], primary: u64, han: HanPref) -> Option<u32> needs { TextLib } {
+    let weight = fonts.styles[primary].weight
+    let italic = fonts.styles[primary].italic
+
+    let .Some(first) = first_visible(grapheme) else { return .Some(notdef_face(fonts, primary)) }
+    let pick = Pick { first }
+    let presentation = grapheme_presentation(grapheme)
+    if emoji is .None {
+        let color = font_intern_lazy(mut fonts, EMOJI_FAMILY, 400, false)
+        emoji = .Some(EmojiStyles { color, mono: font_intern_lazy(mut fonts, TEXT_EMOJI_FAMILY, weight, false) })
+    }
+    let EmojiStyles { color: color_emoji, mono: mono_emoji } = emoji ?? EmojiStyles {}
+
+    families.clear()
+    if presentation == .Emoji { families.push(color_emoji) }
+    families.push(primary)
+    let tried = families.len()
+    for i in 0..tried {
+        let face = pick_in(mut fonts, mut pick, grapheme, families[i])
+        if face is .Some(_) || pick.blocked { return settle(fonts, pick, face, primary) }
+    }
+
+    // What the span's faces lack, by fallback rank.
+    for rank in 0u64..3 {
+        let at: u64 = 0
+        while at < grapheme.len() {
+            let (c, size) = char_at(grapheme, at)
+            at += size
+            if ignorable(c) || style_has(fonts, primary, c) { continue }
+
+            for family in fallback_families(c, han) {
+                if family_rank(family) == rank { add_family(mut families, font_intern_lazy(mut fonts, family, weight, italic)) }
+            }
+        }
+    }
+    if presentation == .Emoji || may_be_emoji(first) {
+        add_family(mut families, if presentation == .Text { mono_emoji } else { color_emoji })
+        add_family(mut families, if presentation == .Text { color_emoji } else { mono_emoji })
+    }
+
+    // Past a loading face the walk goes on only to ask for manifests.
+    for i in tried..families.len() {
+        let face = pick_in(mut fonts, mut pick, grapheme, families[i])
+        if face is .Some(_) { return settle(fonts, pick, face, primary) }
+    }
+    settle(fonts, pick, .None, primary)
+}
+
+priv fn first_visible(grapheme: [u8]) -> Option<u32> {
+    let at: u64 = 0
+    while at < grapheme.len() {
+        let (c, size) = char_at(grapheme, at)
+        if !ignorable(c) { return .Some(c) }
+        at += size
+    }
+    .None
+}
+
+priv fn add_family(mut families: Vec<u64>, style: u64) {
+    if !families.contains(style) { families.push(style) }
+}
+
+priv fn settle(fonts: FontStore, pick: Pick, face: Option<u32>, primary: u64) -> Option<u32> {
+    if pick.blocked { return .None }
+    if face is .Some(_) { return face }
+    if pick.base is .Some(_) { return pick.base }
+
+    .Some(notdef_face(fonts, primary))
+}
+
+/// The face that draws what no face has: the style's metrics face, as Chrome draws .notdef with its
+/// first available font.
+priv fn notdef_face(fonts: FontStore, style: u64) -> u32 {
+    match fonts.styles[style].metrics {
+        .Some(face) if fonts.fonts[face].state == .Ready => face.to_u32(),
+        _ => NO_FACE,
+    }
+}
+
+/// Whether a ready face of the style serves the character.
+priv fn style_has(fonts: FontStore, style: u64, codepoint: u32) -> bool needs { TextLib } {
+    for face in fonts.styles[style].faces {
+        let id = face.to_u64()
+        if fonts.fonts[id].state == .Ready && font_has(fonts, id, codepoint) { return true }
+    }
+    false
+}
+
+/// Priority among fallbacks: the general face, then scripts, then symbols, then emoji.
+priv fn family_rank(family: str) -> u64 {
+    match family {
+        "Noto Sans" => 0,
+        "Noto Sans Symbols" | "Noto Sans Symbols 2" | "Noto Sans Math" => 2,
+        "Noto Color Emoji" | "Noto Emoji" => 3,
+        _ => 1,
+    }
+}
+
+pub fn han_preference(text: [u8]) -> HanPref {
+    let preference = HanPref.Simplified
+    let at: u64 = 0
+    while at < text.len() {
+        // Kana and Hangul take three bytes.
+        if text[at] < 0xE0 { at += 1; continue }
+
+        let (c, size) = char_at(text, at)
+        at += size
+        if c >= 0x3040 && c <= 0x30FF { return .Japanese }
+        if (c >= 0x1100 && c <= 0x11FF) || (c >= 0xAC00 && c <= 0xD7AF) || (c >= 0x3130 && c <= 0x318F) { preference = .Korean }
+    }
+    preference
+}
+
+/// Shapes text[from:to] with its font, level and script, the whole paragraph as context, and appends
+/// the glyphs to the pool in logical order.
+priv fn shape_run(fonts: FontStore, mut shaper: Shaper, text: [u8], from: u64, to: u64) needs { TextLib } {
+    let face = shaper.font[from]
+    let level = shaper.levels[from]
+    let rtl = (level & 1).to_u32()
+    let first = shaper.pool.len()
+    let space_advance: f32 = 0.0
+
+    let ready = face != NO_FACE && fonts.fonts[face.to_u64()].state == .Ready
+    if face != NO_FACE { space_advance = fonts.fonts[face.to_u64()].space_advance }
+    if ready {
+        let font = fonts.fonts[face.to_u64()]
+        let count = TextLib.shape(shaper.handle, font.face, text, from, to, rtl, shaper.script[from], shaper.features)
+        shaper.pool.reserve(count)
+        for _ in 0..count { shaper.pool.push(ShapedGlyph {}) }
+        TextLib.shaped(shaper.handle, rtl, font.em_per_unit, face, level.to_u32(), mut shaper.pool.slice_mut(first, first + count))
+    } else {
+        // No usable face: one hidden glyph per character keeps clusters and breaks.
+        for at in from..to {
+            if starts_char(text[at]) {
+                shaper.pool.push(ShapedGlyph { cluster: at.to_u32(), font: face.to_u16(), level, flags: HIDDEN })
+            }
+        }
+    }
+
+    let previous: Option<u32> = .None
+    for i in first..shaper.pool.len() {
+        let glyph = shaper.pool[i]
+        let at = glyph.cluster.to_u64()
+        let (c, _) = char_at(text, at)
+        let char_flags = shaper.char_flags[at]
+        if previous != .Some(glyph.cluster) {
+            if char_flags & BF_SOFT != 0 { glyph.flags |= BREAK_BEFORE }
+            if char_flags & BF_GRAPHEME != 0 { glyph.flags |= GRAPHEME_START }
+        }
+        previous = .Some(glyph.cluster)
+
+        if c == 0x20 {
+            glyph.flags |= SPACE | WORD_SEP
+        } else if c == 0xA0 {
+            glyph.flags |= WORD_SEP
+        } else if c == 0x09 {
+            glyph.flags |= SPACE | HIDDEN
+            glyph.advance = space_advance
+        } else if ignorable(c) {
+            glyph.flags |= if c == 0xFFFC { HIDDEN | OBJECT } else { HIDDEN }
+            glyph.advance = 0.0
+            glyph.offset_x = 0.0
+            glyph.offset_y = 0.0
+        } else if char_flags & BF_HIDDEN != 0 {
+            glyph.flags |= HIDDEN
+        }
+        shaper.pool[i] = glyph
+    }
+}
+
+/// One-line text in one font, e.g. a frame label or an ellipsis.
+pub fn shape_plain(mut fonts: FontStore, mut shaper: Shaper, font: u64, text: str) -> Shaped needs { TextLib } {
+    shape_paragraph(mut fonts, mut shaper, text, [ShapeRun { to: text.len(), font }], false, .Auto)
+}
+
+/// Visual order of a line (UAX #9 rule L2): reverses every run at or above each odd level, highest
+/// first. `order` receives indices into `levels`.
+pub fn visual_order(levels: [u8], mut order: Vec<u64>) {
+    order.clear()
+    let highest: u8 = 0
+    let lowest_odd: u8 = 255
+    for i in 0..levels.len() {
+        order.push(i)
+        highest = std.num.max(highest, levels[i])
+        if levels[i] & 1 == 1 { lowest_odd = std.num.min(lowest_odd, levels[i]) }
+    }
+
+    let level = highest
+    while level >= lowest_odd && level > 0 {
+        let start: u64 = 0
+        while start < order.len() {
+            let end = start
+            while end < order.len() && levels[order[end]] >= level { end += 1 }
+            if end == start { start += 1; continue }
+
+            let left = start
+            let right = end - 1
+            while left < right {
+                order.swap(left, right)
+                left += 1
+                right -= 1
+            }
+            start = end
+        }
+        level -= 1
+    }
+}

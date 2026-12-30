@@ -1,0 +1,87 @@
+namespace cli
+
+/// More than any command takes.
+priv const STDIN_MAX: u64 = 1 << 30
+
+/// What commands may use.
+pub bundle App = { library.Data, library.Native, text.TextLib, gfx.Metal, media.Svg, std.sys.Env, std.sys.Process, std.sys.Stdio }
+
+/// The open database, and what reading its frames takes.
+pub linear struct Session {
+    c: db.Conn
+    config: config.Config
+    env: design.Env
+    fonts: library.FontFiles
+    stage: Stage
+}
+
+/// Runs a command and gives the exit code; with none it says what there is.
+pub fn cli_main(cfg: config.Config, words: Vec<str>) -> u8 needs { App } {
+    // The app isn't part of this program: with no command there's only the map.
+    if words.len() == 0 { return cli_map(cfg) }
+
+    let command = words[0].clone()
+    let rest = words[1..words.len()].to_vec()
+    if command is "help" | "-h" | "--help" { return cli_help(std.text.join(rest, " ")) }
+    if command == "seed" { return cli_seed(cfg) }
+    if cli_help_topic(command, rest) is .Some(topic) { return cli_help(topic) }
+
+    match command {
+        "version" | "--version" | "-v" => {
+            say("designobo ${cfg.build.version} (${cfg.build.text()})")
+            0
+        }
+        "setup" => cli_setup(cfg, rest),
+        "logs" => cli_logs(rest),
+        "license" => cli_license(cfg, rest),
+        "doctor" => cli_doctor(cfg),
+        _ => cli_run_or_complain(cfg, command, rest),
+    }
+}
+
+priv fn cli_run_or_complain(cfg: config.Config, command: str, rest: Vec<str>) -> u8 needs { App } {
+    try {
+        cli_run(cfg, command, rest)?
+        0
+    } catch { design.Error { message } => {
+        complain(message)
+        1
+    } }
+}
+
+priv fn cli_open(cfg: config.Config) -> Session needs { App } fails { design.Error } {
+    let path = db.path_for(cfg.db)
+    if path != ":memory:" && !library.file_there(path) {
+        fail bad("no database at $path: open the Designobo app once to create it (mise db:seed for tmp/dev.db), or pass --db")
+    }
+
+    let c = try { db.open_at(path, .{ busy_ms: 5000, sync_off: cfg.sync_off })? } catch {
+        db.SchemaError.TooNew => { fail bad("can't open the database: Too_New") },
+        db.SchemaError.BadVersion => { fail bad("can't open the database: Bad_Version") },
+        e => { fail bad("can't open the database: ${library.error_name(e)}") },
+    }
+    let s = Session { c: move c, config: cfg.clone(), env: design.Env.new(), fonts: library.FontFiles {}, stage: stage_new() }
+    library.load_custom_fonts(mut s.fonts, mut s.env, mut s.c)
+    library.installed_load(mut s.fonts, mut s.env, mut s.c)
+    move s
+}
+
+priv fn cli_close(move s: Session) needs { App } {
+    let Session { c, .. } = move s
+    db.close(move c) ?? ()
+}
+
+/// The app on this database looks again.
+priv fn session_notify(s: Session) needs { App } { library.notify_post(s.config, db.file(s.c)) }
+
+priv fn bad(message: str) -> design.Error { library.failure(message) }
+
+// Printing. A failed write is dropped: whoever read the output went away.
+
+priv fn print(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str(text)) ?? () }
+
+priv fn say(text: str) needs { std.sys.Stdio } { print("$text\n") }
+
+priv fn complain(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("designobo: $text") }
+
+priv fn read_stdin() -> str needs { std.sys.Stdio } fails { std.sys.IoError } { std.text.from_utf8_lossy(std.sys.Stdio.read_all_bytes(STDIN_MAX)?.view_of()) }

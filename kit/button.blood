@@ -1,0 +1,139 @@
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub enum ButtonKind { Secondary, Primary, Inverse, Danger, Ghost }
+
+pub struct Button {
+    pub kind: ButtonKind = .Secondary
+    pub icon: look.Icon = .None
+    /// A small arrow after the text, for buttons that open a menu.
+    pub chevron: bool = false
+    pub pad: f32 = 14.0
+    pub height: f32 = 36.0
+    pub width: ui.Sizing = .Hug
+    /// Acts when pressed instead of when released.
+    pub press: bool = false
+}
+
+pub struct IconButton {
+    /// Shown while the pointer waits on it. Two spaces set off its shortcut: "Copy  ⌘C".
+    pub tip: str = ""
+    pub tip_above: bool = false
+    pub on: bool = false
+    /// It's on a raised surface, so being on needs a lighter fill.
+    pub raised: bool = false
+    pub size: f32 = 32.0
+    pub icon_size: f32 = 16.0
+    pub radius: f32 = theme.RADIUS_MD
+    pub press: bool = false
+}
+
+pub fn button<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, text: str, b: Button, move msg: Msg) {
+    button_face(mut v, key, text, b)
+    acts(mut v, b.press, move msg)
+}
+
+fn button_face<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, text: str, b: Button) {
+    let (fill, hover, line, color) = match b.kind {
+        .Secondary => (theme.SURFACE, theme.SURFACE_RAISED, theme.LINE, theme.INK)
+        .Primary => (theme.ACCENT, theme.ACCENT_HOVER, CLEAR, theme.WHITE)
+        .Inverse => (theme.INK, theme.WHITE, CLEAR, theme.CANVAS)
+        .Danger => (theme.DANGER_FILL, theme.DANGER_FILL_HOVER, CLEAR, theme.WHITE)
+        .Ghost => (CLEAR, theme.SURFACE_RAISED, CLEAR, theme.INK)
+    }
+    let style = v.style(ui.Style {
+        radius: theme.RADIUS_MD
+        bg: some_ink(fill)
+        hover_bg: .Some(ink(hover))
+        border_w: if line.a > 0 { 1.0 } else { 0.0 }
+        border: some_ink(line)
+    })
+    let box = ui.Box { w: b.width, h: .Fixed { pt: b.height }, gap: 8.0, pad: ui.Insets.xy(b.pad, 0.0), align: .Center, justify: .Center, style }
+    v.row(key, box) { mut v =>
+        if b.icon != .None { icon(mut v, b.icon, 16.0, color) }
+        label(mut v, text, Text { weight: .Semibold, color })
+        if b.chevron { icon(mut v, .ChevronDown, 16.0, color) }
+    }
+}
+
+pub fn icon_button<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, i: look.Icon, b: IconButton, move msg: Msg) {
+    icon_button_face(mut v, key, i, b)
+    acts(mut v, b.press, move msg)
+    icon_button_tip(mut v, b)
+}
+
+fn icon_button_tip<Msg: std.Clone>(mut v: ui.View<Msg>, b: IconButton) {
+    let tip = if b.tip.len() == 0 { "" } else { "${if b.tip_above { TIP_ABOVE } else { TIP_BELOW }}${b.tip}" }
+    v.describe(if b.on { ui.SELECTED } else { 0 }, "$NO_FOCUS$tip")
+}
+
+fn icon_button_face<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, i: look.Icon, b: IconButton) {
+    let on = if b.raised { theme.SELECTED } else { theme.SURFACE_RAISED }
+    let style = v.style(ui.Style {
+        radius: b.radius
+        bg: if b.on { .Some(ink(on)) } else { .None }
+        hover_bg: .Some(ink(if b.on { on } else { theme.SURFACE_RAISED }))
+    })
+    let box = ui.Box { w: .Fixed { pt: b.size }, h: .Fixed { pt: b.size }, align: .Center, justify: .Center, style }
+    v.row(key, box) { mut v => icon_hover(mut v, i, b.icon_size, if b.on { theme.INK } else { theme.MUTED }, theme.INK) }
+}
+
+fn acts<Msg: std.Clone>(mut v: ui.View<Msg>, press: bool, move msg: Msg) {
+    if !press {
+        v.on_click(move msg)
+        return
+    }
+    v.on_input { move e => match e.kind {
+        .Down { button, .. } => if button is .Left { .Send(msg.clone()) } else { .Pass }
+        .Key { key, repeat } => if !repeat && (key is .Enter || key is .Space) { .Send(msg.clone()) } else { .Pass }
+        _ => .Pass
+    } }
+}
+
+// A tip travels to `sync` as the node's spoken value, behind an invisible letter that tells it
+// apart from other values and says which side it goes.
+
+/// Shows `tip` near the box just closed while the pointer waits on it. The box must be a control
+/// (`on_click`, `on_drag` or `on_input`).
+pub fn tip<Msg: std.Clone>(mut v: ui.View<Msg>, text: str) { tip_at(mut v, text, false) }
+
+pub fn tip_above<Msg: std.Clone>(mut v: ui.View<Msg>, text: str) { tip_at(mut v, text, true) }
+
+fn tip_at<Msg: std.Clone>(mut v: ui.View<Msg>, text: str, above: bool) {
+    if text.len() == 0 { return }
+    v.describe(0, "${if above { TIP_ABOVE } else { TIP_BELOW }}$text")
+}
+
+/// A key or shortcut in a small box.
+pub fn kbd<Msg: std.Clone>(mut v: ui.View<Msg>, text: str) {
+    let style = v.style(ui.Style { radius: theme.RADIUS_SM, bg: .Some(ink(theme.FILL_STRONG)) })
+    let g = v.open_row_ix(auto_ix(v), ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, pad: ui.Insets.xy(6.0, 0.0), align: .Center, justify: .Center, style })
+    keys(mut v, text, Text { variant: .Label, tone: .Secondary })
+    v.end(move g)
+}
+
+/// Keys written as "⇧⌘F". The app's font draws ⌃, ⌥ and ⇧ tiny or not at all, so those are icons.
+pub fn keys<Msg: std.Clone>(mut v: ui.View<Msg>, text: str, t: Text) {
+    let g = v.open_row_ix(auto_ix(v), ui.Box { w: .Hug, h: .Hug, align: .Center })
+    let at: u64 = 0
+    while at + 3 <= text.len() {
+        let mod_key: look.Icon = match text[at..at + 3] {
+            "⌃" => .KeyControl
+            "⌥" => .KeyOption
+            "⇧" => .KeyShift
+            _ => .None
+        }
+        if mod_key == .None { break }
+        icon(mut v, mod_key, 12.0, text_color(t))
+        at = at + 3
+    }
+    if at < text.len() { label(mut v, text[at..text.len()], t) }
+    v.end(move g)
+}
+
+/// A line across a column, one pixel thick on a Retina screen.
+pub fn rule<Msg: std.Clone>(mut v: ui.View<Msg>, color: design.Color) {
+    let style = v.style(ui.Style { bg: some_ink(color) })
+    let g = v.open_row_ix(auto_ix(v), ui.Box { w: .Fill, h: .Fixed { pt: 0.5 }, style })
+    v.end(move g)
+}

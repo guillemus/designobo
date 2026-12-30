@@ -1,0 +1,427 @@
+namespace design
+
+/// Reads transform, translate, rotate, scale, transform-origin and the 3D properties:
+/// perspective, perspective-origin, backface-visibility and transform-style.
+pub fn transform_decl(mut c: Computer, mut scope: Scope, decl: Decl) -> bool {
+    let value = keyword(decl)
+    match decl.prop {
+        "transform" => {
+            if value == "none" {
+                c.style.transform = []
+                return true
+            }
+            c.style.transform = transform_fns(c, mut scope, decl) ?? { return false }
+        },
+
+        "translate" => {
+            c.style.translate = []
+            if value == "none" { return true }
+            let read = translate_fn(c.font, split_top(value, ' '), 3)
+            if read is .Some(found) {
+                if !found.1.percent {
+                    if found.0.x.value != 0.0 || found.0.y.value != 0.0 { c.style.translate.push(found.0) }
+                    if found.1.value != 0.0 { c.style.translate.push(TransformFn { kind: .TranslateZ, x: found.1 }) }
+                    return true
+                }
+            }
+            warn_unsupported(c, mut scope, decl, "use one to three lengths, such as 0 -2px or -50% -50%")
+            return false
+        },
+
+        "rotate" => {
+            c.style.rotate = []
+            if value == "none" { return true }
+            let .Some(turned) = rotate_value(value) else {
+                warn_unsupported(c, mut scope, decl, "use an angle, such as 45deg, or an axis and an angle")
+                return false
+            }
+            if turned is .Some(rotation) { c.style.rotate.push(rotation) }
+        },
+
+        "scale" => {
+            c.style.scale = []
+            if value == "none" { return true }
+            let .Some(read) = scale_fn(split_top(value, ' '), 3) else {
+                warn_unsupported(c, mut scope, decl, "use one to three positive numbers, such as 0.98")
+                return false
+            }
+            c.style.scale.push(read.0)
+            if read.1 != 1.0 { c.style.scale.push(TransformFn { kind: .ScaleZ, x: Length { value: read.1 } }) }
+        },
+
+        "transform-origin" => {
+            let origin = transform_origin(c.font, value)
+            if origin.is_none() {
+                warn_unsupported(c, mut scope, decl, "use keywords, lengths or percentages, such as top left or 0 50%")
+                return false
+            }
+            c.style.origin = origin
+        },
+
+        "perspective" => {
+            if value == "none" {
+                c.style.perspective = 0.0
+                return true
+            }
+            // Below 1px CSS draws as at 1px.
+            let px = lengths_px(c.font, value) ?? -1.0
+            if px < 0.0 {
+                warn_unsupported(c, mut scope, decl, "use a length, such as 800px")
+                return false
+            }
+            c.style.perspective = std.f64.max(round2(px), 1.0)
+        },
+
+        "perspective-origin" => {
+            let origin = transform_origin(c.font, value)
+            if origin.is_none() {
+                warn_unsupported(c, mut scope, decl, "use keywords, lengths or percentages, such as 50% 50%")
+                return false
+            }
+            c.style.perspective_origin = origin
+        },
+
+        "backface-visibility" => {
+            if value != "visible" && value != "hidden" {
+                warn_unsupported(c, mut scope, decl, "use visible or hidden")
+                return false
+            }
+            c.style.backface_hidden = value == "hidden"
+        },
+
+        "transform-style" => {
+            if value == "preserve-3d" {
+                warn(mut scope, decl.prop, decl.value, "children are flattened into the parent's plane", "")
+            } else if value != "flat" {
+                warn_unsupported(c, mut scope, decl, "use flat")
+                return false
+            }
+        },
+        _ => {},
+    }
+    true
+}
+
+/// Reads rotate's value: an angle, or an axis (x, y, z or three numbers) and then an angle. No
+/// turn is `.Some(.None)`.
+priv fn rotate_value(value: str) -> Option<Option<TransformFn>> {
+    let words = fields(value)
+    let axis = [0.0f64, 0.0, 1.0]
+    match words.len() {
+        1 => {},
+        2 => match words[0] {
+            "x" => { axis = [1.0, 0.0, 0.0] },
+            "y" => { axis = [0.0, 1.0, 0.0] },
+            "z" => {},
+            _ => { return .None },
+        },
+        4 => { for i in 0..3 { axis[i] = css_number(words[i]) ?? { return .None } } },
+        _ => { return .None },
+    }
+    let rotation = degrees(words[words.len() - 1]) ?? { return .None }
+    .Some(rotate_fn(axis, rotation))
+}
+
+/// What one function of a transform list reads as.
+priv enum ReadFn { Bad, Skip, One(TransformFn), Many(Vec<TransformFn>) }
+
+/// Reads a CSS transform list. Functions with no visible effect in 2D, such as translateZ(0), are
+/// dropped; ones the renderer can't draw are reported and dropped, keeping the rest.
+pub fn transform_fns(c: Computer, mut scope: Scope, decl: Decl) -> Option<Vec<TransformFn>> {
+    let functions: Vec<TransformFn> = []
+    let value = keyword(decl)
+    for part in split_top(value, ' ') {
+        let .Some(call) = css_function(part) else {
+            warn_unsupported(c, mut scope, decl, "use translate(), rotate(), scale() and skew(), such as translate(-50%, -50%)")
+            return .None
+        }
+        let name = call.0
+        let values = split_top(call.1, ',')
+        let known = name is "translate" | "translatex" | "translatey" | "translate3d" | "translatez" | "scale" | "scalex" | "scaley"
+            | "scale3d" | "scalez" | "rotate" | "rotatez" | "rotatex" | "rotatey" | "rotate3d" | "skew" | "skewx" | "skewy" | "matrix"
+            | "perspective"
+        if !known {
+            if identity_fn(values) { continue }
+            warn(mut scope, decl.prop, part.to_owned(), "$name() is not supported", "use translate(), rotate(), scale(), skew(), their 3D forms and perspective()")
+            continue
+        }
+        match transform_fn(c.font, name, call.1, values) {
+            .Skip => {},
+            .One(function) => functions.push(function),
+            .Many(more) => { for function in more { functions.push(function) } },
+            .Bad => {
+                warn_unsupported(c, mut scope, decl, "use translate() with lengths or percentages, scale() with positive numbers and rotate() or skew() with angles")
+                return .None
+            },
+        }
+    }
+    .Some(move functions)
+}
+
+priv fn transform_fn(font: Lengths, name: str, args: str, values: [view str]) -> ReadFn {
+    match name {
+        "translate" | "translatex" | "translatey" | "translate3d" => {
+            let arity: u64 = match name { "translate" => 2, "translate3d" => 3, _ => 1 }
+            let .Some(read) = translate_fn(font, values, arity) else { return .Bad }
+            let function = read.0
+            let depth = read.1
+            if name == "translatey" {
+                function.y = function.x
+                function.x = Length {}
+            }
+            if name != "translate3d" { return .One(function) }
+            if values.len() != 3 || depth.percent { return .Bad }
+            let out: Vec<TransformFn> = []
+            if function.x.value != 0.0 || function.y.value != 0.0 { out.push(function) }
+            if depth.value != 0.0 { out.push(TransformFn { kind: .TranslateZ, x: depth }) }
+            .Many(move out)
+        },
+
+        "scale" | "scalex" | "scaley" | "scale3d" => {
+            let arity: u64 = match name { "scale" => 2, "scale3d" => 3, _ => 1 }
+            let .Some(read) = scale_fn(values, arity) else { return .Bad }
+            let function = read.0
+            if name == "scalex" { function.y = Length { value: 1.0 } }
+            if name == "scaley" {
+                function.y = function.x
+                function.x = Length { value: 1.0 }
+            }
+            if name != "scale3d" { return .One(function) }
+            if values.len() != 3 { return .Bad }
+            let out: Vec<TransformFn> = [function]
+            if read.1 != 1.0 { out.push(TransformFn { kind: .ScaleZ, x: Length { value: read.1 } }) }
+            .Many(move out)
+        },
+
+        "scalez" => {
+            let .Some(read) = scale_fn(values, 1) else { return .Bad }
+            if read.0.x.value == 1.0 { return .Skip }
+            .One(TransformFn { kind: .ScaleZ, x: read.0.x })
+        },
+
+        "translatez" => {
+            let length = translate_length(font, args.trim_view()) ?? { return .Bad }
+            if length.percent || values.len() != 1 { return .Bad }
+            if length.value == 0.0 { return .Skip }
+            .One(TransformFn { kind: .TranslateZ, x: length })
+        },
+
+        "rotate" | "rotatez" | "rotatex" | "rotatey" | "rotate3d" => {
+            let axis = [0.0f64, 0.0, 1.0]
+            let angle_at: u64 = 0
+            if name == "rotatex" { axis = [1.0, 0.0, 0.0] }
+            if name == "rotatey" { axis = [0.0, 1.0, 0.0] }
+            if name == "rotate3d" {
+                if values.len() != 4 { return .Bad }
+                for i in 0..3 { axis[i] = css_number(values[i]) ?? { return .Bad } }
+                angle_at = 3
+            } else if values.len() != 1 {
+                return .Bad
+            }
+            let rotation = degrees(values[angle_at]) ?? { return .Bad }
+            if rotate_fn(axis, rotation) is .Some(function) { .One(function) } else { .Skip }
+        },
+
+        "skew" | "skewx" | "skewy" => if skew_fn(values, name) is .Some(function) { .One(function) } else { .Bad },
+
+        "matrix" => if matrix_fns(values) is .Some(functions) { .Many(functions.clone()) } else { .Bad },
+
+        _ => {
+            if args.trim_view() == "none" { return .Skip }
+            // Below 1px CSS draws as at 1px.
+            let px = lengths_px(font, args.trim_view()) ?? { return .Bad }
+            if values.len() != 1 || px < 0.0 { return .Bad }
+            .One(TransformFn { kind: .Perspective, x: Length { value: std.f64.max(round2(px), 1.0) } })
+        },
+    }
+}
+
+priv const DEGREES: f64 = 57.29577951308232
+
+/// Writes matrix() as the translation, turn, skew and scale it's made of.
+pub fn matrix_fns(values: [view str]) -> Option<Vec<TransformFn>> {
+    if values.len() != 6 { return .None }
+    let m = [0.0f64; 6]
+    for i in 0..6 { m[i] = css_number(values[i]) ?? { return .None } }
+
+    let scale_x = std.f64.sqrt(m[0] * m[0] + m[1] * m[1])
+    if scale_x < 1e-6 { return .None }
+    let scale_y = (m[0] * m[3] - m[1] * m[2]) / scale_x
+    if std.f64.abs(scale_y) < 1e-6 { return .None }
+
+    let turned = std.f64.atan2(m[1], m[0]) * DEGREES
+    let skew = std.f64.atan((m[0] * m[2] + m[1] * m[3]) / (scale_x * scale_y)) * DEGREES
+    if std.f64.abs(skew) > 89.0 { return .None }
+
+    let out: Vec<TransformFn> = []
+    if m[4] != 0.0 || m[5] != 0.0 {
+        out.push(TransformFn { kind: .Translate, x: Length { value: round2(m[4]) }, y: Length { value: round2(m[5]) } })
+    }
+    if std.f64.abs(turned) > 1e-4 { out.push(TransformFn { kind: .Rotate, x: Length { value: round4(turned) } }) }
+    if std.f64.abs(skew) > 1e-4 { out.push(TransformFn { kind: .Skew, x: Length { value: round4(skew) } }) }
+    if std.f64.abs(scale_x - 1.0) > 1e-6 || std.f64.abs(scale_y - 1.0) > 1e-6 {
+        out.push(TransformFn { kind: .Scale, x: Length { value: round4(scale_x) }, y: Length { value: round4(scale_y) } })
+    }
+    .Some(move out)
+}
+
+/// Whether a function's arguments are all zeros, which agents write to reset a transform.
+pub fn identity_fn(args: [view str]) -> bool {
+    for arg in args {
+        let b: [u8] = arg
+        let end = b.len()
+        for unit in ["deg", "grad", "rad", "turn"] { if arg[0..end].ends_with(unit) { end -= unit.len() } }
+        if css_number(arg[0..end]) != .Some(0.0) { return false }
+    }
+    args.len() > 0
+}
+
+/// Reads up to `arity` lengths, x then y, and the third as depth (z).
+pub fn translate_fn(font: Lengths, values: [view str], arity: u64) -> Option<(TransformFn, Length)> {
+    if values.len() == 0 || values.len() > arity { return .None }
+    let lengths = [Length {}, Length {}, Length {}]
+    for i in 0..values.len() { lengths[i] = translate_length(font, values[i]) ?? { return .None } }
+    .Some((TransformFn { kind: .Translate, x: lengths[0], y: lengths[1] }, lengths[2]))
+}
+
+pub fn translate_length(font: Lengths, value: str) -> Option<Length> {
+    if is_percent(value) is .Some(percent) {
+        return if in_range(percent) { .Some(Length { value: round2(percent), percent: true }) } else { .None }
+    }
+    lengths_px(font, value).map { move px => Length { value: px } }
+}
+
+const MAX_SCALE_FACTOR: f64 = 1000.0
+
+/// Reads up to `arity` factors, numbers or percentages, x, y and then depth (z); one scales both
+/// axes. Negative factors mirror.
+pub fn scale_fn(values: [view str], arity: u64) -> Option<(TransformFn, f64)> {
+    if values.len() == 0 || values.len() > arity { return .None }
+    let factors = [1.0f64, 1.0, 1.0]
+    for i in 0..values.len() {
+        let factor = if is_percent(values[i]) is .Some(percent) { percent / 100.0 } else { css_number(values[i]) ?? { return .None } }
+        if std.f64.abs(factor) > MAX_SCALE_FACTOR { return .None }
+        factors[i] = round4(factor)
+    }
+    if values.len() == 1 { factors[1] = factors[0] }
+    .Some((TransformFn { kind: .Scale, x: Length { value: factors[0] }, y: Length { value: factors[1] } }, factors[2]))
+}
+
+/// A turn by `angle` degrees about `axis`; none when it turns nothing. The axes x, y and z have
+/// their own kinds.
+pub fn rotate_fn(axis: [f64; 3], angle: f64) -> Option<TransformFn> {
+    let length = std.f64.sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2])
+    if length < 1e-9 || angle == 0.0 { return .None }
+
+    let x = axis[0] / length
+    let y = axis[1] / length
+    let z = axis[2] / length
+    if x == 0.0 && y == 0.0 { return .Some(TransformFn { kind: .Rotate, x: Length { value: sign(z) * angle } }) }
+    if y == 0.0 && z == 0.0 { return .Some(TransformFn { kind: .RotateX, x: Length { value: sign(x) * angle } }) }
+    if x == 0.0 && z == 0.0 { return .Some(TransformFn { kind: .RotateY, x: Length { value: sign(y) * angle } }) }
+    .Some(TransformFn { kind: .Rotate3D, x: Length { value: round4(x) }, y: Length { value: round4(y) }, z: round4(z), angle })
+}
+
+priv fn sign(v: f64) -> f64 { if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 } }
+
+/// Reads a transform's angle.
+pub fn degrees(value: str) -> Option<f64> {
+    let rotation = angle(trim_lower(value)) ?? { return .None }
+    if in_range(rotation) { .Some(round4(rotation)) } else { .None }
+}
+
+const MAX_SKEW_DEGREES: f64 = 89.0
+
+/// Reads skew(x[, y]), skewX(x) or skewY(y). Angles near 90deg, an infinite skew, are rejected.
+pub fn skew_fn(values: [view str], name: str) -> Option<TransformFn> {
+    if values.len() == 0 || values.len() > 2 || (name != "skew" && values.len() != 1) { return .None }
+    let skews = [0.0f64, 0.0]
+    for i in 0..values.len() {
+        let skew = degrees(values[i]) ?? { return .None }
+        let from_flat = skew - 180.0 * std.f64.round(skew / 180.0)
+        if std.f64.abs(from_flat) > MAX_SKEW_DEGREES { return .None }
+        skews[i] = skew
+    }
+    if name == "skewy" { skews = [0.0, skews[0]] }
+    .Some(TransformFn { kind: .Skew, x: Length { value: skews[0] }, y: Length { value: skews[1] } })
+}
+
+/// Reads one to three values (z is ignored), keywords in either order.
+pub fn transform_origin(font: Lengths, value: str) -> Option<[Length; 2]> {
+    let words = fields(value)
+    if words.len() == 0 || words.len() > 3 { return .None }
+    let first = origin_word(font, words[0]) ?? { return .None }
+    if words.len() == 1 {
+        let center = Length { value: 50.0, percent: true }
+        return .Some(if first.1 == .Some(1) { [center, first.0] } else { [first.0, center] })
+    }
+    let second = origin_word(font, words[1]) ?? { return .None }
+    if first.1.is_some() && first.1 == second.1 { return .None }
+    if first.1 == .Some(1) || second.1 == .Some(0) { return .Some([second.0, first.0]) }
+    .Some([first.0, second.0])
+}
+
+/// A length of an origin, and the axis its keyword is of.
+priv fn origin_word(font: Lengths, word: str) -> Option<(Length, Option<u64>)> {
+    match word {
+        "left" => .Some((Length { percent: true }, .Some(0))),
+        "top" => .Some((Length { percent: true }, .Some(1))),
+        "right" => .Some((Length { value: 100.0, percent: true }, .Some(0))),
+        "bottom" => .Some((Length { value: 100.0, percent: true }, .Some(1))),
+        "center" => .Some((Length { value: 50.0, percent: true }, .None)),
+        _ => {
+            let length = translate_length(font, word) ?? { return .None }
+            .Some((length, .None))
+        },
+    }
+}
+
+/// The node's transform list: the translate, rotate and scale properties apply before transform,
+/// in that order, as in CSS.
+pub fn style_transforms(style: Style) -> Vec<TransformFn> {
+    let functions = style.translate.clone()
+    functions.append_copy(style.rotate)
+    functions.append_copy(style.scale)
+    functions.append_copy(style.transform)
+    move functions
+}
+
+pub fn transform_css(functions: [TransformFn]) -> str {
+    let out = ""
+    for function in functions {
+        if !out.is_empty() { out.push(" ") }
+        let x = function.x
+        let y = function.y
+        out.push(match function.kind {
+            .Translate => if y.value == 0.0 {
+                "translateX(${length_css(x)})"
+            } else if x.value == 0.0 {
+                "translateY(${length_css(y)})"
+            } else {
+                "translate(${length_css(x)}, ${length_css(y)})"
+            },
+            .Scale => if x == y { "scale(${factor_css(x.value)})" } else { "scale(${factor_css(x.value)}, ${factor_css(y.value)})" },
+            .Rotate => "rotate(${factor_css(x.value)}deg)",
+            .Skew => if y.value == 0.0 {
+                "skewX(${factor_css(x.value)}deg)"
+            } else if x.value == 0.0 {
+                "skewY(${factor_css(y.value)}deg)"
+            } else {
+                "skew(${factor_css(x.value)}deg, ${factor_css(y.value)}deg)"
+            },
+            .Perspective => "perspective(${length_css(x)})",
+            .RotateX => "rotateX(${factor_css(x.value)}deg)",
+            .RotateY => "rotateY(${factor_css(x.value)}deg)",
+            .TranslateZ => "translateZ(${length_css(x)})",
+            .ScaleZ => "scaleZ(${factor_css(x.value)})",
+            .Rotate3D => "rotate3d(${factor_css(x.value)}, ${factor_css(y.value)}, ${factor_css(function.z)}, ${factor_css(function.angle)}deg)",
+        })
+    }
+    move out
+}
+
+pub fn origin_css(origin: [Length; 2]) -> str { "${length_css(origin[0])} ${length_css(origin[1])}" }
+
+pub fn length_css(length: Length) -> str { if length.percent { css_percent(length.value) } else { css_px(length.value) } }
+
+pub fn factor_css(factor: f64) -> str { css_format_float(round4(factor)) }

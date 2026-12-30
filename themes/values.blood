@@ -1,0 +1,74 @@
+namespace themes
+
+// What's read from a theme, and writing themes to the database. The dashboard's cards use these too.
+
+pub const PRESET_GUIDELINES: str = "One primary button per screen. Everything else is secondary or ghost.\nCards sit on background with a border and the small shadow.\nAmounts and ids use the numbers font."
+
+/// A `rem`, in px.
+const ROOT_FONT_SIZE: f64 = 16.0
+
+const NO_COLOR: design.Color = design.Color { r: 0, g: 0, b: 0, a: 0 }
+
+/// A colour of a theme, clear when it has none of that name.
+pub fn theme_tone(vars: Option<design.Theme>, name: str, dark: bool) -> design.Color { design.theme_color(vars, name, dark) ?? NO_COLOR }
+
+/// A length of a theme in px, also one that adds or takes away, such as "calc(var(--radius) - 2px)".
+pub fn theme_px(vars: Option<design.Theme>, name: str, dark: bool, fallback: f64 = 0.0) -> f64 {
+    let value = resolved(vars, name, dark) ?? { return fallback }
+    let text = value.trim()
+    (if text.starts_with("calc(") { calc_px(text) } else { length_px(text) }) ?? fallback
+}
+
+/// A value of a theme with its var()s replaced.
+fn resolved(vars: Option<design.Theme>, name: str, dark: bool) -> Option<str> {
+    let value = design.theme_value(vars, name, dark)?
+    try { .Some(design.substitute_vars(value, vars, dark)?) } catch { design.MissingVar { .. } => .None }
+}
+
+priv fn length_px(text: str) -> Option<f64> { design.lengths_px(design.Lengths { font_size: ROOT_FONT_SIZE }, text) }
+
+priv fn calc_px(expression: str) -> Option<f64> {
+    let close = expression.len()
+    if expression.ends_with(")") { close -= 1 }
+    let inner = expression[5..close].trim()
+    let at: u64 = 0
+    for i in 1..inner.len() {
+        let operator = inner.byte(i) == '+' || inner.byte(i) == '-'
+        if operator && inner.byte(i - 1) == ' ' { at = i }
+    }
+    if at == 0 { return length_px(inner) }
+    let left = length_px(inner[0..at].trim())?
+    let right = length_px(inner[at + 1..inner.len()].trim())?
+    .Some(if inner.byte(at) == '+' { left + right } else { left - right })
+}
+
+/// The colours a theme is known by, for `kit.dots`.
+pub fn theme_dots(vars: Option<design.Theme>, dark: bool) -> Vec<design.Color> { [theme_tone(vars, name, dark) for name in ["background", "primary", "foreground", "accent"]] }
+
+/// The first family of a font list, without its quotes.
+pub fn font_family_of(value: str) -> str { pickers.font_family_of(value) }
+
+/// A theme of the database with its values, or without them if they can't be read.
+pub fn stored_theme(mut c: db.Conn, row: db.ThemeRow) -> design.Theme needs { db.Sql } {
+    let vars: Map<str, design.ThemeVar> = Map.new()
+    for value in db.theme_vars(mut c, row.id) ?? [] { vars.insert(value.name.clone(), design.ThemeVar { light: value.light.clone(), dark: value.dark.clone() }) }
+    design.Theme { name: row.name.clone(), vars: move vars }
+}
+
+/// The values of a theme's CSS, none when it's wrong. The presets' never are.
+pub fn css_vars(css: str) -> Map<str, design.ThemeVar> { design.theme_from_css(css) ?? Map.new() }
+
+pub fn theme_db_vars(vars: Map<str, design.ThemeVar>) -> Vec<db.ThemeVar> {
+    [db.ThemeVar { name: value.0.clone(), light: value.1.light.clone(), dark: value.1.dark.clone() } for value in vars.entries()]
+}
+
+/// `base`, or "base 2" and so on when there's a theme called that.
+pub fn free_theme_name(mut c: db.Conn, base: str) -> str needs { db.Sql } {
+    let name = base.clone()
+    let copy: u64 = 2
+    while (try db.theme_named(mut c, name)) is .Ok(_) {
+        name = "$base $copy"
+        copy += 1
+    }
+    name
+}

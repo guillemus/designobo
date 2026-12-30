@@ -1,0 +1,263 @@
+namespace gfx
+
+priv fn renderer() -> Renderer needs { Metal } {
+    let r = offscreen_init() ?? Renderer {}
+    assert r.device != 0
+    move r
+}
+
+/// A frame that fills a target with a color.
+priv fn fill(mut r: Renderer, target: u32, color: [u8; 4]) needs { Metal } {
+    offscreen_frame(mut r)
+    let batch = Batch {}
+    draw_batch(mut r, mut batch, target, .{ clear: .Some(color) })
+}
+
+priv fn pixel(mut r: Renderer, texture: u32) -> [u8; 4] needs { Metal } {
+    let pixels: Vec<u8> = []
+    if texture_read(mut r, texture, mut pixels) is .None { return [1, 2, 3, 4] }
+    [pixels[0], pixels[1], pixels[2], pixels[3]]
+}
+
+priv fn one_box(x: f32, color: [u8; 4]) -> Vec<Instance> {
+    let batch = Batch {}
+    batch_push(mut batch, solid([x, 0.0, 4.0, 4.0], color, square(0.0)))
+    std.mem.take(mut batch.instances)
+}
+
+priv const ONE: DrawCommand = DrawCommand { count: 1 }
+
+test "instances are laid out as gfx.metal reads them" {
+    assert std.mem.size_of<Instance>() == INSTANCE_SIZE
+}
+
+test "translucent pixels read back straight" {
+    provide { Metal } {
+        let r = renderer()
+        let target = target_create(mut r, 3, 2)
+        fill(mut r, target, [50, 100, 0, 128])
+        assert pixel(mut r, target) == [99, 199, 0, 128]
+        offscreen_destroy(move r)
+    }
+}
+
+test "what can't be read or drawn on says so" {
+    provide { Metal } {
+        let r = renderer()
+        let letters = texture_create(mut r, 4, 4, .R8)
+        let pixels: Vec<u8> = []
+        assert texture_read(mut r, letters, mut pixels) is .None
+        assert texture_read(mut r, 0, mut pixels) is .None
+        assert texture_read(mut r, 99, mut pixels) is .None
+        assert texture_read_later(mut r, letters, [0, 0, 0, 0]) is .None
+        assert !pass_begin(mut r, 0, .{})
+        assert target_create(mut r, 0, 4) == 0
+        assert target_create(mut r, 20_000, 4) == 0
+        assert layer_texture(mut r, LAYER_DEPTH, 4, 4) == 0
+        assert layer_texture(mut r, 0, LAYER_MAX + 1, 4) == 0
+
+        let target = target_create(mut r, 4, 4)
+        let batch = Batch {}
+        record_begin(mut r, mut batch)
+        assert !pass_begin(mut r, target, .{})
+        record_end(mut r, mut batch)
+        assert pass_begin(mut r, target, .{})
+        pass_end(mut r)
+        offscreen_destroy(move r)
+    }
+}
+
+test "a handle is used again, with another generation" {
+    provide { Metal } {
+        let r = renderer()
+        let first = texture_create(mut r, 4, 4, .Rgba8)
+        let gen = texture_gen(r, first)
+        texture_destroy(mut r, first)
+        texture_destroy(mut r, first)
+        assert texture_size(r, first) == [0, 0]
+        assert texture_native(r, first) == 0
+        let second = texture_create(mut r, 8, 2, .Rgba8)
+        assert second == first
+        assert texture_size(r, second) == [8, 2]
+        assert texture_gen(r, second) > gen
+        assert texture_create(mut r, 4, 4, .Rgba8) != second
+        let before = texture_gen(r, second)
+        texture_bump(mut r, second)
+        assert texture_gen(r, second) == before + 1
+        offscreen_destroy(move r)
+    }
+}
+
+test "reads that don't wait keep the picture of when they were asked" {
+    provide { Metal } {
+        let r = renderer()
+        let target = target_create(mut r, 8, 8)
+        fill(mut r, target, RED)
+        let red = texture_read_later(mut r, target, [0, 0, 0, 0]) ?? 0
+        fill(mut r, target, GREEN)
+        let green = texture_read_later(mut r, target, [6, 7, 9, 9]) ?? 0
+        assert red != 0 && green != 0 && red != green
+        renderer_frame_begin(mut r, false, .None)
+        assert renderer_frame_end(mut r)
+        fill(mut r, target, WHITE)
+        let white = texture_read_later(mut r, target, [0, 0, 1, 1]) ?? 0
+
+        let got = texture_read_poll(mut r, false)
+        let rest = texture_read_poll(mut r, true)
+        while rest.len() > 0 { got.push(rest.remove(0)?) }
+        assert got.len() == 3
+        assert [got[0].id, got[1].id, got[2].id] == [red, green, white]
+        assert [got[0].w, got[0].h, got[1].w, got[1].h, got[2].w, got[2].h] == [8u64, 8, 2, 1, 1, 1]
+        assert got[0].pixels.len() == 256 && got[0].pixels[252] == RED[0]
+        assert got[1].pixels.len() == 8 && got[1].pixels[4] == GREEN[0]
+        assert got[2].pixels[0] == 255
+        assert texture_read_poll(mut r, true).len() == 0
+        renderer_frame_begin(mut r, false, .None)
+        assert !renderer_frame_end(mut r)
+
+        // Their buffers serve the next ones, until it rests.
+        assert r.read_spares.len() == 3
+        let again = texture_read_later(mut r, target, [0, 0, 0, 0]) ?? 0
+        assert again != 0 && r.read_spares.len() == 2
+        let whole = texture_read_poll(mut r, true)
+        assert whole.len() == 1 && whole[0].pixels.len() == 256 && whole[0].pixels[252] == 255
+        assert r.read_spares.len() == 3
+        renderer_rest(mut r)
+        assert r.read_spares.len() == 0
+        offscreen_destroy(move r)
+    }
+}
+
+/// Draws a texture into one target, writes it again before the GPU is done, and draws it into another.
+priv fn upload_twice(shared: bool) needs { Metal } {
+    let r = renderer()
+    r.unified_memory = shared
+    let texture = texture_create(mut r, 1, 1, .Rgba8)
+    let targets = [target_create(mut r, 2000, 2000), target_create(mut r, 8, 8)]
+    let colors = [RED, GREEN]
+    for i in 0..2u64 {
+        texture_upload(mut r, texture, 0, 0, 1, 1, colors[i])
+        let batch = Batch {}
+        let drawn = solid([-9.0, -9.0, 3000.0, 3000.0], WHITE, square(0.0))
+        drawn.uv = [0.0, 0.0, 1.0, 1.0]
+        drawn.meta = [InstanceKind.Rect.code(), InstanceFill.Image.code(), batch_slot(mut batch, texture), 0]
+        batch_push(mut batch, drawn)
+        draw_batch(mut r, mut batch, targets[i], .{ clear: .Some(WHITE) })
+        commit(mut r)
+    }
+    assert pixel(mut r, targets[0]) == RED
+    assert pixel(mut r, targets[1]) == GREEN
+    offscreen_destroy(move r)
+}
+
+test "an upload doesn't change what frames on their way draw" { provide { Metal } { upload_twice(true) } }
+
+test "uploads through staging memory, as where the GPU has its own" { provide { Metal } { upload_twice(false) } }
+
+test "a kept buffer written again leaves what frames on their way draw" {
+    provide { Metal } {
+        let r = renderer()
+        let buffer = GpuBuffer {}
+        let colors = [RED, GREEN, WHITE, RED, GREEN]
+        let targets: Vec<u32> = []
+        for i in 0..5u64 {
+            targets.push(target_create(mut r, 4, 4))
+            buffer_write(mut r, mut buffer, one_box(0.0, colors[i]))
+            assert pass_begin(mut r, targets[i], .{ clear: .Some(CLEAR) })
+            draw_buffer(mut r, buffer, CAMERA_NONE, [ONE])
+            pass_end(mut r)
+            commit(mut r)
+        }
+        let seen: Vec<[u8; 4]> = []
+        for target in targets { seen.push(pixel(mut r, target)) }
+        std.test.assert_eq("seen", seen, [RED, GREEN, WHITE, RED, GREEN])
+
+        let handle = buffer.handle
+        let many: Vec<Instance> = []
+        for _ in 0..500 { many.push(one_box(0.0, WHITE)[0]) }
+        buffer_write(mut r, mut buffer, many)
+        assert buffer.handle == handle && buffer.count == 500 && buffer.capacity >= 500 * INSTANCE_SIZE
+        buffer_destroy(mut r, mut buffer)
+        assert buffer == GpuBuffer {}
+        buffer_write(mut r, mut buffer, one_box(0.0, RED))
+        assert buffer.handle == handle
+        offscreen_destroy(move r)
+    }
+}
+
+test "an image draws from its mip levels when it's small" {
+    provide { Metal } {
+        let r = renderer()
+        let pixels: Vec<u8> = []
+        for _ in 0..16 { pixels.append_copy([230, 40, 30, 255]) }
+        for _ in 0..4 { pixels.append_copy([30, 180, 70, 255]) }
+        pixels.append_copy([0, 0, 255, 255])
+        for shared in [true, false] {
+            r.unified_memory = shared
+            let image = texture_create_image(mut r, 4, 4, 3, pixels)
+            for want in [(4.0f32, RED), (2.0, GREEN), (1.0, [0u8, 0, 255, 255])] {
+                let target = target_create(mut r, 4, 4)
+                let batch = Batch {}
+                record_begin(mut r, mut batch)
+                push_texture(mut r, image, [0.0, 0.0, want.0, want.0], [0.0, 0.0, 1.0, 1.0], 0.0, 1.0, NO_CLIP)
+                record_end(mut r, mut batch)
+                draw_batch(mut r, mut batch, target, .{ clear: .Some(CLEAR) })
+                assert pixel(mut r, target) == want.1
+            }
+        }
+        offscreen_destroy(move r)
+    }
+}
+
+test "an adopted texture draws in the handle's place" {
+    provide { Metal } {
+        let r = renderer()
+        let video = target_create(mut r, 4, 4)
+        fill(mut r, video, GREEN)
+        let handle = texture_create(mut r, 1, 1, .Rgba8)
+        texture_adopt(mut r, handle, texture_native(r, video), 4, 4)
+        texture_destroy(mut r, video)
+        assert texture_size(r, handle) == [4, 4]
+        assert pixel(mut r, handle) == GREEN
+        offscreen_destroy(move r)
+    }
+}
+
+test "trimming gives the stream buffers back" {
+    provide { Metal } {
+        let r = renderer()
+        let target = target_create(mut r, 4, 4)
+        let batch = Batch {}
+        for _ in 0..1000 { batch_push(mut batch, one_box(0.0, RED)[0]) }
+        draw_batch(mut r, mut batch, target, .{})
+        assert stream_buffer_bytes(r).instances >= 1000 * INSTANCE_SIZE
+        assert pixel(mut r, target) == RED
+        renderer_trim(mut r)
+        assert stream_buffer_bytes(r) == StreamBytes {}
+        fill(mut r, target, GREEN)
+        assert pixel(mut r, target) == GREEN
+        offscreen_destroy(move r)
+    }
+}
+
+test "many frames in a row keep few buffers" {
+    provide { Metal } {
+        let r = renderer()
+        let target = target_create(mut r, 64, 64)
+        let storage = Storage {}
+        for i in 0..200u64 {
+            offscreen_frame(mut r)
+            let batch = Batch {}
+            for _ in 0..400 { batch_push(mut batch, one_box((i % 60).to_f32(), RED)[0]) }
+            storage_upload(mut r, mut storage, 0, [1, 2, 3, 4], 1000)
+            draw_batch(mut r, mut batch, target, .{ clear: .Some(WHITE), own: PassOwn { bands: storage } })
+            offscreen_submit(mut r)
+        }
+        assert r.in_flight.len() <= MAX_IN_FLIGHT
+        assert r.leases.len() <= 4
+        assert r.doomed.len() <= 4
+        storage_destroy(mut r, mut storage)
+        assert storage == Storage {}
+        offscreen_destroy(move r)
+    }
+}

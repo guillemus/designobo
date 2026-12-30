@@ -4,7 +4,7 @@
 #       --project NAME --page NAME        where it goes: Main in Designobo
 #       --db FILE                         in another database than the installed app's
 #   tools/screens.nu shoot OUT [NAME...]  only the pictures, as OUT/NAME.jpg
-use lib.nu [repo use-cli cli find-page]
+use lib.nu [repo use-cli cli find-page ensure-built]
 
 # On the page's description. Only a page with it is emptied.
 const marker = "tools/screens.nu"
@@ -22,7 +22,7 @@ const theme = "open:Fidelity loop;idle;click:@tab:Theme;idle"
 # `label` is what the arrow between them says; without `from`, it starts a section `label` names.
 # `see` must be on screen at the end. A flow fits 9 steps: a wider section passes the 20000px a frame can be.
 # given: sql changes the database first, home replaces the home folder, folders are made in it, and
-# license, update and fonts pick a made-up answer from the network (src/license.odin, src/fake.odin).
+# license, update and fonts pick a made-up answer from the network (config/config.blood).
 const screens = [
     [name from label do see given];
 
@@ -193,7 +193,7 @@ const screens = [
     ["Restart in the top bar" "Update in the top bar" Downloaded "click:@Download update;wait:300" "Restart to update" {}]
 ]
 
-def bin [] { $env.DESIGNOBO_BIN? | default build/designobo-fast }
+def bin [] { $env.DESIGNOBO_BIN? | default build/designobo-test }
 
 def chain [name: string] {
     let screen = $screens | where name == $name | first
@@ -213,15 +213,21 @@ def shoot [out: string, name: string] {
     let see = $path | last | get see
     let look = if $see == "" { [] } else { [$"see:@($see)"] }
     let steps = $path | get do | append $look | append $"shot:($png)" | where { $in != "" } | str join ";wait:300;"
-    let run = with-env {
-        DESIGNOBO_DO: $steps
-        DESIGNOBO_SIZE: "1440x900"
-        DESIGNOBO_HZ: "60"
-        DESIGNOBO_FAKE_POLAR: ($given.license? | default offline)
-        DESIGNOBO_FAKE_UPDATE: ($given.update? | default "")
-        DESIGNOBO_FAKE_FONTS: ($given.fonts? | default inter)
-        HOME: ($given.home? | default $dir)
-    } { ^timeout 60 (bin) app $db --dui-clock=virtual o+e>| complete }
+    mut flags = [
+        --db $db
+        --do $steps
+        --size 1440x900
+        --hz 60
+        --fake-polar ($given.license? | default offline)
+    ]
+    let update = $given.update? | default ""
+    if $update != "" { $flags ++= [--fake-update $update] }
+    let fonts = $given.fonts? | default "inter"
+    if $fonts != "" { $flags ++= [--fake-fonts $fonts] }
+    let run_flags = $flags | append [--virtual-clock]
+    let run = with-env {HOME: ($given.home? | default $dir)} {
+        ^timeout 60 (bin) ...$run_flags app o+e>| complete
+    }
 
     if not ($png | path exists) { return $"FAIL ($name): ($run.stdout | lines | last 2 | str join ' ')" }
     ^sips -s format jpeg -s formatOptions 85 $png --out $"($out)/($name).jpg" | ignore
@@ -232,9 +238,10 @@ def shoot [out: string, name: string] {
 def "main shoot" [out: string, ...names: string] {
     let out = $out | path expand
     cd $repo
+    if $env.DESIGNOBO_BIN? == null { ensure-built }
     rm -rf $"($out)/run"
     mkdir $"($out)/run"
-    with-env {DESIGNOBO_DB: $"($out)/run/base.db"} { ^(bin) seed | ignore }
+    ^(bin) --db $"($out)/run/base.db" seed | ignore
     ^sqlite3 $"($out)/run/base.db" 'PRAGMA wal_checkpoint(TRUNCATE)' | ignore
 
     let names = if ($names | is-empty) { $screens | get name } else { $names }

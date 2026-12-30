@@ -1,0 +1,229 @@
+namespace drive
+
+//   designobo pixels size FILE         a PNG's width and height
+//   designobo pixels count FILE LOW HIGH [WxH+X+Y]
+//                                      pixels whose red, green and blue are all within LOW..HIGH, each r,g,b
+//   designobo pixels block FILE LOW HIGH N [WxH+X+Y]
+//                                      the box, WxH+X+Y in the crop, around every N by N block of such pixels; nothing
+//                                      without one
+//   designobo pixels diff A B [WxH+X+Y]
+//                                      how much differs, as ImageMagick's AE: each pixel's mean difference over its four
+//                                      channels, added up. Rounded up, so only equal pictures give 0. For two folders, a
+//                                      line for each PNG of A: its name, a tab and the difference
+
+const PIXELS_USAGE: str = "pixels size FILE, pixels count FILE LOW HIGH [WxH+X+Y], pixels block FILE LOW HIGH N [WxH+X+Y] or pixels diff A B [WxH+X+Y]"
+/// How far apart two pixels can be: ImageMagick's mean counts alpha too.
+const OFF_PIXEL: u64 = 4 * 255
+
+/// What reading a picture takes.
+pub bundle Pictures = { Native, media.ImageIo, media.Svg, std.sys.Fs }
+
+/// Straight sRGB RGBA.
+struct Picture {
+    rgba: Vec<u8>
+    w: u64
+    h: u64
+}
+
+pub fn pixels_main(args: Vec<str>) -> u8 needs { Pictures, std.sys.Stdio } {
+    try { print(pixels_say(args)?) } catch { design.Error { message } => {
+        std.sys.Stdio.eprintln("designobo: $message")
+        return 1
+    } }
+    0
+}
+
+fn pixels_say(args: Vec<str>) -> str needs { Pictures } fails { design.Error } {
+    let rest = if args.len() > 1 { args[1..args.len()].to_vec() } else { [] }
+    match if args.len() > 1 { args[0].clone() } else { "" } {
+        "size" => {
+            let picture = picture_load(rest[0])?
+            "${picture.w} ${picture.h}\n"
+        }
+        "count" if rest.len() >= 3 => {
+            let range = range_new(rest[0], rest[1], rest[2], crop_of(rest, 3))?
+            "${pixels_count(range)}\n"
+        }
+        "block" if rest.len() >= 4 => {
+            let range = range_new(rest[0], rest[1], rest[2], crop_of(rest, 4))?
+            let size = std.text.parse_u64(rest[3]) ?? 0
+            if size < 1 { fail bad("${design.quoted(rest[3])} isn't a block's size") }
+            match pixels_block(range, size) { .Some(b) => "${b[2] - b[0]}x${b[3] - b[1]}+${b[0]}+${b[1]}\n", .None => "" }
+        }
+        "diff" if rest.len() >= 2 => {
+            let crop = crop_of(rest, 2)
+            if !is_folder(rest[0]) { "${pictures_differ(rest[0], rest[1], crop)?}\n" } else { folders_differ(rest[0], rest[1], crop)? }
+        }
+        _ => { fail bad(PIXELS_USAGE) }
+    }
+}
+
+fn bad(message: str) -> design.Error { library.failure(message) }
+
+fn crop_of(args: Vec<str>, at: u64) -> str { if args.len() > at { args[at].clone() } else { "" } }
+
+fn is_folder(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.list(path)).is_ok() }
+
+fn folders_differ(a: str, b: str, crop: str) -> str needs { Pictures } fails { design.Error } {
+    let files = std.sys.Fs.list(a) ?? { fail bad("can't list $a") }
+    let out = ""
+    for file in files {
+        if !file.name.ends_with(".png") { continue }
+        out.push("${file.name}\t${pictures_differ("$a/${file.name}", "$b/${file.name}", crop)?}\n")
+    }
+    out
+}
+
+fn file_read(path: str) -> Vec<u8> needs { std.sys.Fs } fails { design.Error } {
+    std.sys.Fs.read(path) ?? { fail bad("can't read $path: Not_Exist") }
+}
+
+fn picture_load(path: str) -> Picture needs { Pictures } fails { design.Error } {
+    let file = file_read(path)?
+    picture_read(path, file)?
+}
+
+/// ImageIO multiplies color by alpha, so a picture you can see through is read another way.
+fn picture_read(path: str, file: Vec<u8>) -> Picture needs { Pictures } fails { design.Error } {
+    let decoded = media.image_decode(file, 0, false) ?? { fail bad("can't read $path") }
+    let opaque = true
+    let i: u64 = 3
+    while i < decoded.pixels.len() {
+        if decoded.pixels[i] != 255 { opaque = false; break }
+        i += 4
+    }
+    if opaque { return Picture { rgba: decoded.pixels.clone(), w: decoded.w.to_u64(), h: decoded.h.to_u64() } }
+
+    let rgba = decoded.pixels.clone()
+    let w: u32 = 0
+    let h: u32 = 0
+    if straight(file, mut rgba, mut w, mut h) != rgba.len() { fail bad("$path isn't 8 bits a channel, in color") }
+    Picture { rgba: move rgba, w: w.to_u64(), h: h.to_u64() }
+}
+
+/// A picture's own bytes: ImageIO's drawing would multiply its colors by its alpha. Gives how many there are, copied
+/// when they fit, or 0 if they aren't 8 bits each of red, green, blue and alpha.
+fn straight(file: [u8], mut out: [u8], mut w: u32, mut h: u32) -> u64 needs { Native } {
+    let bytes = Native.cf_data_create_no_copy(0, file, file.len().to_i64(), Native.null_allocator())
+    if bytes == 0 { return 0 }
+    let source = Native.cg_image_source_with_data(bytes, 0)
+    let image = if source != 0 { Native.cg_image_source_image(source, 0, 0) } else { 0 }
+    let len: u64 = 0
+    if image != 0 && Native.cg_image_bits_per_component(image) == 8 && Native.cg_image_bits_per_pixel(image) == 32 && Native.cg_image_alpha_info(image) == 3 {
+        w = Native.cg_image_width(image).to_u32()
+        h = Native.cg_image_height(image).to_u32()
+        let from = Native.cg_image_bytes_per_row(image)
+        let to = w.to_u64() * 4
+        let pixels = Native.cg_data_provider_copy_data(Native.cg_image_data_provider(image))
+        if pixels != 0 && h > 0 && Native.cf_data_get_length(pixels).to_u64() >= from * (h.to_u64() - 1) + to {
+            len = to * h.to_u64()
+            if len <= out.len() {
+                let data = Native.cf_data_get_byte_ptr(pixels)
+                for y in 0..h.to_u64() {
+                    let at = y * to
+                    let _ = Native.memcpy(mut out[at..at + to], data + y * from, to)
+                }
+            }
+        }
+        if pixels != 0 { Native.cf_release(pixels) }
+    }
+    if image != 0 { Native.cg_image_release(image) }
+    if source != 0 { Native.cf_release(source) }
+    Native.cf_release(bytes)
+    len
+}
+
+/// The box to look at, x0, y0, x1, y1: all of the picture without a crop, WxH+X+Y.
+fn crop_box(w: u64, h: u64, crop_words: str) -> [u64; 4] fails { design.Error } {
+    let crop = crop_words.replace("[", "").replace("]", "")
+    if crop == "" { return [0, 0, w, h] }
+
+    let n: Vec<u64> = []
+    for part in crop.replace("x", "+").split("+") { n.push(std.text.parse_u64(part) ?? { fail bad("${design.quoted(crop)} isn't WxH+X+Y") }) }
+    if n.len() != 4 { fail bad("${design.quoted(crop)} isn't WxH+X+Y") }
+
+    let found: [u64; 4] = [n[2], n[3], std.num.min(n[2] + n[0], w), std.num.min(n[3] + n[1], h)]
+    if found[0] >= found[2] || found[1] >= found[3] { fail bad("$crop is off the picture") }
+    found
+}
+
+fn color_read(words: str) -> [u8; 3] fails { design.Error } {
+    let parts = words.split(",")
+    let out: [u8; 3] = [0, 0, 0]
+    if parts.len() != 3 { fail bad("${design.quoted(words)} isn't r,g,b") }
+    for i in 0..3u64 {
+        let number = std.num.parse_i64(parts[i].trim_view().to_owned()) ?? { fail bad("${design.quoted(words)} isn't r,g,b") }
+        out[i] = std.num.clamp(number, 0, 255).to_u8()
+    }
+    out
+}
+
+/// The pixels asked about: a box of a picture, and the colors that count there.
+struct PixelRange {
+    picture: Picture
+    area: [u64; 4]
+    low: [u8; 3]
+    high: [u8; 3]
+}
+
+fn range_new(file: str, low: str, high: str, crop: str) -> PixelRange needs { Pictures } fails { design.Error } {
+    let picture = picture_load(file)?
+    let area = crop_box(picture.w, picture.h, crop)?
+    PixelRange { picture: move picture, area, low: color_read(low)?, high: color_read(high)? }
+}
+
+@inline
+fn PixelRange.holds(r: PixelRange, x: u64, y: u64) -> bool {
+    let at = (y * r.picture.w + x) * 4
+    for i in 0..3u64 {
+        let value = r.picture.rgba[at + i]
+        if value < r.low[i] || value > r.high[i] { return false }
+    }
+    true
+}
+
+fn pixels_count(r: PixelRange) -> u64 {
+    let count: u64 = 0
+    for y in r.area[1]..r.area[3] { for x in r.area[0]..r.area[2] { if r.holds(x, y) { count += 1 } } }
+    count
+}
+
+fn pixels_block(r: PixelRange, size: u64) -> Option<[u64; 4]> {
+    // For each column, how many rows up to this one end a run of size pixels there.
+    let w = r.area[2] - r.area[0]
+    let rows: Vec<u64> = Vec.filled(w, 0u64)
+    let found: Option<[u64; 4]> = .None
+    for y in 0..r.area[3] - r.area[1] {
+        let run: u64 = 0
+        for x in 0..w {
+            run = if r.holds(r.area[0] + x, r.area[1] + y) { run + 1 } else { 0 }
+            rows[x] = if run < size { 0 } else { rows[x] + 1 }
+            if rows[x] < size { continue }
+            let (left, top) = (x + 1 - size, y + 1 - size)
+            let b = found ?? [left, top, 0, 0]
+            found = .Some([std.num.min(b[0], left), std.num.min(b[1], top), std.num.max(b[2], x + 1), std.num.max(b[3], y + 1)])
+        }
+    }
+    found
+}
+
+fn pictures_differ(a_path: str, b_path: str, crop: str) -> u64 needs { Pictures } fails { design.Error } {
+    let a_file = file_read(a_path)?
+    let b_file = file_read(b_path)?
+    if a_file == b_file { return 0 }
+
+    let a = picture_read(a_path, a_file)?
+    let b = picture_read(b_path, b_file)?
+    if a.w != b.w || a.h != b.h { fail bad("$a_path is ${a.w}x${a.h} and $b_path ${b.w}x${b.h}") }
+    let area = crop_box(a.w, a.h, crop)?
+
+    let off: u64 = 0
+    for y in area[1]..area[3] {
+        let row = y * a.w * 4
+        for i in row + area[0] * 4..row + area[2] * 4 {
+            let (one, other) = (a.rgba[i], b.rgba[i])
+            off += (if one > other { one - other } else { other - one }).to_u64()
+        }
+    }
+    (off + OFF_PIXEL - 1) / OFF_PIXEL
+}

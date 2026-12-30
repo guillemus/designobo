@@ -1,0 +1,286 @@
+namespace design
+
+// The CSS names of the model's enums.
+
+pub const DECORATION_LINES: [(DecorationLine, str); 3] = [
+    (.Underline, "underline"),
+    (.LineThrough, "line-through"),
+    (.Overline, "overline"),
+]
+
+pub const DECORATION_STYLES: [(DecorationStyle, str); 5] = [
+    (.Solid, "solid"),
+    (.Double, "double"),
+    (.Dotted, "dotted"),
+    (.Dashed, "dashed"),
+    (.Wavy, "wavy"),
+]
+
+/// The stored names of text properties, in the order of their bits.
+pub const TEXT_PROPS_STORED: [(TextProp, str); 18] = [
+    (.Color, "color"),
+    (.FontFamily, "fontFamily"),
+    (.FontSize, "fontSize"),
+    (.FontWeight, "fontWeight"),
+    (.Italic, "italic"),
+    (.LineHeight, "lineHeight"),
+    (.LetterSpacing, "letterSpacing"),
+    (.WordSpacing, "wordSpacing"),
+    (.TextIndent, "textIndent"),
+    (.TextAlign, "textAlign"),
+    (.TextAlignLast, "textAlignLast"),
+    (.Decoration, "decoration"),
+    (.Transform, "textTransform"),
+    (.FontFeatures, "fontFeatures"),
+    (.Wrap, "textWrap"),
+    (.Shadows, "textShadow"),
+    (.Stroke, "textStroke"),
+    (.WeightAxis, "weightAxis"),
+]
+
+pub const MARKERS: [(MarkerKind, str); 10] = [
+    (.Disc, "disc"),
+    (.Circle, "circle"),
+    (.Square, "square"),
+    (.Decimal, "decimal"),
+    (.DecimalLeadingZero, "decimal-leading-zero"),
+    (.LowerAlpha, "lower-alpha"),
+    (.UpperAlpha, "upper-alpha"),
+    (.LowerRoman, "lower-roman"),
+    (.UpperRoman, "upper-roman"),
+    (.None, "none"),
+]
+
+pub fn align_name(align: Align) -> str {
+    match align { .Start => "start", .Center => "center", .End => "end", .Stretch => "stretch", .Baseline => "baseline" }
+}
+
+pub fn justify_name(justify: Justify) -> str {
+    match justify {
+        .Start => "start",
+        .Center => "center",
+        .End => "end",
+        .SpaceBetween => "space-between",
+        .SpaceAround => "space-around",
+        .SpaceEvenly => "space-evenly",
+    }
+}
+
+pub fn fit_name(fit: Fit) -> str {
+    match fit { .Cover => "cover", .Contain => "contain", .Fill => "fill", .None => "none", .ScaleDown => "scale-down" }
+}
+
+pub fn stroke_style_name(style: StrokeStyle) -> str {
+    match style {
+        .Solid => "solid",
+        .Dashed => "dashed",
+        .Dotted => "dotted",
+        .Double => "double",
+        .Groove => "groove",
+        .Ridge => "ridge",
+        .Inset => "inset",
+        .Outset => "outset",
+    }
+}
+
+pub fn text_align_name(align: TextAlign) -> str {
+    match align { .Left => "left", .Center => "center", .Right => "right", .Justify => "justify" }
+}
+
+pub fn text_align_last_name(align: TextAlignLast) -> str {
+    match align { .Auto => "auto", .Left => "left", .Center => "center", .Right => "right", .Justify => "justify" }
+}
+
+pub fn inline_align_name(align: InlineAlign) -> str {
+    match align {
+        .Middle => "middle",
+        .TextTop => "text-top",
+        .TextBottom => "text-bottom",
+        .Top => "top",
+        .Bottom => "bottom",
+    }
+}
+
+pub fn transform_name(transform: TextTransform) -> str {
+    match transform { .None => "none", .Uppercase => "uppercase", .Lowercase => "lowercase", .Capitalize => "capitalize" }
+}
+
+pub fn word_break_name(word_break: WordBreak) -> str {
+    match word_break { .Normal => "normal", .BreakAll => "break-all", .KeepAll => "keep-all" }
+}
+
+pub fn overflow_wrap_name(wrap: OverflowWrap) -> str {
+    match wrap { .Normal => "normal", .Anywhere => "anywhere", .BreakWord => "break-word" }
+}
+
+pub fn wrap_style_name(style: WrapStyle) -> str {
+    match style { .Auto => "auto", .Balance => "balance", .Pretty => "pretty" }
+}
+
+pub fn track_unit_name(unit: TrackUnit) -> str {
+    match unit {
+        .Auto => "auto",
+        .Px => "px",
+        .Percent => "%",
+        .Fr => "fr",
+        .MinContent => "min-content",
+        .MaxContent => "max-content",
+        .FitContent => "fit-content",
+    }
+}
+
+pub fn content_size_name(size: ContentSize) -> str {
+    match size { .None => "auto", .MinContent => "min-content", .MaxContent => "max-content", .FitContent => "fit-content" }
+}
+
+pub fn position_name(positioning: Positioning) -> str {
+    match positioning {
+        .Static => "static",
+        .Relative => "relative",
+        .Absolute => "absolute",
+        .Sticky => "sticky",
+        .Fixed => "fixed",
+    }
+}
+
+pub fn text_edge_name(edge: TextEdge) -> str {
+    match edge { .None => "auto", .Text => "text", .Cap => "cap", .Ex => "ex", .Alphabetic => "alphabetic" }
+}
+
+pub fn valign_name(valign: Valign) -> str {
+    match valign { .Top => "top", .Middle => "middle", .Bottom => "bottom", .Baseline => "baseline" }
+}
+
+// Sizes, colours and the default text style.
+
+pub const SIZE_HUG: Size = Size { mode: .Hug }
+pub const SIZE_FILL: Size = Size { mode: .Fill }
+pub const BLACK: Color = Color { a: 255 }
+pub const WHITE: Color = Color { r: 255, g: 255, b: 255, a: 255 }
+
+pub fn fixed(px: f64) -> Size { Size { mode: .Fixed, px } }
+
+pub const DEFAULT_FONT_SIZE: f64 = 16.0
+pub const DEFAULT_FONT_WEIGHT: i64 = 400
+
+pub fn default_typography() -> Typography {
+    Typography { color: BLACK, font_family: "Inter", font_size: DEFAULT_FONT_SIZE, font_weight: DEFAULT_FONT_WEIGHT }
+}
+
+/// Whether a node takes no room among its siblings: it's absolute or fixed.
+pub fn out_of_flow(positioning: Positioning) -> bool { positioning == .Absolute || positioning == .Fixed }
+
+pub fn stroke_side_color(stroke: Stroke, side: u64) -> Color {
+    if stroke.side_colors is .Some(colors) { colors[side] } else { stroke.color }
+}
+
+// Sets.
+
+priv fn text_prop_bit(prop: TextProp) -> u32 {
+    let bit: u32 = 1
+    for known in TEXT_PROPS_STORED {
+        if known.0 == prop { return bit }
+        bit = bit << 1
+    }
+    0
+}
+
+pub fn has_prop(props: TextProps, prop: TextProp) -> bool { props.bits & text_prop_bit(prop) != 0 }
+
+pub fn with_prop(props: TextProps, prop: TextProp) -> TextProps { TextProps { bits: props.bits | text_prop_bit(prop) } }
+
+pub fn without_prop(props: TextProps, prop: TextProp) -> TextProps { TextProps { bits: props.bits & ~text_prop_bit(prop) } }
+
+priv fn line_bit(line: DecorationLine) -> u8 {
+    match line { .Underline => 1, .LineThrough => 2, .Overline => 4 }
+}
+
+pub fn has_line(lines: DecorationLines, line: DecorationLine) -> bool { lines.bits & line_bit(line) != 0 }
+
+pub fn with_line(lines: DecorationLines, line: DecorationLine) -> DecorationLines { DecorationLines { bits: lines.bits | line_bit(line) } }
+
+/// The properties a style sets.
+pub fn own_props(style: TextStyle) -> TextProps {
+    let own = TextProps {}
+    if style.color.is_some() { own = with_prop(own, .Color) }
+    if style.font_family.is_some() { own = with_prop(own, .FontFamily) }
+    if style.font_size.is_some() { own = with_prop(own, .FontSize) }
+    if style.font_weight.is_some() { own = with_prop(own, .FontWeight) }
+    if style.italic.is_some() { own = with_prop(own, .Italic) }
+    if style.line_height.is_some() { own = with_prop(own, .LineHeight) }
+    if style.letter_spacing.is_some() { own = with_prop(own, .LetterSpacing) }
+    if style.word_spacing.is_some() { own = with_prop(own, .WordSpacing) }
+    if style.text_indent.is_some() { own = with_prop(own, .TextIndent) }
+    if style.text_align.is_some() { own = with_prop(own, .TextAlign) }
+    if style.text_align_last.is_some() { own = with_prop(own, .TextAlignLast) }
+    if style.decoration.is_some() { own = with_prop(own, .Decoration) }
+    if style.text_transform.is_some() { own = with_prop(own, .Transform) }
+    if style.font_features.is_some() { own = with_prop(own, .FontFeatures) }
+    if style.wrap.is_some() { own = with_prop(own, .Wrap) }
+    if style.shadows.is_some() { own = with_prop(own, .Shadows) }
+    if style.stroke.is_some() { own = with_prop(own, .Stroke) }
+    if style.weight_axis.is_some() { own = with_prop(own, .WeightAxis) }
+    own
+}
+
+// Warnings about one element.
+
+/// Where warnings go, and the element or node they're about.
+pub struct Scope {
+    pub warnings: Warnings = Warnings {}
+    pub element: str = ""
+    pub node_id: str = ""
+    /// The HTML node they're about, described as the element once `settle_warnings` has its tree.
+    pub node: Option<u64> = .None
+    pub pending: Vec<PendingWarning> = []
+    /// Drops them, for working out values a second time.
+    pub discard: bool = false
+}
+
+pub struct PendingWarning { pub node: Option<u64>, pub warning: Warning }
+
+pub fn discard_scope() -> Scope { Scope { discard: true } }
+
+pub fn warn(mut scope: Scope, property: str, value: str, problem: str, suggestion: str) {
+    if scope.discard { return }
+    let warning = Warning {
+        element: scope.element.clone(),
+        node_id: scope.node_id.clone(),
+        property: property.clone(),
+        value: value.clone(),
+        problem: problem.clone(),
+        suggestion: suggestion.clone(),
+    }
+    let node: Option<u64> = if scope.element.is_empty() || scope.node_id.is_empty() { scope.node } else { .None }
+    if node.is_none() && scope.pending.is_empty() {
+        warnings_add(mut scope.warnings, move warning)
+    } else {
+        scope.pending.push(PendingWarning { node, warning })
+    }
+}
+
+/// The properties that don't inherit, besides the border and radius ones. A test needs a case for each: css/instance_cases.blood.
+pub const BOX_PROPS: [str; 102] = [
+    "display", "flex-direction", "flex-wrap", "row-gap", "column-gap", "align-items", "align-self", "justify-content",
+    "grid-template-columns", "grid-template-rows", "grid-auto-rows", "grid-auto-columns", "grid-auto-flow", "grid-template-areas",
+    "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end", "justify-items", "justify-self", "align-content", "flex-grow",
+    "flex-shrink", "flex-basis", "width", "height", "min-width", "max-width", "min-height", "max-height", "aspect-ratio", "position",
+    "left", "right", "top", "bottom", "padding-top", "padding-right", "padding-bottom", "padding-left", "margin-top", "margin-right",
+    "margin-bottom", "margin-left", "transform", "translate", "rotate", "scale", "transform-origin", "perspective", "perspective-origin",
+    "backface-visibility", "transform-style", "isolation", "visibility", "box-sizing", "z-index", "background-color", "background-image",
+    "background-size", "background-position", "background-position-x", "background-position-y", "background-repeat", "background-clip",
+    "background-origin", "text-box-trim", "text-box-edge", "-webkit-background-clip", "box-shadow", "opacity", "vertical-align", "filter",
+    "backdrop-filter", "-webkit-backdrop-filter", "mix-blend-mode", "clip-path", "mask", "-webkit-mask", "mask-image", "-webkit-mask-image",
+    "mask-size", "-webkit-mask-size", "mask-position", "-webkit-mask-position", "mask-repeat", "-webkit-mask-repeat", "overflow-x",
+    "overflow-y", "object-fit", "object-position", "line-clamp", "text-overflow", "list-style-type", "list-style-position",
+    "list-style-image", "fill", "stroke", "outline-width", "outline-style", "outline-color", "outline-offset",
+]
+
+/// The properties `is_text_prop` knows.
+pub const TEXT_PROPS: [str; 31] = [
+    "color", "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "word-spacing", "text-indent",
+    "text-align-last", "text-align", "text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness",
+    "text-underline-offset", "text-decoration-skip-ink", "text-transform", "white-space", "text-shadow", "word-break", "overflow-wrap",
+    "word-wrap", "text-wrap", "text-wrap-mode", "text-wrap-style", "font-variant-numeric", "font-feature-settings",
+    "font-variation-settings", "-webkit-text-stroke-width", "-webkit-text-stroke-color",
+]

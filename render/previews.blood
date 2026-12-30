@@ -1,0 +1,1031 @@
+namespace render
+
+// On a page of hundreds of screens, each is drawn from a picture of itself: a small one, always kept (base),
+// and a sharper one while there is room (detail). Screens that only have a picture are stubs, one node.
+
+priv const PREVIEW_MAX_PX: f32 = 512.0
+priv const PICTURES_FROM: u64 = 500
+priv const PREVIEW_PAGE_SIZE: u64 = 2048
+priv const PREVIEW_BASE_PAGES: u64 = 4
+priv const PREVIEW_DETAIL_PAGES: u64 = 6
+priv const PREVIEW_BATCH_MAX: u64 = 32768
+priv const PREVIEW_BUCKETS: [f32; 9] = [32.0, 45.0, 64.0, 90.0, 128.0, 181.0, 256.0, 362.0, 512.0]
+priv const PREVIEW_BASE_SIZES: [f32; 3] = [64.0, 45.0, 32.0]
+priv const PREVIEW_BASE_FILL: f64 = 0.8
+priv const PREVIEW_SLOT_WASTE: f32 = 2.0
+pub const VERSION_FRESH: u64 = 0x8000000000000000
+
+/// The tiers of pictures.
+priv const BASE: u64 = 0
+priv const DETAIL: u64 = 1
+
+@derive(Copy)
+pub struct Pic {
+    pub page: u64 = 0
+    pub x: u64 = 0
+    pub y: u64 = 0
+    pub w: u64 = 0
+    pub h: u64 = 0
+    pub scale: f32 = 0.0
+    pub bucket: f32 = 0.0
+    pub version: u64 = 0
+    priv loads: u64 = 0
+    priv used: u64 = 0
+    pub incomplete: bool = false
+    priv retry: bool = false
+    /// It has an image that failed to load.
+    priv missing: bool = false
+}
+
+/// Why a picture couldn't be made, and what has to change before trying again.
+@derive(Copy)
+priv enum PicFail {
+    None
+    Incomplete { version: u64, bucket: f32, loads: u64 }
+    Room { freed: u64 }
+}
+
+/// The pictures of a screen, kept a while after it leaves the page.
+pub struct ScreenPics {
+    pub key: str = ""
+    /// Its live recording.
+    pub entry: Option<u64> = .None
+    /// Some frame shows it.
+    pub live: bool = false
+    pub shown: bool = false
+    pub seen: bool = false
+    priv left: u64 = 0
+    priv pic_ms: f32 = 0.0
+    priv live_ms: f32 = 0.0
+    priv need: f32 = 0.0
+    pub pics: [Option<Pic>; 2] = [Option.None; 2]
+    priv fail: [PicFail; 2] = [PicFail.None; 2]
+}
+
+priv struct PicShelf {
+    y: u64 = 0
+    h: u64 = 0
+    /// 0 while free.
+    slot_w: u64 = 0
+    used: u64 = 0
+    owners: Vec<Option<u64>> = []
+}
+
+pub struct PicPage {
+    pub texture: u32 = 0
+    priv shelves: Vec<PicShelf> = []
+    priv top: u64 = 0
+    priv fresh: bool = true
+}
+
+pub struct PicTier {
+    pub pages: Vec<PicPage> = []
+    priv freed: u64 = 0
+    priv exhausted: bool = false
+}
+
+/// A picture to drop for another: a screen's, or without one a whole shelf's.
+@derive(Copy)
+priv struct PicCandidate {
+    screen: Option<u64>
+    page: u64
+    y: u64
+    rank: u64
+}
+
+@derive(Copy)
+priv struct PreviewDraw {
+    tier: u64
+    page: u64
+    first: u64
+    count: u64
+    fill: bool
+}
+
+/// A stub in view whose screen is wanted in full.
+priv struct Want {
+    key: str
+    near: f32
+    mid: f32
+}
+
+pub struct Previews {
+    pub tiers: [PicTier; 2] = [PicTier {}, PicTier {}]
+    pub screens: Vec<ScreenPics> = []
+    priv screen_ids: Map<str, u64> = Map.new()
+    priv free_ids: Vec<u64> = []
+    pub batch: gfx.Batch = gfx.Batch {}
+    priv draws: Vec<PreviewDraw> = []
+    pub buffer: gfx.GpuBuffer = gfx.GpuBuffer {}
+    /// Draws every frame whole, without pictures or live recordings.
+    pub off: bool = false
+    priv wanted: Vec<Want> = []
+    priv base_px: f32 = 64.0
+    priv plan_dirty: bool = false
+    priv any_strip: bool = false
+    priv build: u64 = 0
+    priv previous_build: u64 = 0
+    priv versions: u64 = 0
+    priv room_short: bool = false
+    priv denied: u64 = 0
+}
+
+priv fn fresh_version(mut previews: Previews) -> u64 {
+    previews.versions += 1
+    VERSION_FRESH | previews.versions
+}
+
+// Screens
+
+/// The place of a screen's pictures, kept from the last time it was on the canvas.
+priv fn screen_attach(mut previews: Previews, key: str) -> u64 {
+    if previews.screen_ids.lookup(key) is .Some(id) {
+        if !previews.screens[id].live { previews.plan_dirty = true }
+        previews.screens[id].live = true
+        return id
+    }
+
+    let id = previews.free_ids.pop() ?? previews.screens.len()
+    if id == previews.screens.len() { previews.screens.push(ScreenPics {}) }
+    previews.screens[id] = ScreenPics { key: key.clone(), live: true }
+    previews.screen_ids.insert(key.clone(), id)
+    previews.plan_dirty = true
+    id
+}
+
+priv fn screen_detach(mut c: Canvas, id: u64) {
+    if id >= c.previews.screens.len() || !c.previews.screens[id].live { return }
+
+    c.previews.screens[id].live = false
+    c.previews.screens[id].left = c.p.frame_index
+    c.previews.plan_dirty = true
+    if !has_pics(c.previews.screens[id]) { screen_forget(mut c, id) }
+}
+
+@inline
+priv fn has_pics(screen: ScreenPics) -> bool { screen.pics[BASE].is_some() || screen.pics[DETAIL].is_some() }
+
+priv fn screen_forget(mut c: Canvas, id: u64) {
+    if c.previews.screens[id].entry is .Some(entry) { live_free(mut c, entry) }
+    let screen = std.mem.replace(mut c.previews.screens[id], ScreenPics {})
+    let _ = c.previews.screen_ids.remove(screen.key)
+    c.previews.free_ids.push(id)
+}
+
+// A frame's work
+
+priv fn previews_begin_frame(mut c: Canvas) needs { gfx.Metal } {
+    c.previews.wanted.clear()
+    previews_strip(mut c)
+    if c.previews.plan_dirty { preview_plan(mut c) }
+}
+
+priv fn previews_build_begin(mut c: Canvas) {
+    c.previews.previous_build = c.previews.build
+    c.previews.build = c.p.frame_index
+    c.previews.room_short = false
+    for tier in mut c.previews.tiers { tier.exhausted = false }
+}
+
+/// When a picture found no room, another build finds some if one drawn by the last build isn't any more.
+priv fn previews_build_end(mut c: Canvas) {
+    if !c.previews.room_short { return }
+
+    for screen in c.previews.screens {
+        let pic = screen.pics[DETAIL] ?? { continue }
+        let used_last_build = pic.used < c.previews.build && pic.used >= c.previews.previous_build
+        if used_last_build && screen.pics[BASE].is_some() {
+            c.p.more_frames = true
+            return
+        }
+    }
+}
+
+/// The biggest base pictures that fit for all the page's screens.
+priv fn preview_plan(mut c: Canvas) {
+    c.previews.plan_dirty = false
+    let side = PREVIEW_PAGE_SIZE.to_f64()
+    let budget = PREVIEW_BASE_PAGES.to_f64() * side * side * PREVIEW_BASE_FILL
+
+    for base_size in PREVIEW_BASE_SIZES {
+        c.previews.base_px = base_size
+        let area: f64 = 0.0
+        for frame in c.frames {
+            let bounds = frame.nodes[0].bounds
+            if bounds.w <= 0.0 || bounds.h <= 0.0 { continue }
+            let size = pic_size(bounds, base_size)
+            area += (slot_dim(size[0] + 2) * slot_dim(size[1] + 2)).to_f64()
+        }
+        if area <= budget { return }
+    }
+}
+
+priv fn pic_size(bounds: Rect, bucket: f32) -> [u64; 2] {
+    let scale = bucket / bounds.w.max(bounds.h)
+    [(bounds.w * scale).ceil().to_u64(), (bounds.h * scale).ceil().to_u64()]
+}
+
+priv fn slot_dim(size: u64) -> u64 {
+    let step: u64 = if size <= 128 { 4 } else if size <= 256 { 8 } else { 16 }
+    (size + step - 1) / step * step
+}
+
+priv fn pics_ms(c: Canvas, instances: u64) -> f64 { if instances > 0 { gfx.sched_estimate(c.p.gpu.sched, c.units.pics, instances >> 6) } else { 0.0 } }
+
+/// Tells the scheduler what the pictures waiting to be drawn will take.
+priv fn pics_queued(mut c: Canvas) {
+    let ms = pics_ms(c, c.previews.batch.instances.len())
+    c.p.gpu.sched.queued_ms = ms
+}
+
+priv fn preview_room(mut c: Canvas, slot: u64) -> bool {
+    let queued = c.previews.batch.instances.len()
+    if queued >= PREVIEW_BATCH_MAX { return false }
+
+    let nodes = c.frames[slot].nodes.len()
+    let flush_ms = pics_ms(c, queued + 2 * nodes) - pics_ms(c, queued)
+    let estimate = gfx.sched_estimate(c.p.gpu.sched, c.units.picture, nodes).max(screen_cost(c, slot, false))
+    gfx.sched_room_ms(mut c.p.gpu.sched, estimate + flush_ms)
+}
+
+/// What drawing the frame's picture, or its live recording, took last time.
+priv fn screen_cost(c: Canvas, slot: u64, live: bool) -> f64 {
+    let screen = c.previews.screens[c.frames[slot].pic]
+    (if live { screen.live_ms } else { screen.pic_ms }).to_f64() * 1.1
+}
+
+// Which picture
+
+pub fn preview_bucket(px: f32) -> f32 {
+    for bucket in PREVIEW_BUCKETS { if px <= bucket { return bucket } }
+    PREVIEW_MAX_PX
+}
+
+priv fn pic_fits(pic: Pic, need: f32) -> bool { pic.bucket >= need && pic.bucket < need * 2.0 }
+
+priv fn pic_settled(p: Painter, pic: Pic) -> bool {
+    let coming = pic.incomplete && (pic.retry || pic.loads != p.loads)
+    !coming && !image_recovered(p, pic.missing, pic.loads)
+}
+
+priv fn pic_sharp(p: Painter, pic: Pic, version: u64, need: f32) -> bool { pic.version == version && pic_fits(pic, need) && pic_settled(p, pic) }
+
+priv fn pic_better(a: Pic, b: Pic, version: u64, need: f32) -> bool {
+    let current = a.version == version
+    if current != (b.version == version) { return current }
+
+    let fits = pic_fits(a, need)
+    if fits != pic_fits(b, need) { return fits }
+    if a.bucket < need || b.bucket < need { return a.bucket > b.bucket }
+    a.bucket < b.bucket
+}
+
+/// The tier of the best picture there is.
+priv fn pic_best(screen: ScreenPics, version: u64, need: f32) -> Option<u64> {
+    let base = screen.pics[BASE] ?? { return if screen.pics[DETAIL].is_some() { .Some(DETAIL) } else { .None } }
+    let detail = screen.pics[DETAIL] ?? { return .Some(BASE) }
+    .Some(if pic_better(detail, base, version, need) { DETAIL } else { BASE })
+}
+
+/// Whether the base picture will do, or making another can't help.
+priv fn base_ok(c: Canvas, slot: u64, need: f32) -> bool {
+    let version = c.frames[slot].version
+    let screen = c.previews.screens[c.frames[slot].pic]
+    let base_px = c.previews.base_px
+    if screen.pics[BASE] is .Some(pic) {
+        if pic.version == version && pic_settled(c.p, pic) {
+            if if need <= base_px { pic_fits(pic, need) } else { pic.bucket <= base_px } { return true }
+        }
+    }
+
+    match screen.fail[BASE] {
+        .None => false
+        .Incomplete { version: failed, bucket, loads } => failed == version && bucket == need.min(base_px) && loads == c.p.loads
+        .Room { freed } => freed == c.previews.tiers[BASE].freed
+    }
+}
+
+priv fn detail_ok(c: Canvas, slot: u64, need: f32) -> bool {
+    if need <= c.previews.base_px { return true }
+
+    let version = c.frames[slot].version
+    let screen = c.previews.screens[c.frames[slot].pic]
+    if screen.pics[DETAIL] is .Some(pic) { if pic_sharp(c.p, pic, version, need) { return true } }
+    match screen.fail[DETAIL] {
+        .None => false
+        .Incomplete { version: failed, bucket, loads } => failed == version && bucket == need && loads == c.p.loads
+        .Room { freed: _ } => c.previews.tiers[DETAIL].exhausted
+    }
+}
+
+/// The frame's longest side where the camera is going, when that's closer.
+priv fn target_px(c: Canvas, slot: u64) -> f32 {
+    if c.camera_target.zoom <= c.camera.zoom { return 0.0 }
+
+    let frame = c.frames[slot]
+    let rect = xform_rect(frame_xform(frame, c.camera_target, c.p.pixel_ratio), frame.nodes[0].bounds)
+    if rect_overlaps(rect, c.device()) { rect.w.max(rect.h) } else { 0.0 }
+}
+
+priv fn pic_need(c: Canvas, slot: u64, long_side: f32) -> f32 { preview_bucket(target_px(c, slot).max(long_side).min(long_side * 2.0)) }
+
+/// Whether the page has so many screens that they're drawn from pictures.
+pub fn Canvas.pictures_on(c: Canvas) -> bool { c.page_screens >= PICTURES_FROM }
+
+// Drawing them
+
+priv fn push_placeholder(mut c: Canvas, slot: u64, rect: Rect) {
+    c.probe.kind = .Flat
+    let color = if tint_known(c.frames[slot]) { c.frames[slot].tint } else { shown_fill(c.p, c.frames[slot]) }
+    gfx.batch_push(mut c.p.batch, flat_quad(rect, color))
+}
+
+/// A plain rect in the scene.
+priv fn flat_quad(rect: Rect, color: design.Color) -> gfx.Instance {
+    gfx.Instance {
+        rect: [rect.x, rect.y, rect.w, rect.h]
+        clip: gfx.NO_CLIP
+        color0: rgba(color)
+        params: [1.0, 0.0, 0.0, 1.0]
+        meta: [gfx.InstanceKind.Rect.code(), FILL_SOLID, 0, 0]
+    }
+}
+
+priv fn push_pic(mut c: Canvas, slot: u64, rect: Rect, tier: u64) {
+    let id = c.frames[slot].pic
+    let pic = c.previews.screens[id].pics[tier] ?? { return }
+    pic.used = c.p.frame_index
+    c.previews.screens[id].pics[tier] = .Some(pic)
+    c.previews.screens[id].shown = true
+    c.previews.screens[id].seen = true
+
+    let bounds = c.frames[slot].nodes[0].bounds
+    let texel = 1.0 / PREVIEW_PAGE_SIZE.to_f32()
+    let x = pic.x.to_f32()
+    let y = pic.y.to_f32()
+    let texture = gfx.batch_slot(mut c.p.batch, c.previews.tiers[tier].pages[pic.page].texture)
+    gfx.batch_push(mut c.p.batch, gfx.Instance {
+        rect: [rect.x, rect.y, rect.w, rect.h]
+        clip: gfx.NO_CLIP
+        uv: [x * texel, y * texel, (x + bounds.w * pic.scale) * texel, (y + bounds.h * pic.scale) * texel]
+        params: [1.0, 0.0, 0.0, 1.0]
+        meta: [gfx.InstanceKind.Rect.code(), FILL_IMAGE, texture, 0]
+    })
+}
+
+/// Draws the frame's picture at rect, making the ones it needs. False when it has to be drawn itself.
+priv fn preview_draw(mut c: Canvas, slot: u64, rect: Rect) -> bool needs { gfx.Metal, media.Svg, text.TextLib } {
+    if c.frames[slot].stub {
+        stub_draw(mut c, slot, rect)
+        return true
+    }
+
+    let long_side = rect.w.max(rect.h)
+    let id = c.frames[slot].pic
+    let need = pic_need(c, slot, long_side)
+    c.previews.screens[id].need = need
+
+    let bounds = c.frames[slot].nodes[0].bounds
+    if bounds.w <= 0.0 || bounds.h <= 0.0 { return false }
+
+    if c.previews.off || !c.pictures_on() || c.playback_in(slot) {
+        c.previews.screens[id].shown = true
+        return false
+    }
+
+    if long_side > PREVIEW_MAX_PX || c.frames[slot].nodes.len() == 1 {
+        if !base_ok(c, slot, PREVIEW_MAX_PX * 2.0) {
+            let base_px = c.previews.base_px
+            pic_render(mut c, slot, BASE, base_px)
+        }
+        if long_side > PREVIEW_MAX_PX && !detail_ok(c, slot, PREVIEW_MAX_PX) { pic_render(mut c, slot, DETAIL, PREVIEW_MAX_PX) }
+
+        c.previews.screens[id].shown = true
+        if c.previews.screens[id].pics[DETAIL] is .Some(detail) {
+            c.previews.screens[id].pics[DETAIL] = .Some(Pic { used: c.p.frame_index, ..detail })
+        }
+        return false
+    }
+
+    if !base_ok(c, slot, need) {
+        let bucket = need.min(c.previews.base_px)
+        pic_render(mut c, slot, BASE, bucket)
+    }
+    if !detail_ok(c, slot, need) { pic_render(mut c, slot, DETAIL, need) }
+
+    let version = c.frames[slot].version
+    let tier = pic_best(c.previews.screens[id], version, need) ?? {
+        if c.previews.screens[id].shown { return false }
+        push_placeholder(mut c, slot, rect)
+        return true
+    }
+
+    let pic = c.previews.screens[id].pics[tier] ?? Pic {}
+    let sharp = pic_sharp(c.p, pic, version, need)
+    // A stub uses no images, so stripping a frame that waits for one would drop it half loaded and start
+    // over, for ever.
+    if sharp && c.frames[slot].lazy && target_px(c, slot) <= need {
+        let waiting = pic.incomplete && c.pending_loads() > 0
+        if !waiting && base_ok(c, slot, need) {
+            c.frames[slot].strip = true
+            c.previews.any_strip = true
+        }
+    }
+
+    c.probe.kind = if sharp || pic_sharp(c.p, pic, version, preview_bucket(long_side)) { ProbeKind.Sharp } else { ProbeKind.Soft }
+    push_pic(mut c, slot, rect, tier)
+    true
+}
+
+/// Whether a screen in the window has nothing to show yet but its color. After `scene_push`.
+pub fn Canvas.screens_missing(c: Canvas) -> bool {
+    let window = Rect { w: c.device().w, h: c.device().h }
+    for slot in 0..c.frames.len() {
+        let rect = c.root_rect(slot)
+        if !rect_overlaps(rect, window) || (rect.w < 3.0 && rect.h < 3.0) { continue }
+        if !c.frames[slot].stub && (c.frames[slot].nodes.len() == 1 || c.entry_of(slot).is_some()) { continue }
+        if !c.pictures_on() || !has_pics(c.previews.screens[c.frames[slot].pic]) { return true }
+    }
+    false
+}
+
+/// What stands for a live screen until it is recorded. False when there's nothing to show.
+priv fn preview_fallback(mut c: Canvas, slot: u64, rect: Rect) -> bool {
+    let screen = c.previews.screens[c.frames[slot].pic]
+    let on = c.pictures_on()
+    let best = pic_best(screen, c.frames[slot].version, preview_bucket(rect.w.max(rect.h)))
+    if on { if best is .Some(tier) {
+        c.probe.kind = .Soft
+        push_pic(mut c, slot, rect, tier)
+        return true
+    } }
+    if screen.entry.is_some() || (screen.seen && on) { return false }
+
+    push_placeholder(mut c, slot, rect)
+    true
+}
+
+priv fn stub_draw(mut c: Canvas, slot: u64, rect: Rect) {
+    if !c.pictures_on() {
+        want_frame(mut c, slot, rect)
+        push_placeholder(mut c, slot, rect)
+        return
+    }
+
+    let long_side = rect.w.max(rect.h)
+    let need = pic_need(c, slot, long_side)
+    let id = c.frames[slot].pic
+    c.previews.screens[id].need = need
+
+    let version = c.frames[slot].version
+    let tier = pic_best(c.previews.screens[id], version, need) ?? {
+        want_frame(mut c, slot, rect)
+        push_placeholder(mut c, slot, rect)
+        return
+    }
+
+    let pic = c.previews.screens[id].pics[tier] ?? Pic {}
+    let small = long_side <= PREVIEW_MAX_PX
+    let sharp = small && pic_sharp(c.p, pic, version, need)
+    if !sharp || !base_ok(c, slot, need) || target_px(c, slot) > need { want_frame(mut c, slot, rect) }
+
+    c.probe.kind = if sharp || (small && pic_sharp(c.p, pic, version, preview_bucket(long_side))) { ProbeKind.Sharp } else { ProbeKind.Soft }
+    push_pic(mut c, slot, rect, tier)
+}
+
+@derive(Copy)
+priv struct PicWant {
+    slot: u64
+    distance: f32
+    long_side: f32
+}
+
+/// When the last build had no time for some pictures, makes the ones nearest the middle first.
+priv fn previews_centre_first(mut c: Canvas, view: Rect) needs { gfx.Metal, media.Svg, text.TextLib } {
+    if c.previews.denied == 0 || c.previews.off || !c.pictures_on() { return }
+    c.previews.denied = 0
+
+    let wants: Vec<PicWant> = []
+    for slot in 0..c.frames.len() {
+        if c.frames[slot].stub || c.frames[slot].nodes.len() <= 1 { continue }
+
+        let bounds = c.root_rect(slot)
+        let long_side = bounds.w.max(bounds.h)
+        if !rect_overlaps(bounds, view) || long_side > PREVIEW_MAX_PX || (bounds.w < 3.0 && bounds.h < 3.0) { continue }
+
+        let dx = bounds.x + bounds.w / 2.0 - (view.x + view.w / 2.0)
+        let dy = bounds.y + bounds.h / 2.0 - (view.y + view.h / 2.0)
+        wants.push(PicWant { slot, distance: dx * dx + dy * dy, long_side })
+    }
+    wants.sort_by({ a, b => if a.distance < b.distance { std.Ordering.Less } else if a.distance > b.distance { std.Ordering.Greater } else { std.Ordering.Equal } })
+
+    for want in wants {
+        let need = pic_need(c, want.slot, want.long_side)
+        if !base_ok(c, want.slot, need) {
+            let bucket = need.min(c.previews.base_px)
+            pic_render(mut c, want.slot, BASE, bucket)
+        }
+        if !detail_ok(c, want.slot, need) { pic_render(mut c, want.slot, DETAIL, need) }
+        if c.previews.denied > 0 { return }
+    }
+}
+
+// The screens wanted in full
+
+priv fn want_frame(mut c: Canvas, slot: u64, rect: Rect) {
+    let device = c.device()
+    let x = device.w / 2.0
+    let y = device.h / 2.0
+    let gap_x = (rect.x - x).max(x - (rect.x + rect.w)).max(0.0)
+    let gap_y = (rect.y - y).max(y - (rect.y + rect.h)).max(0.0)
+    let mid_x = rect.x + rect.w / 2.0 - x
+    let mid_y = rect.y + rect.h / 2.0 - y
+    let key = c.frames[slot].id().to_owned()
+    c.previews.wanted.push(Want { key, near: gap_x * gap_x + gap_y * gap_y, mid: mid_x * mid_x + mid_y * mid_y })
+    c.p.more_frames = true
+}
+
+/// The root ids of the stubs in view wanted in full, nearest the middle first, and whether this frame built
+/// the scene.
+pub fn take_wanted(mut c: Canvas) -> (Vec<str>, bool) {
+    let wanted = std.mem.take(mut c.previews.wanted)
+    wanted.sort_by({ a, b =>
+        let nearer = a.near < b.near || (a.near == b.near && a.mid < b.mid)
+        let further = a.near > b.near || (a.near == b.near && a.mid > b.mid)
+        if nearer { std.Ordering.Less } else if further { std.Ordering.Greater } else { std.Ordering.Equal }
+    })
+    let keys: Vec<str> = []
+    for want in move wanted { keys.push(want.key) }
+    (move keys, c.previews.build == c.p.frame_index)
+}
+
+pub fn Canvas.is_stub(c: Canvas, slot: u64) -> bool { slot < c.frames.len() && c.frames[slot].stub }
+
+pub fn Canvas.has_kids(c: Canvas, slot: u64) -> bool {
+    if slot >= c.frames.len() { return false }
+    let frame = c.frames[slot]
+    if frame.stub { frame.stub_kids } else { frame.nodes.len() > 1 }
+}
+
+/// How many screens have a picture or are there in full.
+pub fn Canvas.pictured(c: Canvas) -> u64 {
+    let count: u64 = 0
+    for frame in c.frames { if !frame.stub || has_pics(c.previews.screens[frame.pic]) { count += 1 } }
+    count
+}
+
+// Stubs
+
+/// What a stub draws and says of its screen.
+@derive(Copy, Eq)
+pub struct StubRoot {
+    pub box: Rect = Rect {}
+    pub bounds: Rect = Rect {}
+    /// None when it isn't one color.
+    pub fill: Option<design.Color> = .None
+    pub kids: bool = false
+}
+
+priv fn stub_make(stub: StubRoot, root: FrameRoot) -> Frame {
+    let node = Node {
+        id: root.id.clone()
+        w: stub.box.w
+        h: stub.box.h
+        box: stub.box
+        bounds: stub.bounds
+        fill: stub.fill ?? design.Color {}
+        fill_kind: if stub.fill.is_some() { FillKind.Solid } else { FillKind.None }
+        end: 1
+    }
+    let nodes: Vec<Node> = Vec.with_capacity(1)
+    nodes.push(move node)
+    Frame {
+        name: root.name.clone()
+        nodes: move nodes
+        x: root.x
+        y: root.y
+        version: root.version
+        dirty: false
+        stub: true
+        stub_kids: stub.kids
+    }
+}
+
+pub fn put_stub(mut c: Canvas, stub: StubRoot, root: FrameRoot) -> Option<u64> {
+    if stub.bounds.w <= 0.0 || stub.bounds.h <= 0.0 { return .None }
+    .Some(install_frame(mut c, stub_make(stub, root)))
+}
+
+/// Turns the lazy screens whose pictures are sharp back into stubs.
+priv fn previews_strip(mut c: Canvas) {
+    if !c.previews.any_strip { return }
+    c.previews.any_strip = false
+
+    for slot in 0..c.frames.len() {
+        if !c.frames[slot].strip { continue }
+        if !gfx.sched_room(mut c.p.gpu.sched, c.units.strip, 1) {
+            c.previews.any_strip = true
+            c.p.more_frames = true
+            return
+        }
+
+        c.frames[slot].strip = false
+        // One with a video is kept whole, for its controls and as its still may change.
+        let frame = c.frames[slot]
+        if !frame.lazy || frame.stub || frame.dirty || frame.has_video { continue }
+
+        gfx.sched_unit_begin(mut c.p.gpu.sched, c.units.strip)
+        let node = frame.nodes[0]
+        let fill: Option<design.Color> = if node.fill_kind == .Solid { .Some(shown_fill(c.p, frame)) } else { .None }
+        let root = FrameRoot { id: node.id.clone(), name: frame.name.clone(), x: frame.x, y: frame.y, version: frame.version }
+        let stub = stub_make(StubRoot { box: node.box, bounds: node.bounds, fill, kids: frame.nodes.len() > 1 }, root)
+        stub.uid = frame.uid
+        stub.gen = frame.gen
+        stub.raised = frame.raised
+        stub.pic = frame.pic
+        swap_frame(mut c, slot, move stub)
+        gfx.sched_unit_end(mut c.p.gpu.sched, 1)
+    }
+}
+
+// Making them
+
+/// Makes the frame's picture of a tier, its longest side bucket px, drawn at the next flush.
+priv fn pic_render(mut c: Canvas, slot: u64, tier: u64, bucket: f32) needs { gfx.Metal, media.Svg, text.TextLib } {
+    if !preview_room(mut c, slot) {
+        c.p.more_frames = true
+        c.previews.denied += 1
+        return
+    }
+
+    let bounds = c.frames[slot].nodes[0].bounds
+    let scale = bucket / bounds.w.max(bounds.h)
+    let size = pic_size(bounds, bucket)
+    let id = c.frames[slot].pic
+    let slot_w = slot_dim(size[0] + 2)
+    let slot_h = slot_dim(size[1] + 2)
+    let place = tier_alloc(mut c, tier, slot_w, slot_h, id) ?? {
+        c.previews.screens[id].fail[tier] = .Room { freed: c.previews.tiers[tier].freed }
+        if tier == DETAIL { c.previews.room_short = true }
+        return
+    }
+
+    gfx.sched_unit_begin(mut c.p.gpu.sched, c.units.picture)
+    let mark = gfx.sched_mark(c.p.gpu.sched)
+    pic_draw(mut c, slot, tier, place, Pic { w: size[0], h: size[1], scale, bucket }, [slot_w, slot_h])
+    c.previews.screens[id].pic_ms = gfx.sched_own_ms(c.p.gpu.sched, mark)
+    gfx.sched_unit_end(mut c.p.gpu.sched, c.frames[slot].nodes.len())
+}
+
+priv fn pic_draw(mut c: Canvas, slot: u64, tier: u64, place: PicPlace, size: Pic, cell: [u64; 2]) needs { gfx.Metal, media.Svg, text.TextLib } {
+    std.mem.swap(mut c.p.batch, mut c.previews.batch)
+    c.p.batch.current = gfx.DrawCommand { first: c.p.batch.instances.len() }
+    c.p.batch.space = gfx.DEVICE_SPACE
+
+    // Empties the picture's cell.
+    let whole = [place.x.to_f32(), place.y.to_f32(), cell[0].to_f32(), cell[1].to_f32()]
+    gfx.batch_push(mut c.p.batch, gfx.Instance {
+        rect: whole
+        clip: whole
+        params: [0.0, 0.0, 0.0, 1.0]
+        meta: [gfx.InstanceKind.Rect.code(), FILL_SOLID, 0, 0]
+    })
+    let first = c.p.batch.commands.len()
+    gfx.batch_close(mut c.p.batch)
+    c.previews.draws.push(PreviewDraw { tier, page: place.page, first, count: 1, fill: true })
+
+    let bounds = c.frames[slot].nodes[0].bounds
+    let x = (place.x + 1).to_f32()
+    let y = (place.y + 1).to_f32()
+    let transform = Xform { offset_x: x - bounds.x * size.scale, offset_y: y - bounds.y * size.scale, scale: size.scale, scale_y: size.scale }
+    let view = Rect { x, y, w: size.w.to_f32(), h: size.h.to_f32() }
+
+    let more_frames = c.p.more_frames
+    let unready = c.p.unready
+    let missing_drawn = c.p.missing_drawn
+    c.p.more_frames = false
+    first = c.p.batch.commands.len()
+    c.p.picturing = true
+    draw_frame(mut c.p, c.frames[slot], transform, view, FrameDraw { clip: [view.x, view.y, view.w, view.h] })
+    c.p.picturing = false
+    gfx.batch_close(mut c.p.batch)
+    std.mem.swap(mut c.p.batch, mut c.previews.batch)
+    c.previews.draws.push(PreviewDraw { tier, page: place.page, first, count: c.previews.batch.commands.len() - first, fill: false })
+    pics_queued(mut c)
+
+    let retry = c.p.more_frames
+    c.p.more_frames = more_frames || retry
+    let pic = Pic {
+        page: place.page
+        x: place.x + 1
+        y: place.y + 1
+        version: c.frames[slot].version
+        loads: c.p.loads
+        incomplete: retry || c.p.unready != unready || c.frames[slot].text_pending
+        retry
+        missing: c.p.missing_drawn != missing_drawn
+        ..size
+    }
+
+    let id = c.frames[slot].pic
+    if c.previews.screens[id].pics[tier] is .Some(old) {
+        // A worse one doesn't replace one that shows the same.
+        let replaces_stale = !retry && (old.version != pic.version || old.incomplete)
+        if pic.incomplete && !replaces_stale {
+            tier_free(mut c.previews.tiers[tier], pic)
+            if !retry { c.previews.screens[id].fail[tier] = .Incomplete { version: pic.version, bucket: pic.bucket, loads: pic.loads } }
+            return
+        }
+        tier_free(mut c.previews.tiers[tier], old)
+    }
+    c.previews.screens[id].pics[tier] = .Some(pic)
+    c.previews.screens[id].fail[tier] = .None
+    if tier == BASE { tint_ask(mut c, slot, pic) }
+}
+
+// Where they go: pages of shelves, each cut in slots of one size
+
+@derive(Copy)
+priv struct PicPlace {
+    page: u64
+    x: u64
+    y: u64
+}
+
+priv fn tier_alloc(mut c: Canvas, tier: u64, slot_w: u64, slot_h: u64, owner: u64) -> Option<PicPlace> needs { gfx.Metal } {
+    if tier_take(mut c, tier, slot_w, slot_h, owner) is .Some(place) { return .Some(place) }
+    if c.previews.tiers[tier].exhausted { return .None }
+
+    let candidates = tier_candidates(c.previews, tier, slot_w, slot_h)
+    while candidates.len() > 0 {
+        // The first one or two make room: finding them costs less than sorting them all.
+        let best: u64 = 0
+        for i in 1..candidates.len() { if candidates[i].rank < candidates[best].rank { best = i } }
+        let candidate = candidates[best]
+        let _ = candidates.swap_remove(best) ?? { continue }
+
+        if candidate.screen is .Some(screen) {
+            let pic = c.previews.screens[screen].pics[tier] ?? { continue }
+            if pic.page != candidate.page || pic.y - 1 != candidate.y { continue }
+            pic_evict(mut c, tier, screen)
+        } else {
+            shelf_evict(mut c, tier, candidate.page, candidate.y)
+        }
+        if tier_take(mut c, tier, slot_w, slot_h, owner) is .Some(place) { return .Some(place) }
+    }
+
+    c.previews.tiers[tier].exhausted = true
+    .None
+}
+
+priv fn pic_evict(mut c: Canvas, tier: u64, id: u64) {
+    if c.previews.screens[id].pics[tier] is .Some(pic) {
+        c.previews.screens[id].pics[tier] = .None
+        tier_free(mut c.previews.tiers[tier], pic)
+    }
+    if !c.previews.screens[id].live && !has_pics(c.previews.screens[id]) { screen_forget(mut c, id) }
+}
+
+priv fn shelf_evict(mut c: Canvas, tier: u64, page: u64, y: u64) {
+    let owners: Vec<Option<u64>> = []
+    for shelf in c.previews.tiers[tier].pages[page].shelves { if shelf.y == y && shelf.slot_w > 0 { owners = shelf.owners.clone() } }
+    for owner in owners { if owner is .Some(id) { pic_evict(mut c, tier, id) } }
+}
+
+/// The pictures that can go to make room for one of this size, the lowest rank first to go.
+priv fn tier_candidates(previews: Previews, tier: u64, slot_w: u64, slot_h: u64) -> Vec<PicCandidate> {
+    let candidates: Vec<PicCandidate> = []
+    for page in 0..previews.tiers[tier].pages.len() {
+        for shelf in previews.tiers[tier].pages[page].shelves {
+            if shelf.slot_w == 0 { continue }
+
+            let fits = shelf_fits(shelf, slot_w, slot_h)
+            let whole = !fits
+            let top: u64 = 0
+            for owner in shelf.owners {
+                let id = owner ?? { continue }
+                let screen = previews.screens[id]
+                if !pic_evictable(previews, screen, tier) {
+                    whole = false
+                    continue
+                }
+
+                let used: u64 = if screen.pics[tier] is .Some(pic) { pic.used } else { 0 }
+                let rank = if screen.live { (1u64 << 62) + used } else { screen.left }
+                if rank > top { top = rank }
+                if fits { candidates.push(PicCandidate { screen: .Some(id), page, y: shelf.y, rank }) }
+            }
+            if whole { candidates.push(PicCandidate { screen: .None, page, y: shelf.y, rank: top }) }
+        }
+    }
+    move candidates
+}
+
+priv fn pic_evictable(previews: Previews, screen: ScreenPics, tier: u64) -> bool {
+    if !screen.live { return true }
+    if tier == BASE || screen.pics[BASE].is_none() { return false }
+
+    let detail = screen.pics[DETAIL] ?? { return true }
+    detail.used < previews.previous_build || !pic_fits(detail, screen.need)
+}
+
+priv fn shelf_fits(shelf: PicShelf, slot_w: u64, slot_h: u64) -> bool {
+    let wasteful = (shelf.slot_w * shelf.h).to_f32() > (slot_w * slot_h).to_f32() * PREVIEW_SLOT_WASTE
+    shelf.slot_w >= slot_w && shelf.h >= slot_h && !wasteful
+}
+
+priv fn tier_take(mut c: Canvas, tier: u64, slot_w: u64, slot_h: u64, owner: u64) -> Option<PicPlace> needs { gfx.Metal } {
+    let best: Option<[u64; 2]> = .None
+    let best_area = std.u64.MAX
+    for page in 0..c.previews.tiers[tier].pages.len() {
+        let shelves = c.previews.tiers[tier].pages[page].shelves
+        for i in 0..shelves.len() {
+            let area = shelves[i].slot_w * shelves[i].h
+            if shelves[i].used >= shelves[i].owners.len() || area >= best_area || !shelf_fits(shelves[i], slot_w, slot_h) { continue }
+            best = .Some([page, i])
+            best_area = area
+        }
+    }
+    if best is .Some(at) { return shelf_claim(mut c.previews.tiers[tier].pages[at[0]], at[0], at[1], owner) }
+
+    for page in 0..c.previews.tiers[tier].pages.len() {
+        if page_shelf(mut c.previews.tiers[tier].pages[page], slot_w, slot_h) is .Some(shelf) {
+            return shelf_claim(mut c.previews.tiers[tier].pages[page], page, shelf, owner)
+        }
+    }
+
+    let page = c.previews.tiers[tier].pages.len()
+    if page >= (if tier == BASE { PREVIEW_BASE_PAGES } else { PREVIEW_DETAIL_PAGES }) { return .None }
+
+    let texture = gfx.target_create(mut c.p.gpu, PREVIEW_PAGE_SIZE, PREVIEW_PAGE_SIZE)
+    c.previews.tiers[tier].pages.push(PicPage { texture })
+    let shelf = page_shelf(mut c.previews.tiers[tier].pages[page], slot_w, slot_h) ?? { return .None }
+    shelf_claim(mut c.previews.tiers[tier].pages[page], page, shelf, owner)
+}
+
+/// Takes a free slot of a shelf.
+priv fn shelf_claim(mut page: PicPage, at: u64, shelf: u64, owner: u64) -> Option<PicPlace> {
+    for i in 0..page.shelves[shelf].owners.len() {
+        if page.shelves[shelf].owners[i].is_some() { continue }
+        page.shelves[shelf].owners[i] = .Some(owner)
+        page.shelves[shelf].used += 1
+        return .Some(PicPlace { page: at, x: i * page.shelves[shelf].slot_w, y: page.shelves[shelf].y })
+    }
+    .None
+}
+
+/// A free shelf of the page for slots of this size, or a new one.
+priv fn page_shelf(mut page: PicPage, slot_w: u64, slot_h: u64) -> Option<u64> {
+    for i in 0..page.shelves.len() {
+        if page.shelves[i].slot_w != 0 || page.shelves[i].h < slot_h { continue }
+
+        let h = page.shelves[i].h
+        if h > slot_h + slot_h / 2 + 8 {
+            page.shelves[i].h = slot_h
+            let rest = PicShelf { y: page.shelves[i].y + slot_h, h: h - slot_h }
+            page.shelves.insert(i + 1, move rest) ?? {}
+        }
+        shelf_cut(mut page.shelves[i], slot_w)
+        return .Some(i)
+    }
+    if page.top + slot_h > PREVIEW_PAGE_SIZE { return .None }
+
+    let shelf = PicShelf { y: page.top, h: slot_h }
+    shelf_cut(mut shelf, slot_w)
+    page.shelves.push(move shelf)
+    page.top += slot_h
+    .Some(page.shelves.len() - 1)
+}
+
+priv fn shelf_cut(mut shelf: PicShelf, slot_w: u64) {
+    shelf.slot_w = slot_w
+    shelf.used = 0
+    shelf.owners.clear()
+    for _ in 0..PREVIEW_PAGE_SIZE / slot_w { shelf.owners.push(.None) }
+}
+
+priv fn tier_free(mut tier: PicTier, pic: Pic) {
+    tier.freed += 1
+    tier.exhausted = false
+    let page = pic.page
+    for i in 0..tier.pages[page].shelves.len() {
+        let slot_w = tier.pages[page].shelves[i].slot_w
+        if tier.pages[page].shelves[i].y != pic.y - 1 || slot_w == 0 { continue }
+
+        let slot = (pic.x - 1) / slot_w
+        if tier.pages[page].shelves[i].owners[slot].is_none() { return }
+        tier.pages[page].shelves[i].owners[slot] = .None
+        tier.pages[page].shelves[i].used -= 1
+        if tier.pages[page].shelves[i].used == 0 { shelf_release(mut tier.pages[page], i) }
+        return
+    }
+}
+
+/// An empty shelf joins the free ones beside it.
+priv fn shelf_release(mut page: PicPage, shelf: u64) {
+    let at = shelf
+    page.shelves[at].slot_w = 0
+    page.shelves[at].owners.clear()
+
+    if at + 1 < page.shelves.len() {
+        if page.shelves[at + 1].slot_w == 0 {
+            page.shelves[at].h += page.shelves[at + 1].h
+            shelf_drop(mut page, at + 1)
+        }
+    }
+    if at > 0 {
+        if page.shelves[at - 1].slot_w == 0 {
+            page.shelves[at - 1].h += page.shelves[at].h
+            shelf_drop(mut page, at)
+            at -= 1
+        }
+    }
+    if at + 1 == page.shelves.len() {
+        page.top = page.shelves[at].y
+        page.shelves.truncate(at)
+    }
+}
+
+priv fn shelf_drop(mut page: PicPage, at: u64) {
+    let shelves: Vec<PicShelf> = []
+    let i: u64 = 0
+    for shelf in move std.mem.take(mut page.shelves) {
+        if i != at { shelves.push(move shelf) }
+        i += 1
+    }
+    page.shelves = move shelves
+}
+
+/// Draws the pictures recorded since the last flush into their pages.
+priv fn previews_flush(mut c: Canvas) needs { gfx.Metal } {
+    if c.previews.draws.len() == 0 { return }
+
+    gfx.buffer_write(mut c.p.gpu, mut c.previews.buffer, c.previews.batch.instances)
+    let own = c.p.own()
+    for tier in 0..2u64 { for page in 0..c.previews.tiers[tier].pages.len() {
+        let started = false
+        for draw in c.previews.draws {
+            if draw.page != page || draw.tier != tier { continue }
+
+            if !started {
+                let clear: Option<[u8; 4]> = if c.previews.tiers[tier].pages[page].fresh { .Some([0, 0, 0, 0]) } else { .None }
+                let texture = c.previews.tiers[tier].pages[page].texture
+                started = gfx.pass_begin(mut c.p.gpu, texture, gfx.PassOptions { clear, own, buffer: c.previews.buffer.handle })
+                if !started { break }
+                c.previews.tiers[tier].pages[page].fresh = false
+            }
+
+            // A fill empties the picture's cell before it is drawn again.
+            if draw.fill { gfx.pass_replace(mut c.p.gpu, true) }
+            for i in draw.first..draw.first + draw.count {
+                let command = c.previews.batch.commands[i]
+                if draw.fill { command.used = 0 }
+                gfx.draw_commands(mut c.p.gpu, [command])
+            }
+            if draw.fill { gfx.pass_replace(mut c.p.gpu, false) }
+        }
+        if started { gfx.pass_end(mut c.p.gpu) }
+    } }
+
+    c.p.stats.instances += c.previews.batch.instances.len()
+    gfx.batch_begin(mut c.previews.batch)
+    c.previews.draws.clear()
+    c.p.gpu.sched.queued_ms = 0.0
+}
+
+/// Gives back what pictures are recorded into, which many at once grew, for when nothing moves.
+pub fn previews_trim(mut c: Canvas) {
+    if c.previews.draws.len() > 0 || c.previews.batch.instances.len() > 0 { return }
+    c.previews.batch = gfx.Batch {}
+    gfx.buffer_destroy(mut c.p.gpu, mut c.previews.buffer)
+}
+
+/// Drops the pictures and live recordings of screens no frame shows, and the page textures that leaves
+/// empty. A page's pictures are kept when it closes, to come back to it fast: this is for when the canvas
+/// closes.
+priv fn previews_forget(mut c: Canvas) {
+    if c.previews.draws.len() > 0 { return }
+
+    for id in 0..c.previews.screens.len() {
+        // Evicting a screen's last picture forgets it, which empties the record.
+        for tier in 0..2u64 {
+            let screen = c.previews.screens[id]
+            if !screen.live && screen.pics[tier].is_some() { pic_evict(mut c, tier, id) }
+        }
+    }
+
+    for tier in 0..2u64 {
+        while c.previews.tiers[tier].pages.len() > 0 {
+            let last = c.previews.tiers[tier].pages.len() - 1
+            let in_use = false
+            for shelf in c.previews.tiers[tier].pages[last].shelves { if shelf.used > 0 { in_use = true } }
+            if in_use { break }
+
+            let texture = c.previews.tiers[tier].pages[last].texture
+            gfx.texture_destroy(mut c.p.gpu, texture)
+            c.previews.tiers[tier].pages.truncate(last)
+        }
+        c.previews.tiers[tier].exhausted = false
+    }
+    c.previews.plan_dirty = true
+}

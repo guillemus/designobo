@@ -1,0 +1,271 @@
+namespace core
+
+// The threads that read, parse and lay out frames for the app's thread, each on a connection of its own.
+//
+//     let parsers = core.parsers_new()
+//     // in each thread
+//     core.parse_work(parsers, database_file, { => wake() })
+//     // on the app's thread, each turn
+//     core.parsers_take(mut a, parsers); core.loader_install(mut a)
+//     // and once it drew
+//     core.parsers_take(mut a, parsers); core.load_frames(mut a); core.parsers_give(mut a, parsers)
+//     // at the end, before joining them
+//     core.parsers_stop(parsers)
+
+pub const PARSE_THREADS_MAX: u64 = 8
+priv const PARSE_DONE_MAX: u64 = 256
+/// How often a frame is read again because a component changed in between.
+priv const READ_TRIES: u64 = 3
+
+/// How long a thread with nothing to read keeps its copy of the project's frames, 2 MB for 7,000 of them.
+priv const READER_KEPT_NS: u64 = 250000000
+
+/// The project's frames as the app's thread knows them, without their documents.
+struct FrameIndex {
+    of: IndexOf
+    designs: library.Designs
+}
+
+priv struct ParseQueue {
+    generation: u64 = 0
+    /// The last is wanted most.
+    pending: Vec<i64> = []
+    again: Vec<Parsed> = []
+    busy: Map<i64, bool> = Map.new()
+    done: Vec<Parsed> = []
+    stop: bool = false
+}
+
+pub struct Parsers {
+    priv queue: std.sync.Mutex<ParseQueue>
+    priv index: std.sync.Mutex<Option<std.sync.Shared<FrameIndex>>>
+    /// Holds a () for a thread to look at the queue.
+    priv work: std.sync.Channel<()>
+    priv fonts: std.sync.Shared<render.MakerFonts>
+}
+
+pub fn parsers_new() -> std.sync.Shared<Parsers> {
+    std.sync.Shared.new(Parsers {
+        queue: std.sync.Mutex.new(ParseQueue {}),
+        index: std.sync.Mutex.new(Option.None),
+        work: std.sync.Channel.unbounded<()>(),
+        fonts: render.maker_fonts_new(),
+    })
+}
+
+pub fn parsers_free(move parsers: std.sync.Shared<Parsers>) {
+    std.sync.Shared.release_with(move parsers) { move last =>
+        let Parsers { queue, index, work, fonts } = move last
+        let _ = std.sync.Mutex.into_inner(move queue)
+        index_free(std.sync.Mutex.into_inner(move index))
+        std.sync.Channel.release(move work)
+        render.maker_fonts_free(move fonts)
+    }
+}
+
+priv fn index_free(move index: Option<std.sync.Shared<FrameIndex>>) {
+    match move index {
+        .Some(shared) => std.sync.Shared.release(move shared)
+        .None => {}
+    }
+}
+
+pub fn parsers_stop(parsers: std.sync.Shared<Parsers>) {
+    parsers.with { p =>
+        p.queue.with { mut q => q.stop = true }
+        p.work.close()
+    }
+}
+
+/// How many threads to run on a computer with so many cores.
+pub fn parse_threads(cores: u64) -> u64 { std.num.min(std.num.max(cores, 3) - 2, PARSE_THREADS_MAX) }
+
+/// Whether a thread finished a frame.
+pub fn parsers_ready(parsers: std.sync.Shared<Parsers>) -> bool { parsers.with { p => p.queue.with { mut q => q.done.len() > 0 } } }
+
+/// Takes what the threads did since `parsers_give`.
+pub fn parsers_take(mut a: App, parsers: std.sync.Shared<Parsers>) {
+    a.load.running = true
+    parsers.with { p =>
+        p.queue.with { mut q =>
+            if q.generation != a.load.generation { return }
+            for parsed in move std.mem.take(mut q.done) { a.load.done.push(move parsed) }
+            a.load.pending = [q.pending[q.pending.len() - 1 - i] for i in 0..q.pending.len()]
+            a.load.busy = q.busy.clone()
+            // Put on the canvas since the threads last heard.
+            for id in a.load.installed { let _ = a.load.busy.shift_remove(id) }
+        }
+    }
+}
+
+/// Gives the threads what's to read now.
+pub fn parsers_give(mut a: App, parsers: std.sync.Shared<Parsers>) {
+    if a.load.pending.len() + a.load.again.len() > 0 {
+        index_give(mut a, parsers)
+        parsers.with { p => render.maker_fonts_publish(p.fonts, a.c.p.text.fonts) }
+    }
+
+    let again = std.mem.take(mut a.load.again)
+    let installed = std.mem.take(mut a.load.installed)
+    parsers.with { p =>
+        let jobs = p.queue.with { mut q =>
+            if q.generation != a.load.generation { q = ParseQueue { generation: a.load.generation, stop: q.stop } }
+            for id in installed { let _ = q.busy.shift_remove(id) }
+            for parsed in move std.mem.take(mut again) { q.again.push(move parsed) }
+            q.pending = []
+            for i in 0..a.load.pending.len() {
+                let id = a.load.pending[a.load.pending.len() - 1 - i]
+                if !q.busy.contains(id) { q.pending.push(id) }
+            }
+            q.pending.len() + q.again.len()
+        }
+        for _ in 0..std.num.min(jobs, PARSE_THREADS_MAX) { let _ = p.work.send(()) }
+    }
+}
+
+/// Lets the threads know the project's frames as they are now.
+priv fn index_give(mut a: App, parsers: std.sync.Shared<Parsers>) {
+    let theme: i64 = if a.designs.env.theme.is_some() { a.designs.theme_rev } else { std.i64.MIN }
+    let of = IndexOf { generation: a.load.generation, names: names_hash(mut a), fonts: font_hash(a), theme }
+    if a.load.index_of == of { return }
+    a.load.index_of = of
+
+    let designs = library.new_designs(a.designs.project, a.designs.env)
+    designs.env.theme = a.designs.env.theme.clone()
+    designs.theme_rev = a.designs.theme_rev
+    designs.frames = Vec.with_capacity(a.designs.frames.len())
+    for frame in a.designs.frames {
+        let known = library.Design { id: frame.id, page: frame.page, name: frame.name.clone(), rev: frame.rev, kind: frame.kind.clone(), stored: design.StoredFrame { next_id: frame.stored.next_id } }
+        if frame.read == .Broken { known.read = .Broken }
+        let _ = library.add_design(mut designs, move known)
+    }
+    let made = Option.Some(FrameIndex { of, designs: move designs })
+    parsers.with { p =>
+        if std.mem.take(mut made) is .Some(index) {
+            let next = Option.Some(std.sync.Shared.new(move index))
+            index_free(p.index.with { mut last => std.mem.replace(mut last, move next) })
+        }
+    }
+}
+
+/// What a thread has of its own.
+priv struct Reader {
+    of: IndexOf = IndexOf {}
+    designs: library.Designs = library.new_designs(0, design.Env { fonts: design.Fonts {} })
+}
+
+priv enum Job {
+    None
+    Read { id: i64, generation: u64 }
+    Again(Parsed)
+}
+
+/// Reads frames until `parsers_stop`: the whole of a thread's task. `wake` is called after each.
+pub fn parse_work(parsers: std.sync.Shared<Parsers>, file: str, wake: || -> ()) needs { library.Data, text.TextLib } {
+    let conn = db.open_reader(file) ?? { return }
+    let maker = render.maker_new()
+    let reader = Reader {}
+    parsers.with { p =>
+        while true {
+            if !work_wait(p, mut reader) { break }
+            while true {
+                match move job_next(p) {
+                    .None => break
+                    .Again(parsed) => {
+                        let again = move parsed
+                        if again.made.len() > 0 { render.frame_make_again(mut maker, p.fonts, mut again.made[0]) }
+                        parsed_send(p, move again)
+                    }
+                    .Read { id, generation } => {
+                        let parsed = Parsed { generation, id, fonts: 0, names: 0 }
+                        if index_take(p, mut reader, generation) { parse_frame(mut reader, mut conn, mut maker, p.fonts, mut parsed) }
+                        parsed_send(p, move parsed)
+                    }
+                }
+                wake()
+            }
+        }
+    }
+    render.maker_free(mut maker)
+    db.close(move conn) ?? {}
+}
+
+/// Waits until there may be something to read; false at the end. Lets go of the thread's frames when that takes long.
+priv fn work_wait(p: Parsers, mut reader: Reader) -> bool {
+    if reader.designs.frames.len() > 0 {
+        match p.work.recv_timeout(READER_KEPT_NS) {
+            .Ok(_) => { return true }
+            .Err(.Closed) => { return false }
+            .Err(.Timeout) => { reader = Reader {} }
+        }
+    }
+    p.work.recv() ?? { return false }
+    true
+}
+
+priv fn job_next(p: Parsers) -> Job {
+    p.queue.with { mut q =>
+        if q.stop { return Job.None }
+        if q.again.len() > 0 { return Job.Again(q.again.remove(0) ?? { return Job.None }) }
+        if q.done.len() >= PARSE_DONE_MAX { return Job.None }
+        let id = q.pending.pop() ?? { return Job.None }
+        q.busy.insert(id, true)
+        Job.Read { id, generation: q.generation }
+    }
+}
+
+priv fn parsed_send(p: Parsers, move parsed: Parsed) {
+    p.queue.with { mut q => if parsed.generation == q.generation { q.done.push(move parsed) } }
+}
+
+/// Brings the thread's frames up to the app's; false when they're of another project than the job.
+priv fn index_take(p: Parsers, mut reader: Reader, generation: u64) -> bool {
+    p.index.with { mut index =>
+        let .Some(shared) = index else { return false }
+        shared.with { now =>
+            if now.of != reader.of {
+                reader.of = now.of
+                if !library.designs_refresh(mut reader.designs, now.designs) { reader.designs = now.designs.clone() }
+            }
+            now.of.generation == generation
+        }
+    }
+}
+
+/// Reads, parses and lays out a frame. Components stay read for the next frame, as long as they don't change.
+priv fn parse_frame(mut reader: Reader, mut conn: db.Conn, mut maker: render.Maker, fonts: std.sync.Shared<render.MakerFonts>, mut parsed: Parsed) needs { library.Data, text.TextLib } {
+    parsed.fonts = reader.of.fonts
+    parsed.names = reader.of.names
+    db.read_begin(mut conn) ?? { return }
+    let doc: Option<design.Document> = .None
+    for _ in 0..READ_TRIES {
+        let at = library.find_design(reader.designs, parsed.id) ?? { break }
+        let readable = reader.designs.library.frames.len()
+        let source = library.peek_design(mut reader.designs, mut conn, at)
+        // One that can't be read is tried again the next time, as it may have changed.
+        if source.is_none() || reader.designs.library.frames.len() != readable || reader.designs.library.failed.len() > 0 { reader.of = IndexOf {} }
+        parsed.deps = library.drawn_deps(reader.designs, at, [])
+        parsed.named = deps_named(reader.designs, parsed.deps)
+        if revs_current(mut reader.designs, mut conn, parsed.deps) {
+            doc = (move source).map({ move read => design.expand_read(reader.designs.env, reader.designs.library, move read) })
+            reader.designs.frames[at].loaded = false
+            reader.designs.frames[at].stored.html = ""
+            break
+        }
+    }
+    db.read_end(mut conn) ?? {}
+    if doc is .Some(drawn) { parsed.made = [render.frame_make_from(mut maker, fonts, drawn)] }
+}
+
+/// Whether the frames read are as the database has them. The ones that changed since are forgotten, to read them again.
+priv fn revs_current(mut designs: library.Designs, mut conn: db.Conn, deps: [(i64, i64)]) -> bool needs { library.Data } {
+    let current = true
+    for dep in deps {
+        if dep.0 == library.THEME_DEP { continue }
+        let rev = db.frame_rev(mut conn, dep.0) ?? -1
+        if rev == dep.1 { continue }
+        current = false
+        library.forget_read(mut designs, dep.0, rev)
+    }
+    current
+}

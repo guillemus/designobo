@@ -1,0 +1,230 @@
+namespace panels
+
+// The pixels of the license pill's plate: brushed aluminium during the trial, tarnished once it's over, rusted when a
+// license expired, blued steel when it can't be checked. Lengths are in points; `unit` is pixels a point.
+
+/// A pixel of the plate before the light falls on it.
+@derive(Copy)
+struct Speck {
+    /// How much of it is inside the rounded corners. The rest is meaningless at zero.
+    alpha: f32 = 0.0
+    /// The way to the nearest edge, and how much the bevel leans to it: 0 on the flat face.
+    edge_x: f32 = 0.0
+    edge_y: f32 = 0.0
+    bevel: f32 = 0.0
+    lean: f32 = 0.0
+    /// A dark hairline goes round the edge.
+    rim: f32 = 1.0
+    color: [f32; 3] = [0.0, 0.0, 0.0]
+    brushed: f32 = 0.0
+    /// How much of the light the surface still throws back.
+    gloss: f32 = 1.0
+}
+
+struct Metal {
+    size: [u64; 2] = [0, 0]
+    finish: Finish = .Aluminium
+    specks: Vec<Speck> = []
+}
+
+fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+fn within(x: f32, low: f32, high: f32) -> f32 { x.max(low).min(high) }
+
+fn smooth_step(low: f32, high: f32, x: f32) -> f32 {
+    let t = within((x - low) / (high - low), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn fract(x: f32) -> f32 { x - std.f32.floor(x) }
+
+fn length(x: f32, y: f32) -> f32 { std.f32.sqrt(x * x + y * y) }
+
+fn hash21(x: f32, y: f32) -> f32 {
+    let px = fract(x * 123.34)
+    let py = fract(y * 456.21)
+    let d = px * (px + 45.32) + py * (py + 45.32)
+    fract((px + d) * (py + d))
+}
+
+fn noise(x: f32, y: f32) -> f32 {
+    let ix = std.f32.floor(x)
+    let iy = std.f32.floor(y)
+    let fx = x - ix
+    let fy = y - iy
+    let ux = fx * fx * (3.0 - 2.0 * fx)
+    let uy = fy * fy * (3.0 - 2.0 * fy)
+    mix(mix(hash21(ix, iy), hash21(ix + 1.0, iy), ux), mix(hash21(ix, iy + 1.0), hash21(ix + 1.0, iy + 1.0), ux), uy)
+}
+
+fn fbm(x: f32, y: f32) -> f32 {
+    let sum: f32 = 0.0
+    let amp: f32 = 0.5
+    let px = x
+    let py = y
+    for _ in 0..4 {
+        sum += noise(px, py) * amp
+        px = px * 2.03 + 17.1
+        py = py * 2.03 + 17.1
+        amp *= 0.5
+    }
+    sum
+}
+
+/// How far a point is from the edge of a rounded box around the origin, negative inside.
+fn box_sdf(x: f32, y: f32, half_w: f32, half_h: f32, r: f32) -> f32 {
+    let qx = x.abs() - half_w + r
+    let qy = y.abs() - half_h + r
+    length(qx.max(0.0), qy.max(0.0)) + qx.max(qy).min(0.0) - r
+}
+
+fn metal_new(size: [u64; 2], unit: f32, finish: Finish) -> Metal {
+    let w = size[0].to_f32() / unit
+    let h = size[1].to_f32() / unit
+    let specks: Vec<Speck> = []
+    for row in 0..size[1] {
+        for col in 0..size[0] { specks.push(speck((col.to_f32() + 0.5) / unit, (row.to_f32() + 0.5) / unit, w, h, unit, finish)) }
+    }
+    Metal { size, finish, specks: move specks }
+}
+
+fn speck(x: f32, y: f32, w: f32, h: f32, unit: f32, finish: Finish) -> Speck {
+    let cx = w * 0.5
+    let cy = h * 0.5
+    let r = PILL_RADIUS
+    let d = box_sdf(x - cx, y - cy, cx, cy, r)
+    let alpha = within(0.5 - d * unit, 0.0, 1.0)
+    if alpha <= 0.0 { return Speck {} }
+
+    let e: f32 = 0.05
+    let gx = box_sdf(x - cx + e, y - cy, cx, cy, r) - box_sdf(x - cx - e, y - cy, cx, cy, r)
+    let gy = box_sdf(x - cx, y - cy + e, cx, cy, r) - box_sdf(x - cx, y - cy - e, cx, cy, r)
+    let long = length(gx, gy)
+    let t = within(0.0 - d / 2.2, 0.0, 1.0)
+
+    // Brushed horizontally, so the highlight is a vertical streak under the light.
+    let lines = noise(x * 0.035, y * 3.2)
+    let fine = hash21(std.f32.floor(y * 5.0), std.f32.floor(x * 0.015))
+    let brushed = lines * 0.65 + fine * 0.35
+
+    let metal: [f32; 3] = [0.75, 0.77, 0.80]
+    let gloss: f32 = 1.0
+    // Where corrosion has taken the brushed metal's place, and with what.
+    let crust: f32 = 0.0
+    let rust: [f32; 3] = [0.0, 0.0, 0.0]
+    match finish {
+        .Aluminium => {}
+        .Tarnished => {
+            // Yellowed and gone dull, with darker streaks along the brushing.
+            let stain = smooth_step(0.38, 0.72, fbm(x * 0.035 + 3.0, y * 0.30 + 3.0))
+            metal = [mix(0.65, 0.50, stain), mix(0.62, 0.45, stain), mix(0.54, 0.35, stain)]
+            gloss = mix(0.5, 0.25, stain)
+        }
+        .Rusted => {
+            // Rust creeps in from the edge and pits the face; a little steel still shows.
+            let inside = within(0.0 - d / 10.0, 0.0, 1.0)
+            let ragged = (fbm(x * 0.60 + 5.0, y * 0.60 + 5.0) - 0.5) * 0.14
+            let blotch = fbm(x * 0.10 + 9.0, y * 0.10 + 9.0) + (1.0 - inside) * 0.30 + ragged
+            crust = smooth_step(0.31, 0.43, blotch)
+            let flake = fbm(x * 0.42 + 2.0, y * 0.42 + 2.0)
+            let grain = 0.84 + 0.30 * hash21(std.f32.floor(x * 2.5), std.f32.floor(y * 2.5))
+            rust = [mix(0.33, 0.74, flake) * grain, mix(0.14, 0.37, flake) * grain, mix(0.06, 0.13, flake) * grain]
+            metal = [0.42, 0.40, 0.385]
+            gloss = mix(0.45, 0.04, crust)
+        }
+        .Blued => {
+            // Dark and cold, as if the light went out.
+            metal = [0.21, 0.24, 0.30]
+            gloss = 0.55
+        }
+    }
+
+    let down = y / h
+    let lit = mix(1.10, 0.85, down) * (0.92 + 0.16 * brushed)
+    let rusted = mix(1.05, 0.88, down)
+    let color: [f32; 3] = [0.0, 0.0, 0.0]
+    for i in 0..3 { color[i] = mix(metal[i] * lit, rust[i] * rusted, crust) }
+    Speck {
+        alpha
+        edge_x: if long > 1e-5 { gx / long } else { 0.0 }
+        edge_y: if long > 1e-5 { gy / long } else { -1.0 }
+        bevel: 1.0 - t
+        lean: (1.0 - smooth_step(0.0, 1.0, t)) * 1.5
+        rim: mix(0.5, 1.0, smooth_step(0.0, 1.2, 0.0 - d * unit))
+        color
+        brushed
+        gloss
+    }
+}
+
+/// Steps of `PlateGlow.energy` in one. The shine is at most 0.9 of the energy, so rounding to a step is under half a level of 255.
+const PLATE_STEPS: f32 = 256.0
+
+fn plate_glow(light: PlateLight) -> PlateGlow {
+    let unit = light.unit
+    let w = light.size[0].to_f32() / unit
+    let h = light.size[1].to_f32() / unit
+    let raw_x = light.mouse[0] / unit
+    let raw_y = light.mouse[1] / unit
+    let away = length(((raw_x - w * 0.5).abs() - w * 0.5).max(0.0), ((raw_y - h * 0.5).abs() - h * 0.5).max(0.0))
+    let energy = mix(0.45, 1.0, std.f32.exp(0.0 - away / 110.0)) + 0.3 * light.hover
+    PlateGlow {
+        size: light.size
+        unit
+        press: light.press
+        finish: light.finish
+        at: [within(raw_x, -70.0, w + 70.0), within(raw_y, -70.0, h + 70.0)]
+        energy: std.f32.round(energy * PLATE_STEPS).to_u32()
+    }
+}
+
+/// The lit plate, premultiplied.
+fn plate_pixels(m: Metal, light: PlateLight) -> Vec<u8> {
+    // Only through this, so what `pill_tick` compares is all there is.
+    let glow = plate_glow(light)
+    let unit = glow.unit
+    let mx = glow.at[0]
+    let my = glow.at[1]
+    let energy = glow.energy.to_f32() / PLATE_STEPS
+    let lean = mix(1.0, -0.7, glow.press)
+    let dim = 1.0 - 0.07 * glow.press
+
+    let bands: Vec<f32> = []
+    for col in 0..m.size[0] {
+        let off = ((col.to_f32() + 0.5) / unit - mx) / 24.0
+        bands.push(0.32 * std.f32.exp(0.0 - off * off) * energy)
+    }
+
+    let out: Vec<u8> = Vec.filled(m.specks.len() * 4, 0u8)
+    let i: u64 = 0
+    for row in 0..m.size[1] {
+        let ly = my - (row.to_f32() + 0.5) / unit
+        for col in 0..m.size[0] {
+            let s = m.specks[i]
+            i += 1
+            if s.alpha <= 0.0 { continue }
+            let lx = mx - (col.to_f32() + 0.5) / unit
+            let l = 1.0 / std.f32.sqrt(lx * lx + ly * ly + 48.0 * 48.0)
+            let nx = s.edge_x * s.lean * lean
+            let ny = s.edge_y * s.lean * lean
+            let n = 1.0 / std.f32.sqrt(nx * nx + ny * ny + 1.0)
+            let lz = 48.0 * l
+            let lambert = within((nx * lx * l + ny * ly * l + lz) * n / lz.max(0.25), 0.35, 1.7)
+            let lit = mix(1.0, lambert, 0.8)
+            let shine = bands[col] * (0.45 + 0.9 * s.brushed) * s.gloss
+            // Light catching the bevel.
+            if s.bevel > 0.0 {
+                let hl = 1.0 / std.f32.sqrt((lx * l) * (lx * l) + (ly * l) * (ly * l) + (lz + 1.0) * (lz + 1.0))
+                let facing = ((nx * lx * l + ny * ly * l + lz + 1.0) * n * hl).max(0.0)
+                let x2 = facing * facing
+                let x8 = x2 * x2 * x2 * x2
+                let x32 = x8 * x8 * x8 * x8
+                shine += x32 * x8 * s.bevel * 0.45 * energy * s.gloss
+            }
+            let at = (i - 1) * 4
+            for c in 0..3u64 { out[at + c] = (within((s.color[c] * lit + shine) * s.rim * dim, 0.0, 1.0) * s.alpha * 255.0 + 0.5).to_u8() }
+            out[at + 3] = (s.alpha * 255.0 + 0.5).to_u8()
+        }
+    }
+    out
+}

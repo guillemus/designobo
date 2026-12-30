@@ -1,0 +1,617 @@
+namespace render
+
+// A frame as it is laid out and drawn: its nodes in pre-order, and the pools they point into. What
+// is the same in the document keeps design's type.
+
+@derive(Copy, Eq, Show)
+pub enum NodeKind {
+    Box
+    Rect
+    Text
+    Image
+    Svg
+}
+
+pub fn NodeKind.name(kind: NodeKind) -> str {
+    match kind {
+        .Box => "box",
+        .Rect => "rect",
+        .Text => "text",
+        .Image => "image",
+        .Svg => "svg",
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum SizeMode {
+    Fixed
+    Hug
+    Fill
+}
+
+/// A grid column or row, as CSS minmax(min, max); a lone size has min == max.
+@derive(Copy, Eq)
+pub struct Track {
+    pub min: TrackSize = TrackSize {}
+    pub max: TrackSize = TrackSize {}
+    pub repeat: design.AutoRepeat = .None
+}
+
+@derive(Copy, Eq)
+pub struct TrackSize {
+    pub unit: design.TrackUnit = .Auto
+    /// px, a percentage as a fraction, or an fr factor.
+    pub value: f32 = 0.0
+    /// px a percentage adds.
+    pub offset: f32 = 0.0
+}
+
+/// A node's tracks in Frame.tracks.
+@derive(Copy, Eq)
+pub struct TrackRange {
+    pub first: u64 = 0
+    pub count: u64 = 0
+}
+
+/// Which edges an absolute child is anchored to (CSS left/top/right/bottom).
+@derive(Copy, Eq)
+pub struct Anchors {
+    pub left: bool = false
+    pub top: bool = false
+    pub right: bool = false
+    pub bottom: bool = false
+}
+
+@inline
+pub fn Anchors.across(a: Anchors) -> bool { a.left || a.right }
+
+@inline
+pub fn Anchors.down(a: Anchors) -> bool { a.top || a.bottom }
+
+/// A CSS length: px, or with percent a fraction of the box.
+@derive(Copy, Eq)
+pub struct Len {
+    pub value: f32 = 0.0
+    pub percent: bool = false
+}
+
+@inline
+pub fn Len.of(length: Len, size: f32) -> f32 { if length.percent { length.value * size } else { length.value } }
+
+/// One CSS transform function. Translate is in px, or a fraction of the node's own box on an axis in
+/// percent; scale is a factor per axis; rotate (values[0]) and skew are degrees; Rotate3D's are the
+/// unit axis, then degrees.
+@derive(Copy, Eq)
+pub struct TransformFn {
+    pub kind: design.TransformKind = .Translate
+    pub percent: [bool; 2] = [false, false]
+    pub values: [f32; 4] = [0.0; 4]
+}
+
+@derive(Copy, Eq, Show)
+pub enum FillKind {
+    None
+    Solid
+    Gradient
+    Image
+}
+
+/// A list item's marker.
+@derive(Copy, Eq, Show)
+pub enum MarkerShape {
+    None
+    Disc
+    Circle
+    Square
+    Text
+}
+
+@derive(Copy, Eq, Show)
+pub enum ClipAxis {
+    Both
+    X
+    Y
+}
+
+@derive(Eq)
+pub struct Node {
+    pub id: str = ""
+    /// Not drawn: the inspector shows it as the document has it.
+    pub name: str = ""
+    /// The path of the video an image node is the still of, empty for the others.
+    pub video: str = ""
+    /// Index one past the last descendant.
+    pub end: u64 = 0
+    /// Set by layout; the root's is 0.
+    pub parent: u64 = 0
+    pub paint_span: u64 = 0
+    pub kind: NodeKind = .Box
+    pub w_mode: SizeMode = .Fixed
+    pub h_mode: SizeMode = .Fixed
+    pub layout: design.Layout = .None
+    pub align: design.Align = .Start
+    pub justify: design.Justify = .Start
+    pub table: design.TablePart = .None
+    /// A table cell's vertical alignment.
+    pub valign: design.Valign = .Top
+    /// A table or its cell in border-collapse: collapse.
+    pub collapse: bool = false
+    /// A collapsed box's inset: half its winning borders, top, right, bottom, left.
+    pub edge_inset: [f32; 4] = [0.0; 4]
+    /// Where a collapsed cell's sides start and end (edge_joint), left or top first.
+    pub joints: [[f32; 2]; 4] = [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
+    /// A table's table-layout: fixed.
+    pub fixed_layout: bool = false
+    pub wrap: bool = false
+    pub absolute: bool = false
+    /// The first child of its item.
+    pub marker: MarkerShape = .None
+    /// CSS position: relative, sticky or fixed.
+    pub positioned: bool = false
+    pub sticky: bool = false
+    /// Absolute against anchor, not its parent.
+    pub fixed: bool = false
+    /// Layout output: a fixed node's containing block, the root or a holds_fixed ancestor.
+    pub anchor: u64 = 0
+    /// A transform, perspective or filter: the containing block of fixed nodes inside.
+    pub holds_fixed: bool = false
+    pub clip: bool = false
+    /// A block container: its boxes paint before their text.
+    pub flow: bool = false
+    /// A block of just a text.
+    pub flow_text: bool = false
+    /// Clips as a scroll container (not overflow: clip): no automatic minimum size.
+    pub scroller: bool = false
+    pub fill_kind: FillKind = .None
+    pub stroke_align: design.StrokeAlign = .Inside
+    /// stroke_widths differ per side (CSS border-*), always inside.
+    pub stroke_sides: bool = false
+    /// stroke_colors or stroke_styles differ per side; implies stroke_sides.
+    pub stroke_multi: bool = false
+    pub stroke_style: design.StrokeStyle = .Solid
+    pub outline_style: design.StrokeStyle = .Solid
+    /// The background color's.
+    pub bg_clip: design.BackgroundClip = .BorderBox
+    pub fill_clip: design.BackgroundClip = .BorderBox
+    /// The box the fill is sized and placed in.
+    pub fill_origin: design.BackgroundOrigin = .BorderBox
+    /// Some background is drawn inside less than the border box.
+    pub fills_clipped: bool = false
+    pub fit: design.Fit = .Cover
+    /// None defers to the parent's align.
+    pub align_self: Option<design.Align> = .None
+    pub anchors: Anchors = Anchors {}
+    /// Layout scratch: fill size pinned by a min/max constraint.
+    pub frozen: bool = false
+    /// A text cut to a number of lines, which it may shrink to nothing.
+    pub line_clamped: bool = false
+    /// The one axis overflow-x or overflow-y: clip clips.
+    pub clip_axis: ClipAxis = .Both
+    /// CSS justify-content: safe, which doesn't overflow past the start.
+    pub safe_main: bool = false
+    /// Likewise align-content.
+    pub safe_lines: bool = false
+    /// CSS row-reverse or column-reverse.
+    pub reversed: bool = false
+    /// CSS wrap-reverse.
+    pub wrap_back: bool = false
+    /// Drawn from a control's state, not a document node: no layer, no hit.
+    pub part: bool = false
+    pub max_content_w: bool = false
+    /// text-box-trim: what the first and last lines are cut to.
+    pub text_trim: [design.TextEdge; 2] = [design.TextEdge.None, design.TextEdge.None]
+    /// Whether align-items, justify-items, align-self and justify-self are safe: an item bigger than
+    /// its space stays at its start.
+    pub safe_items: bool = false
+    pub safe_justify_items: bool = false
+    pub safe_self: bool = false
+    pub safe_justify_self: bool = false
+    /// A hugging width takes the min-content width, as CSS width: min-content.
+    pub min_content_w: bool = false
+    /// min-width was given, which replaces CSS's automatic minimum of flex items.
+    pub min_w_set: bool = false
+    pub min_h_set: bool = false
+    /// A clipping box whose child reaches into the stroke band paints the stroke after the subtree.
+    pub late_stroke: bool = false
+    pub basis_content: bool = false
+    /// flex-basis: min-content.
+    pub basis_min: bool = false
+    /// Min and max width, then min and max height.
+    pub content_limits: [design.ContentSize; 4] = [design.ContentSize.None; 4]
+    /// A flex-basis on an item that doesn't fill, used instead of its size.
+    pub basis_set: bool = false
+    pub written_clip: bool = false
+    /// CSS z-index; None is auto.
+    pub z: Option<i64> = .None
+    /// CSS isolation: isolate, a stacking context.
+    pub isolate: bool = false
+    pub backface_hidden: bool = false
+    /// A grid's inline-axis alignment of its items in their cells.
+    pub justify_items: design.Align = .Start
+    pub justify_self: Option<design.Align> = .None
+    /// A grid's rows in its free height. Without it (CSS normal), a grid stretches its auto rows over
+    /// its free height.
+    pub align_content: Option<design.Justify> = .None
+    /// Top, right, bottom, left.
+    pub margin_auto: [bool; 4] = [false; 4]
+    /// Its place in Frame.texts, Frame.grids, Frame.percents and Frame.effects.
+    pub text: Option<u64> = .None
+    pub grid: Option<u64> = .None
+    pub percents: Option<u64> = .None
+    pub effect: Option<u64> = .None
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub right: f32 = 0.0
+    pub bottom: f32 = 0.0
+    pub min_w: f32 = 0.0
+    pub max_w: f32 = std.f32.MAX
+    pub percent_min_w: f32 = 0.0
+    pub percent_max_w: f32 = 0.0
+    pub min_h: f32 = 0.0
+    pub max_h: f32 = std.f32.MAX
+    pub gap: f32 = 0.0
+    /// Between a wrapping row's lines.
+    pub row_gap: f32 = 0.0
+    /// A fill's weight against its siblings that fill, as CSS flex-grow; 0 is 1.
+    pub grow: f32 = 0.0
+    pub basis: f32 = 0.0
+    /// CSS aspect-ratio, width over height; 0 for none.
+    pub aspect: f32 = 0.0
+    /// The ratio is the content box's.
+    pub aspect_inner: bool = false
+    /// The size of an image itself, which sizes it; 0 when unknown.
+    pub natural: [f32; 2] = [0.0, 0.0]
+    pub shrink: f32 = 1.0
+    /// A percentage of the parent's content box as a fraction, 0 for none: layout turns it into a
+    /// fixed size once it knows the parent's, and hugs until then.
+    pub percent_w: f32 = 0.0
+    pub percent_h: f32 = 0.0
+    /// px calc() adds to a percentage.
+    pub offset_w: f32 = 0.0
+    pub offset_h: f32 = 0.0
+    pub offset_min_w: f32 = 0.0
+    pub offset_max_w: f32 = 0.0
+    /// Top, right, bottom, left.
+    pub padding: [f32; 4] = [0.0; 4]
+    /// CSS margin outside the box, top, right, bottom, left; an auto side is 0 here and takes free
+    /// space on its axis.
+    pub margin: [f32; 4] = [0.0; 4]
+    /// CSS transform functions in Frame.transforms, in the order they apply; paint only.
+    pub transform_first: u64 = 0
+    pub transform_count: u64 = 0
+    pub origin: [Len; 2] = [Len { value: 0.5, percent: true }, Len { value: 0.5, percent: true }]
+    /// CSS perspective on the children, 0 for none.
+    pub perspective: f32 = 0.0
+    pub perspective_origin: [Len; 2] = [Len { value: 0.5, percent: true }, Len { value: 0.5, percent: true }]
+    pub fill: design.Color = design.Color {}
+    pub under: design.Color = design.Color {}
+    /// The top fill's place in Frame.fills when it is a gradient.
+    pub gradient: u64 = 0
+    pub stroke: design.Color = design.Color {}
+    /// Top, right, bottom, left, when stroke_multi.
+    pub stroke_colors: [design.Color; 4] = [design.Color {}; 4]
+    pub stroke_styles: [design.StrokeStyle; 4] = [design.StrokeStyle.Solid; 4]
+    /// The widest side.
+    pub stroke_width: f32 = 0.0
+    pub stroke_widths: [f32; 4] = [0.0; 4]
+    /// A CSS outline drawn apart from the stroke, when outline_width > 0.
+    pub outline: design.Color = design.Color {}
+    pub outline_width: f32 = 0.0
+    pub outline_offset: f32 = 0.0
+    /// Top left, top right, bottom right, bottom left.
+    pub radius: [f32; 4] = [0.0; 4]
+    pub radius_y: [f32; 4] = [0.0; 4]
+    pub opacity: f32 = 1.0
+    pub shadow_first: u64 = 0
+    pub shadow_count: u64 = 0
+    /// Background layers under the fill, in Frame.fills, the top one first.
+    pub layer_first: u64 = 0
+    pub layer_count: u64 = 0
+    /// An image node's source or image fill: a place in FrameRefs.images, then the store's id.
+    pub image: Option<u32> = .None
+    /// CSS object-/background-position as fractions of the free space.
+    pub image_pos: [f32; 2] = [0.5, 0.5]
+    /// px added to image_pos.
+    pub image_px: [f32; 2] = [0.0, 0.0]
+    pub tile: TileSize = TileSize {}
+    /// A place in FrameRefs.svgs, then the store's id.
+    pub svg: Option<u32> = .None
+    /// A child of a text sits on its lines as an atomic inline (CSS inline-block, image, svg): placed
+    /// by vertical-align, its baseline its last line's when inline_block.
+    pub inline_align: Option<design.InlineAlign> = .None
+    /// px its baseline is raised.
+    pub valign_shift: f32 = 0.0
+    pub inline_block: bool = false
+    /// Layout output: an atomic inline an ellipsis or line clamp left out, not drawn.
+    pub cut: bool = false
+    /// The paint of an inline box of a text is a child after its atomic inlines, always cut:
+    /// draw_inline_boxes draws it around its parts of the lines.
+    pub inline_box: bool = false
+
+    // Layout output, relative to the frame origin.
+    pub box: Rect = Rect {}
+    /// Painted area of the node and its subtree.
+    pub bounds: Rect = Rect {}
+    pub content_w: f32 = 0.0
+    /// The narrowest the content gets without overflowing.
+    pub min_content: f32 = 0.0
+    pub content_h: f32 = 0.0
+    /// An atomic inline's border box from its text's.
+    pub line_x: f32 = 0.0
+    pub line_y: f32 = 0.0
+    /// Where the node paints: frame units of its layout box to frame units on screen, its ancestors'
+    /// transforms included. Hit testing and highlights follow it (paint_box).
+    pub xform: Xform = Xform {}
+    /// The node's own Warp in Frame.warps; xform stops short of it.
+    pub warp: Option<u64> = .None
+    /// The Warp of the nearest warped node from this one up, whose projection takes the node's xform
+    /// to the screen.
+    pub projection: Option<u64> = .None
+}
+
+/// How big a fill's image or gradient is and whether it repeats.
+@derive(Copy, Eq)
+pub struct TileSize {
+    pub sized: bool = false
+    pub size: [f32; 2] = [0.0, 0.0]
+    pub percent: [bool; 2] = [false, false]
+    pub repeat: [bool; 2] = [false, false]
+}
+
+/// A text node's text, and where its glyphs, lines and decorations are in Frame.laid.
+@derive(Eq)
+pub struct TextBlock {
+    pub info: text.TextInfo = text.TextInfo {}
+    /// Its inline boxes' nodes, from its own.
+    pub box_first: u64 = 0
+    pub laid: text.TextLaid = text.TextLaid {}
+}
+
+/// A grid's tracks and its gap between rows (Node.gap is between columns); a grid item's CSS
+/// grid-column and grid-row as start line, end line and span, 0 for auto. Tables use it too
+/// (table.blood).
+@derive(Eq)
+pub struct GridInfo {
+    pub columns: TrackRange = TrackRange {}
+    pub rows: TrackRange = TrackRange {}
+    pub auto_rows: TrackRange = TrackRange {}
+    pub auto_columns: TrackRange = TrackRange {}
+    /// grid-template-columns: subgrid.
+    pub sub_columns: bool = false
+    pub sub_rows: bool = false
+    pub flow_column: bool = false
+    /// grid-auto-flow: dense.
+    pub dense: bool = false
+    pub row_gap: f32 = 0.0
+    pub column_place: design.GridPlace = design.GridPlace {}
+    pub row_place: design.GridPlace = design.GridPlace {}
+
+    // Layout output.
+    /// A grid item's: column, row, column span, row span.
+    pub cell: [u64; 4] = [0; 4]
+    /// A grid's track sizes in Frame.grid, its columns then its rows.
+    pub grid_first: u64 = 0
+    pub grid_columns: u64 = 0
+    pub grid_rows: u64 = 0
+    /// How often a grid's auto-repeat columns and rows repeat, and those auto-fit left out, in order.
+    pub repeats: [u64; 2] = [0, 0]
+    pub dropped_columns: Vec<u64> = []
+    pub dropped_rows: Vec<u64> = []
+}
+
+/// A CSS gradient as the document has it; what depends on the box resolves when it is drawn.
+@derive(Eq)
+pub struct Gradient {
+    pub kind: design.GradientKind = .Linear
+    pub repeating: bool = false
+    pub space: design.ColorSpace = .Srgb
+    pub circle: bool = false
+    pub extent: design.RadialExtent = .FarthestCorner
+    pub corner: [i8; 2] = [0, 0]
+    /// CSS degrees: 0 = to top, 90 = to right; a conic gradient's from.
+    pub angle: f32 = 0.0
+    pub radius: [Len; 2] = [Len {}, Len {}]
+    pub at: [Len; 2] = [Len {}, Len {}]
+    pub tile_pos: [Len; 2] = [Len {}, Len {}]
+    /// Added to a tile_pos that is a fraction.
+    pub tile_px: [f32; 2] = [0.0, 0.0]
+    pub stops: Vec<GradientStop> = []
+}
+
+@derive(Copy, Eq)
+pub struct GradientStop {
+    /// A fraction of the line, ray or turn; px when px.
+    pub pos: Option<f32> = .None
+    pub color: design.Color = design.Color {}
+    pub px: bool = false
+    /// No color: where the stops around it are mixed evenly.
+    pub hint: bool = false
+}
+
+/// A background layer: the node's fill fields, for one more layer. Gradients are one too
+/// (Node.gradient).
+@derive(Eq)
+pub struct FillLayer {
+    pub kind: FillKind = .None
+    pub color: design.Color = design.Color {}
+    pub image: Option<u32> = .None
+    pub fit: design.Fit = .Cover
+    pub image_pos: [f32; 2] = [0.5, 0.5]
+    pub image_px: [f32; 2] = [0.0, 0.0]
+    pub tile: TileSize = TileSize {}
+    pub clip: design.BackgroundClip = .BorderBox
+    pub origin: design.BackgroundOrigin = .BorderBox
+    pub gradient: Gradient = Gradient {}
+}
+
+/// A CSS box-shadow. Outer ones show only outside the border box; inset ones inside the padding box,
+/// over the fill.
+@derive(Copy, Eq)
+pub struct Shadow {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub blur: f32 = 0.0
+    pub spread: f32 = 0.0
+    pub color: design.Color = design.Color {}
+    pub inset: bool = false
+}
+
+/// A node's radii as its style sets them, which its size changes: percentages, and ones too big for a
+/// side.
+@derive(Copy, Eq)
+pub struct Corners {
+    pub node: u64 = 0
+    pub radius: [f32; 4] = [0.0; 4]
+    pub radius_y: [f32; 4] = [0.0; 4]
+    pub percent: [f32; 4] = [0.0; 4]
+    pub percent_y: [f32; 4] = [0.0; 4]
+}
+
+/// The percentages of a node's style the layout resolves against its parent's size, as fractions, and
+/// the px they are added to. Sides go top, right, bottom, left.
+@derive(Copy, Eq)
+pub struct Percents {
+    pub node: u64 = 0
+    pub inset: [f32; 4] = [0.0; 4]
+    pub padding: [f32; 4] = [0.0; 4]
+    pub margin: [f32; 4] = [0.0; 4]
+    pub inset_px: [f32; 4] = [0.0; 4]
+    pub padding_px: [f32; 4] = [0.0; 4]
+    pub margin_px: [f32; 4] = [0.0; 4]
+    pub min_h: f32 = 0.0
+    pub max_h: f32 = 0.0
+    pub basis: f32 = 0.0
+    /// They keep a percentage width and height between them.
+    pub size_lo: [f32; 2] = [0.0, 0.0]
+    pub size_hi: [f32; 2] = [std.f32.MAX, std.f32.MAX]
+    /// The node's own, between rows and columns.
+    pub gap: [f32; 2] = [0.0, 0.0]
+    pub gap_px: [f32; 2] = [0.0, 0.0]
+    pub w_px: f32 = 0.0
+    pub h_px: f32 = 0.0
+    pub basis_px: f32 = 0.0
+    pub min_w_px: f32 = 0.0
+    pub max_w_px: f32 = 0.0
+    pub min_h_px: f32 = 0.0
+    pub max_h_px: f32 = 0.0
+    /// box-sizing: content-box, whose set sizes grow by the padding.
+    pub inner: bool = false
+}
+
+@derive(Copy, Eq)
+pub struct Filter {
+    pub kind: design.FilterKind = .Blur
+    /// blur px, hue-rotate degrees, the other functions' factor.
+    pub amount: f32 = 0.0
+    /// drop-shadow's.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub blur: f32 = 0.0
+    pub color: design.Color = design.Color {}
+}
+
+@derive(Eq)
+pub struct ClipPath {
+    pub kind: design.ClipKind = .Inset
+    pub evenodd: bool = false
+    pub extent: [design.ClipExtent; 2] = [design.ClipExtent.Length, design.ClipExtent.Length]
+    pub inset: [Len; 4] = [Len {}; 4]
+    pub round: [f32; 4] = [0.0; 4]
+    pub radius: [Len; 2] = [Len {}, Len {}]
+    pub at: [Len; 2] = [Len {}, Len {}]
+    pub points: Vec<[Len; 2]> = []
+}
+
+/// What draws a node's subtree into a layer texture, then back through CSS filters, mask-image,
+/// clip-path and mix-blend-mode.
+@derive(Eq)
+pub struct Effect {
+    pub filters: Vec<Filter> = []
+    pub backdrop: Vec<Filter> = []
+    pub blend: design.BlendMode = .Normal
+    pub clip: Option<ClipPath> = .None
+    /// background-clip: text.
+    pub text_clip: bool = false
+    /// Its place in Frame.fills.
+    pub mask: Option<u64> = .None
+}
+
+@derive(Eq)
+pub struct SvgRef {
+    pub markup: str = ""
+    pub color: design.Color = design.Color {}
+}
+
+/// What the nodes of a frame name by place until the renderer's stores give them ids
+/// (frame_refs_set), so a frame can be made on any thread.
+pub struct FrameRefs {
+    pub fonts: text.FontRefs = text.FontRefs {}
+    pub images: Vec<str> = []
+    pub svgs: Vec<SvgRef> = []
+}
+
+pub struct Frame {
+    pub name: str = ""
+    /// World position; f64 so far-away frames stay precise at 6400%.
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    /// nodes[0] is the frame's root box.
+    pub nodes: Vec<Node> = []
+    pub fills: Vec<FillLayer> = []
+    pub shadows: Vec<Shadow> = []
+    pub percents: Vec<Percents> = []
+    /// Corner radii the layout works out, by node.
+    pub corners: Vec<Corners> = []
+    pub transforms: Vec<TransformFn> = []
+    pub texts: Vec<TextBlock> = []
+    pub grids: Vec<GridInfo> = []
+    pub effects: Vec<Effect> = []
+    pub tracks: Vec<Track> = []
+
+    // Layout output.
+    pub laid: text.TextOutput = text.TextOutput {}
+    pub warps: Vec<Warp> = []
+    /// Grid track sizes.
+    pub grid: Vec<f32> = []
+    /// Paint order as node indices when z-index or positioning reorders siblings; empty when it is the
+    /// array order. paint_pos is each node's place in it.
+    pub paint: Vec<u64> = []
+    pub paint_pos: Vec<u64> = []
+    /// Some text waits for a font: laid out again when one arrives.
+    pub text_pending: bool = false
+
+    pub dirty: bool = true
+    pub raised: bool = false
+    pub uid: u64 = 0
+    pub gen: u32 = 0
+    pub edits: u32 = 0
+    pub version: u64 = 0
+    pub stub: bool = false
+    pub stub_kids: bool = false
+    pub lazy: bool = false
+    pub strip: bool = false
+    /// A node of it has a video.
+    pub has_video: bool = false
+    /// On the canvas: its place in Previews.screens.
+    pub pic: u64 = 0
+    /// The average color of its picture, for the version it is of.
+    pub tint: design.Color = design.Color {}
+    pub tint_version: u64 = 0
+}
+
+/// The place of a node's grid info, made when it has none.
+pub fn grid_add(mut frame: Frame, node: u64) -> u64 {
+    if frame.nodes[node].grid is .Some(at) { return at }
+
+    let at = frame.grids.len()
+    frame.grids.push(GridInfo {})
+    frame.nodes[node].grid = .Some(at)
+    at
+}
+
+/// The lines of a text node, once it is laid out.
+pub fn text_laid(frame: Frame, node: Node) -> text.TextLaid {
+    if node.text is .Some(at) { frame.texts[at].laid } else { text.TextLaid {} }
+}

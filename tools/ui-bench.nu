@@ -1,8 +1,7 @@
 #!/usr/bin/env nu
 # Frame times of UI-heavy scripted runs, for comparing two builds: tools/ui-bench.nu BIN [RUNS]
-# BIN must be built with -define:DESIGNOBO_TRACE=true, like build/designobo-trace (mise build:trace).
+# BIN is a dev build that writes traces, like build/designobo-test (blood build desktop.dev.main --release).
 
-const run_env = {DESIGNOBO_HZ: "60", DESIGNOBO_SIZE: "1440x900", DESIGNOBO_FONTS: "offline"}
 const warmup_frames = 20
 
 def moves [count: int, y0: int, y1: int, x: int] {
@@ -24,8 +23,7 @@ def run-scene [bin: string, dir: string, name: string, run: int, steps: string] 
     let trace = $"($dir)/($name)-($run).tsv"
     cp $"($dir)/base.db" $db
 
-    let vars = $run_env | merge {DESIGNOBO_DB: $db, DESIGNOBO_TRACE: $trace, DESIGNOBO_DO: $steps}
-    with-env $vars { ^$bin app o+e>| ignore }
+    ^$bin --hz 60 --size 1440x900 --offline-fonts --db $db --trace $trace --do $steps app o+e>| ignore
     frame-times $trace
 }
 
@@ -48,7 +46,7 @@ def measure [bin: string, dir: string, name: string, runs: int, steps: string] {
 def main [bin: string, runs: int = 3] {
     let bin = $bin | path expand
     let dir = mktemp -d
-    with-env {DESIGNOBO_DB: $"($dir)/base.db"} { ^$bin seed | ignore }
+    ^$bin --db $"($dir)/base.db" seed | ignore
 
     let scenes = {
         dashboard: $"idle;(moves 120 100 800 700)"

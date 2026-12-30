@@ -1,0 +1,36 @@
+namespace look
+
+@derive(Copy, Eq, Show)
+pub enum Surface {
+    None
+    Card
+    Popover
+    Dialog
+    Well
+    Panel
+    Toast
+    Tip
+    Input
+}
+
+@derive(Copy, Eq)
+pub struct SurfaceStyle {
+    pub fill: design.Color = design.Color {}
+    pub line: design.Color = design.Color {}
+    pub radius: f32 = 0.0
+    pub shadow: theme.Shadow = theme.Shadow { offset: [0.0, 0.0], blur: 0.0, color: design.Color {} }
+}
+
+pub fn surface_style(surface: Surface) -> SurfaceStyle {
+    match surface {
+        .None => SurfaceStyle {},
+        .Card => SurfaceStyle { fill: theme.CANVAS, line: theme.LINE, radius: theme.RADIUS_XL, shadow: theme.SHADOW_CARD },
+        .Popover => SurfaceStyle { fill: theme.SURFACE_RAISED, line: theme.LINE, radius: theme.RADIUS_LG, shadow: theme.SHADOW_POPOVER },
+        .Dialog => SurfaceStyle { fill: theme.SURFACE_RAISED, line: theme.LINE, radius: theme.RADIUS_LG, shadow: theme.SHADOW_DIALOG },
+        .Well => SurfaceStyle { fill: theme.SURFACE, line: theme.LINE, radius: theme.RADIUS_LG },
+        .Panel => SurfaceStyle { fill: theme.CANVAS },
+        .Toast => SurfaceStyle { fill: theme.SURFACE_RAISED, line: theme.LINE, radius: 9.0, shadow: theme.SHADOW_TOAST },
+        .Tip => SurfaceStyle { fill: theme.BACKDROP, radius: theme.RADIUS_MD, shadow: theme.SHADOW_TIP },
+        .Input => SurfaceStyle { fill: theme.SURFACE, line: theme.LINE, radius: theme.RADIUS_MD },
+    }
+}

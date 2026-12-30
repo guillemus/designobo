@@ -1,0 +1,45 @@
+namespace home
+
+// The project a new library starts with: five record sleeves that show what Designobo does.
+
+/// The section, then the frames. Each file uses the layer ids of frame 1.
+fn tour_pages() -> Vec<str> needs { embed.Assets } {
+    [
+        embed.text(.TourSection),
+        embed.text(.TourWelcome),
+        embed.text(.TourTitle),
+        embed.text(.TourColor),
+        embed.text(.TourAgent),
+        embed.text(.TourProject),
+    ]
+}
+
+/// The frames' names, and the number their next layer gets.
+priv const SCREENS: [(str, i64); 5] = [
+    ("Stereo 01 · Welcome", 26),
+    ("Stereo 02 · Rename the record", 35),
+    ("Stereo 03 · Change the color", 32),
+    ("Stereo 04 · Design a B-side", 48),
+    ("Stereo 05 · New project", 47),
+]
+priv const SCREEN_STEP: f64 = 1100.0
+
+/// Call it inside a transaction. The camera is left unset, so opening the page fits it to the window.
+fn tour_create(mut c: db.Conn, pages: Vec<str>) -> i64 needs { core.Host } fails { db.Error } {
+    let made = db.project_create(mut c, "Welcome")?
+    let project = made.0
+    let page = made.1
+    db.page_rename(mut c, page, "Record sleeves")?
+    db.project_set_description(mut c, project, "A hands-on tour of Designobo through five record sleeve designs.")?
+
+    let section = db.frame_insert(mut c, page, "Stereo · Record sleeves", -160.0, -936.0, "section")?
+    section.next_id = 36
+    let _ = db.frame_write(mut c, section, design.move_ids(pages[0], section.id, Map.new()))?
+    for i in 0..SCREENS.len() {
+        let frame = db.frame_insert(mut c, page, SCREENS[i].0, i.to_f64() * SCREEN_STEP, 0.0, "design", section.id)?
+        frame.next_id = SCREENS[i].1
+        let _ = db.frame_write(mut c, frame, design.move_ids(pages[i + 1], frame.id, Map.new()))?
+        if i == 0 { db.project_set_cover(mut c, project, frame.id)? }
+    }
+    project
+}

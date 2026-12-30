@@ -1,0 +1,756 @@
+namespace design
+
+// Components: frames placed as instances by name, with props and slots.
+
+priv fn expand_lib(lib: TestLib, doc: Document) -> Document { expand_frame(lib.env, lib.frames, doc) }
+
+/// A frame of the library 400×100.
+priv fn plain_frame(mut lib: TestLib, file: i64, name: str, src: str) -> Document fails { Error } { lib_frame(mut lib, file, name, [("height", "100px")], src)? }
+
+test "a show/hide prop on an instance shows it, and isn't its text" {
+    let lib = new_lib()
+    let _ = lib_frame(mut lib, 40, "Badge", [], r#"<span data-prop="label">New</span>"#)?
+    let _ = lib_frame(mut lib, 41, "Project card", [], r#"<p>Title</p><Badge data-prop="private" hidden label="Private"/>"#)?
+    let screen = lib_frame(mut lib, 42, "Screen", [], "<ProjectCard private/>")?
+
+    let expanded = expand_lib(lib, screen)
+    let _ = text_named(expanded, "Private")?
+    for node in all_nodes(expanded.root) { if node.kind is .Text(text) { assert text.text != "true" } }
+}
+
+test "a frame without a background is transparent, placed too" {
+    let lib = new_lib()
+    let part = lib_frame(mut lib, 72, "Empty note", [], r#"<span data-name="label">Nothing yet</span>"#)?
+    assert as_box(part.root)?.paint.fill == .None
+
+    let screen = lib_frame(mut lib, 73, "Screen", [], r#"<EmptyNote data-name="note"/>"#)?
+    assert box_named(expand_lib(lib, screen), "note")?.paint.fill == .None
+}
+
+test "an instance's tag styles its root" {
+    let lib = new_lib()
+    let _ = lib_frame(mut lib, 70, "Settings row", [("background", "#ffffff"), ("border-bottom", "1px solid #000000")], r#"<span data-name="label">Name</span>"#)?
+    let screen = lib_frame(mut lib, 71, "Screen", [], r##"<SettingsRow data-name="row" style="border-bottom: 0; background: #ff0000; width: 200px"/>"##)?
+
+    let expanded = expand_lib(lib, screen)
+    let row = box_named(expanded, "row")?
+    assert row.paint.fill == .Solid(RED) && row.paint.stroke is .None
+    assert node_named(expanded, "row")?.base.w == fixed(200.0)
+
+    let html = must_html(lib, screen, screen.root.base.id)?
+    expect_has(html, "background: #ff0000")
+    expect_has(html, "border-bottom: 0")
+    assert times_in(html, "#ff0000") == 1
+
+    // A style removed from the tag no longer styles the root.
+    let id = id_named(screen, "row")?
+    let replaced = replace_html(lib.env, lib.frames, screen, id, "<SettingsRow id=\"$id\" data-name=\"row\"/>")?.doc
+    assert box_named(expand_lib(lib, replaced), "row")?.paint.fill == .Solid(WHITE)
+}
+
+priv const ICON: str = r#"<svg data-name="%s" %s width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 12h16"/></svg>"#
+
+test "slot content inherits from the slot, and a component from its place" {
+    let lib = new_lib()
+    let _ = plain_frame(mut lib, 80, "Icon button", r#"<div data-slot style="padding: 4px"></div>"#)?
+    let _ = plain_frame(mut lib, 81, "Toolbar", r##"<div style="color: #aaaaaa"><div data-slot="actions" style="display: flex"></div></div>"##)?
+    let plain_icon = ICON.replace("\"%s\" %s", "\"plain\" ")
+    let red_icon = ICON.replace("\"%s\" %s", r##""red" style="color: #ff0000""##)
+    let screen = plain_frame(mut lib, 82, "Screen", "<Toolbar><IconButton slot=\"actions\">${plain_icon}${red_icon}</IconButton><p slot=\"actions\">Label</p></Toolbar>")?
+
+    let expanded = expand_lib(lib, screen)
+    let grey = rgba(0xaa, 0xaa, 0xaa, 255)
+    assert as_svg(node_named(expanded, "plain")?)?.color == grey
+    assert as_svg(node_named(expanded, "red")?)?.color == RED
+    assert as_text(text_with(expanded, "Label")?)?.typography.color == grey
+
+    let _ = plain_frame(mut lib, 83, "Badge", "<span>New</span>")?
+    let placed = plain_frame(mut lib, 84, "Placed", r##"<div style="color: #00ff00; font-size: 12px"><Badge/></div>"##)?
+    let drawn = expand_lib(lib, placed)
+    let typography = as_text(text_with(drawn, "New")?)?.typography
+    assert typography.color == GREEN && typography.font_size == 12.0
+}
+
+test "flex-grow weights survive storage and are written back" {
+    let lib = no_lib()
+    let doc = written(lib, r#"<div style="display: flex; height: 40px"><div style="flex: 2; background: red"></div><div style="flex: 1; background: blue"></div></div>"#)?.doc
+    let html = must_html(lib, stored_again(lib, doc)?, "5-0")?
+    expect_has(html, "flex: 2")
+    expect_has(html, "flex: 1")
+}
+
+/// An agent that passes true to a text prop means to show it, and would get the word "true".
+test "true for a text prop warns" {
+    let lib = new_lib()
+    let badge = written(no_lib(), r#"<p data-prop="label">New</p>"#)?.doc
+    lib_put(mut lib, 85, "Badge", badge)
+    let host = new_document(lib.env, lib.frames, 86, "Host", [("width", "400px"), ("height", "100px")])?.doc
+    let warnings = write_into(lib, host, "86-0", r#"<Badge label="true"/>"#)?.warnings
+    if !warnings.any({ warning => warning.problem.contains("the word true") }) { std.test.fail_msg("no warning for label=\"true\":\n${warning_lines(warnings)}") }
+}
+
+/// A border with a style and colour but no width yet keeps them, so a later style can give it a width, as in CSS.
+test "a border of no width widens later" {
+    let lib = no_lib()
+    let thin = styled(lib, new_doc(lib)?, "5-0", [("border", "0 solid #ef4444")])?.doc
+    let wide = styled(lib, thin, "5-0", [("border-width", "2px")])?.doc
+    let .Some(stroke) = as_box(wide.root)?.paint.stroke else { return std.test.fail_msg("no stroke") }
+    assert stroke.width == [2.0f64, 2.0, 2.0, 2.0]
+    assert stroke.color == rgba(0xef, 0x44, 0x44, 255)
+}
+
+test "display: none hides a layer, and another display shows it as it was" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r#"<div data-name="Menu" style="display: none; flex-direction: column; gap: 4px; padding: 8px"><p>Edit</p></div><p data-name="Label">Open</p>"#)?
+    let menu = id_named(doc, "Menu")?
+    assert node_named(doc, "Menu")?.base.hidden
+    assert box_named(doc, "Menu")?.padding == [8.0f64, 8.0, 8.0, 8.0]
+
+    let shown = styled(lib, styled(lib, doc, menu, [("display", "flex")])?.doc, id_named(doc, "Label")?, [("display", "none")])?.doc
+    assert !node_named(shown, "Menu")?.base.hidden && node_named(shown, "Label")?.base.hidden
+    assert box_named(shown, "Menu")?.layout == .Column
+
+    let html = must_html(lib, shown, menu)?
+    expect_has(html, "display: flex")
+    expect_lacks(html, "hidden")
+}
+
+/// So a child's shadow, focus ring or badge can sit outside it, as a browser draws the same HTML.
+test "a component's root clips only when written overflow: hidden" {
+    let lib = new_lib()
+    let field = lib_frame(mut lib, 60, "Field", [("width", "120px"), ("height", "32px"), ("position", "relative")], r##"<div data-name="Ring" style="position: absolute; top: -4px; left: -4px; right: -4px; bottom: -4px; border: 2px solid #2563eb"></div>"##)?
+    let visible = lib_frame(mut lib, 61, "Visible", [("width", "120px"), ("height", "32px"), ("overflow", "visible")], "<p>x</p>")?
+    let clipped = lib_frame(mut lib, 62, "Clipped", [("width", "120px"), ("height", "32px"), ("overflow", "hidden")], "<p>x</p>")?
+    let screen = lib_frame(mut lib, 63, "Screen", [], r#"<Field data-name="a"/><Visible data-name="b"/><Clipped data-name="c"/>"#)?
+
+    assert !as_box(field.root)?.clip && !as_box(visible.root)?.clip && as_box(clipped.root)?.clip
+    expect_lacks(must_html(lib, field, "60-0")?, "overflow")
+    expect_has(must_html(lib, clipped, "62-0")?, "overflow: hidden")
+    assert !as_box(stored_again(lib, field)?.root)?.clip
+    assert as_box(stored_again(lib, clipped)?.root)?.clip
+
+    let expanded = expand_lib(lib, screen)
+    assert !box_named(expanded, "a")?.clip && !box_named(expanded, "b")?.clip && box_named(expanded, "c")?.clip
+}
+
+test "overflow: visible on an instance unclips it, on both axes only" {
+    let lib = new_lib()
+    let _ = lib_frame(mut lib, 64, "Clipped", [("width", "120px"), ("height", "32px"), ("overflow", "hidden")], "<p>x</p>")?
+    let screen = lib_frame(mut lib, 65, "Screen", [], r#"<Clipped data-name="open" style="overflow: visible"/><Clipped data-name="both" style="overflow-x: visible; overflow-y: visible"/><Clipped data-name="half" style="overflow-y: visible"/><div data-name="plain" style="overflow: hidden; overflow: visible"></div>"#)?
+    let expanded = expand_lib(lib, screen)
+    for c in [("open", false), ("both", false), ("half", true), ("plain", false)] { std.test.assert_eq("${c.0} clips", box_named(expanded, c.0)?.clip, c.1) }
+}
+
+/// A text with padding is a box around a text.
+test "text styles set on a text's box reach its text, whatever it set itself" {
+    let lib = no_lib()
+    let doc = written(lib, r##"<span data-name="Chip" style="padding: 4px 8px; background: #eee; color: #111">New</span><p data-name="Tag" style="color: #222">Old</p>"##)?.doc
+    let chip = id_named(doc, "Chip")?
+    let tag = id_named(doc, "Tag")?
+    doc = styled(lib, doc, node_named(doc, "Chip")?.children[0].base.id.clone(), [("color", "#333")])?.doc
+    doc = styled(lib, doc, tag, [("padding", "2px")])?.doc
+    for id in [chip, tag] {
+        doc = styled(lib, doc, id, [("color", "#ff0000"), ("font-size", "20px")])?.doc
+        let typography = as_text(node_with_id(doc, id)?.children[0])?.typography
+        assert color_hex(typography.color) == "#ff0000" && typography.font_size == 20.0
+    }
+}
+
+test "an instance of a fit-content frame hugs, unless it sets its size" {
+    let lib = new_lib()
+    let badge = lib_frame(mut lib, 30, "Badge", [("width", "fit-content"), ("padding", "4px 8px")], "<span>New</span>")?
+    let screen = lib_frame(mut lib, 31, "Screen", [], r#"<Badge data-name="hugs"/><Badge data-name="sized" style="width: 200px"/>"#)?
+    let expanded = expand_lib(lib, screen)
+    assert node_named(expanded, "hugs")?.base.w.mode == .Hug
+    assert node_named(expanded, "hugs")?.base.h == fixed(300.0)
+    assert node_named(expanded, "sized")?.base.w == fixed(200.0)
+
+    assert stored_again(lib, badge)?.hug_w
+    expect_has(must_html(lib, badge, "30-0")?, "width: fit-content")
+}
+
+test "names that start with a digit get an N tag" {
+    assert component_tag("2 · Check email") == "N2CheckEmail"
+    assert component_tag("Check email") == "CheckEmail"
+    assert component_key("N2CheckEmail") == component_key("2 · Check email")
+    assert component_key("Nav") == "nav"
+}
+
+test "detaching keeps absolute layers in place" {
+    let lib = new_lib()
+    let _ = lib_frame(mut lib, 80, "Stack", [], r#"<div data-name="Dot" style="position: absolute; left: 0; top: 0; width: 8px; height: 8px"></div>"#)?
+    let _ = lib_frame(mut lib, 81, "Card", [], r#"<div data-name="Body" data-slot="body"></div>"#)?
+    let screen = lib_frame(mut lib, 82, "Screen", [], r#"<Stack data-name="stack"/><Card><div slot="body" data-name="Pin" style="position: absolute; left: 0; top: 0; width: 8px; height: 8px"></div></Card>"#)?
+    for name in ["stack", "Card"] { screen = stored_again(lib, detach(lib.env, lib.frames, screen, id_named(screen, name)?)?.doc)? }
+
+    for name in ["stack", "Body"] {
+        let node = node_named(screen, name)?
+        assert node.children.len() == 1 && node.base.positioning == .Relative
+    }
+}
+
+test "detaching keeps a column that has no display" {
+    let lib = new_lib()
+    let stack = load_source(lib.env, lib.frames, r#"<div id="85-0" data-name="Stack" style="width: 90px; height: 60px; gap: 8px"><p id="85-1">a</p><p id="85-2">b</p></div>"#, 3, .Some(false))?.doc
+    lib_put(mut lib, 85, "Stack", stack)
+    let screen = lib_frame(mut lib, 86, "Screen", [], r#"<Stack data-name="stack"/>"#)?
+    let expanded = expand_lib(lib, screen)
+    let detached = detach(lib.env, lib.frames, screen, id_named(screen, "stack")?)?.doc
+
+    let placed = as_box(expanded.root.children[0])?
+    let box = box_named(detached, "stack")?
+    assert box.gap == 8.0 && placed.gap == 8.0
+    assert box.layout == placed.layout
+    assert node_named(detached, "stack")?.children.len() == expanded.root.children[0].children.len()
+}
+
+test "detaching keeps icons as written" {
+    let lib = new_lib()
+    let _ = lib_frame(mut lib, 83, "Next", [], r#"<div data-name="holder"><i data-lucide="arrow-right"></i></div><p>after</p>"#)?
+    let screen = lib_frame(mut lib, 84, "Screen", [], r#"<Next data-name="next"/>"#)?
+    let source = detach(lib.env, lib.frames, screen, id_named(screen, "next")?)?.doc.source
+    expect_has(source, r#"data-lucide="arrow-right"></i></div>"#)
+    expect_has(source, "after</p>")
+}
+
+test "instances placed alike keep their own ids and props" {
+    let lib = new_lib()
+    let _ = lib_frame(mut lib, 40, "Tag", [], r#"<div data-name="Row" style="display: flex; min-width: 128px"><p data-name="Label" data-prop="label">Tag</p></div>"#)?
+    let screen = lib_frame(mut lib, 41, "Screen", [], r#"<Tag label="One"/><Tag label="Two"/><Tag/><div style="width: 90px"><Tag label="Four"/></div>"#)?
+    let expanded = expand_lib(lib, screen)
+
+    expect_own_ids(expanded)
+    let labels: Vec<str> = []
+    for node in all_nodes(expanded.root) { if node.kind is .Text(text) { labels.push(text.text.clone()) } }
+    assert labels == ["One", "Two", "Tag", "Four"]
+}
+
+test "a placed component keeps its direction" {
+    let lib = new_lib()
+    let row = load_source(lib.env, lib.frames, r#"<div id="40-0" data-name="Row" style="display: flex; width: 90px; height: 20px"><p id="40-1">a</p><p id="40-2">b</p></div>"#, 3, .Some(false))?.doc
+    assert as_box(row.root)?.layout == .Row
+    lib_put(mut lib, 40, "Row", row)
+    let _ = lib_frame(mut lib, 42, "Stack", [], "<p>a</p><p>b</p>")?
+    let screen = lib_frame(mut lib, 41, "Screen", [], "<Row/><Stack/>")?
+    let expanded = expand_lib(lib, screen)
+    assert as_box(expanded.root.children[0])?.layout == .Row
+    assert as_box(expanded.root.children[1])?.layout == .Column
+}
+
+// Below, components are placed and detached, which must give the same layers.
+
+/// A document as it draws, and whether that's with its component placed or detached.
+priv struct Drawn { how: str, doc: Document }
+
+priv fn expect_own_ids(doc: Document) needs { std.test.Asserts } {
+    let ids: Set<str> = Set.new()
+    for node in all_nodes(doc.root) { if !ids.insert(node.base.id.clone()) { std.test.fail_msg("two layers are ${node.base.id}") } }
+}
+
+/// `host` expanded, and expanded again once its layer `name` is detached.
+priv fn both_drawn(lib: TestLib, host: Document, name: str) -> Vec<Drawn> needs { std.test.Asserts } fails { Error } {
+    let detached = detach(lib.env, lib.frames, host, id_named(host, name)?)?
+    let drawn = [Drawn { how: "placed", doc: expand_lib(lib, host) }, Drawn { how: "detached", doc: expand_lib(lib, stored_again(lib, detached.doc)?) }]
+    for one in drawn { expect_own_ids(one.doc) }
+    drawn.to_vec()
+}
+
+/// The same, whose layers must be alike.
+priv fn placed_and_detached(lib: TestLib, host: Document, name: str) -> Vec<Drawn> needs { std.test.Asserts } fails { Error } {
+    let drawn = both_drawn(lib, host, name)?
+    html_same("detached", layers_of(drawn[1].doc), layers_of(drawn[0].doc))
+    drawn
+}
+
+/// A document's layers in order, nested, with what places and shows each.
+priv fn layers_of(doc: Document) -> str {
+    let out = ""
+    walk(doc.root) { node, depth =>
+        let base = node.base
+        let table: TablePart = .None
+        let cell = Cell {}
+        if node.kind is .Box(box) {
+            table = box.table
+            cell = box.cell
+        }
+        out.push("${"  ".repeat(depth)}${type_of(node)} ${base.name} $table ${cell.col_span}×${cell.row_span} ${cell.valign} ${cell.header} ${base.positioning}")
+        out.push(" size ${base.w} ${base.h} at ${base.x} ${base.y} ${base.right} ${base.bottom} z ${base.z} hidden ${base.hidden}\n")
+        true
+    }
+    move out
+}
+
+/// The name of the layer that holds the one called `name`, "" when there is none.
+priv fn parent_of(doc: Document, name: str) -> str {
+    for node in all_nodes(doc.root) { if node.children.any({ child => child.base.name == name }) { return node.base.name.clone() } }
+    ""
+}
+
+/// The texts of a node's subtree.
+priv fn texts_in(node: Node) -> Vec<str> {
+    let out: Vec<str> = []
+    for inner in all_nodes(node) { if inner.kind is .Text(text) { out.push(plain_text(text)) } }
+    move out
+}
+
+priv const HUGS: str = "width: fit-content; height: fit-content; "
+priv const PIN: str = r#"<div data-name="pin" style="position: absolute; inset: 0"></div>"#
+
+/// `content` with an id on every element that has none, as in the frames the app stores.
+priv fn with_numbers(content: str, file: i64) -> str {
+    let out = ""
+    let next: u64 = 1
+    let parts = content.split("<")
+    out.push(parts[0])
+    for i in 1..parts.len() {
+        let part = parts[i].clone()
+        let end = index_byte(part, '>') ?? part.len()
+        out.push("<")
+        if part.starts_with("/") || part[0..end].contains(" id=") {
+            out.push(part)
+            continue
+        }
+        let name_end: u64 = 0
+        while part.byte(name_end) != ' ' && part.byte(name_end) != '>' && part.byte(name_end) != '/' { name_end += 1 }
+        out.push("${part[0..name_end]} id=\"${file}-${next}\"${part[name_end..part.len()]}")
+        next += 1
+    }
+    move out
+}
+
+/// Adds a frame to the library as its source has it, line breaks included.
+priv fn lib_source(mut lib: TestLib, file: i64, name: str, style: str, content: str) -> Document fails { Error } {
+    let source = "<div id=\"${file}-0\" data-name=\"$name\" style=\"$style\">${with_numbers(content, file)}</div>"
+    let doc = load_source(lib.env, lib.frames, source, 50, .Some(false))?.doc
+    lib_put(mut lib, file, name, doc)
+    move doc
+}
+
+test "a placed component isolates only when written so" {
+    let lib = new_lib()
+    for c in [("", "", false), ("isolation: isolate", "", true), ("", "isolation: isolate", true), ("isolation: isolate", "isolation: auto", false)] {
+        let _ = lib_source(mut lib, 90, "Card", "${HUGS}${c.0}", r#"<div data-name="under" style="position: absolute; z-index: -1; width: 9px; height: 9px"></div>"#)?
+        let host = lib_frame(mut lib, 91, "Screen", [], "<Card data-name=\"card\" style=\"${c.1}\"/>")?
+        for drawn in placed_and_detached(lib, host, "card")? {
+            let card = node_named(drawn.doc, "card")?.base
+            std.test.assert_eq("root [${c.0}], tag [${c.1}], ${drawn.how}", card.isolate, c.2)
+            assert card.positioning == .Relative
+            assert node_named(drawn.doc, "under")?.base.z == .Some(-1)
+        }
+    }
+}
+
+test "a placed component keeps the spaces between its inline children" {
+    let lib = new_lib()
+    let piece = r#"<div style="display: inline-block; width: 9px; height: 9px"></div>"#
+    let spaced = "${OBJECT_STRING} ${OBJECT_STRING}"
+    let joined = "${OBJECT_STRING}${OBJECT_STRING}"
+    let cases: [(str, str, str); 6] = [
+        ("display: block", "", spaced.clone()),
+        ("", "display: block", spaced.clone()),
+        ("display: block", "white-space: nowrap", spaced.clone()),
+        // The breaks are only the source's layout, so they don't show where white space does.
+        ("display: block; white-space: pre", "", joined.clone()),
+        ("display: block", "white-space: pre-line", joined.clone()),
+        ("display: block; white-space: pre", "white-space: normal", spaced.clone()),
+    ]
+    for c in cases {
+        let _ = lib_source(mut lib, 90, "Tags", "${HUGS}${c.0}", "\n\t${piece}\n\t${piece}\n")?
+        let host = lib_frame(mut lib, 91, "Screen", [], "<Tags data-name=\"tags\" style=\"${c.1}\"/>")?
+        // Placed, its line of text is in the component's box, and detached it is the box.
+        for drawn in both_drawn(lib, host, "tags")? {
+            std.test.assert_eq("root [${c.0}], tag [${c.1}], ${drawn.how}", texts_in(node_named(drawn.doc, "tags")?), [c.2.clone()].to_vec())
+        }
+    }
+}
+
+priv const TABLE_CELL: str = r#"<div data-name="cell" style="display: table-cell">Left</div>"#
+priv const TABLE_ROW: str = "<div data-name=\"row\" style=\"display: table-row\">${TABLE_CELL}</div>"
+priv const TABLE: str = r#"<div data-name="table" style="display: table">%s</div>"#
+
+/// A component whose root or tag has `display`, in a table that comes to have `rows` rows of `cells` cells.
+priv struct PartCase { display: str, content: str, host: str, part: TablePart, rows: u64, cells: u64 }
+
+test "a placed component is a part of the table it's in" {
+    let cases = [
+        PartCase { display: "table-cell", content: "Left", host: r#"<div data-name="table" style="display: table"><div style="display: table-row">%s<div style="display: table-cell">Right</div></div></div>"#, part: .Cell, rows: 1, cells: 2 },
+        PartCase { display: "table-cell", content: "Left", host: TABLE.clone(), part: .Cell, rows: 1, cells: 1 },
+        PartCase { display: "table-cell", content: "Left", host: r#"<table data-name="table"><tr>%s<td>Right</td></tr></table>"#, part: .Cell, rows: 1, cells: 2 },
+        PartCase { display: "table-row", content: "${TABLE_CELL}${TABLE_CELL}", host: r#"<div data-name="table" style="display: table"><div style="display: table-row-group">%s</div></div>"#, part: .Row, rows: 1, cells: 2 },
+        PartCase { display: "table-row", content: "Left", host: TABLE.clone(), part: .Row, rows: 1, cells: 1 },
+        PartCase { display: "table-row-group", content: "${TABLE_ROW}${TABLE_ROW}", host: TABLE.clone(), part: .None, rows: 2, cells: 1 },
+    ]
+    let lib = new_lib()
+    for c in cases {
+        for on_root in [false, true] {
+            let display = "display: ${c.display}; background: #ff0000"
+            let _ = lib_source(mut lib, 90, "Part", if on_root { "${HUGS}${display}" } else { HUGS.clone() }, c.content)?
+            let tag = "<Part data-name=\"part\" style=\"${if on_root { "" } else { display.clone() }}\"/>"
+            let host = lib_frame(mut lib, 91, "Screen", [], c.host.replace("%s", tag))?
+            assert node_named(host, "part")?.kind is .Instance(_)
+
+            for drawn in placed_and_detached(lib, host, "part")? {
+                let label = "${c.display} in ${c.host}, on its root: $on_root, ${drawn.how}"
+                let table = node_named(drawn.doc, "table")?
+                std.test.assert_eq("$label: rows", table.children.len(), c.rows)
+                for row in table.children {
+                    std.test.assert_eq("$label: a row", as_box(row)?.table, TablePart.Row)
+                    std.test.assert_eq("$label: cells", row.children.len(), c.cells)
+                    for cell in row.children { std.test.assert_eq("$label: a cell", as_box(cell)?.table, TablePart.Cell) }
+                    if c.part == .None { std.test.assert_eq("$label: a row is filled", as_box(row)?.paint.fill != .None, true) }
+                }
+                let _ = text_with(drawn.doc, "Left")?
+                if c.part == .None { continue }
+                let part = box_named(drawn.doc, "part")?
+                std.test.assert_eq("$label: the component", part.table, c.part)
+                std.test.assert_eq("$label: it's filled", part.paint.fill != .None, true)
+            }
+        }
+    }
+}
+
+test "a placed table cell keeps its alignment" {
+    let lib = new_lib()
+    let _ = lib_source(mut lib, 90, "Cell", "${HUGS}display: table-cell", "Left")?
+    let _ = lib_source(mut lib, 92, "Top", "${HUGS}display: table-cell; vertical-align: top", "Top")?
+    let host = lib_frame(mut lib, 91, "Screen", [], r#"<div style="display: table"><div style="display: table-row"><Top data-name="top"/></div><div style="display: table-row"><Cell data-name="base"/></div></div>"#)?
+    for name in ["top", "base"] {
+        for drawn in placed_and_detached(lib, host, name)? {
+            assert box_named(drawn.doc, "top")?.cell.valign == .Top
+            assert box_named(drawn.doc, "base")?.cell.valign == .Baseline
+        }
+    }
+}
+
+test "a placed table row shows its group's fill" {
+    let lib = new_lib()
+    let _ = lib_source(mut lib, 90, "Line", "${HUGS}display: table-row", "Left")?
+    let host = lib_frame(mut lib, 91, "Screen", [], r##"<div style="display: table"><div style="display: table-row-group; background: #fde68a"><Line data-name="line"/><Line data-name="own" style="background: #bbf7d0"/></div></div>"##)?
+    for drawn in placed_and_detached(lib, host, "line")? {
+        assert box_named(drawn.doc, "line")?.paint.fill == .Solid(rgba(0xfd, 0xe6, 0x8a, 255))
+        assert box_named(drawn.doc, "own")?.paint.fill == .Solid(rgba(0xbb, 0xf7, 0xd0, 255))
+    }
+}
+
+test "placed table parts take the alignment around them" {
+    let cell = r#"<div data-name="cell" style="display: table-cell">a</div>"#
+    let cases: [(str, str, str, bool); 3] = [
+        // Only these pass it down: vertical-align isn't inherited, so a plain row's stays its own.
+        (r#"<div style="display: table-cell; vertical-align: %s; display: table-row">"#, "table-cell", "a", true),
+        (r#"<div style="display: table-cell; vertical-align: %s; display: table-row-group">"#, "table-row", cell, true),
+        (r#"<div style="display: table-row; vertical-align: %s">"#, "table-cell", "a", false),
+    ]
+    let aligns: [(str, Valign); 3] = [("bottom", .Bottom), ("top", .Top), ("middle", .Middle)]
+    let lib = new_lib()
+    for c in cases {
+        let is_cell = c.1 == "table-cell"
+        let _ = lib_source(mut lib, 90, "Part", "${HUGS}display: ${c.1}", c.2)?
+        // The same component under each alignment, and with its own.
+        let page = r#"<div style="display: table">"#
+        for align in aligns {
+            page.push("${c.0.replace("%s", align.0)}<Part data-name=\"${align.0}\"/>")
+            if is_cell { page.push("<Part data-name=\"own-${align.0}\" style=\"vertical-align: top\"/>") }
+            page.push("</div>")
+        }
+        page.push("</div>")
+        let host = lib_frame(mut lib, 91, "Screen", [], page)?
+
+        for align in aligns {
+            for drawn in placed_and_detached(lib, host, align.0)? {
+                let part = node_named(drawn.doc, align.0)?
+                let aligned = if is_cell { as_box(part)? } else { as_box(part.children[0])? }
+                std.test.assert_eq("${c.0} ${align.0}, ${drawn.how}", aligned.cell.valign, if c.3 { align.1 } else { Valign.Baseline })
+                if is_cell { assert box_named(drawn.doc, "own-${align.0}")?.cell.valign == .Top }
+            }
+        }
+    }
+}
+
+test "a placed component is a table's caption" {
+    let lib = new_lib()
+    let _ = lib_source(mut lib, 90, "Title", "${HUGS}display: table-caption", "Prices")?
+    let host = lib_frame(mut lib, 91, "Screen", [], r#"<table data-name="table"><Title data-name="title"/><tr><td>1</td></tr></table>"#)?
+    for drawn in placed_and_detached(lib, host, "title")? {
+        let caption = node_named(drawn.doc, "table")?.children[0]
+        assert caption.base.name == "title" && as_box(caption)?.table == .Caption
+    }
+}
+
+test "placed table parts nest and hide" {
+    let lib = new_lib()
+    let _ = lib_source(mut lib, 90, "Cell", "${HUGS}display: table-cell", r#"<p data-prop="label">Cell</p><div data-name="pin" style="position: absolute; inset: 0"></div>"#)?
+    let _ = lib_source(mut lib, 92, "Line", "${HUGS}display: table-row", r#"<Cell label="One"/><Cell label="Two"/>"#)?
+    let host = lib_frame(mut lib, 91, "Screen", [], r#"<div data-name="table" style="display: table"><Line data-name="line"/><Line hidden data-name="gone"/></div>"#)?
+    let labels = ["One", "Two"]
+    for drawn in placed_and_detached(lib, host, "line")? {
+        assert node_named(drawn.doc, "table")?.children.len() == 1
+        let line = node_named(drawn.doc, "line")?
+        assert line.children.len() == 2
+        for i in 0..2 {
+            let cell = line.children[i]
+            assert as_box(cell)?.table == .Cell && cell.base.positioning == .Relative && cell.children.len() == 2
+            assert plain_text(as_text(cell.children[0])?) == labels[i]
+        }
+    }
+}
+
+test "a missing component keeps its part of the table" {
+    let lib = new_lib()
+    let _ = lib_source(mut lib, 90, "Gone", HUGS, "x")?
+    let host = lib_frame(mut lib, 91, "Screen", [], r#"<table data-name="table"><Gone data-name="caption" style="display: table-caption"/><tr data-name="line"><Gone data-name="cell" style="display: table-cell"/></tr><Gone data-name="row" style="display: table-row"/><Gone data-name="group" style="display: table-row-group"/></table>"#)?
+    let stored = store_frame(lib.env, lib.frames, host)?
+    lib_remove(mut lib, 90)
+
+    // Gone once the host was read, and before.
+    for doc in [host.clone(), load_stored(lib.env, lib.frames, stored)?] {
+        let expanded = expand_lib(lib, doc)
+        let table = node_named(expanded, "table")?
+        assert table.children.len() == 4
+        assert as_box(table.children[0])?.table == .Caption
+        assert table.children[0].base.id == id_named(doc, "caption")?
+
+        let cell = node_named(expanded, "line")?.children[0]
+        assert as_box(cell)?.table == .Cell && cell.base.id == id_named(doc, "cell")?
+
+        for i in 0..2u64 {
+            let row = table.children[2 + i]
+            assert as_box(row)?.table == .Row && row.base.id == id_named(doc, if i == 0 { "row" } else { "group" })?
+            assert row.children.len() == 1 && as_box(row.children[0])?.table == .Cell
+        }
+    }
+}
+
+test "a placed component keeps absolute layers where CSS does" {
+    let pin = r#"<div data-name="pin" style="position: absolute; inset: 10%"></div>"#
+    let cell = "<div style=\"display: table-cell\">a<div>${pin}</div></div>"
+    let row = "<div style=\"display: table-row\">${cell}</div>"
+    let small = r#"<div data-name="small" style="width: 50px; height: 20px">%s</div>"#
+    let table = r#"<div data-name="small" style="display: table">%s</div>"#
+    // The component's display and content, what it's placed in, and the layer its pin is then in.
+    let cases: [(str, str, str, str); 13] = [
+        ("contents", pin.clone(), small.clone(), "big"),
+        ("contents", "<p>a</p><div>${pin}</div><p>b</p>", small.clone(), "big"),
+        ("contents", pin.clone(), r#"<div data-name="small" style="position: relative">%s</div>"#, "small"),
+        ("contents", "<Inner/>", small.clone(), "big"),
+        ("contents", "<div>${pin}</div><Inner/><Dot style=\"position: absolute; inset: 0\"/>", small.clone(), "big"),
+        ("block", "<div><Inner/></div>", small.clone(), "part"),
+        ("block", "<div>${pin}</div>", small.clone(), "part"),
+        ("table", row.clone(), small.clone(), "big"),
+        ("table-row-group", row.clone(), table.clone(), "big"),
+        ("table-row", cell.clone(), table.clone(), "big"),
+        ("table-row", r#"<div style="display: table-cell"><Inner/></div>"#, table.clone(), "big"),
+        ("table-cell", pin.clone(), table.clone(), "part"),
+        ("table-cell", "<div>${pin}</div>", table.clone(), "part"),
+    ]
+    let lib = new_lib()
+    let _ = lib_source(mut lib, 88, "Dot", HUGS, "")?
+    let _ = lib_source(mut lib, 89, "Inner", "${HUGS}display: contents", "<div>${pin}</div>")?
+    for c in cases {
+        for on_root in [false, true] {
+            let display = "display: ${c.0}"
+            let _ = lib_source(mut lib, 90, "Part", if on_root { "${HUGS}${display}" } else { HUGS.clone() }, c.1)?
+            let placed = c.2.replace("%s", "<Part data-name=\"part\" style=\"${if on_root { "" } else { display.clone() }}\"/>")
+
+            // Placed in two sizes of box, what one was read for isn't the other's.
+            let big = r#"<div data-name="big" style="position: relative; width: %wpx; height: 120px"><p>before</p>%s<p>after</p></div>"#
+            let other = big.replace("%w", "300").replace("%s", placed).replace("\"part\"", "\"other\"")
+            let host = lib_frame(mut lib, 91, "Screen", [], "${other}${big.replace("%w", "200").replace("%s", placed)}")?
+            for drawn in placed_and_detached(lib, host, "part")? {
+                let label = "${c.0} of ${c.1}, on its root: $on_root, ${drawn.how}"
+                let last = ""
+                let at: Option<f64> = .None
+                for node in all_nodes(drawn.doc.root) {
+                    for child in node.children {
+                        if child.base.name != "pin" { continue }
+                        last = node.base.name.clone()
+                        at = child.base.x
+                    }
+                }
+                std.test.assert_eq_str(label, last, c.3)
+                if c.3 == "big" { std.test.assert_eq("$label: x", at, .Some(20.0)) }
+            }
+            let _ = placed_and_detached(lib, host, "other")?
+        }
+    }
+}
+
+test "hidden layers hide what they place outside" {
+    // The content of a component, and whether it starts hidden.
+    let contents: [(str, bool); 5] = [
+        ("<div data-prop=\"show\"><div>${PIN}</div></div>", false),
+        ("<div data-prop=\"show\" hidden><div>${PIN}</div></div>", true),
+        (r#"<Inner data-prop="show"/>"#, false),
+        (r#"<Inner data-prop="show" hidden/>"#, true),
+        (r#"<div data-prop="show"><Inner/></div>"#, false),
+    ]
+    let lib = new_lib()
+    let _ = lib_source(mut lib, 89, "Inner", "${HUGS}display: contents", "<div>${PIN}</div>")?
+    for content in contents {
+        let _ = lib_source(mut lib, 90, "Part", HUGS, content.0)?
+        for display in ["contents", "block"] {
+            for show in ["", r#"show="true""#, r#"show="false""#] {
+                let page = "<div style=\"position: relative\"><div><Part data-name=\"part\" style=\"display: $display\" $show/></div></div>"
+                let host = lib_frame(mut lib, 91, "Screen", [], page)?
+                let shown = if show == "" { !content.1 } else { show.contains("true") }
+                let detached = detach(lib.env, lib.frames, host, id_named(host, "part")?)?.doc
+                for doc in [expand_lib(lib, host), expand_lib(lib, detached)] { std.test.assert_eq("${content.0} $display $show shows its pin", parent_of(doc, "pin") != "", shown) }
+            }
+        }
+    }
+}
+
+test "a layer placed outside its parents shows when none of them hides it" {
+    // What the outer layer, the inner one and the pin say, the props set, and whether the pin shows.
+    let cases: [(str, str, str, str, bool); 11] = [
+        (r#"data-prop="a""#, r#"data-prop="b""#, "", "", true),
+        (r#"data-prop="a""#, r#"data-prop="b""#, "", r#"a="false""#, false),
+        (r#"data-prop="a""#, r#"data-prop="b""#, "", r#"b="false""#, false),
+        (r#"data-prop="a" hidden"#, r#"data-prop="b" hidden"#, "", r#"a="true""#, false),
+        (r#"data-prop="a" hidden"#, r#"data-prop="b" hidden"#, "", r#"a="true" b="true""#, true),
+        (r#"data-prop="a" hidden"#, "hidden", "", r#"a="true""#, false),
+        (r#"data-prop="a" hidden"#, "", "hidden", r#"a="true""#, false),
+        (r#"data-prop="a""#, "", r#"data-prop="c""#, r#"a="false" c="true""#, false),
+        (r#"data-prop="a" hidden"#, "", r#"data-prop="c""#, r#"c="true""#, false),
+        (r#"data-prop="a" hidden"#, "", r#"data-prop="c" hidden"#, r#"a="true""#, false),
+        (r#"data-prop="a" hidden"#, "", r#"data-prop="c" hidden"#, r#"a="true" c="true""#, true),
+    ]
+    let lib = new_lib()
+    for c in cases {
+        let _ = lib_source(mut lib, 90, "Part", HUGS, "<div ${c.0}><div ${c.1}><div data-name=\"pin\" ${c.2} style=\"position: absolute; inset: 0\"></div></div></div>")?
+        let host = lib_frame(mut lib, 91, "Screen", [], "<Part data-name=\"part\" ${c.3}/>")?
+        for drawn in both_drawn(lib, host, "part")? {
+            std.test.assert_eq("[${c.0}] [${c.1}] [${c.2}] with [${c.3}], ${drawn.how}", parent_of(drawn.doc, "pin") != "", c.4)
+        }
+    }
+}
+
+test "slot content places absolute layers the same once detached" {
+    let lib = new_lib()
+    let _ = lib_source(mut lib, 89, "Inner", "${HUGS}display: contents", "<div>${PIN}</div>")?
+    for slot in ["", "position: relative", "display: flex"] {
+        let _ = lib_source(mut lib, 90, "Part", HUGS, "<div data-slot=\"body\" data-name=\"body\" style=\"$slot\"></div>")?
+        for content in [PIN.clone(), "<div>${PIN}</div>", "<Inner/>", "<div><Inner/></div>"] {
+            let page = "<div style=\"position: relative\"><Part data-name=\"part\"><div slot=\"body\">$content</div></Part></div>"
+            let host = lib_frame(mut lib, 91, "Screen", [], page)?
+            let _ = placed_and_detached(lib, host, "part")?
+        }
+    }
+}
+
+test "props show row groups and contents" {
+    let rows = r#"<div style="display: table-row"><div style="display: table-cell">Optional</div></div>"#
+    // A component's display and content, and that of the one that places it.
+    let cases: [(str, str, str); 3] = [
+        ("display: table-row-group", rows, "<div style=\"display: table\"><Rows data-prop=\"showRows\" %s/>${rows}</div>"),
+        ("display: contents", "<p>Optional</p>", r#"<Rows data-prop="showRows" %s/><p>Optional</p>"#),
+        ("display: contents", "<p>Optional</p>", r#"<div><Rows data-prop="showRows" %s/></div><p>Optional</p>"#),
+    ]
+    let lib = new_lib()
+    for c in cases {
+        for attr in ["", "hidden"] {
+            let _ = lib_source(mut lib, 89, "Rows", "${HUGS}${c.0}", c.1)?
+            let _ = lib_source(mut lib, 90, "Card", HUGS, c.2.replace("%s", attr))?
+            for show in ["", r#"showRows="true""#, r#"showRows="false""#] {
+                let host = lib_frame(mut lib, 91, "Screen", [], "<Card data-name=\"card\" $show/>")?
+                let want: u64 = if show.contains("true") || (show == "" && attr == "") { 2 } else { 1 }
+                for drawn in both_drawn(lib, host, "card")? { std.test.assert_eq("${c.2} [$attr] [$show], ${drawn.how}: texts", texts_in(drawn.doc.root).len(), want) }
+            }
+        }
+    }
+}
+
+test "a component placed outside stays hidden with what holds it" {
+    // What the layer around it and its tag say, the props set, and whether it shows.
+    let cases: [(str, str, str, bool); 7] = [
+        (r#"data-prop="a""#, r#"data-prop="b""#, r#"a="false" b="true""#, false),
+        (r#"data-prop="a""#, r#"data-prop="b""#, r#"a="true" b="true""#, true),
+        (r#"data-prop="a""#, r#"data-prop="b""#, r#"a="true" b="false""#, false),
+        (r#"data-prop="a" hidden"#, r#"data-prop="b""#, r#"b="true""#, false),
+        (r#"data-prop="a" hidden"#, r#"data-prop="b" hidden"#, r#"a="true" b="true""#, true),
+        (r#"data-prop="a" hidden"#, r#"data-prop="b" hidden"#, r#"a="true""#, false),
+        ("hidden", r#"data-prop="b""#, r#"b="true""#, false),
+    ]
+    let lib = new_lib()
+    let _ = lib_source(mut lib, 89, "Inner", HUGS, "<p>Inner</p>")?
+    for c in cases {
+        let _ = lib_source(mut lib, 90, "Part", HUGS, "<div ${c.0}><Inner data-name=\"pin\" ${c.1} style=\"position: absolute; inset: 0\"/></div><p>After</p>")?
+        let host = lib_frame(mut lib, 91, "Screen", [], "<Part data-name=\"part\" ${c.2}/>")?
+        for drawn in both_drawn(lib, host, "part")? {
+            std.test.assert_eq("[${c.0}] [${c.1}] with [${c.2}], ${drawn.how}", parent_of(drawn.doc, "pin") != "", c.3)
+        }
+    }
+}
+
+test "a text prop placed outside its parent can say false" {
+    let label = r#"<p data-name="label" data-prop="label" %s style="position: absolute; inset: 0">Text</p>"#
+    let boxed = r#"<div data-name="label" data-prop="label" %s style="position: absolute; inset: 0; padding: 4px"><p>Text</p></div>"#
+    // What the layer around it and its own tag say, the props set, and whether "false" shows.
+    let cases: [(str, str, str, bool); 8] = [
+        ("", "", r#"label="false""#, true),
+        ("", "hidden", r#"label="false""#, true),
+        (r#"data-prop="show""#, "", r#"label="false""#, true),
+        (r#"data-prop="show""#, "", r#"label="false" show="true""#, true),
+        (r#"data-prop="show""#, "", r#"label="false" show="false""#, false),
+        (r#"data-prop="show" hidden"#, "", r#"label="false""#, false),
+        (r#"data-prop="show" hidden"#, "hidden", r#"label="false" show="true""#, true),
+        ("hidden", "", r#"label="false""#, false),
+    ]
+    let lib = new_lib()
+    for layer in [label, boxed] {
+        for c in cases {
+            let _ = lib_source(mut lib, 90, "Part", HUGS, "<div ${c.0}>${layer.replace("%s", c.1)}</div><p>After</p>")?
+            let host = lib_frame(mut lib, 91, "Screen", [], "<Part data-name=\"part\" ${c.2}/>")?
+            for drawn in placed_and_detached(lib, host, "part")? {
+                std.test.assert_eq("[${c.0}] [${c.1}] with [${c.2}], ${drawn.how}", texts_in(drawn.doc.root).contains("false"), c.3)
+            }
+        }
+    }
+}
+
+test "a filled slot drops what its own content places outside" {
+    let fallbacks = [
+        PIN.clone(),
+        "<div>${PIN}</div>",
+        "<Inner/>",
+        "<div><Inner/></div>",
+        r#"<div data-slot="other"><Inner/></div>"#,
+        r#"<Dot data-name="pin" style="position: absolute; inset: 0"/>"#,
+        "<div style=\"display: table\"><div style=\"display: table-row\"><div style=\"display: table-cell\">${PIN}</div></div></div>",
+    ]
+    let lib = new_lib()
+    let _ = lib_source(mut lib, 87, "Dot", HUGS, "")?
+    let _ = lib_source(mut lib, 88, "Inner", "${HUGS}display: contents", "<div>${PIN}</div>")?
+    for fallback in fallbacks {
+        for display in ["block", "contents"] {
+            // The slot is the component's own or that of an instance in it.
+            for nested in [false, true] {
+                let body = "<p>Before</p><div><div data-slot=\"body\" data-name=\"body\">$fallback</div></div>"
+                let _ = lib_source(mut lib, 89, "Holder", HUGS, body)?
+                let _ = lib_source(mut lib, 90, "Part", HUGS, if nested { "<div><Holder style=\"display: $display\"/></div>" } else { body.clone() })?
+                let slot = if nested { "90-2/body" } else { "body" }
+                for fill in ["", "<p>Filled</p>", r#"<div data-name="new" style="position: absolute; inset: 0"></div>"#] {
+                    let content = if fill == "" { "" } else { "<div slot=\"$slot\">$fill</div>" }
+                    let page = "<div style=\"position: relative\"><Part data-name=\"part\" style=\"display: $display\">$content</Part></div>"
+                    // Only stored frames fill the slots of an instance in the component.
+                    let host = lib_source(mut lib, 91, "Screen", "width: 400px; height: 300px", page)?
+                    for drawn in placed_and_detached(lib, host, "part")? {
+                        let label = "$fallback in $display, nested: $nested, filled with [$fill], ${drawn.how}"
+                        if fill.contains("new") { std.test.assert_eq_str("$label: new", parent_of(drawn.doc, "new"), "body") }
+                        std.test.assert_eq("$label: has its pin", parent_of(drawn.doc, "pin") != "", fill == "")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Slots inside atomic inline boxes sit under a text rather than a box.
+test "a filled slot in an inline box drops what its own content places outside" {
+    let lib = new_lib()
+    let _ = lib_source(mut lib, 90, "InlineHolder", HUGS, "<div style=\"display: block\">Before <span data-name=\"atom\" style=\"display: inline-flex; position: relative\"><div data-slot=\"body\" data-name=\"body\">${PIN}</div></span> After</div>")?
+    for fill in ["", "<p>Filled</p>"] {
+        let content = if fill == "" { "" } else { "<div slot=\"body\">$fill</div>" }
+        let host = lib_source(mut lib, 91, "Screen", "width: 400px; height: 300px", "<InlineHolder data-name=\"part\">$content</InlineHolder>")?
+        for drawn in placed_and_detached(lib, host, "part")? { std.test.assert_eq_str("filled with [$fill], ${drawn.how}", parent_of(drawn.doc, "pin"), if fill == "" { "atom" } else { "" }) }
+    }
+}

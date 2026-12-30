@@ -1,0 +1,257 @@
+namespace db
+
+// A frame names a video by the path of its file, which stays where it is. videos has a row per file:
+// a macOS bookmark, which still finds the file once it's moved or renamed, and its first frame, the
+// still drawn until it plays. The still is only a copy: size and modified say which version of the
+// file it was taken from, so the app knows when to take it again. The html never names it.
+//
+// frame_videos says which frame uses which; only frame_write adds to it. A video goes with its last
+// use, to loose_videos: this connection's videos no frame may be using, as loose_images.
+
+/// Starts the image url of a video's still, before the video's path.
+pub const VIDEO_PREFIX: str = "video:"
+
+/// What's known of a video's file. `modified` is in unix nanoseconds.
+@derive(dsql.Read, Eq, Show)
+pub struct VideoFile {
+    pub bookmark: Vec<u8> = []
+    pub size: i64 = 0
+    pub modified: i64 = 0
+}
+
+priv fn videos_track(mut c: Conn) needs { Sql } fails { Error } {
+    let table = "
+        CREATE TEMP TABLE loose_videos (
+            path TEXT PRIMARY KEY,
+            bookmark BLOB NOT NULL,
+            size INTEGER NOT NULL,
+            modified INTEGER NOT NULL,
+            still BLOB NOT NULL
+        )"
+    c.sql.exec(table, [])?
+}
+
+/// Bytes `start` to `end` of a text, `end` not included.
+@derive(Copy, Eq, Show)
+pub struct Span { pub start: u64, pub end: u64 }
+
+/// Where a <video> is in its html: its opening tag, the file's path, and the poster's value.
+@derive(Copy, Eq, Show)
+pub struct VideoTag {
+    pub tag: Span
+    pub src: Option<Span>
+    pub poster: Option<Span>
+}
+
+/// The <video>s in `html`, in order. The path may be on a <source> inside.
+pub fn video_tags(html: str) -> Vec<VideoTag> {
+    let b: [u8] = html
+    let tags: Vec<VideoTag> = []
+    let at: u64 = 0
+    while tag_find(b, "video", at) is .Some(start) {
+        let (src, end) = tag_attribute(b, start, "src")
+        let (poster, _) = tag_attribute(b, start, "poster")
+        at = end
+
+        if src.is_none() {
+            let closing = std.bytes.find(b, at, b.len(), b"</")
+            if tag_find(b, "source", at) is .Some(source) && closing < b.len() && source < closing {
+                src = tag_attribute(b, source, "src").0
+            }
+        }
+        tags.push(VideoTag { tag: Span { start, end }, src, poster })
+    }
+    move tags
+}
+
+priv fn is_one_of(c: u8, set: [u8]) -> bool { std.bytes.find_byte(set, 0, set.len(), c) < set.len() }
+
+/// Where the next tag called `name` starts, from `from` on.
+priv fn tag_find(b: [u8], name: str, from: u64) -> Option<u64> {
+    let at = from
+    while true {
+        let start = std.bytes.find_byte(b, at, b.len(), '<')
+        if start == b.len() { break }
+        at = start + 1
+        let end = at + name.len()
+        if end >= b.len() || !std.bytes.eq_ignore_ascii_case(b, at, end, name) { continue }
+        if is_one_of(b[end], b" \t\r\n/>") { return .Some(start) }
+    }
+    .None
+}
+
+/// The span of an attribute's value in the tag that starts at `start`, and where the tag ends.
+priv fn tag_attribute(b: [u8], start: u64, name: str) -> (Option<Span>, u64) {
+    let value: Option<Span> = .None
+    let at = start + 1
+    while at < b.len() && !is_one_of(b[at], b" \t\r\n/>") { at += 1 }
+
+    while at < b.len() && b[at] != '>' {
+        if is_one_of(b[at], b" \t\r\n/") { at += 1; continue }
+
+        let name_start = at
+        while at < b.len() && !is_one_of(b[at], b" \t\r\n/=>") { at += 1 }
+        let named = std.bytes.eq_ignore_ascii_case(b, name_start, at, name)
+        while at < b.len() && is_one_of(b[at], b" \t\r\n") { at += 1 }
+        if at >= b.len() || b[at] != '=' {
+            if at == name_start { at += 1 }
+            continue
+        }
+
+        at += 1
+        while at < b.len() && is_one_of(b[at], b" \t\r\n") { at += 1 }
+        if at >= b.len() { break }
+
+        let span = Span { start: at, end: at }
+        let quote = b[at]
+        if quote == '"' || quote == '\'' {
+            let closing = std.bytes.find_byte(b, at + 1, b.len(), quote)
+            if closing == b.len() { return (.None, b.len()) }
+            span = Span { start: at + 1, end: closing }
+            at = closing + 1
+        } else {
+            while at < b.len() && !is_one_of(b[at], b" \t\r\n>") { at += 1 }
+            span.end = at
+        }
+        if named && value.is_none() { value = .Some(span) }
+    }
+    (value, std.num.min(at + 1, b.len()))
+}
+
+/// The video files `html` names, each once.
+pub fn video_paths(html: str) -> Vec<str> {
+    let paths: Vec<str> = []
+    for video in video_tags(html) {
+        let .Some(src) = video.src else { continue }
+        let path = attribute_text(html[src.start..src.end])
+        if !paths.contains(path) { paths.push(move path) }
+    }
+    move paths
+}
+
+/// The text an attribute's value stands for.
+pub fn attribute_text(value: str) -> str {
+    let text = trim_space(value).to_owned()
+    text = text.replace("&quot;", "\"")
+    text = text.replace("&#39;", "'")
+    text = text.replace("&lt;", "<")
+    text = text.replace("&gt;", ">")
+    text.replace("&amp;", "&")
+}
+
+/// Takes in what's known of the file at `path`: a new video, stored once a frame that names it is
+/// written, or a new version of one frames have.
+pub fn video_hold(mut c: Conn, path: str, file: VideoFile, still: [u8]) needs { Sql } fails { Error } {
+    let update = "
+        UPDATE videos
+        SET bookmark = ?, size = ?, modified = ?, still = ?
+        WHERE path = ?
+        RETURNING path"
+    let hold = "
+        INSERT OR REPLACE INTO loose_videos (path, bookmark, size, modified, still)
+        VALUES (?, ?, ?, ?, ?)"
+
+    let updated = c.sql.select<str>(update, [
+        .Bytes(file.bookmark), .Int(file.size), .Int(file.modified), .Bytes(still), .Text(path),
+    ])?
+    if updated.len() > 0 { return }
+    c.sql.exec(hold, [.Text(path), .Bytes(file.bookmark), .Int(file.size), .Int(file.modified), .Bytes(still)])?
+}
+
+/// Keeps the videos `html` names for this connection, whatever happens to their frames.
+pub fn videos_hold(mut c: Conn, html: str) needs { Sql } fails { Error } {
+    let query = "
+        INSERT OR REPLACE INTO loose_videos (path, bookmark, size, modified, still)
+        SELECT path, bookmark, size, modified, still
+        FROM videos
+        WHERE path IN (SELECT value FROM json_each(?))"
+    let paths = video_paths(html)
+    if paths.len() == 0 { return }
+    c.sql.exec(query, [.Text(json_list(paths))])?
+}
+
+/// Forgets the loose videos but the ones at the paths in `kept`.
+pub fn videos_loose_clear(mut c: Conn, kept: Vec<str>) needs { Sql } fails { Error } {
+    let query = "
+        DELETE FROM loose_videos
+        WHERE path NOT IN (SELECT value FROM json_each(?))"
+    if !c.images_tracked { return }
+    c.sql.exec(query, [.Text(json_list(kept))])?
+}
+
+/// What's known of the file a design has at `path`, `.NoRows` when nothing is.
+pub fn video_file(mut c: Conn, path: str) -> VideoFile needs { Sql } fails { Error } {
+    let stored = "
+        SELECT bookmark, size, modified
+        FROM videos
+        WHERE path = ?"
+    let loose = "
+        SELECT bookmark, size, modified
+        FROM loose_videos
+        WHERE path = ?"
+    stored_or_loose<VideoFile>(mut c, stored, loose, path)?
+}
+
+pub fn video_still(mut c: Conn, path: str) -> Vec<u8> needs { Sql } fails { Error } {
+    let stored = "
+        SELECT still
+        FROM videos
+        WHERE path = ?"
+    let loose = "
+        SELECT still
+        FROM loose_videos
+        WHERE path = ?"
+    stored_or_loose<Vec<u8>>(mut c, stored, loose, path)?
+}
+
+/// Makes `frame` use the videos `html` names, and no others.
+priv fn frame_set_videos(mut c: Conn, frame: i64, html: str) needs { Sql } fails { Error } {
+    let store = "
+        INSERT INTO videos (path, bookmark, size, modified, still)
+        SELECT path, bookmark, size, modified, still
+        FROM loose_videos
+        WHERE path IN (SELECT value FROM json_each(?))
+            AND path NOT IN (SELECT path FROM videos)"
+    let use_videos = "
+        INSERT OR IGNORE INTO frame_videos (frame, path)
+        SELECT ?, path
+        FROM videos
+        WHERE path IN (SELECT value FROM json_each(?))"
+
+    let paths = json_list(video_paths(html))
+    videos_release(mut c, "[${frame}]", paths)?
+    if paths == "[]" { return }
+    c.sql.exec(store, [.Text(paths)])?
+    c.sql.exec(use_videos, [.Int(frame), .Text(paths)])?
+}
+
+priv fn frame_drop_videos(mut c: Conn, frame: i64) needs { Sql } fails { Error } {
+    videos_release(mut c, "[${frame}]", "[]")?
+}
+
+priv fn page_drop_videos(mut c: Conn, page: i64) needs { Sql } fails { Error } {
+    videos_release(mut c, page_frame_ids(mut c, page)?, "[]")?
+}
+
+/// Takes rows out of frame_videos, those of `frames` but for the paths in `kept`, and lets go the
+/// videos nothing uses then. Both are JSON lists.
+priv fn videos_release(mut c: Conn, frames: str, kept: str) needs { Sql } fails { Error } {
+    let release = "
+        DELETE FROM frame_videos
+        WHERE frame IN (SELECT value FROM json_each(?))
+            AND path NOT IN (SELECT value FROM json_each(?))
+        RETURNING path"
+    let keep = "
+        INSERT OR REPLACE INTO loose_videos (path, bookmark, size, modified, still)
+        SELECT path, bookmark, size, modified, still
+        FROM videos
+        WHERE path NOT IN (SELECT path FROM frame_videos)"
+    let unused = "
+        DELETE FROM videos
+        WHERE path NOT IN (SELECT path FROM frame_videos)"
+
+    let released = c.sql.select<str>(release, [.Text(frames), .Text(kept)])?
+    if released.len() == 0 { return }
+    c.sql.exec(keep, [])?
+    c.sql.exec(unused, [])?
+}

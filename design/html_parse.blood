@@ -1,0 +1,826 @@
+namespace design
+
+// Tree construction for html.blood: the "in body" rules of the HTML standard and those for svg and
+// math, which are foreign content.
+
+@derive(Copy, Eq)
+priv enum HtmlMode { InBody, Text }
+
+@derive(Copy, Eq)
+priv enum HtmlScope { Default, ListItem, Button, Table }
+
+/// Stands in active_formatting for where a cell, caption or object starts.
+priv const HTML_MARKER: u64 = std.u64.MAX
+
+priv struct HtmlParser {
+    tokens: HtmlTokenizer
+    token: HtmlToken = HtmlToken {}
+    tree: HtmlTree = HtmlTree {}
+    /// The first open element is the root, which never closes.
+    open: Vec<u64> = []
+    formatting: Vec<u64> = []
+    mode: HtmlMode = .InBody
+    self_closing: bool = false
+    form: Option<u64> = .None
+}
+
+/// Parses `src` as the content of a <body>. The root's children are the top level nodes.
+pub fn html_parse_fragment(src: str) -> HtmlTree fails { Error } {
+    let (tree, problem) = html_parse_any(src)?
+    if move problem is .Some(error) { fail error }
+    move tree
+}
+
+/// The tree a browser would build from `src`, and what is wrong with how it's written.
+pub fn html_parse_any(src: str) -> (HtmlTree, Option<Error>) fails { Error } {
+    let p = HtmlParser { tokens: HtmlTokenizer.new(src) }
+    // Each element is written with two, and has about as many texts.
+    let tags = std.bytes.count_byte(src, '<')
+    p.tree.nodes.reserve(tags + 2)
+    p.open.push(html_add(mut p.tree, HtmlNode { data: "html" }))
+    let check = HtmlCheck { written: Vec.with_capacity(tags / 2 + 1) }
+    let svgs: Vec<WrittenSvg> = []
+    while true {
+        p.tokens.allow_cdata = !p.top_node().namespace.is_empty()
+        let _ = p.tokens.next()
+        p.token = p.tokens.token()
+        let raw = p.tokens.raw
+        if check.problem.is_empty() { html_check_token(mut check, src, p.token, raw.start, raw.end, p.tokens.duplicate_attr) }
+        p.parse_current()
+        if p.token.type == .Error { break }
+        if p.open.len() > 4 * MAX_DEPTH {
+            fail limit_error("elements nest more than $MAX_DEPTH levels deep; flatten the structure")
+        }
+        if p.token.type == .StartTag && p.token.data == "svg" && check.problem.is_empty() {
+            let top = p.top()
+            if written_svg(p.tree.nodes[top], src, raw.end) is .Some(end) { svgs.push(WrittenSvg { node: top, start: raw.end, end }) }
+        }
+    }
+
+    let HtmlParser { tree, .. } = move p
+    let problem: Option<Error> = try { html_check_end(mut check, src, mut tree)?; .None } catch { Error { message } => .Some(Error { message }) }
+    for svg in svgs {
+        if tree.nodes[svg.node].at.close_start == svg.end.to_i64() { tree.nodes[svg.node].svg_inner = src[svg.start..svg.end].clone() }
+    }
+    (move tree, move problem)
+}
+
+@derive(Copy)
+priv struct WrittenSvg { node: u64, start: u64, end: u64 }
+
+/// Where what the svg just opened holds ends, from `start` on. Leaves out those with an svg or an
+/// id inside, which count for more than how it draws, and those with a var(), which draw
+/// differently in light and dark.
+pub fn written_svg(node: HtmlNode, src: str, start: u64) -> Option<u64> {
+    if node.data != "svg" || node.first_child.is_some() { return .None }
+    let b: [u8] = src
+    let n = b.len()
+    let end = start
+    while true {
+        end = std.bytes.find_byte(b, end, n, '<')
+        if end == n { return .None }
+        if src.matches_at(end, "</svg>") { break }
+        if src.matches_at(end, "<svg") { return .None }
+        end += 1
+    }
+    if end == start { return .None }
+    let inner: view str = src[start..end]
+    if inner.contains("id=") || inner.contains("var(") { .None } else { .Some(end) }
+}
+
+priv fn html_heading(tag: str) -> bool {
+    match tag { "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => true, _ => false }
+}
+
+/// Whether an element ends the search for one in scope.
+priv fn html_scope_stop(node: HtmlNode) -> bool {
+    match node.namespace {
+        "" => match node.data {
+            "applet" | "caption" | "html" | "table" | "td" | "th" | "marquee" | "object" | "template" | "select" => true,
+            _ => false,
+        },
+        "math" => match node.data {
+            "annotation-xml" | "mi" | "mn" | "mo" | "ms" | "mtext" => true,
+            _ => false,
+        },
+        "svg" => match node.data {
+            "desc" | "foreignObject" | "title" => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+priv fn html_special(node: HtmlNode) -> bool {
+    match node.namespace {
+        "" | "html" => match node.data {
+            "address" | "applet" | "area" | "article" | "aside" | "base" | "basefont" | "bgsound" | "blockquote" | "body" | "br" => true,
+            "button" | "caption" | "center" | "col" | "colgroup" | "dd" | "details" | "dir" | "div" | "dl" | "dt" | "embed" => true,
+            "fieldset" | "figcaption" | "figure" | "footer" | "form" | "frame" | "frameset" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => true,
+            "head" | "header" | "hgroup" | "hr" | "html" | "iframe" | "img" | "input" | "keygen" | "li" | "link" | "listing" => true,
+            "main" | "marquee" | "menu" | "meta" | "nav" | "noembed" | "noframes" | "noscript" | "object" | "ol" | "p" | "param" => true,
+            "plaintext" | "pre" | "script" | "section" | "select" | "source" | "style" | "summary" | "table" | "tbody" | "td" => true,
+            "template" | "textarea" | "tfoot" | "th" | "thead" | "title" | "tr" | "track" | "ul" | "wbr" | "xmp" => true,
+            _ => false,
+        },
+        "math" | "svg" => html_scope_stop(node),
+        _ => false,
+    }
+}
+
+priv fn html_breaks_out(tag: str) -> bool {
+    match tag {
+        "b" | "big" | "blockquote" | "body" | "br" | "center" | "code" | "dd" | "div" | "dl" | "dt" | "em" | "embed" => true,
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "head" | "hr" | "i" | "img" | "li" | "listing" | "menu" | "meta" | "nobr" => true,
+        "ol" | "p" | "pre" | "ruby" | "s" | "small" | "span" | "strong" | "strike" | "sub" | "sup" | "table" | "tt" | "u" | "ul" | "var" => true,
+        _ => false,
+    }
+}
+
+priv fn html_implied_end(tag: str) -> bool {
+    match tag {
+        "dd" | "dt" | "li" | "optgroup" | "option" | "p" | "rb" | "rp" | "rt" | "rtc" => true,
+        _ => false,
+    }
+}
+
+/// Whether HTML goes on inside this foreign element.
+pub fn html_integration_point(tree: HtmlTree, node: u64) -> bool { html_node_integration_point(tree.nodes[node]) }
+
+priv fn html_node_integration_point(node: HtmlNode) -> bool {
+    if node.type != .Element { return false }
+    if node.namespace == "svg" { return html_scope_stop(node) }
+    if node.namespace != "math" || node.data != "annotation-xml" { return false }
+    for attr in node.attrs {
+        if attr.key != "encoding" { continue }
+        if std.text.eq_ignore_ascii_case(attr.value, "text/html") || std.text.eq_ignore_ascii_case(attr.value, "application/xhtml+xml") { return true }
+    }
+    false
+}
+
+priv fn mathml_text_integration_point(node: HtmlNode) -> bool {
+    if node.namespace != "math" { return false }
+    match node.data { "mi" | "mo" | "mn" | "ms" | "mtext" => true, _ => false }
+}
+
+/// Gives attributes the capitals that svg and math names have.
+priv fn html_adjust_attribute_names(mut attrs: Vec<HtmlAttr>, math: bool) {
+    for i in 0..attrs.len() {
+        if math {
+            if attrs[i].key == "definitionurl" { attrs[i].key = "definitionURL" }
+        } else if svg_attr_name(attrs[i].key) is .Some(name) {
+            attrs[i].key = move name
+        }
+    }
+}
+
+priv fn html_adjust_foreign_attributes(mut attrs: Vec<HtmlAttr>) {
+    for i in 0..attrs.len() {
+        let split: Option<(str, str)> = match attrs[i].key {
+            "xlink:actuate" => .Some(("xlink", "actuate")),
+            "xlink:arcrole" => .Some(("xlink", "arcrole")),
+            "xlink:href" => .Some(("xlink", "href")),
+            "xlink:role" => .Some(("xlink", "role")),
+            "xlink:show" => .Some(("xlink", "show")),
+            "xlink:title" => .Some(("xlink", "title")),
+            "xlink:type" => .Some(("xlink", "type")),
+            "xml:lang" => .Some(("xml", "lang")),
+            "xml:space" => .Some(("xml", "space")),
+            "xmlns:xlink" => .Some(("xmlns", "xlink")),
+            _ => .None,
+        }
+        if move split is .Some(names) {
+            attrs[i].namespace = names.0.clone()
+            attrs[i].key = names.1.clone()
+        }
+    }
+}
+
+/// Where `node` last is in `stack`.
+priv fn html_stack_index(stack: [u64], node: u64) -> Option<u64> {
+    let i = stack.len()
+    while i > 0 {
+        i -= 1
+        if stack[i] == node { return .Some(i) }
+    }
+    .None
+}
+
+priv fn html_stack_remove(mut stack: Vec<u64>, node: u64) {
+    if html_stack_index(stack, node) is .Some(i) { let _ = stack.try_remove(i) }
+}
+
+priv fn html_stack_insert(mut stack: Vec<u64>, at: u64, node: u64) {
+    stack.push(node)
+    let i = stack.len() - 1
+    while i > at {
+        stack.swap(i, i - 1)
+        i -= 1
+    }
+}
+
+priv fn html_attr_cmp(a: HtmlAttr, b: HtmlAttr) -> Ordering {
+    let namespaces = std.text.cmp(a.namespace, b.namespace)
+    if namespaces != .Equal { return namespaces }
+    let keys = std.text.cmp(a.key, b.key)
+    if keys != .Equal { return keys }
+    std.text.cmp(a.value, b.value)
+}
+
+@inline
+priv fn HtmlParser.top(p: HtmlParser) -> u64 { p.open[p.open.len() - 1] }
+
+@inline
+priv fn HtmlParser.top_node(p: HtmlParser) -> view HtmlNode from { p } { p.tree.nodes[p.open[p.open.len() - 1]] }
+
+priv fn HtmlParser.pop(mut p: HtmlParser) { let _ = p.open.try_pop() }
+
+priv fn HtmlParser.index_in_scope(p: HtmlParser, scope: HtmlScope, tags: [str]) -> Option<u64> {
+    let i = p.open.len()
+    while i > 0 {
+        i -= 1
+        let node = p.tree.nodes[p.open[i]]
+        if node.namespace.is_empty() {
+            for wanted in tags { if node.data == wanted { return .Some(i) } }
+            let stops = match scope {
+                .Default => false,
+                .ListItem => node.data == "ol" || node.data == "ul",
+                .Button => node.data == "button",
+                .Table => node.data == "html" || node.data == "table" || node.data == "template",
+            }
+            if stops { return .None }
+        }
+        if scope != .Table && html_scope_stop(node) { return .None }
+    }
+    .None
+}
+
+priv fn HtmlParser.in_scope(p: HtmlParser, scope: HtmlScope, tags: [str]) -> bool { p.index_in_scope(scope, tags).is_some() }
+
+/// Closes elements up to one of `tags`, if one is in scope.
+priv fn HtmlParser.pop_until(mut p: HtmlParser, scope: HtmlScope, tags: [str]) -> bool {
+    let index = p.index_in_scope(scope, tags) ?? { return false }
+    p.open.truncate(index)
+    true
+}
+
+/// Closes a <p> that what comes next can't be in.
+priv fn HtmlParser.close_p(mut p: HtmlParser) { let _ = p.pop_until(.Button, ["p"]) }
+
+priv fn HtmlParser.generate_implied_end_tags(mut p: HtmlParser, except: str) {
+    while p.open.len() > 0 {
+        let tag = p.top_node().data
+        if !html_implied_end(tag) || tag == except { return }
+        p.pop()
+    }
+}
+
+priv fn HtmlParser.add_element(mut p: HtmlParser) {
+    let node = HtmlNode { data: p.token.data.clone(), attrs: std.mem.take(mut p.token.attrs) }
+    p.open_node(move node)
+}
+
+priv fn HtmlParser.open_node(mut p: HtmlParser, move node: HtmlNode) {
+    let id = html_add(mut p.tree, move node)
+    html_append_child(mut p.tree, p.top(), id)
+    p.open.push(id)
+}
+
+/// Adds an element that can't hold anything.
+priv fn HtmlParser.add_void(mut p: HtmlParser) {
+    p.add_element()
+    p.pop()
+    p.self_closing = false
+}
+
+priv fn HtmlParser.add_comment(mut p: HtmlParser) {
+    let id = html_add(mut p.tree, HtmlNode { type: .Comment, data: std.mem.take(mut p.token.data) })
+    html_append_child(mut p.tree, p.top(), id)
+}
+
+priv fn HtmlParser.add_text(mut p: HtmlParser, move text: str) {
+    if text.is_empty() { return }
+    let top = p.top()
+    if p.tree.nodes[top].last_child is .Some(last) {
+        if p.tree.nodes[last].type == .Text {
+            p.tree.nodes[last].data.push(text)
+            return
+        }
+    }
+    let id = html_add(mut p.tree, HtmlNode { type: .Text, data: move text })
+    html_append_child(mut p.tree, top, id)
+}
+
+priv fn HtmlParser.add_formatting_element(mut p: HtmlParser) {
+    p.add_element()
+    let added = p.top()
+    p.tree.nodes[added].attrs.sort_by { (a: HtmlAttr, b: HtmlAttr) -> Ordering => html_attr_cmp(a, b) }
+
+    // The Noah's Ark clause, with three per family instead of two.
+    let identical: u64 = 0
+    let i = p.formatting.len()
+    while i > 0 {
+        i -= 1
+        let entry = p.formatting[i]
+        if entry == HTML_MARKER { break }
+        let node = p.tree.nodes[entry]
+        if !node.namespace.is_empty() || node.data != p.token.data || node.attrs != p.tree.nodes[added].attrs { continue }
+        identical += 1
+        if identical >= 3 { html_stack_remove(mut p.formatting, entry) }
+    }
+    p.formatting.push(added)
+}
+
+priv fn HtmlParser.clear_formatting(mut p: HtmlParser) {
+    while p.formatting.try_pop() is .Some(entry) { if entry == HTML_MARKER { return } }
+}
+
+/// Whether this place in formatting needs no opening again.
+priv fn HtmlParser.settled(p: HtmlParser, index: u64) -> bool {
+    p.formatting[index] == HTML_MARKER || html_stack_index(p.open, p.formatting[index]).is_some()
+}
+
+priv fn HtmlParser.reconstruct_formatting(mut p: HtmlParser) {
+    let count = p.formatting.len()
+    let from = count
+    while from > 0 && !p.settled(from - 1) { from -= 1 }
+    for i in from..count {
+        let clone = html_clone(mut p.tree, p.formatting[i])
+        html_append_child(mut p.tree, p.top(), clone)
+        p.open.push(clone)
+        p.formatting[i] = clone
+    }
+}
+
+/// Whether the token follows the rules for svg and math. The fragment is in a <body>, so the first
+/// open element is HTML.
+priv fn HtmlParser.in_foreign_content(p: HtmlParser) -> bool {
+    if p.open.len() <= 1 { return false }
+    let current = p.top_node()
+    if current.namespace.is_empty() { return false }
+
+    let type = p.token.type
+    if mathml_text_integration_point(current) {
+        if type == .StartTag && p.token.data != "mglyph" && p.token.data != "malignmark" { return false }
+        if type == .Text { return false }
+    }
+    if type == .StartTag && p.token.data == "svg" && current.namespace == "math" && current.data == "annotation-xml" { return false }
+    if (type == .StartTag || type == .Text) && html_node_integration_point(current) { return false }
+    type != .Error
+}
+
+priv fn HtmlParser.parse_foreign_content(mut p: HtmlParser) -> bool {
+    match p.token.type {
+        .Text => {
+            let text = std.mem.take(mut p.token.data)
+            if index_byte(text, 0) is .Some(_) { text = html_replace_nul(text) }
+            p.add_text(move text)
+        }
+        .Comment => { p.add_comment() }
+        .StartTag => {
+            let breaks_out = html_breaks_out(p.token.data)
+            if p.token.data == "font" {
+                for attr in p.token.attrs { if attr.key == "color" || attr.key == "face" || attr.key == "size" { breaks_out = true } }
+            }
+            if breaks_out {
+                let i = p.open.len()
+                while i > 0 {
+                    i -= 1
+                    let node = p.tree.nodes[p.open[i]]
+                    if node.namespace.is_empty() || html_node_integration_point(node) || mathml_text_integration_point(node) { break }
+                }
+                p.open.truncate(i + 1)
+                return p.in_body()
+            }
+
+            let space = p.top_node().namespace.clone()
+            if space == "math" {
+                html_adjust_attribute_names(mut p.token.attrs, true)
+            } else if space == "svg" {
+                if svg_tag_name(p.token.data) is .Some(name) { p.token.data = move name }
+                html_adjust_attribute_names(mut p.token.attrs, false)
+            }
+            p.add_foreign(move space)
+            // Don't let the tokenizer go into raw text mode in foreign content (e.g. an SVG <title>).
+            p.tokens.raw_tag = ""
+        }
+        .EndTag => {
+            let i = p.open.len() - 1
+            while true {
+                if std.text.eq_ignore_ascii_case(p.tree.nodes[p.open[i]].data, p.token.data) {
+                    p.open.truncate(i)
+                    return true
+                }
+                if i == 0 || p.tree.nodes[p.open[i - 1]].namespace.is_empty() { break }
+                i -= 1
+            }
+            return p.in_body()
+        }
+        _ => {}
+    }
+    true
+}
+
+/// Adds an svg or math element.
+priv fn HtmlParser.add_foreign(mut p: HtmlParser, move space: str) {
+    html_adjust_foreign_attributes(mut p.token.attrs)
+    p.add_element()
+    p.tree.nodes[p.top()].namespace = move space
+    if p.self_closing {
+        p.pop()
+        p.self_closing = false
+    }
+}
+
+/// The text without the new line that may follow a <pre> or <textarea>.
+priv fn html_drop_newline(move text: str) -> str {
+    if text.starts_with("\r") { text = text[1..text.len()].clone() }
+    if text.starts_with("\n") { text = text[1..text.len()].clone() }
+    move text
+}
+
+priv fn HtmlParser.text_mode(mut p: HtmlParser) -> bool {
+    match p.token.type {
+        .Error | .EndTag => { p.pop() }
+        .Text => {
+            let text = std.mem.take(mut p.token.data)
+            let current = p.top_node()
+            if current.data == "textarea" && current.first_child is .None { text = html_drop_newline(move text) }
+            p.add_text(move text)
+            return true
+        }
+        _ => {}
+    }
+    p.mode = .InBody
+    p.token.type == .EndTag
+}
+
+priv fn HtmlParser.in_body(mut p: HtmlParser) -> bool {
+    match p.token.type {
+        .Text => {
+            let text = std.mem.take(mut p.token.data)
+            let current = p.top_node()
+            if (current.data == "pre" || current.data == "listing") && current.namespace.is_empty() && current.first_child is .None {
+                text = html_drop_newline(move text)
+            }
+            if index_byte(text, 0) is .Some(_) { text = text.replace("\0", "") }
+            if !text.is_empty() {
+                p.reconstruct_formatting()
+                p.add_text(move text)
+            }
+            true
+        }
+        .StartTag => p.start_tag(),
+        .EndTag => p.end_tag(),
+        .Comment => {
+            p.add_comment()
+            true
+        }
+        _ => true,
+    }
+}
+
+priv fn HtmlParser.start_tag(mut p: HtmlParser) -> bool {
+    let tag = p.token.data.clone()
+    match tag {
+        "html" | "body" | "frameset" | "head" | "frame" => {}
+        "caption" | "col" | "colgroup" | "tbody" | "td" | "tfoot" | "th" | "thead" | "tr" => {
+            if p.in_scope(.Table, ["table"]) { p.table_start_tag(tag) }
+        }
+        "base" | "basefont" | "bgsound" | "link" | "meta" | "param" | "source" | "track" => { p.add_void() }
+        "noframes" | "script" | "style" | "title" | "textarea" | "iframe" | "noembed" | "noscript" => {
+            p.add_element()
+            p.mode = .Text
+        }
+        "template" => {
+            p.add_element()
+            p.formatting.push(HTML_MARKER)
+        }
+        "address" | "article" | "aside" | "blockquote" | "center" | "details" | "dialog" | "dir" | "div" | "dl" | "fieldset" | "figcaption" | "figure" | "footer" | "header" | "hgroup" | "main" | "menu" | "nav" | "ol" | "p" | "search" | "section" | "summary" | "ul" | "pre" | "listing" | "plaintext" | "table" => {
+            p.close_p()
+            p.add_element()
+        }
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+            p.close_p()
+            let current = p.top_node()
+            let heading = html_heading(current.data) && current.namespace.is_empty()
+            if heading { p.pop() }
+            p.add_element()
+        }
+        "form" => {
+            if p.form.is_some() { return true }
+            p.close_p()
+            p.add_element()
+            p.form = .Some(p.top())
+        }
+        "li" | "dd" | "dt" => {
+            let i = p.open.len()
+            while i > 0 {
+                i -= 1
+                let node = p.tree.nodes[p.open[i]]
+                let same = if tag == "li" { node.data == "li" } else { node.data == "dd" || node.data == "dt" }
+                if same {
+                    p.open.truncate(i)
+                    break
+                }
+                if node.data != "address" && node.data != "div" && node.data != "p" && html_special(node) { break }
+            }
+            p.close_p()
+            p.add_element()
+        }
+        "button" => {
+            if p.in_scope(.Default, ["button"]) {
+                p.generate_implied_end_tags("")
+                let _ = p.pop_until(.Default, ["button"])
+            }
+            p.reconstruct_formatting()
+            p.add_element()
+        }
+        "a" => {
+            let i = p.formatting.len()
+            while i > 0 {
+                i -= 1
+                let entry = p.formatting[i]
+                if entry == HTML_MARKER { break }
+                if p.tree.nodes[entry].data == "a" {
+                    p.end_tag_formatting("a")
+                    html_stack_remove(mut p.open, entry)
+                    html_stack_remove(mut p.formatting, entry)
+                    break
+                }
+            }
+            p.reconstruct_formatting()
+            p.add_formatting_element()
+        }
+        "b" | "big" | "code" | "em" | "font" | "i" | "s" | "small" | "strike" | "strong" | "tt" | "u" => {
+            p.reconstruct_formatting()
+            p.add_formatting_element()
+        }
+        "nobr" => {
+            p.reconstruct_formatting()
+            if p.in_scope(.Default, ["nobr"]) {
+                p.end_tag_formatting("nobr")
+                p.reconstruct_formatting()
+            }
+            p.add_formatting_element()
+        }
+        "applet" | "marquee" | "object" => {
+            p.reconstruct_formatting()
+            p.add_element()
+            p.formatting.push(HTML_MARKER)
+        }
+        "area" | "br" | "embed" | "img" | "keygen" | "wbr" | "input" => {
+            if tag == "input" { let _ = p.pop_until(.Default, ["select"]) }
+            p.reconstruct_formatting()
+            p.add_void()
+        }
+        "hr" => {
+            if p.in_scope(.Button, ["p"]) {
+                p.generate_implied_end_tags("p")
+                let _ = p.pop_until(.Default, ["p"])
+            }
+            if p.in_scope(.Default, ["select"]) { p.generate_implied_end_tags("") }
+            p.add_void()
+        }
+        "image" => {
+            p.token.data = "img"
+            return false
+        }
+        "xmp" => {
+            p.close_p()
+            p.reconstruct_formatting()
+            p.add_element()
+            p.mode = .Text
+        }
+        "select" => {
+            if p.pop_until(.Default, ["select"]) { return true }
+            p.reconstruct_formatting()
+            p.add_element()
+        }
+        "option" | "optgroup" => {
+            if p.in_scope(.Default, ["select"]) {
+                p.generate_implied_end_tags(if tag == "option" { "optgroup" } else { "" })
+            } else if p.top_node().data == "option" {
+                p.pop()
+            }
+            p.reconstruct_formatting()
+            p.add_element()
+        }
+        "rb" | "rtc" | "rp" | "rt" => {
+            if p.in_scope(.Default, ["ruby"]) { p.generate_implied_end_tags(if tag == "rp" || tag == "rt" { "rtc" } else { "" }) }
+            p.add_element()
+        }
+        "math" | "svg" => {
+            p.reconstruct_formatting()
+            html_adjust_attribute_names(mut p.token.attrs, tag == "math")
+            p.add_foreign(tag.clone())
+        }
+        _ => {
+            p.reconstruct_formatting()
+            p.add_element()
+        }
+    }
+    true
+}
+
+priv fn HtmlParser.end_tag(mut p: HtmlParser) -> bool {
+    let tag = p.token.data.clone()
+    match tag {
+        "body" | "html" => {}
+        "address" | "article" | "aside" | "blockquote" | "button" | "center" | "details" | "dialog" | "dir" | "div" | "dl" | "fieldset" | "figcaption" | "figure" | "footer" | "header" | "hgroup" | "listing" | "main" | "menu" | "nav" | "ol" | "pre" | "search" | "section" | "select" | "summary" | "ul" => {
+            if !p.in_scope(.Default, [tag.clone()]) { return true }
+            p.generate_implied_end_tags("")
+            let _ = p.pop_until(.Default, [tag.clone()])
+        }
+        "form" => {
+            let form = std.mem.replace(mut p.form, .None) ?? { return true }
+            let index = p.index_in_scope(.Default, ["form"]) ?? { return true }
+            if p.open[index] != form { return true }
+            p.generate_implied_end_tags("")
+            html_stack_remove(mut p.open, form)
+        }
+        "p" => {
+            if !p.in_scope(.Button, ["p"]) { p.parse_implied("p") }
+            p.close_p()
+        }
+        "li" => { let _ = p.pop_until(.ListItem, ["li"]) }
+        "dd" | "dt" => { let _ = p.pop_until(.Default, [tag.clone()]) }
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => { let _ = p.pop_until(.Default, ["h1", "h2", "h3", "h4", "h5", "h6"]) }
+        "a" | "b" | "big" | "code" | "em" | "font" | "i" | "nobr" | "s" | "small" | "strike" | "strong" | "tt" | "u" => { p.end_tag_formatting(tag) }
+        "applet" | "marquee" | "object" | "template" => { if p.pop_until(.Default, [tag.clone()]) { p.clear_formatting() } }
+        "br" => {
+            p.token.type = .StartTag
+            return false
+        }
+        "table" | "caption" | "tbody" | "tfoot" | "thead" | "tr" => { let _ = p.pop_until(.Table, [tag.clone()]) }
+        "td" | "th" => { if p.pop_until(.Table, [tag.clone()]) { p.clear_formatting() } }
+        _ => { p.end_tag_other(tag) }
+    }
+    true
+}
+
+/// Closes elements up to one of `tags`, or to the root.
+priv fn HtmlParser.clear_to(mut p: HtmlParser, tags: [str]) {
+    while p.open.len() > 1 {
+        for tag in tags { if p.top_node().data == tag { return } }
+        p.pop()
+    }
+}
+
+/// Adds a table part inside an open table, with the implied parts around it.
+priv fn HtmlParser.table_start_tag(mut p: HtmlParser, tag: str) {
+    match tag {
+        "caption" | "colgroup" | "tbody" | "tfoot" | "thead" => {
+            p.clear_to(["table"])
+            p.add_element()
+            if tag == "caption" { p.formatting.push(HTML_MARKER) }
+        }
+        "col" => {
+            if p.top_node().data != "colgroup" {
+                p.clear_to(["table"])
+                p.open_node(HtmlNode { data: "colgroup" })
+            }
+            p.add_element()
+            p.pop()
+        }
+        "tr" => {
+            if p.pop_until(.Table, ["td", "th"]) { p.clear_formatting() }
+            p.clear_to(["tbody", "tfoot", "thead", "table"])
+            if p.top_node().data == "table" { p.open_node(HtmlNode { data: "tbody" }) }
+            p.add_element()
+        }
+        _ => {
+            if p.pop_until(.Table, ["td", "th"]) { p.clear_formatting() }
+            p.clear_to(["tr", "tbody", "tfoot", "thead", "table"])
+            if p.top_node().data == "table" { p.open_node(HtmlNode { data: "tbody" }) }
+            if p.top_node().data != "tr" { p.open_node(HtmlNode { data: "tr" }) }
+            p.add_element()
+            p.formatting.push(HTML_MARKER)
+        }
+    }
+}
+
+priv fn HtmlParser.end_tag_other(mut p: HtmlParser, tag: str) {
+    let i = p.open.len()
+    while i > 0 {
+        i -= 1
+        let node = p.tree.nodes[p.open[i]]
+        if node.namespace.is_empty() && node.data == tag {
+            p.open.truncate(i)
+            return
+        }
+        if html_special(node) { return }
+    }
+}
+
+/// The last `tag` in formatting, after its last marker.
+priv fn HtmlParser.formatting_entry(p: HtmlParser, tag: str) -> Option<u64> {
+    let i = p.formatting.len()
+    while i > 0 {
+        i -= 1
+        let entry = p.formatting[i]
+        if entry == HTML_MARKER { return .None }
+        if p.tree.nodes[entry].data == tag { return .Some(entry) }
+    }
+    .None
+}
+
+/// Moves `child` from where it is to the end of `parent`.
+priv fn HtmlParser.move_child(mut p: HtmlParser, parent: u64, child: u64) {
+    if p.tree.nodes[child].parent is .Some(old) { html_remove_child(mut p.tree, old, child) }
+    html_append_child(mut p.tree, parent, child)
+}
+
+/// The adoption agency algorithm.
+priv fn HtmlParser.end_tag_formatting(mut p: HtmlParser, tag: str) {
+    let current = p.top()
+    if p.tree.nodes[current].data == tag && html_stack_index(p.formatting, current) is .None {
+        p.pop()
+        return
+    }
+
+    for _ in 0..8u64 {
+        let formatting = p.formatting_entry(tag) ?? {
+            p.end_tag_other(tag)
+            return
+        }
+        let formatting_index = html_stack_index(p.open, formatting) ?? {
+            html_stack_remove(mut p.formatting, formatting)
+            return
+        }
+        if !p.in_scope(.Default, [tag.clone()]) { return }
+
+        let furthest_at = formatting_index
+        while furthest_at < p.open.len() && !html_special(p.tree.nodes[p.open[furthest_at]]) { furthest_at += 1 }
+        if furthest_at == p.open.len() {
+            p.open.truncate(formatting_index)
+            html_stack_remove(mut p.formatting, formatting)
+            return
+        }
+
+        let furthest = p.open[furthest_at]
+        let common = p.open[formatting_index - 1]
+        let bookmark = html_stack_index(p.formatting, formatting) ?? 0
+        let last = furthest
+        let node_index = furthest_at
+        let inner_count: u64 = 0
+        while true {
+            inner_count += 1
+            node_index -= 1
+            let node = p.open[node_index]
+            if node == formatting { break }
+
+            let .Some(active) = html_stack_index(p.formatting, node) else {
+                html_stack_remove(mut p.open, node)
+                continue
+            }
+            if inner_count > 3 {
+                html_stack_remove(mut p.formatting, node)
+                if active <= bookmark { bookmark -= 1 }
+                continue
+            }
+
+            let clone = html_clone(mut p.tree, node)
+            p.formatting[active] = clone
+            p.open[node_index] = clone
+            if last == furthest { bookmark = active + 1 }
+            p.move_child(clone, last)
+            last = clone
+        }
+        p.move_child(common, last)
+
+        let clone = html_clone(mut p.tree, formatting)
+        while p.tree.nodes[furthest].first_child is .Some(child) { p.move_child(clone, child) }
+        html_append_child(mut p.tree, furthest, clone)
+
+        if html_stack_index(p.formatting, formatting) is .Some(old) { if old < bookmark { bookmark -= 1 } }
+        html_stack_remove(mut p.formatting, formatting)
+        html_stack_insert(mut p.formatting, bookmark, clone)
+
+        html_stack_remove(mut p.open, formatting)
+        let after = html_stack_index(p.open, furthest) ?? 0
+        html_stack_insert(mut p.open, after + 1, clone)
+    }
+}
+
+priv fn HtmlParser.parse_current(mut p: HtmlParser) {
+    if p.token.type == .SelfClosing {
+        p.self_closing = true
+        p.token.type = .StartTag
+    }
+    while true {
+        let consumed = if p.in_foreign_content() { p.parse_foreign_content() } else if p.mode == .Text { p.text_mode() } else { p.in_body() }
+        if consumed { break }
+    }
+    p.self_closing = false
+}
+
+/// Parses as if <tag> came before the token.
+priv fn HtmlParser.parse_implied(mut p: HtmlParser, tag: str) {
+    let token = std.mem.replace(mut p.token, HtmlToken { type: .StartTag, data: tag.clone() })
+    let self_closing = p.self_closing
+    p.self_closing = false
+    p.parse_current()
+    p.token = move token
+    p.self_closing = self_closing
+}

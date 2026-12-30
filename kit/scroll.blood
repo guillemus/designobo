@@ -1,0 +1,300 @@
+namespace kit
+
+const BAR_WIDTH: f32 = 6.0
+const BAR_TRACK: f32 = 13.0
+const BAR_INSET: f32 = 3.0
+const BAR_MIN: f32 = 32.0
+const BAR_TIME: u64 = 800 * MS
+// A bar that just came takes no press, which is meant for what's under it.
+const BAR_ARM: u64 = 150 * MS
+
+/// A scroll area as last laid out.
+struct Bar {
+    name: str
+    id: ui.Id
+    rect: ui.Rect
+    height: f32 = 0.0
+    /// How far it can go, and where it is.
+    most: f32 = 0.0
+    offset: f32 = 0.0
+    since: u64 = 0
+    hide_at: u64 = 0
+    over: bool = false
+    held: bool = false
+    /// Where on the thumb it was taken.
+    grab: f32 = 0.0
+    seen: bool = true
+    /// A text area's, with this room over and under its text: thinner, and always there.
+    pad: Option<f32> = .None
+}
+
+/// Where an area is asked to go. With `reach`, only as far as it takes to show that much.
+struct ScrollWish {
+    name: str
+    y: f32
+    reach: Option<f32> = .None
+}
+
+/// A column that scrolls, with Designobo's scrollbar. `name` is its key too, and is unique in the
+/// window: `State.scroll_y`, `State.scroll_to` and `rows` go by it.
+@inline
+pub fn scroll<Msg: std.Clone>(mut v: ui.View<Msg>, k: State, name: str, b: ui.Box, body: |mut ui.View<Msg>| -> ()) {
+    let g = open_area(mut v, name, b, .None)
+    body(mut v)
+    close_area(mut v, k, name, move g)
+}
+
+struct Area {
+    outer: ui.Group
+    view: ui.Group
+}
+
+fn open_area<Msg: std.Clone>(mut v: ui.View<Msg>, name: str, b: ui.Box, pad: Option<f32>) -> Area {
+    let outer = v.open_stack(name, ui.Box { w: b.w, h: b.h, min_w: b.min_w, max_w: b.max_w, min_h: b.min_h, max_h: b.max_h })
+    note(mut v, SCROLL_MARK, "${pad ?? 0.0 - 1.0} $name")
+    let inside = b.style
+    if b.style.is_some() {
+        // A border takes room from what scrolls, so the looks go on a box under it.
+        v.rect("skin", ui.Box { w: .Fill, h: .Fill, style: b.style })
+        v.decorative()
+        let s = v.decl.styles[v.decl.style[v.decl.style.len() - 1].to_u64()]
+        inside = v.style(ui.Style { pad: s.pad, radius: s.radius, radii: s.radii })
+    }
+    let view = v.open_scroll("view", ui.Box { w: if b.w is .Hug { .Hug } else { .Fill }, h: if b.h is .Hug { .Hug } else { .Fill }, style: inside, ..b })
+    Area { outer: move outer, view: move view }
+}
+
+fn close_area<Msg: std.Clone>(mut v: ui.View<Msg>, k: State, name: str, move g: Area) {
+    v.end(move g.view)
+    if k.bar(name) is .Some(b) && k.bar_shown(b) {
+        let (y, h) = bar_thumb(b)
+        let lit = b.over || b.held
+        let w: f32 = if b.pad is .None { BAR_WIDTH } else if lit { 6.0 } else { 4.0 }
+        let style = v.style(ui.Style { radius: w / 2.0, bg: .Some(ink(alpha(theme.WHITE, if lit { 70 } else { 32 }))) })
+        v.col("bar", ui.Box { w: .Fill, h: .Fill, align: .End, pad: ui.Insets { top: y, right: BAR_INSET } }) { mut v =>
+            v.rect("thumb", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style })
+        }
+        v.decorative()
+    }
+    v.end(move g.outer)
+}
+
+pub struct Rows {
+    pub count: u64
+    pub height: f32
+    pub gap: f32 = 0.0
+    /// How much content the area has above the first row, its padding aside.
+    pub top: f32 = 0.0
+}
+
+/// Rows of one height inside `scroll(.., name, ..)`, of which only those near the view are made.
+pub fn rows<Msg: std.Clone>(mut v: ui.View<Msg>, k: State, name: str, r: Rows, row: |mut ui.View<Msg>, u64| -> ()) {
+    let step = r.height + r.gap
+    let (from, to) = k.near(name, v.vp().h)
+    let first = ((from - r.top) / step).max(0.0).to_u64()
+    let end = r.count
+    for i in first..r.count {
+        if i.to_f32() * step + r.top > to {
+            end = i
+            break
+        }
+    }
+    v.col("rows", ui.Box { w: .Fill, h: .Fixed { pt: (r.count.to_f32() * step - r.gap).max(0.0) }, gap: r.gap }) { mut v =>
+        if first > 0 { v.spacer("above", .Fill, .Fixed { pt: (first.to_f32() * step - r.gap).max(0.0) }) }
+        for i in first..end {
+            v.row_at("row", i, ui.Box { w: .Fill, h: .Fixed { pt: r.height } }) { mut v => row(mut v, i) }
+        }
+    }
+}
+
+/// Rows of any height: row `i` goes from `tops[i]` to `tops[i + 1]`, so there's one more top than rows.
+pub fn tall_rows<Msg: std.Clone>(mut v: ui.View<Msg>, k: State, name: str, tops: [f32], row: |mut ui.View<Msg>, u64| -> ()) {
+    if tops.len() < 2 { return }
+    let count = tops.len() - 1
+    let (from, to) = k.near(name, v.vp().h)
+    let lo: u64 = 0
+    let hi = count
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if tops[mid + 1] < from { lo = mid + 1 } else { hi = mid }
+    }
+    v.col("rows", ui.Box { w: .Fill, h: .Fixed { pt: tops[count] } }) { mut v =>
+        if lo < count && tops[lo] > 0.0 { v.spacer("above", .Fill, .Fixed { pt: tops[lo] }) }
+        for i in lo..count {
+            if tops[i] > to { break }
+            v.row_at("row", i, ui.Box { w: .Fill, h: .Fixed { pt: tops[i + 1] - tops[i] } }) { mut v => row(mut v, i) }
+        }
+    }
+}
+
+/// The part of an area worth making: what's seen and a bit more.
+fn State.near(s: State, name: str, window: f32) -> (f32, f32) {
+    let .Some(b) = s.bar(name) else { return (0.0, window) }
+    (b.offset - 100.0, b.offset + b.height + 100.0)
+}
+
+fn State.bar(s: State, name: str) -> Option<Bar> {
+    for b in s.bars { if b.name == name { return .Some(b.clone()) } }
+    .None
+}
+
+/// How far down the scroll area `name` is.
+pub fn State.scroll_y(s: State, name: str) -> f32 { match s.bar(name) { .Some(b) => b.offset, .None => 0.0 } }
+
+/// Where the scroll area `name` is in the window, as last laid out.
+pub fn State.scroll_rect(s: State, name: str) -> Option<ui.Rect> { match s.bar(name) { .Some(b) => .Some(b.rect), .None => .None } }
+
+/// Scrolls the area `name` so its content starts at `y`.
+pub fn State.scroll_to(mut s: State, name: str, y: f32) {
+    s.wishes.push(ScrollWish { name: name.clone(), y })
+    s.dirty = true
+}
+
+/// Scrolls the area `name` as little as it takes to show its content from `y` on, `h` tall.
+pub fn State.reveal(mut s: State, name: str, y: f32, h: f32) {
+    s.wishes.push(ScrollWish { name: name.clone(), y, reach: .Some(h) })
+    s.dirty = true
+}
+
+fn State.bar_shown(s: State, b: Bar) -> bool {
+    b.most > 1.0 && (s.scrollbars || b.pad is .Some(_) || b.held || b.over || s.now < b.hide_at)
+}
+
+/// From where to how long the thumb is in its area.
+fn bar_thumb(b: Bar) -> (f32, f32) {
+    let track = (b.height - BAR_INSET * 2.0).max(0.0)
+    let around = (b.pad ?? 0.0) * 2.0
+    let least = if b.pad is .None { BAR_MIN } else { 20.0 }
+    let h = track.min(least.max(track * (b.height - around) / (b.height + b.most - around)))
+    (BAR_INSET + (track - h).max(1.0) * b.offset / b.most.max(0.001), h)
+}
+
+/// Moves area `ix` by `dy`. Answers whether it could.
+fn State.bar_by<Msg>(mut s: State, mut w: ui.Scene<Msg>, ix: u64, dy: f32) -> bool {
+    let b = s.bars[ix].clone()
+    let to = (b.offset + dy).min(b.most).max(0.0)
+    if to == b.offset { return false }
+    let _ = w.eph.scroll_by(b.id, to - w.eph.scroll_at(b.id, w.now_ns).x, b.most, w.now_ns)
+    w.scroll_moved = true
+    s.bars[ix].offset = to
+    s.bar_wake(ix)
+    true
+}
+
+fn State.bar_wake(mut s: State, ix: u64) {
+    if s.now >= s.bars[ix].hide_at { s.bars[ix].since = s.now }
+    s.bars[ix].hide_at = s.now + BAR_TIME
+    s.dirty = true
+}
+
+/// The kit moves its areas itself, so that rows and bars are drawn where the wheel left them.
+fn State.bar_wheel<Msg>(mut s: State, mut w: ui.Scene<Msg>, x: f32, y: f32, dy: f32) -> bool {
+    if dy == 0.0 { return false }
+    let below = w.pointer_routes_len()
+    loop {
+        let .Some((range, ix)) = w.scroll_range_below(x, y, below) else { return false }
+        below = ix
+        let ours: Option<u64> = .None
+        for i in 0..s.bars.len() { if s.bars[i].id.bits == range.key { ours = .Some(i) } }
+        if ours is .Some(i) {
+            if s.bar_by(mut w, i, dy) { return true }
+        } else if range.most > 0.0 { return false }
+    }
+}
+
+fn State.bar_at(s: State, b: Bar) -> bool {
+    if !s.bar_shown(b) { return false }
+    let (y, h) = bar_thumb(b)
+    let left = b.rect.x + b.rect.w - BAR_TRACK
+    inside(ui.Rect.new(left, b.rect.y + y, BAR_TRACK, h), s.x, s.y)
+}
+
+fn State.bar_move<Msg>(mut s: State, mut w: ui.Scene<Msg>) -> bool {
+    for i in 0..s.bars.len() {
+        let b = s.bars[i].clone()
+        if b.held {
+            let (_, h) = bar_thumb(b)
+            let span = (b.height - BAR_INSET * 2.0 - h).max(1.0)
+            let to = (s.y - b.rect.y - BAR_INSET - b.grab) / span * b.most
+            let _ = s.bar_by(mut w, i, to.min(b.most).max(0.0) - b.offset)
+            return true
+        }
+        let over = s.bar_at(b)
+        if over != b.over {
+            s.bars[i].over = over
+            s.bar_wake(i)
+        }
+    }
+    false
+}
+
+fn State.bar_press(mut s: State) -> bool {
+    for i in 0..s.bars.len() {
+        let b = s.bars[i].clone()
+        if !s.bar_at(b) || (!s.scrollbars && b.pad is .None && s.now < b.since + BAR_ARM) { continue }
+        let (y, _) = bar_thumb(b)
+        s.bars[i].held = true
+        s.bars[i].grab = s.y - b.rect.y - y
+        s.dirty = true
+        return true
+    }
+    false
+}
+
+fn State.bar_release(mut s: State) -> bool {
+    for i in 0..s.bars.len() {
+        if !s.bars[i].held { continue }
+        s.bars[i].held = false
+        s.bar_wake(i)
+        return true
+    }
+    false
+}
+
+fn State.bar_tick(mut s: State) {
+    for i in 0..s.bars.len() {
+        let b = s.bars[i]
+        if b.hide_at == 0 || s.now < b.hide_at { continue }
+        s.bars[i].hide_at = 0
+        s.dirty = true
+    }
+}
+
+fn State.read_bars<Msg>(mut s: State, mut w: ui.Scene<Msg>) {
+    for i in 0..s.bars.len() { s.bars[i].seen = false }
+    for m in marked(w, SCROLL_MARK) {
+        let d = w.slab.v.decl
+        let outer = d.id[d.parent[m.node].to_u64()]
+        let id = outer.child("view")
+        let node = (d.find(id) ?? continue).to_u64()
+        let height = ui.engine.scroll_viewport_h(d, node, w.slab.laid.target[node])
+        let most = (ui.engine.content_h_laid(d, node, w.slab.laid.target) - height).max(0.0)
+        let rect = w.rect_of(id) ?? ui.Rect.zero()
+        let (pad, name) = cut_float(m.text)
+        let ix = s.bars.len()
+        for i in 0..s.bars.len() { if s.bars[i].name == name { ix = i } }
+        if ix == s.bars.len() {
+            s.bars.push(Bar { name, id, rect, pad: if pad >= 0.0 { .Some(pad) } else { .None } })
+            s.dirty = true
+        }
+        let b = s.bars[ix].clone()
+        let offset = w.scroll_of(id)
+        if b.height != height || b.most != most { s.dirty = true }
+        s.bars[ix] = Bar { id, rect, height, most, offset, seen: true, ..b }
+        if (offset - b.offset).abs() > 0.5 { s.bar_wake(ix) }
+    }
+    let kept: Vec<Bar> = []
+    for b in s.bars { if b.seen { kept.push(b.clone()) } }
+    s.bars = move kept
+    for wish in std.mem.take(mut s.wishes) {
+        for i in 0..s.bars.len() {
+            if s.bars[i].name != wish.name { continue }
+            let b = s.bars[i].clone()
+            let to = match wish.reach {
+                .None => wish.y
+                .Some(h) => if wish.y < b.offset { wish.y } else { b.offset.max(wish.y + h - b.height) }
+            }
+            let _ = s.bar_by(mut w, i, to - b.offset)
+        }
+    }
+}

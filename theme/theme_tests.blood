@@ -1,0 +1,5 @@
+namespace theme
+
+test "the logo is assets/logo.svg" {
+    provide { std.sys.Host } { assert LOGO_SVG == std.sys.Fs.read_text("assets/logo.svg")? }
+}

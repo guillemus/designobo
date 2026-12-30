@@ -1,0 +1,164 @@
+namespace design
+
+priv const VIOLET: Color = Color { r: 0x7c, g: 0x3a, b: 0xed, a: 255 }
+priv const LILAC: Color = Color { r: 0xa7, g: 0x8b, b: 0xfa, a: 255 }
+
+/// A project with the theme Acme.
+priv fn acme_lib() -> TestLib {
+    let vars: Map<str, ThemeVar> = Map.new()
+    vars.insert("primary", ThemeVar { light: "#7c3aed", dark: "#a78bfa" })
+    vars.insert("radius", ThemeVar { light: "10px" })
+    vars.insert("ring", ThemeVar { light: "var(--primary)" })
+    vars.insert("font-sans", ThemeVar { light: "Inter, sans-serif" })
+    vars.insert("shadow-sm", ThemeVar { light: "0 1px 3px #7c3aed" })
+    let lib = new_lib()
+    lib.env.theme = .Some(Theme { name: "Acme", vars: move vars })
+    lib
+}
+
+priv fn fill_of(doc: Document, name: str) -> Fill fails { Error } { box_named(doc, name)?.paint.fill.clone() }
+
+test "styles take the theme's variables" {
+    let lib = acme_lib()
+    let doc = quietly_written(lib, r#"<div data-name="A" style="width: 40px; height: 40px; background: var(--primary); border-radius: calc(var(--radius) - 4px); box-shadow: var(--shadow-sm)"></div>
+<div data-name="B" style="width: 40px; height: 40px; background: var(--ring); border: 1px solid var(--primary)"></div>
+<p data-name="C" style="font-family: var(--font-sans)">x</p>"#)?
+
+    let a = box_named(doc, "A")?
+    assert a.paint.fill == .Solid(VIOLET)
+    assert a.paint.radius[0] == 6.0
+    assert a.paint.shadows.len() == 1 && a.paint.shadows[0].color == VIOLET
+
+    // One variable names another.
+    assert fill_of(doc, "B")? == .Solid(VIOLET)
+    let .Some(stroke) = box_named(doc, "B")?.paint.stroke else { return std.test.fail_msg("no stroke") }
+    assert stroke.color == VIOLET
+    assert text_named(doc, "C")?.typography.font_family == "Inter"
+
+    assert !must_store(lib, doc)?.is_empty()
+    assert fill_of(stored_again(lib, doc)?, "A")? == .Solid(VIOLET)
+}
+
+test "svgs take the theme's variables" {
+    let lib = acme_lib()
+    let doc = quietly_written(lib, r##"<svg width="24" height="24" viewBox="0 0 24 24" color="var(--primary)" fill="var(--ring)" style="stroke: var(--primary)">
+		<path d="M0 0h24" fill="var(--nope, #00ff00)"/>
+		<path d="M0 0h24" style="stroke: var(--primary)"/>
+	</svg>"##)?
+    let svg = as_svg(node_named(doc, "svg")?)?
+    html_same("svg", svg.markup, r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#7c3aed" stroke="#7c3aed" width="24" height="24"><path d="M0 0h24" fill="#00ff00"></path><path d="M0 0h24" stroke="#7c3aed"></path></svg>"##)
+    assert svg.color == VIOLET
+
+    let unknown = written(lib, r#"<svg width="24" height="24"><path d="M0 0h24" stroke="var(--nope)"/></svg>"#)?
+    expect_warnings(unknown.warnings, ["--nope is not in the theme Acme"])
+
+    let night = load_source(lib.env, lib.frames, r#"<div id="5-0" data-name="Night" data-mode="dark" style="width: 400px; height: 300px"><svg id="5-1" width="24" height="24"><path d="M0 0h24" stroke="var(--primary)"/></svg></div>"#, 2)?.doc
+    expect_has(as_svg(node_named(night, "svg")?)?.markup, r##"stroke="#a78bfa""##)
+}
+
+test "a variable the theme lacks warns, unless it has a fallback" {
+    let lib = acme_lib()
+    expect_warnings(written(lib, r#"<div style="background: var(--nope)"><p>x</p></div>"#)?.warnings, ["--nope is not in the theme Acme"])
+    expect_warnings(written(lib, r##"<div style="background: var(--nope, #111111)"><p>x</p></div>"##)?.warnings, [])
+    expect_warnings(written(no_lib(), r#"<div style="background: var(--primary)"><p>x</p></div>"#)?.warnings, ["this project has no theme"])
+}
+
+test "a dark frame takes the theme's dark values" {
+    let lib = acme_lib()
+    let loaded = load_source(lib.env, lib.frames, r#"<div id="5-0" data-name="Night" data-mode="dark" style="width: 400px; height: 300px"><div id="5-1" data-name="A" style="width: 40px; height: 40px; background: var(--primary)"></div></div>"#, 2)?
+    expect_warnings(loaded.warnings, [])
+    assert loaded.doc.dark
+    assert fill_of(loaded.doc, "A")? == .Solid(LILAC)
+}
+
+test "a component takes the mode of the frame it's in" {
+    let lib = acme_lib()
+    let _ = lib_frame(mut lib, 40, "Chip", [], r#"<div data-name="Dot" style="width: 8px; height: 8px; background: var(--primary)"></div>"#)?
+    let loaded = load_source(lib.env, lib.frames, r#"<div id="41-0" data-name="Night" data-mode="dark" style="width: 400px; height: 300px"><Chip id="41-1" of="40-0"/></div>"#, 2)?
+    expect_warnings(loaded.warnings, [])
+    assert fill_of(expand_lib(lib, loaded.doc), "Dot")? == .Solid(LILAC)
+}
+
+test "a theme is read from CSS and written back" {
+    let vars = theme_from_css("/* tokens */
+@layer base {
+:root {
+  --radius: 0.625rem;
+  --primary: oklch(0.205 0 0);
+  --shadow-sm: 0 1px 3px 0px hsl(0 0% 0% / 0.10), 0 1px 2px -1px hsl(0 0% 0% / 0.10);
+}
+.dark {
+  --primary: oklch(0.922 0 0);
+}
+@theme inline {
+  --color-primary: var(--primary);
+}
+}")?
+    let primary = ThemeVar { light: "oklch(0.205 0 0)", dark: "oklch(0.922 0 0)" }
+    assert vars.len() == 3
+    assert vars.get("primary")? == primary
+    assert vars.get("radius")?.dark == ""
+
+    let again = theme_from_css(theme_css(Theme { name: "T", vars: vars.clone() }))?
+    for name in vars.keys_view() { assert again.lookup(name) == vars.lookup(name) }
+
+    assert !error_of(try theme_from_css(".card { color: red }")).is_empty()
+    assert !error_of(try theme_from_css(".dark { --x: red }")).is_empty()
+}
+
+test "a frame's mode changes and changes back" {
+    let lib = acme_lib()
+    let doc = written(lib, r#"<div data-name="A" style="width: 4px; height: 4px; background: var(--primary)"></div>"#)?.doc
+    let dark = set_mode(lib.env, lib.frames, doc, true)?
+    assert dark.dark && fill_of(dark, "A")? == .Solid(LILAC)
+
+    let light = set_mode(lib.env, lib.frames, dark, false)?
+    assert !light.dark && fill_of(light, "A")? == .Solid(VIOLET)
+    assert light.source == doc.source
+}
+
+test "a layer's style tells the token it uses" {
+    let lib = acme_lib()
+    let doc = written(lib, r##"<div data-name="A" style="width: 4px; height: 4px; background: var(--primary); border: 1px solid var(--ring)"></div><div data-name="B" style="background: #fff; width: 4px; height: 4px"></div>"##)?.doc
+    let a = id_named(doc, "A")?
+    assert style_token(doc, a, ["background", "background-color"]) == "primary"
+    assert style_token(doc, a, ["border", "border-color"]) == "ring"
+    assert style_token(doc, id_named(doc, "B")?, ["background"]) == ""
+}
+
+test "radii of other sizes follow the theme's" {
+    let lib = acme_lib()
+    let doc = quietly_written(lib, r#"<div data-name="A" style="width: 40px; height: 40px; border-radius: var(--radius-md)"></div>
+<div data-name="B" style="width: 40px; height: 40px; border-radius: var(--radius-xl)"></div>"#)?
+    assert box_named(doc, "A")?.paint.radius[0] == 8.0
+    assert box_named(doc, "B")?.paint.radius[0] == 14.0
+}
+
+test "the theme's font is the default one" {
+    let lib = acme_lib()
+    if lib.env.theme is .Some(theme) {
+        let changed = theme.clone()
+        changed.vars.insert("font-sans", ThemeVar { light: "'DM Sans', sans-serif" })
+        lib.env.theme = .Some(move changed)
+    }
+    let doc = written(lib, r#"<p data-name="C">x</p>"#)?.doc
+    assert text_named(doc, "C")?.typography.font_family == "DM Sans"
+}
+
+test "style_decls finds what a background declares, in order, without what a later one replaces" {
+    let doc = quietly_written(no_lib(), r#"<div data-name="A" style="width: 40px; background-image: url(/a.png); background: linear-gradient(#f00, #00f); color: red; background-size: 50% 50%"></div>
+<div data-name="B" style="width: 40px"></div>"#)?
+    let decls = style_decls(doc, id_named(doc, "A")?, "background")
+    let want = [
+        Decl { prop: "background", value: "linear-gradient(#f00, #00f)" },
+        Decl { prop: "background-size", value: "50% 50%" },
+    ]
+    assert decls.len() == want.len()
+    for i in 0..want.len() { assert decls[i] == want[i] }
+    assert style_decls(doc, id_named(doc, "B")?, "background").len() == 0
+}
+
+test "the colours written out in styles are found" {
+    expect_list(colour_literals("color: #FFF; background: rgb(1, 2, 3); border: 1px solid var(--border); fill: rgba(0,0,0,var(--a)); x: #12; y: oklch(0.5 0.1 20)"), ["#FFF", "rgb(1, 2, 3)", "oklch(0.5 0.1 20)"])
+    expect_list(style_attrs(r#"<div style="a: 1"><p style='b: 2'>x</p></div>"#), ["a: 1", "b: 2"])
+}

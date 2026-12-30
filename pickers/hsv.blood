@@ -1,0 +1,101 @@
+namespace pickers
+
+// Colours as hue, saturation and brightness, which the colour picker's square and bars move along.
+
+/// Hue in degrees, 0 to 360; the rest 0 to 1.
+@derive(Copy, Eq, Show)
+struct Hsv {
+    hue: f32 = 0.0
+    sat: f32 = 0.0
+    val: f32 = 0.0
+    alpha: f32 = 1.0
+}
+
+fn clamp01(x: f32) -> f32 { x.max(0.0).min(1.0) }
+
+/// To hundredths, what the square and the opacity move by.
+fn round_step(x: f32) -> f32 { clamp01(std.f32.round(x * 100.0) / 100.0) }
+
+/// The channels of a hue at full saturation and brightness, 0 to 1.
+fn hue_channels(hue: f32) -> [f32; 3] {
+    let h = hue - std.f32.floor(hue / 360.0) * 360.0
+    let sixth = h / 60.0
+    let mid = 1.0 - std.f32.abs(sixth - std.f32.floor(sixth / 2.0) * 2.0 - 1.0)
+    if h < 60.0 { [1.0, mid, 0.0] }
+    else if h < 120.0 { [mid, 1.0, 0.0] }
+    else if h < 180.0 { [0.0, 1.0, mid] }
+    else if h < 240.0 { [0.0, mid, 1.0] }
+    else if h < 300.0 { [mid, 0.0, 1.0] }
+    else { [1.0, 0.0, mid] }
+}
+
+fn channel_byte(x: f32) -> u8 { std.f32.round(clamp01(x) * 255.0).to_u8() }
+
+fn hsv_color(c: Hsv) -> design.Color {
+    let full = hue_channels(c.hue)
+    let r = c.val * (1.0 - c.sat + c.sat * full[0])
+    let g = c.val * (1.0 - c.sat + c.sat * full[1])
+    let b = c.val * (1.0 - c.sat + c.sat * full[2])
+    design.Color { r: channel_byte(r), g: channel_byte(g), b: channel_byte(b), a: channel_byte(c.alpha) }
+}
+
+fn color_hsv(c: design.Color) -> Hsv {
+    let r = c.r.to_f32() / 255.0
+    let g = c.g.to_f32() / 255.0
+    let b = c.b.to_f32() / 255.0
+    let top = r.max(g).max(b)
+    let delta = top - r.min(g).min(b)
+    let hue: f32 = 0.0
+    if delta > 0.0 {
+        hue = 60.0 * (if top == r { (g - b) / delta } else if top == g { (b - r) / delta + 2.0 } else { (r - g) / delta + 4.0 })
+        if hue < 0.0 { hue += 360.0 }
+    }
+    Hsv { hue, sat: if top > 0.0 { delta / top } else { 0.0 }, val: top, alpha: c.a.to_f32() / 255.0 }
+}
+
+/// A new colour in place of `was`: greys keep its hue, and black its saturation too.
+fn hsv_after(was: Hsv, color: design.Color) -> Hsv {
+    let to = color_hsv(color)
+    if to.sat == 0.0 || to.val == 0.0 { to.hue = was.hue }
+    if to.val == 0.0 { to.sat = was.sat }
+    to
+}
+
+/// What the keys move.
+@derive(Copy, Eq, Show)
+enum Part { Sat, Val, Hue, Alpha }
+
+/// The colour after a key on a part, and the part it moved: arrows on the other axis of the square go to that one.
+/// `.None` for other keys.
+fn hsv_key(was: Hsv, part: Part, key: ui.KeyIn, shift: bool) -> Option<(Hsv, Part)> {
+    let on = part
+    if part == .Sat || part == .Val {
+        match key {
+            .Up | .Down | .PageUp | .PageDown => on = .Val
+            .Left | .Right => on = .Sat
+            _ => {}
+        }
+    }
+    let (step, page, end) = if on == .Hue { (1.0f32, 10.0f32, 360.0f32) } else { (0.01f32, 0.1f32, 1.0f32) }
+    let by = if shift { page } else { step }
+    let at = match on { .Sat => was.sat, .Val => was.val, .Hue => was.hue, .Alpha => was.alpha }
+    let to = match key {
+        .Right | .Up => at + by
+        .Left | .Down => at - by
+        .PageUp => at + page
+        .PageDown => at - page
+        .Home => 0.0
+        .End => end
+        _ => return .None
+    }
+    .Some((hsv_with(was, on, to.max(0.0).min(end)), on))
+}
+
+fn hsv_with(was: Hsv, part: Part, x: f32) -> Hsv {
+    match part {
+        .Sat => Hsv { sat: x, ..was }
+        .Val => Hsv { val: x, ..was }
+        .Hue => Hsv { hue: x, ..was }
+        .Alpha => Hsv { alpha: x, ..was }
+    }
+}

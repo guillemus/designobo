@@ -1,0 +1,349 @@
+icon 0 0 cbf29ce484222325
+icon 1 2804 f4392c8a522fa491
+icon 2 308 368170d7a4d864c7
+icon 3 449 64de67ac0ee34217
+icon 4 365 e270064c818e9a0f
+icon 5 245 121bb52523545545
+icon 6 300 edbe73a4d8cc2053
+icon 7 216 c1097cd8a38264f7
+icon 8 243 faa26809024aa5d9
+icon 9 304 c029a2b0cb19300
+icon 10 303 3cfcb65e0db394bb
+icon 11 220 c4c2bf60efcff498
+icon 12 221 3036ab9474405303
+icon 13 756 92b0a60027b445c2
+icon 14 350 88157d628d34793d
+icon 15 397 7f3e5cdfa464c3d9
+icon 16 272 f0e9f861bfabdf01
+icon 17 272 e33062020ad56261
+icon 18 409 a39bed5c1a00438d
+icon 19 308 4cc39ae992f332e0
+icon 20 365 eddff2739c546033
+icon 21 326 cbbe7cfe95aa16da
+icon 22 351 4a78e507278cceeb
+icon 23 223 439e58e311fed29d
+icon 24 247 d13fe80b4126c547
+icon 25 346 b772f6a2e4cbce94
+icon 26 248 d7c21c6b6ef625aa
+icon 27 222 beabaf3ae5584bda
+icon 28 410 b1c7161cc188c89f
+icon 29 286 59b049df09a1a54f
+icon 30 360 d1af702366bb0df
+icon 31 556 23778c82cc3b952a
+icon 32 564 4f563197b474da9c
+icon 33 264 cd0a7e63c230ac59
+icon 34 326 cd5dde53f63e2914
+icon 35 347 672f0866dceb4735
+icon 36 368 b8a12053a4dfb4a1
+icon 37 427 367d5f74ac2516db
+icon 38 407 1a3ff779728717a6
+icon 39 271 959287e579665cda
+icon 40 216 bb8f8140541f3bc9
+icon 41 284 1fe6421b1ad79b48
+icon 42 369 8eabe2ad317ef934
+icon 43 264 69adbe402b1fb078
+icon 44 293 5f6dbb7a032bf3ea
+icon 45 334 35e6613c3e169ace
+icon 46 466 c8e24f7af3d49b43
+icon 47 431 a14b2e89a82bce0
+icon 48 288 56ca3be6194fcf8a
+icon 49 276 f1b404e69b992762
+icon 50 290 4caa80f35195db42
+icon 51 549 f04c12821350460c
+icon 52 279 6a2556ad7a082a8c
+icon 53 308 aa2c2894f0cf673a
+icon 54 324 2e62c4817e0e955f
+icon 55 367 bc0d0f79ac197d06
+icon 56 392 9900d3b45ee5c0ac
+icon 57 560 82c63eeec452d578
+icon 58 292 7f346415b3ce7261
+icon 59 295 ed9d834463760f07
+icon 60 446 24274ce165521973
+icon 61 413 46d4eb1d4a4eaff3
+icon 62 324 6533b26d72784c82
+surface 0 0.0.0.0 0.0.0.0 0 0 0 0 0.0.0.0
+surface 1 25.26.29.255 54.58.66.255 41400000 0 41400000 42000000 0.0.0.70
+surface 2 41.45.51.255 54.58.66.255 41000000 0 41400000 42000000 0.0.0.77
+surface 3 41.45.51.255 54.58.66.255 41000000 0 41400000 42200000 0.0.0.90
+surface 4 34.37.42.255 54.58.66.255 41000000 0 0 0 0.0.0.0
+surface 5 25.26.29.255 0.0.0.0 0 0 0 0 0.0.0.0
+surface 6 41.45.51.255 54.58.66.255 41100000 0 41000000 41a00000 0.0.0.90
+surface 7 16.18.21.255 0.0.0.0 40c00000 0 40800000 41400000 0.0.0.90
+surface 8 34.37.42.255 54.58.66.255 40c00000 0 0 0 0.0.0.0
+color 0.0.0.0 0.0.0.77 0.0.0.0
+color 0.0.0.0 0.0.0.77 0.0.0.0
+color 0.0.0.0 0.0.0.77 0.0.0.0
+color 0.0.0.0 0.0.0.77 0.0.0.0
+color 0.0.0.0 0.0.0.77 0.0.0.0
+color 0.0.0.0 0.0.0.77 0.0.0.0
+color 0.0.0.0 0.0.0.77 0.0.0.0
+color 255.255.255.255 255.255.255.77 255.255.255.0
+color 255.255.255.255 255.255.255.77 255.255.255.0
+color 255.255.255.255 255.255.255.77 255.255.255.25
+color 255.255.255.255 255.255.255.77 255.255.255.127
+color 255.255.255.255 255.255.255.77 255.255.255.254
+color 255.255.255.255 255.255.255.77 255.255.255.255
+color 255.255.255.255 255.255.255.77 255.255.255.255
+color 18.52.86.69 18.52.86.77 18.52.86.0
+color 18.52.86.69 18.52.86.77 18.52.86.0
+color 18.52.86.69 18.52.86.77 18.52.86.6
+color 18.52.86.69 18.52.86.77 18.52.86.34
+color 18.52.86.69 18.52.86.77 18.52.86.68
+color 18.52.86.69 18.52.86.77 18.52.86.69
+color 18.52.86.69 18.52.86.77 18.52.86.69
+color 255.128.1.0 255.128.1.77 255.128.1.0
+color 255.128.1.0 255.128.1.77 255.128.1.0
+color 255.128.1.0 255.128.1.77 255.128.1.0
+color 255.128.1.0 255.128.1.77 255.128.1.0
+color 255.128.1.0 255.128.1.77 255.128.1.0
+color 255.128.1.0 255.128.1.77 255.128.1.0
+color 255.128.1.0 255.128.1.77 255.128.1.0
+inset 4089999a 40b9999a 42c2cccd 418d3333 3eb851ec
+type 41600000 41a80000
+type 41180000 41640000
+type 41a80000 41fc0000
+type 41300000 41800000
+type 41180000 415d1746
+type 41a80000 41f45d17
+type 41400000 41900000
+type 41180000 41640000
+type 41a80000 41fc0000
+type 41500000 41a00000
+type 41180000 4169d89e
+type 41a80000 42013b14
+type 41800000 41c00000
+type 41180000 41640000
+type 41a80000 41fc0000
+type 41b00000 41e00000
+type 41180000 4141745d
+type 41a80000 41d5d174
+type 41e00000 42080000
+type 41180000 41389249
+type 41a80000 41cc0000
+type 42700000 42700000
+type 41180000 41180000
+type 41a80000 41a80000
+tone 244.245.247.255 244.245.247.255 1.2.3.4
+tone 185.190.200.255 185.190.200.255 1.2.3.4
+tone 133.139.150.255 133.139.150.255 1.2.3.4
+tone 95.101.111.255 95.101.111.255 1.2.3.4
+tone 13.153.255.255 13.153.255.255 1.2.3.4
+tone 243.154.139.255 243.154.139.255 1.2.3.4
+tone 255.210.48.255 255.210.48.255 1.2.3.4
+tone 255.255.255.255 255.255.255.255 1.2.3.4
+tone 25.26.29.255 25.26.29.255 1.2.3.4
+weight 400
+text 0 0||||||
+text 0 0||||||
+text 0 0||||||
+text 1 40fdddde|…|…|a|a|a|a
+text 1 40c77777|…|a|a|a|a|a
+text 1 42080000|…|…|…|a|a|a
+text 2 425b851f|…|…|S…|Settings|Settings|Settings
+text 2 422c7ae2|…|…|S…|Settings|Settings|Settings
+text 2 436b3334|…|…|…|…|S…|Settings
+text 3 432c5d04|…|…|…|Move t…|Move to anothe…|Move to another project…
+text 3 43076da8|…|…|M…|Move to…|Move to another proj…|Move to another project…
+text 3 4438acce|…|…|…|…|M…|Move to an…
+text 4 43431112|…|…|…|  space…|  spaces   betwe…|  spaces   between and after   
+text 4 43194445|…|…|  s…|  spaces…|  spaces   between a…|  spaces   between and after   
+text 4 44510001|…|…|…|…|  s…|  spaces   b…
+text 5 432e828f|…|…|n…|nbsp…|nbsp  and wide…|nbsp  and wide　　spaces
+text 5 43091d70|…|…|n…|nbsp  an…|nbsp  and wide　　s…|nbsp  and wide　　spaces
+text 5 443af999|…|…|…|…|n…|nbsp  and…
+text 6 433552c4|…|…|A…|Añadir…|Añadir página n…|Añadir página nueva, señor
+text 6 430e77e3|…|…|A…|Añadir p…|Añadir página nueva…|Añadir página nueva, señor
+text 6 44424665|…|…|…|…|A…|Añadir pági…
+text 7 42866666|…|…|日…|日本語のテ…|日本語のテキスト|日本語のテキスト
+text 7 42533332|…|…|日…|日本語のテキスト|日本語のテキスト|日本語のテキスト
+text 7 438fffff|…|…|…|…|日…|日本語のテキスト
+text 8 42d081b4|…|…|م…|مرحبا…|مرحبا بالعالم|مرحبا بالعالم
+text 8 42a3d3a0|…|…|م…|مرحبا با…|مرحبا بالعالم|مرحبا بالعالم
+text 8 43df6666|…|…|…|…|م…|مرحبا بالع…
+text 9 429845f9|…|…|T…|Tab	an…|Tab	and
+line|Tab	and
+line
+text 9 426f4962|…|…|Ta…|Tab	and
+line|Tab	and
+line|Tab	and
+line
+text 9 43a32666|…|…|…|…|T…|Tab	and
+line
+text 10 430e206a|…|…|E…|Emoji…|Emoji 👩‍👩‍👧 and…|Emoji 👩‍👩‍👧 and 🇪🇸 flags
+text 10 42df5782|…|…|E…|Emoji 👩‍👩‍👧…|Emoji 👩‍👩‍👧 and 🇪🇸 flags|Emoji 👩‍👩‍👧 and 🇪🇸 flags
+text 10 4418474d|…|…|…|…|E…|Emoji 👩‍👩‍👧 an…
+text 11 43d95c94|…|…|A…|A long…|A longer line of…|A longer line of the app's own text that never fits in a narro…
+text 11 43aac8be|…|…|A l…|A longer l…|A longer line of the a…|A longer line of the app's own text that never fits in a narrow panel
+text 11 44e8e331|…|…|…|…|A…|A longer lin…
+weight 500
+text 0 0||||||
+text 0 0||||||
+text 0 0||||||
+text 1 41015c29|…|…|a|a|a|a
+text 1 40cb47ae|…|a|a|a|a|a
+text 1 420a9999|…|…|…|a|a|a
+text 2 425ee147|…|…|S…|Settings|Settings|Settings
+text 2 422f1eb8|…|…|S…|Settings|Settings|Settings
+text 2 436ecccc|…|…|…|…|S…|Settings
+text 3 432dba74|…|…|…|Move t…|Move to anothe…|Move to another project…
+text 3 43088036|…|…|M…|Move to…|Move to another pro…|Move to another project…
+text 3 443a2333|…|…|…|…|M…|Move to an…
+text 4 4344ad3c|…|…|…|  space…|  spaces   betwe…|  spaces   between and after   
+text 4 431a881d|…|…|  s…|  spaces…|  spaces   between a…|  spaces   between and after   
+text 4 4452b99b|…|…|…|…|  s…|  spaces   b…
+text 5 4330606d|…|…|n…|nbsp…|nbsp  and wide…|nbsp  and wide　　spaces
+text 5 430a94e8|…|…|n…|nbsp  an…|nbsp  and wide　　s…|nbsp  and wide　　spaces
+text 5 443cf99a|…|…|…|…|n…|nbsp  and…
+text 6 4337fbbc|…|…|A…|Añadir…|Añadir página…|Añadir página nueva, señor
+text 6 43108eef|…|…|A…|Añadir p…|Añadir página nuev…|Añadir página nueva, señor
+text 6 44452000|…|…|…|…|A…|Añadir pági…
+text 7 42866666|…|…|日…|日本語のテ…|日本語のテキスト|日本語のテキスト
+text 7 42533332|…|…|日…|日本語のテキスト|日本語のテキスト|日本語のテキスト
+text 7 438fffff|…|…|…|…|日…|日本語のテキスト
+text 8 42d063d6|…|…|م…|مرحبا…|مرحبا بالعالم|مرحبا بالعالم
+text 8 42a3bc28|…|…|م…|مرحبا با…|مرحبا بالعالم|مرحبا بالعالم
+text 8 43df4666|…|…|…|…|م…|مرحبا بالع…
+text 9 429a53a0|…|…|T…|Tab	an…|Tab	and
+line|Tab	and
+line
+text 9 42728369|…|…|Ta…|Tab	and
+line|Tab	and
+line|Tab	and
+line
+text 9 43a55999|…|…|…|…|T…|Tab	and
+line
+text 10 430f7dda|…|…|E…|Emoji…|Emoji 👩‍👩‍👧 and…|Emoji 👩‍👩‍👧 and 🇪🇸 flags
+text 10 42e17ca0|…|…|E…|Emoji 👩‍👩‍👧…|Emoji 👩‍👩‍👧 and 🇪🇸 flags|Emoji 👩‍👩‍👧 and 🇪🇸 flags
+text 10 4419bdb3|…|…|…|…|E…|Emoji 👩‍👩‍👧 an…
+text 11 43dbf81e|…|…|A…|A long…|A longer line of…|A longer line of the app's own text that never fits in a narr…
+text 11 43acd53c|…|…|A…|A longer l…|A longer line of the a…|A longer line of the app's own text that never fits in a narrow panel
+text 11 44ebae69|…|…|…|…|A…|A longer lin…
+weight 600
+text 0 0||||||
+text 0 0||||||
+text 0 0||||||
+text 1 4102da75|…|…|a|a|a|a
+text 1 40cda06e|…|a|a|a|a|a
+text 1 420c3334|…|…|…|a|a|a
+text 2 4260a741|…|…|S…|Settings|Settings|Settings
+text 2 4230836a|…|…|S…|Settings|Settings|Settings
+text 2 4370b334|…|…|…|…|S…|Settings
+text 3 432e6da9|…|…|…|Move t…|Move to anothe…|Move to another project…
+text 3 43090d05|…|…|M…|Move to…|Move to another pro…|Move to another project…
+text 3 443ae335|…|…|…|…|M…|Move to an…
+text 4 43457850|…|…|…|  space…|  spaces   betwe…|  spaces   between and after   
+text 4 431b27ac|…|…|  s…|  spaces…|  spaces   between a…|  spaces   between and after   
+text 4 44539331|…|…|…|…|  s…|  spaces   b…
+text 5 43315258|…|…|n…|nbsp…|nbsp  and wide…|nbsp  and wide　　spaces
+text 5 430b52fc|…|…|n…|nbsp  an…|nbsp  and wide　　s…|nbsp  and wide　　spaces
+text 5 443dfccc|…|…|…|…|n…|nbsp  and…
+text 6 43397a06|…|…|A…|Añadir…|Añadir página…|Añadir página nueva, señor
+text 6 4311bb4e|…|…|A…|Añadir p…|Añadir página nuev…|Añadir página nueva, señor
+text 6 4446b998|…|…|…|…|A…|Añadir pági…
+text 7 42866666|…|…|日…|日本語のテ…|日本語のテキスト|日本語のテキスト
+text 7 42533332|…|…|日…|日本語のテキスト|日本語のテキスト|日本語のテキスト
+text 7 438fffff|…|…|…|…|日…|日本語のテキスト
+text 8 42d051eb|…|…|م…|مرحبا…|مرحبا بالعالم|مرحبا بالعالم
+text 8 42a3ae14|…|…|م…|مرحبا با…|مرحبا بالعالم|مرحبا بالعالم
+text 8 43df3332|…|…|…|…|م…|مرحبا بالع…
+text 9 429b7259|…|…|T…|Tab	an…|Tab	and
+line|Tab	and
+line
+text 9 427445f9|…|…|Ta…|Tab	and
+line|Tab	and
+line|Tab	and
+line
+text 9 43a68ccd|…|…|…|…|T…|Tab	and
+line
+text 10 43103a03|…|…|E…|Emoji…|Emoji 👩‍👩‍👧 and…|Emoji 👩‍👩‍👧 and 🇪🇸 flags
+text 10 42e2a44e|…|…|E…|Emoji 👩‍👩‍👧…|Emoji 👩‍👩‍👧 and 🇪🇸 flags|Emoji 👩‍👩‍👧 and 🇪🇸 flags
+text 10 441a874d|…|…|…|…|E…|Emoji 👩‍👩‍👧 an…
+text 11 43dd588b|…|…|A…|A long…|A longer line of…|A longer line of the app's own text that never fits in a narr…
+text 11 43adea24|…|…|A…|A longer l…|A longer line of the a…|A longer line of the app's own text that never fits in a narrow panel
+text 11 44ed2802|…|…|…|…|A…|A longer lin…
+weight 650
+text 0 0||||||
+text 0 0||||||
+text 0 0||||||
+text 1 4103999a|…|…|a|a|a|a
+text 1 40ceccce|…|a|a|a|a|a
+text 1 420d0001|…|…|…|a|a|a
+text 2 4261d1ec|…|…|S…|Settings|Settings|Settings
+text 2 42316e15|…|…|S…|Settings|Settings|Settings
+text 2 4371f334|…|…|…|…|S…|Settings
+text 3 432ee51e|…|…|…|Move t…|Move to anothe…|Move to another project…
+text 3 43096ae1|…|…|M…|Move to…|Move to another pro…|Move to another project…
+text 3 443b6333|…|…|…|…|M…|Move to an…
+text 4 4345feba|…|…|…|  space…|  spaces   betwe…|  spaces   between and after   
+text 4 431b9149|…|…|  s…|  spaces…|  spaces   between a…|  spaces   between and after   
+text 4 44542335|…|…|…|…|  s…|  spaces   b…
+text 5 4331f69d|…|…|n…|nbsp…|nbsp  and wide…|nbsp  and wide　　spaces
+text 5 430bd40e|…|…|n…|nbsp  an…|nbsp  and wide　　s…|nbsp  and wide　　spaces
+text 5 443eaccd|…|…|…|…|n…|nbsp  and…
+text 6 433a570b|…|…|…|Añadir…|Añadir página…|Añadir página nueva, señor
+text 6 431268f6|…|…|A…|Añadir p…|Añadir página nuev…|Añadir página nueva, señor
+text 6 4447a667|…|…|…|…|A…|Añadir pági…
+text 7 42866666|…|…|日…|日本語のテ…|日本語のテキスト|日本語のテキスト
+text 7 42533332|…|…|日…|日本語のテキスト|日本語のテキスト|日本語のテキスト
+text 7 438fffff|…|…|…|…|日…|日本語のテキスト
+text 8 42d045f8|…|…|م…|مرحبا…|مرحبا بالعالم|مرحبا بالعالم
+text 8 42a3a4b0|…|…|م…|مرحبا با…|مرحبا بالعالم|مرحبا بالعالم
+text 8 43df2665|…|…|…|…|م…|مرحبا بالع…
+text 9 429c1f94|…|…|T…|Tab	an…|Tab	and
+line|Tab	and
+line
+text 9 42755631|…|…|Ta…|Tab	and
+li…|Tab	and
+line|Tab	and
+line
+text 9 43a74667|…|…|…|…|T…|Tab	and
+line
+text 10 4310a885|…|…|E…|Emoji…|Emoji 👩‍👩‍👧 and…|Emoji 👩‍👩‍👧 and 🇪🇸 flags
+text 10 42e351f5|…|…|E…|Emoji 👩‍👩‍👧…|Emoji 👩‍👩‍👧 and 🇪🇸 flags|Emoji 👩‍👩‍👧 and 🇪🇸 flags
+text 10 441afdb3|…|…|…|…|E…|Emoji 👩‍👩‍👧 an…
+text 11 43de3709|…|…|…|A long…|A longer line of…|A longer line of the app's own text that never fits in a narr…
+text 11 43ae98f5|…|…|A…|A longer…|A longer line of the a…|A longer line of the app's own text that never fits in a narrow panel
+text 11 44ee1665|…|…|…|…|A…|A longer lin…
+weight 700
+text 0 0||||||
+text 0 0||||||
+text 0 0||||||
+text 1 41048889|…|…|a|a|a|a
+text 1 40d04445|…|a|a|a|a|a
+text 1 420e0000|…|…|…|a|a|a
+text 2 4263147c|…|…|S…|Settings|Settings|Settings
+text 2 42326b86|…|…|S…|Settings|Settings|Settings
+text 2 43734cce|…|…|…|…|S…|Settings
+text 3 432f658e|…|…|…|Move t…|Move to anothe…|Move to another project…
+text 3 4309cfcb|…|…|M…|Move to…|Move to another pro…|Move to another project…
+text 3 443beccf|…|…|…|…|M…|Move to an…
+text 4 43469112|…|…|…|  space…|  spaces   betw…|  spaces   between and after   
+text 4 431c0445|…|…|  s…|  spaces…|  spaces   between a…|  spaces   between and after   
+text 4 4454c001|…|…|…|…|  s…|  spaces   b…
+text 5 4332a3d7|…|…|n…|nbsp…|nbsp  and wide…|nbsp  and wide　　spaces
+text 5 430c5c29|…|…|n…|nbsp  an…|nbsp  and wide　　s…|nbsp  and wide　　spaces
+text 5 443f6667|…|…|…|…|n…|nbsp  and…
+text 6 433b57e6|…|…|…|Añadir…|Añadir página…|Añadir página nueva, señor
+text 6 431332c7|…|…|A…|Añadir p…|Añadir página nuev…|Añadir página nueva, señor
+text 6 4448b99b|…|…|…|…|A…|Añadir pági…
+text 7 42866666|…|…|日…|日本語のテ…|日本語のテキスト|日本語のテキスト
+text 7 42533332|…|…|日…|日本語のテキスト|日本語のテキスト|日本語のテキスト
+text 7 438fffff|…|…|…|…|日…|日本語のテキスト
+text 8 42d03a06|…|…|م…|مرحبا…|مرحبا بالعالم|مرحبا بالعالم
+text 8 42a39b4e|…|…|م…|مرحبا با…|مرحبا بالعالم|مرحبا بالعالم
+text 8 43df1998|…|…|…|…|م…|مرحبا بالع…
+text 9 429ce4b3|…|…|T…|Tab	an…|Tab	and
+line|Tab	and
+line
+text 9 42768bf4|…|…|Ta…|Tab	and
+li…|Tab	and
+line|Tab	and
+line
+text 9 43a8199b|…|…|…|…|T…|Tab	and
+line
+text 10 431128f1|…|…|E…|Emoji…|Emoji 👩‍👩‍👧 and…|Emoji 👩‍👩‍👧 and 🇪🇸 flags
+text 10 42e41bc4|…|…|E…|Emoji 👩‍👩‍👧…|Emoji 👩‍👩‍👧 and 🇪🇸 flags|Emoji 👩‍👩‍👧 and 🇪🇸 flags
+text 10 441b874c|…|…|…|…|E…|Emoji 👩‍👩‍👧 an…
+text 11 43df2bf1|…|…|…|A long…|A longer line of…|A longer line of the app's own text that never fits in a narr…
+text 11 43af5962|…|…|A…|A longer…|A longer line of the a…|A longer line of the app's own text that never fits in a narrow panel
+text 11 44ef1ccc|…|…|…|…|A…|A longer lin…

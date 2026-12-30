@@ -1,0 +1,57 @@
+namespace design
+
+/// `html` with the px lengths of its style attributes scaled as a text of size `from` becomes one
+/// of size `to`. Headings of the one become headings of the other.
+pub fn lengths_scaled(html: str, from: f64, to: f64) -> str {
+    let mark = "style=\""
+    let b: [u8] = html
+    let out = std.text.Builder.new()
+    let done: u64 = 0
+    while true {
+        let at = std.text.find_from(html, mark, done) ?? { break }
+        let start = at + mark.len()
+        let end = start
+        while end < b.len() && b[end] != '"' { end += 1 }
+        if end == b.len() { break }
+        out.push_str(html[done..start])
+        out.push_str(declarations_scaled(html[start..end], from, to))
+        done = end
+    }
+    out.push_str(html[done..html.len()])
+    move out.finish()
+}
+
+priv fn declarations_scaled(css: str, from: f64, to: f64) -> str {
+    let b: [u8] = css
+    let out = std.text.Builder.new()
+    let done: u64 = 0
+    let i: u64 = 0
+    while i < b.len() {
+        let in_word = i > 0 && (is_word_char(b[i - 1]) || b[i - 1] == '#')
+        let end = i
+        while end < b.len() && (b[end] == '.' || (b[end] >= '0' && b[end] <= '9')) { end += 1 }
+        let is_px = end + 1 < b.len() && b[end] == 'p' && b[end + 1] == 'x'
+        if in_word || end == i || !is_px {
+            i = std.num.max(end, i + 1)
+            continue
+        }
+        out.push_str(css[done..i])
+        out.push_str(css_format_number(length_scaled(css_number(css[i..end]) ?? 0.0, from, to)))
+        done = end
+        i = end
+    }
+    out.push_str(css[done..css.len()])
+    move out.finish()
+}
+
+priv fn is_word_char(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '_' || c == '.' }
+
+/// Whole px, but for lengths so small that rounding would show.
+priv const SMALL_LENGTH: f64 = 8.0
+
+priv fn length_scaled(length: f64, from: f64, to: f64) -> f64 {
+    let level = heading_level(length, from)
+    if level > 0 { return heading_size(level, to) }
+    let scaled = length * to / from
+    if scaled >= SMALL_LENGTH { std.f64.round(scaled) } else { std.f64.round(scaled * 10.0) / 10.0 }
+}

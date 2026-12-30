@@ -1,0 +1,220 @@
+namespace shell
+
+// Drives a hidden window as a person would: the events go through AppKit's queue, so all that
+// happens to a real click happens to these. The next `turn` gets them.
+
+/// A clock that only runs when told, and a clipboard apart from the user's.
+pub fn Shell.script_start(mut s: Shell, now_ns: u64) needs { Native } {
+    s.clock = .Some(now_ns)
+    Native.test_clock(true, now_ns)
+    Native.clip_private(true)
+}
+
+pub fn Shell.script_end(mut s: Shell) needs { Native } {
+    s.clock = .None
+    Native.test_clock(false, 0)
+    Native.clip_private(false)
+}
+
+/// Runs the clock forward. Call it once a frame, such as 1/60 s.
+pub fn Shell.script_advance(mut s: Shell, seconds: f64) needs { Native } {
+    let now = (s.clock ?? 0) + (seconds * 1e9).to_u64()
+    s.clock = .Some(now)
+    Native.test_clock(true, now)
+}
+
+/// Whether ui or the app still moves, by the last `show`.
+pub fn Shell.is_moving(s: Shell) -> bool { s.moving }
+
+priv fn button_code(button: Button) -> u32 {
+    match button { .Left => 0, .Right => 1, .Middle => 2, .Back => 3, .Forward => 4 }
+}
+
+pub fn script_move(x: f32, y: f32, mods: ui.Mods) needs { Native } { Native.test_mouse(0, 0, x, y, mod_bits(mods), 0) }
+
+pub fn script_down(x: f32, y: f32, button: Button, mods: ui.Mods, clicks: u32) needs { Native } {
+    Native.test_mouse(1, button_code(button), x, y, mod_bits(mods), clicks)
+}
+
+/// A move with the button down.
+pub fn script_drag(x: f32, y: f32, button: Button, mods: ui.Mods) needs { Native } {
+    Native.test_mouse(3, button_code(button), x, y, mod_bits(mods), 1)
+}
+
+pub fn script_up(x: f32, y: f32, button: Button, mods: ui.Mods, clicks: u32) needs { Native } {
+    Native.test_mouse(2, button_code(button), x, y, mod_bits(mods), clicks)
+}
+
+pub fn script_click(x: f32, y: f32, button: Button, mods: ui.Mods) needs { Native } {
+    script_move(x, y, mods)
+    script_down(x, y, button, mods, 1)
+    script_up(x, y, button, mods, 1)
+}
+
+/// In points if precise, else in lines. phase: `None` for a mouse's wheel.
+pub fn script_wheel(x: f32, y: f32, dx: f32, dy: f32, precise: bool, phase: Phase, momentum: bool, mods: ui.Mods) needs { Native } {
+    Native.test_wheel(x, y, dx, dy, mod_bits(mods), precise, phase_code(phase), momentum)
+}
+
+pub fn script_pinch(x: f32, y: f32, amount: f32, phase: Phase) needs { Native } { Native.test_pinch(x, y, amount, phase_code(phase)) }
+
+priv fn phase_code(phase: Phase) -> u32 {
+    match phase { .None => 0, .Began => 1, .Changed => 2, .Ended => 3, .Cancelled => 4 }
+}
+
+/// A key press and release. chars: what it types with these modifiers.
+pub fn script_key(key: ui.KeyIn, mods: ui.Mods) needs { Native } {
+    script_key_down(key, mods, false)
+    script_key_up(key, mods)
+}
+
+pub fn script_key_down(key: ui.KeyIn, mods: ui.Mods, repeat: bool) needs { Native } {
+    let (code, chars, base) = key_codes(key, mods)
+    Native.test_key(true, code, bytes_of(chars), bytes_of(base), mod_bits(mods), repeat)
+}
+
+pub fn script_key_up(key: ui.KeyIn, mods: ui.Mods) needs { Native } {
+    let (code, chars, base) = key_codes(key, mods)
+    Native.test_key(false, code, bytes_of(chars), bytes_of(base), mod_bits(mods), false)
+}
+
+/// The window gets the keyboard, or another app takes it.
+pub fn script_focus(on: bool) needs { Native } { Native.test_focus(on) }
+
+/// Holds or releases modifiers alone.
+pub fn script_mods(mods: ui.Mods) needs { Native } { Native.test_mods(mod_bits(mods)) }
+
+/// Types a text, a key for each character.
+pub fn script_type(text: str) needs { Native } {
+    for c in text.chars() {
+        if c == '\n' { script_key(.Enter, ui.Mods {}); continue }
+        let typed = char_text(c)
+        let lower = typed.lower()
+        let code = key_code_of(lower)
+        let mods: u32 = if lower != typed { 2 } else { 0 }
+        Native.test_key(true, code, bytes_of(typed), bytes_of(typed), mods, false)
+        Native.test_key(false, code, bytes_of(typed), bytes_of(typed), mods, false)
+    }
+}
+
+/// What an input method does while it composes, and `script_commit` when it's done.
+pub fn script_compose(text: str, from: u32, len: u32) needs { Native } { Native.test_compose(bytes_of(text), from, len, false) }
+
+pub fn script_commit(text: str) needs { Native } { Native.test_compose(bytes_of(text), 0, 0, true) }
+
+/// Opens a `designobo://` link, or a file by its path, as Finder or a browser would.
+pub fn script_open(url: str) needs { Native } { Native.test_open_url(bytes_of(url)) }
+
+/// Something dragged over the window. Returns whether the window says it takes it.
+pub fn script_drag_over(x: f32, y: f32, files: [str], text: str) -> bool needs { Native } {
+    Native.test_drop(0, x, y, joined(files), bytes_of(text)) != 0
+}
+
+pub fn script_drag_leave() needs { Native } { let _ = Native.test_drop(1, 0.0, 0.0, [], []) }
+
+pub fn script_drop(x: f32, y: f32, files: [str], text: str) -> bool needs { Native } {
+    Native.test_drop(2, x, y, joined(files), bytes_of(text)) != 0
+}
+
+/// What `drag_out` would have taken out of the window.
+pub fn script_dragged_out() -> Vec<str> needs { Native } {
+    let out = Vec.filled<u8>(65536, 0)
+    let len = Native.test_drag_items(mut out)
+    split_nul(out[0..std.num.min(len, 65536)])
+}
+
+@derive(Copy, Eq, Show)
+pub enum MenuPick { Missing, Disabled, Picked }
+
+/// Picks an item of the menu bar by its title.
+pub fn script_menu(title: str) -> MenuPick needs { Native } {
+    match Native.test_menu(bytes_of(title)) { 0 => .Missing, 1 => .Disabled, _ => .Picked }
+}
+
+/// What the file panels opened from now on answer; none for Cancel.
+pub fn script_pick_files(paths: [str]) needs { Native } { Native.test_pick(joined(paths)) }
+
+pub fn script_close() needs { Native } { Native.test_close(false) }
+
+pub fn script_quit() needs { Native } { Native.test_close(true) }
+
+/// Resizes the window's content.
+pub fn script_resize(w: f32, h: f32) needs { Native } { Native.test_size(w, h) }
+
+/// The frame shown, as RGBA rows from the top.
+pub struct Pixels {
+    pub w: u64
+    pub h: u64
+    pub rgba: Vec<u8>
+}
+
+pub fn Shell.pixels(s: Shell) -> Option<Pixels> needs { ui.WindowHost } {
+    let size = s.window.pixel_size()
+    let (w, h) = (size.w.to_u64(), size.h.to_u64())
+    let rgba = Vec.filled<u8>(w * h * 4, 0)
+    if w == 0 || h == 0 || s.window.read_pixels(mut rgba) == 0 { return .None }
+    let i: u64 = 0
+    while i < rgba.len() {
+        rgba.swap(i, i + 2)
+        i += 4
+    }
+    .Some(Pixels { w, h, rgba })
+}
+
+pub fn Pixels.at(p: Pixels, x: u64, y: u64) -> [u8; 4] {
+    let i = (y * p.w + x) * 4
+    [p.rgba[i], p.rgba[i + 1], p.rgba[i + 2], p.rgba[i + 3]]
+}
+
+/// The CPU time the process has used.
+pub fn cpu_ns() -> u64 needs { Native } { Native.test_cpu_ns() }
+
+priv fn key_code_of(c: str) -> u32 {
+    match c {
+        "a" => 0, "s" => 1, "d" => 2, "f" => 3, "h" => 4, "g" => 5, "z" => 6, "x" => 7, "c" => 8, "v" => 9
+        "b" => 11, "q" => 12, "w" => 13, "e" => 14, "r" => 15, "y" => 16, "t" => 17, "1" => 18, "2" => 19
+        "3" => 20, "4" => 21, "6" => 22, "5" => 23, "=" => 24, "9" => 25, "7" => 26, "-" => 27, "8" => 28
+        "0" => 29, "]" => 30, "o" => 31, "u" => 32, "[" => 33, "i" => 34, "p" => 35, "l" => 37, "j" => 38
+        "'" => 39, "k" => 40, ";" => 41, "\\" => 42, "," => 43, "/" => 44, "n" => 45, "m" => 46, "." => 47
+        " " => 49, _ => 0
+    }
+}
+
+/// The key's place on the keyboard, and its characters with and without the modifiers.
+priv fn key_codes(key: ui.KeyIn, mods: ui.Mods) -> (u32, str, str) {
+    match key {
+        .Tab => (48, "\t", "\t")
+        .Enter => (36, "\r", "\r")
+        .Escape => (53, "\u{1b}", "\u{1b}")
+        .Backspace => (51, "\u{7f}", "\u{7f}")
+        .Space => (49, " ", " ")
+        .Delete => (117, "\u{f728}", "\u{f728}")
+        .Home => (115, "\u{f729}", "\u{f729}")
+        .End => (119, "\u{f72b}", "\u{f72b}")
+        .PageUp => (116, "\u{f72c}", "\u{f72c}")
+        .PageDown => (121, "\u{f72d}", "\u{f72d}")
+        .Left => (123, "\u{f702}", "\u{f702}")
+        .Right => (124, "\u{f703}", "\u{f703}")
+        .Up => (126, "\u{f700}", "\u{f700}")
+        .Down => (125, "\u{f701}", "\u{f701}")
+        .Char { ch } => {
+            let base = std.text.from_scalar(ch)
+            let typed = if mods.shift { base.upper() } else { base.clone() }
+            (key_code_of(base), typed, base)
+        }
+        .F { n } => {
+            let codes: [u32; 12] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
+            if n < 1 || n > 12 { return (0, "", "") }
+            let typed = std.text.from_scalar(0xF703 + n.to_u32())
+            (codes[n.to_u64() - 1], typed.clone(), typed)
+        }
+        .Insert => (114, "\u{f727}", "\u{f727}")
+        .Hotkey { id: _ } => (0, "", "")
+    }
+}
+
+priv fn char_text(c: std.text.Char) -> str {
+    let out = std.text.Builder.new()
+    out.push_char(c)
+    out.finish()
+}

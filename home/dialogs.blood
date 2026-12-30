@@ -1,0 +1,223 @@
+namespace home
+
+// The dialogs that ask before renaming, deleting, moving or leaving something.
+
+const DIALOG_W: f32 = 430.0
+const DIALOG: str = "ask"
+
+struct Asked {
+    dialog: core.Dialog
+    /// What's typed, for those that rename.
+    name: str
+    /// The text under the title, for those that delete or move.
+    message: str
+    /// The name's field was just committed, or left.
+    typed: bool = false
+}
+
+pub fn dialog_open(mut s: State, mut a: core.App, dialog: core.Dialog) needs { core.Host } {
+    s.asked = .Some(Asked { name: dialog.name.clone(), message: asked_message(mut a, dialog), dialog: dialog.clone() })
+}
+
+pub fn dialog_close(mut s: State) { s.asked = .None }
+
+/// Enter in the name's field confirms; leaving it only keeps what was typed.
+fn asked_tick(mut s: State, mut a: core.App, k: kit.State) needs { core.Host } {
+    let asked = s.asked.clone() ?? { return }
+    if !asked.typed { return }
+    if k.editing() {
+        asked_ok(mut s, mut a)
+        // A name that's taken leaves it open.
+        if s.asked is .Some(left) { s.asked = .Some(Asked { typed: false, ..left.clone() }) }
+    } else { s.asked = .Some(Asked { typed: false, ..asked }) }
+}
+
+fn asked_name(mut s: State, name: str) {
+    if s.asked is .Some(asked) { s.asked = .Some(Asked { name: name.clone(), typed: true, ..asked.clone() }) }
+}
+
+/// Enter with no field focused presses the button that's safe, and Escape cancels.
+fn asked_key(mut s: State, mut a: core.App, pressed: core.Shortcut) -> bool needs { core.Host } {
+    let asked = s.asked.clone() ?? { return false }
+    if pressed == core.shortcut_of(core.NO_MODS, .Escape) { dialog_close(mut s) }
+    if pressed == core.shortcut_of(core.NO_MODS, .Enter) { if deletes(asked.dialog.kind) { dialog_close(mut s) } else { asked_ok(mut s, mut a) } }
+    true
+}
+
+priv fn renames(kind: core.DialogKind) -> bool { kind is .Rename || kind is .RenameTheme }
+
+priv fn deletes(kind: core.DialogKind) -> bool { kind is .Delete || kind is .DeleteTheme || kind is .DeletePage }
+
+priv fn noun(kind: core.DialogKind) -> str {
+    match kind {
+        .RenameTheme | .DeleteTheme => "theme"
+        .DeletePage => "page"
+        _ => "project"
+    }
+}
+
+/// Does what the dialog asks.
+fn asked_ok(mut s: State, mut a: core.App) needs { core.Host } {
+    let asked = s.asked.clone() ?? { return }
+    let id = asked.dialog.id
+    let name = asked.name.trim()
+    match asked.dialog.kind {
+        .Rename => {
+            if name != "" && saved(mut a, try db.project_rename(mut a.db, id, name), "Can't rename the project") {
+                if a.screen == .Editor && a.project.id == id { a.project.name = name }
+            }
+            dialog_close(mut s)
+            if a.screen == .Dashboard { core.open_dashboard(mut a) }
+        }
+        .Delete => {
+            dialog_close(mut s)
+            if !saved(mut a, try db.project_delete(mut a.db, id), "Can't delete the project") { return }
+            core.toast(mut a, "Project deleted")
+            core.open_dashboard(mut a)
+        }
+        .RenameTheme => {
+            if name != "" {
+                if (try db.theme_named(mut a.db, name)) is .Ok(other) {
+                    if other.id != id {
+                        core.toast(mut a, "There's already a theme called ${other.name}")
+                        return
+                    }
+                }
+                if !saved(mut a, try db.theme_rename(mut a.db, id, name), "Can't rename the theme") { return }
+            }
+            dialog_close(mut s)
+            if name != "" { dashboard_again(mut s, mut a) }
+        }
+        .DeleteTheme => {
+            dialog_close(mut s)
+            if !saved(mut a, try theme_delete(mut a, id), "Can't delete the theme") { return }
+            core.toast(mut a, "Theme deleted")
+            dashboard_again(mut s, mut a)
+        }
+        .DeletePage => {
+            dialog_close(mut s)
+            s.deleting = .Some(id)
+        }
+        .MoveFrames => {
+            dialog_close(mut s)
+            core.paste_clip(mut a)
+        }
+        .LeaveTheme => {
+            if !core.theme_draft_save(mut a) { return }
+            dialog_close(mut s)
+        }
+    }
+}
+
+/// Opens the dashboard, whose themes are read again though its projects are the same.
+priv fn dashboard_again(mut s: State, mut a: core.App) needs { core.Host } {
+    core.open_dashboard(mut a)
+    s.board.shown = false
+}
+
+priv fn theme_delete(mut a: core.App, id: i64) needs { core.Host } fails { db.Error } {
+    db.begin(mut a.db)?
+    try {
+        db.theme_delete(mut a.db, id)?
+        db.commit(mut a.db)?
+    } catch {
+        e => {
+            let _ = try db.rollback(mut a.db)
+            fail e
+        }
+    }
+}
+
+fn asked_discard(mut s: State, mut a: core.App) needs { core.Host } {
+    if !(s.asked is .Some(asked) && asked.dialog.kind is .LeaveTheme) { return }
+    core.theme_draft_drop(mut a)
+    dialog_close(mut s)
+}
+
+priv fn asked_message(mut a: core.App, d: core.Dialog) -> str needs { core.Host } {
+    match d.kind {
+        .Rename | .RenameTheme | .LeaveTheme => ""
+        .DeleteTheme => {
+            if d.uses == 0 { return delete_message(d.name) }
+            let used = if d.uses == 1 { "1 project" } else { "${d.uses} projects" }
+            "“${d.name}” is used in $used. Deleting it leaves them with no theme. This action cannot be undone."
+        }
+        .Delete => delete_message(d.name)
+        .DeletePage => {
+            let frames: u64 = 0
+            for frame in a.designs.frames { if frame.page == d.id { frames += 1 } }
+            page_delete_message(d.name, frames, d.uses)
+        }
+        .MoveFrames => {
+            let project = "the project they come from"
+            for listed in db.project_list(mut a.db) ?? [] { if listed.row.id == d.id { project = "“${listed.row.name}”" } }
+            move_frames_message(d.name, project, d.uses)
+        }
+    }
+}
+
+priv fn delete_message(name: str) -> str { "Are you sure you want to delete “$name”? This action cannot be undone." }
+
+/// What deleting a page takes with it: its frames, and the instances of them on other pages, which become plain layers.
+fn page_delete_message(name: str, frames: u64, users: u64) -> str {
+    let what = match frames {
+        0 => "Delete “$name”? It has no frames."
+        1 => "Delete “$name” and its frame?"
+        _ => "Delete “$name” and its $frames frames?"
+    }
+    let others = match users {
+        0 => ""
+        1 => " A frame on another page places them, so it gets their layers instead."
+        _ => " $users frames on other pages place them, so they get their layers instead."
+    }
+    "$what$others This action cannot be undone."
+}
+
+/// What moving cut frames out of a project does there: the frames that place them get their layers instead.
+fn move_frames_message(names: str, project: str, users: u64) -> str {
+    let there = match users {
+        0 => ""
+        1 => ", and the frame there that places it gets its layers instead"
+        _ => ", and the $users frames there that place it get its layers instead"
+    }
+    "“$names” moves out of $project$there. This action cannot be undone."
+}
+
+fn asked_draw<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    let .Some(asked) = s.asked else { return }
+    let kind = asked.dialog.kind
+    let noun = noun(kind)
+    let title = match kind {
+        .Rename | .RenameTheme => "Rename $noun"
+        .MoveFrames => "Move here?"
+        .LeaveTheme => "Save changes to ${asked.dialog.name}?"
+        _ => "Delete $noun?"
+    }
+    let text = if kind is .LeaveTheme {
+        let count = core.theme_change_count(a)
+        if count == 1 { "You changed 1 value." } else { "You changed $count values." }
+    } else { asked.message.clone() }
+
+    kit.dialog(mut v, DIALOG, kit.Dialog { title, text, width: DIALOG_W }, Host.from_home<M>(.DialogCancel)) { mut v =>
+        if renames(kind) {
+            gap(mut v, "gap", 16.0)
+            kit.label(mut v, if kind is .Rename { "Project name" } else { "Theme name" }, kit.Text { weight: .Medium, tone: .Secondary, line: 20.0 })
+            gap(mut v, "gap2", 8.0)
+            let look = Option.Some(kit.FieldLook { fill: theme.CANVAS, line: theme.LINE, hover_line: theme.LINE_STRONG, focus_line: theme.ACCENT })
+            let field = kit.Field { look, label: "Name", height: 40.0, pad: 12.0, autofocus: true }
+            kit.field(mut v, k, "name", asked.dialog.name, field) { move name => Host.from_home<M>(.DialogName(name)) }
+        }
+        gap(mut v, "gap3", 24.0)
+        v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+            if kind is .LeaveTheme { kit.button(mut v, "discard", "Discard", kit.Button { kind: .Ghost, pad: 16.0 }, Host.from_home<M>(.DialogDiscard)) }
+            kit.button(mut v, "cancel", "Cancel", kit.Button { pad: 16.0 }, Host.from_home<M>(.DialogCancel))
+            let (ok, look) = match kind {
+                .Rename | .RenameTheme => ("Save name", kit.ButtonKind.Primary)
+                .MoveFrames => ("Move", kit.ButtonKind.Primary)
+                .LeaveTheme => ("Save", kit.ButtonKind.Inverse)
+                _ => ("Delete $noun", kit.ButtonKind.Danger)
+            }
+            kit.button(mut v, "ok", ok, kit.Button { kind: look, pad: 16.0 }, Host.from_home<M>(.DialogOk))
+        }
+    }
+}

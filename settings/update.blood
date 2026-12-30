@@ -1,0 +1,352 @@
+namespace settings
+
+// Updates: a check every six hours, the download, and the swap of the app for the new one. An update is staged next to
+// the app and only takes its place on "Restart to update".
+
+const UPDATE_REPO: str = "guillemus/designobo"
+const UPDATE_EVERY_S: i64 = 6 * 3600
+priv const UPDATE_REQUIREMENT: str = "=anchor apple generic and identifier \"com.designobo.desktop\" and certificate leaf[subject.OU] = \"4M58KVWA8M\""
+
+@derive(Copy, Eq, Show)
+pub enum UpdateChannel { Stable, Nightly }
+
+@derive(Copy, Eq, Show)
+pub enum UpdateState { Idle, Checking, Current, Available, Downloading, Ready, Failed }
+
+/// The newest release of the channel.
+@derive(Eq, Show)
+pub struct UpdateLatest {
+    pub version: str = ""
+    pub build: i64 = 0
+    pub sha256: str = ""
+    /// The release holding the dmg; older feeds lack it.
+    pub tag: str = ""
+}
+
+struct Update {
+    /// Build metadata from Info.plist (or unstamped defaults).
+    build: config.BuildInfo = config.BuildInfo {}
+    /// Installed releases update themselves; builds from source don't.
+    enabled: bool = false
+    /// How the network behaves in tests, "" for the real one.
+    fake: str = ""
+    exe: str = ""
+    /// The folder for the download.
+    tmp: str = ""
+    channel: UpdateChannel = .Nightly
+    state: UpdateState = .Idle
+    latest: UpdateLatest = UpdateLatest {}
+    error: str = ""
+    checked: i64 = 0
+    running: bool = false
+    /// What runs is to end: `jobs_take` tells it.
+    stop: bool = false
+    /// The channel changed while it ran, so its result is dropped.
+    stale: bool = false
+    now: i64 = 0
+    total: i64 = 0
+    /// As the card says when it was checked.
+    checked_text: str = ""
+}
+
+fn update_start(mut u: Update, mut a: core.App) needs { core.Host, std.sys.Env, std.sys.Process } {
+    u.build = a.config.build.clone()
+    u.fake = a.config.fake_update.clone()
+    u.exe = library.setup_exe()
+    u.tmp = "${std.sys.temp_dir()}/designobo-update-${std.sys.Process.pid()}"
+    u.enabled = u.fake != "" || (u.build.released && u.build.build > 0 && library.setup_bundled(u.exe))
+    let pref = db.pref_get(mut a.db, "update_channel") ?? ""
+    u.channel = channel_of(if pref == "" { u.build.channel } else { pref })
+    u.checked_text = checked_text(u, db.now_unix())
+}
+
+/// "dev" is the nightly channel's name before the rename.
+fn channel_of(pref: str) -> UpdateChannel { if pref == "nightly" || pref == "dev" { .Nightly } else { .Stable } }
+
+/// By build number. A stable release cut from a nightly's own commit shares it, and still replaces it.
+fn update_newer(latest: UpdateLatest, version: str, build: i64) -> bool {
+    if latest.build != build { return latest.build > build }
+    version == "nightly" && latest.version != "nightly"
+}
+
+fn update_set_channel(mut s: State, mut a: core.App, channel: UpdateChannel) needs { core.Host } {
+    if channel == s.update.channel { return }
+    if (try db.pref_set(mut a.db, "update_channel", if channel == .Nightly { "nightly" } else { "stable" })) is .Err(e) {
+        core.toast_failed(mut a, e, "Can't save the update channel")
+        return
+    }
+    s.update.channel = channel
+    s.update.latest = UpdateLatest {}
+    s.update.error = ""
+    if s.update.running {
+        s.update.stale = true
+        s.update.stop = true
+        s.update.state = .Checking
+        return
+    }
+    update_check(mut s)
+}
+
+/// "0.0.11", or "nightly build 213".
+fn update_name(version: str, build: i64) -> str { if version == "nightly" { "nightly build $build" } else { version.clone() } }
+
+fn update_title(version: str, build: i64) -> str { if version == "nightly" { "Nightly build $build" } else { "Version $version" } }
+
+fn latest_name(u: Update) -> str { update_name(u.latest.version, u.latest.build) }
+
+fn update_tick(mut s: State, mut a: core.App) needs { core.Host } {
+    let now = db.now_unix()
+    s.update.checked_text = checked_text(s.update, now)
+    if s.update.running {
+        core.wake_in(mut a, 0.1)
+        return
+    }
+    if s.update.state == .Available || s.update.state == .Ready || !s.update.enabled { return }
+    if now - s.update.checked >= UPDATE_EVERY_S { update_check(mut s) }
+}
+
+fn update_check(mut s: State) needs { std.sys.Clock } {
+    if s.update.running { return }
+    s.update.checked = db.now_unix()
+    s.update.state = .Checking
+    update_run(mut s, .Check { fake: s.update.fake.clone(), nightly: s.update.channel == .Nightly, build: s.update.build.build })
+}
+
+/// Downloads, checks and stages the update next to the app; `update_restart` swaps it in.
+fn update_download(mut s: State) {
+    if s.update.running || s.update.state != .Available { return }
+    if library.setup_temporary(s.update.exe) {
+        update_fail(mut s.update, "Move Designobo to your Applications folder to update it.")
+        return
+    }
+    s.update.state = .Downloading
+    update_run(mut s, .Download { fake: s.update.fake.clone(), bundle: update_bundle(s.update.exe), tmp: s.update.tmp.clone(), latest: s.update.latest.clone() })
+}
+
+fn update_retry(mut s: State) needs { std.sys.Clock } {
+    // A nightly may have been replaced since the check, so that one is checked again.
+    if s.update.latest.version != "nightly" && update_newer(s.update.latest, s.update.build.version, s.update.build.build) {
+        s.update.state = .Available
+        update_download(mut s)
+    } else { update_check(mut s) }
+}
+
+/// Puts the update in the app's place and opens it once this one has quit.
+fn update_restart(mut s: State) {
+    if s.update.state != .Ready || s.update.running { return }
+    s.update.running = true
+    s.jobs.push(.Restart { bundle: update_bundle(s.update.exe) })
+}
+
+fn update_restarted(mut s: State, mut a: core.App, swapped: Swapped) needs { std.sys.Clock } {
+    if !update_ended(mut s) { return }
+    match swapped {
+        .Done => core.ask(mut a, .CloseWindow)
+        .Missing => {
+            s.update.state = .Available
+            update_download(mut s)
+        }
+        .NotReplaced => update_fail(mut s.update, "Couldn't replace Designobo.app.")
+        .NotOpened => update_fail(mut s.update, "Updated. Quit and open Designobo to finish.")
+    }
+}
+
+/// How `Job.Restart` went.
+@derive(Copy, Eq, Show)
+pub enum Swapped {
+    Done
+    /// What was downloaded is gone.
+    Missing
+    NotReplaced
+    NotOpened
+}
+
+fn update_work_restart(bundle: str) -> Swapped needs { std.sys.Fs, std.sys.Process } {
+    if bundle != "" && !(std.sys.Fs.exists(staged_path(bundle)) ?? false) { return .Missing }
+    if !update_swap(bundle) { return .NotReplaced }
+    if update_relaunch(bundle) { .Done } else { .NotOpened }
+}
+
+priv fn staged_path(bundle: str) -> str { "${folder_of(bundle)}/.Designobo.app.new" }
+
+/// Puts the staged app in the bundle's place, or leaves everything as it was.
+fn update_swap(bundle: str) -> bool needs { std.sys.Fs } {
+    if bundle == "" { return false }
+    let old = "${folder_of(bundle)}/.Designobo.app.old"
+    std.sys.Fs.remove_tree(old) ?? {}
+    if (try std.sys.Fs.rename(bundle, old)) is .Err(_) { return false }
+    if (try std.sys.Fs.rename(staged_path(bundle), bundle)) is .Err(_) {
+        std.sys.Fs.rename(old, bundle) ?? {}
+        return false
+    }
+    std.sys.Fs.remove_tree(old) ?? {}
+    true
+}
+
+priv fn update_relaunch(bundle: str) -> bool needs { std.sys.Process } {
+    let command = std.sys.command("/bin/sh")
+    for word in ["-c", "while kill -0 \"$$0\" 2>/dev/null; do sleep 0.2; done; open \"$$1\"", "${std.sys.Process.pid()}", bundle.clone()] { command.args.push(word.clone()) }
+    command.stdout = .Null
+    command.stderr = .Null
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }) ?? { return false }
+    match move child.detach() {
+        .Ok(_) => true
+        .Err(left) => {
+            let std.sys.IoDetachError { child: held, .. } = move left
+            held.abort()
+            false
+        }
+    }
+}
+
+fn update_cancel(mut u: Update) { if u.running { u.stop = true } }
+
+priv fn update_fail(mut u: Update, text: str) {
+    u.state = .Failed
+    u.error = text.clone()
+}
+
+priv fn update_run(mut s: State, move job: Job) {
+    s.update.now = 0
+    s.update.total = 0
+    s.update.running = true
+    s.jobs.push(move job)
+}
+
+/// The app a program is in, "" when it isn't in one.
+fn update_bundle(exe: str) -> str { if (try exe.find(".app/Contents/MacOS/")) is .Ok(at) { exe[0..at + 4].clone() } else { "" } }
+
+fn folder_of(path: str) -> str { if (try path.rfind("/")) is .Ok(at) { path[0..at].clone() } else { "" } }
+
+fn update_checked(mut s: State, latest: UpdateLatest, error: str) needs { std.sys.Clock } {
+    if !update_ended(mut s) { return }
+    if error != "" {
+        update_fail(mut s.update, "Couldn't check for updates. Check your internet connection.")
+        return
+    }
+    s.update.latest = latest.clone()
+    s.update.error = ""
+    s.update.state = if update_newer(latest, s.update.build.version, s.update.build.build) { .Available } else { .Current }
+}
+
+fn update_downloaded(mut s: State, error: str, stopped: bool) needs { std.sys.Clock } {
+    if !update_ended(mut s) { return }
+    if stopped { s.update.state = .Available } else if error != "" { update_fail(mut s.update, error) } else { s.update.state = .Ready }
+}
+
+/// Whether what a job found still counts.
+priv fn update_ended(mut s: State) -> bool needs { std.sys.Clock } {
+    s.update.running = false
+    if !s.update.stale { return true }
+    s.update.stale = false
+    update_check(mut s)
+    false
+}
+
+fn checked_text(u: Update, now: i64) -> str {
+    if u.checked == 0 { return "Not checked yet." }
+    let minutes = (now - u.checked) / 60
+    if minutes < 1 { "Checked just now." } else if minutes == 1 { "Checked a minute ago." } else if minutes < 60 { "Checked $minutes minutes ago." } else { "Checked ${minutes / 60} hours ago." }
+}
+
+// On a thread
+
+@derive(std.Json)
+priv struct Feed { version: Option<str>, build: Option<i64>, sha256: Option<str>, tag: Option<str> }
+
+/// Nightly takes whichever of the two feeds is newer, so it never falls behind stable.
+fn update_work_check(fake: str, nightly: bool, build: i64) -> Done needs { Native, library.Native } {
+    if fake != "" { return update_fake_check(fake, build) }
+    let latest = update_feed("latest/download") ?? { return .Checked { latest: UpdateLatest {}, error: "couldn't read latest.json" } }
+    if nightly {
+        // Missing until the first nightly release.
+        if update_feed("download/nightly") is .Some(newest) && newest.build > latest.build { latest = newest.clone() }
+    }
+    .Checked { latest, error: "" }
+}
+
+priv fn update_feed(path: str) -> Option<UpdateLatest> needs { library.Native } {
+    let body = library.http_get("https://github.com/$UPDATE_REPO/releases/$path/latest.json") ?? { return .None }
+    feed_parse(body)
+}
+
+fn feed_parse(body: [u8]) -> Option<UpdateLatest> {
+    let feed = std.json.decode_bytes<Feed>(body) ?? { return .None }
+    let version = feed.version.clone() ?? ""
+    if version == "" { return .None }
+    .Some(UpdateLatest { version, build: feed.build ?? 0, sha256: feed.sha256.clone() ?? "", tag: feed.tag.clone() ?? "" })
+}
+
+fn update_work_download(fake: str, bundle: str, tmp: str, latest: UpdateLatest) -> Done needs { Native, std.sys.Fs, std.sys.Process } {
+    if fake != "" { return update_fake_download(fake) }
+    let tag = if latest.tag != "" { latest.tag.clone() } else if latest.version == "nightly" { "nightly" } else { "v${latest.version}" }
+    let error = update_install(bundle, tmp, "https://github.com/$UPDATE_REPO/releases/download/$tag/Designobo.dmg", latest.sha256)
+    .Downloaded { error, stopped: Native.stopped() != 0 }
+}
+
+/// Downloads a dmg, checks it and copies its app next to `bundle`. What went wrong, or "".
+fn update_install(bundle: str, tmp: str, url: str, sha256: str) -> str needs { Native, std.sys.Fs, std.sys.Process } {
+    if bundle == "" { return "Couldn't find Designobo.app." }
+    let parent = folder_of(bundle)
+    if !with_c(parent, { path => Native.writable(path) != 0 }) { return "Can't write to $parent. Move Designobo to a folder you own." }
+
+    std.sys.Fs.remove_tree(tmp) ?? {}
+    if (try std.sys.Fs.make_dir_all(tmp)) is .Err(_) { return "Couldn't make a folder for the update." }
+    let error = update_stage(tmp, url, sha256, staged_path(bundle))
+    std.sys.Fs.remove_tree(tmp) ?? {}
+    error
+}
+
+priv fn update_stage(tmp: str, url: str, sha256: str, staged: str) -> str needs { Native, std.sys.Fs, std.sys.Process } {
+    let dmg = "$tmp/Designobo.dmg"
+    let fetched = with_c(url, { from => with_c(dmg, { to => Native.download(from, to) != 0 }) })
+    if Native.stopped() != 0 { return "" }
+    if !fetched { return "Couldn't download the update. Check your internet connection." }
+    let bytes = std.sys.Fs.read(dmg) ?? { return "Couldn't save the update." }
+    if std.text.to_hex(std.crypto.sha256(bytes).to_vec()) != sha256 { return "The download was damaged. Try again." }
+
+    let now: i64 = 0
+    let total: i64 = 0
+    Native.progress(mut now, mut total)
+    Native.report(total, total)
+    let mount = "$tmp/mount"
+    if !update_exec(["/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount.clone(), dmg.clone()]) { return "Couldn't open the update." }
+    let error = update_copy("$mount/Designobo.app", staged)
+    let _ = update_exec(["/usr/bin/hdiutil", "detach", "-force", mount])
+    error
+}
+
+priv fn update_copy(app: str, staged: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    if !update_exec(["/usr/bin/codesign", "--verify", "--strict", "-R", UPDATE_REQUIREMENT, app.clone()]) { return "The update isn't signed by Designobo." }
+    std.sys.Fs.remove_tree(staged) ?? {}
+    if update_exec(["/usr/bin/ditto", app.clone(), staged.clone()]) { return "" }
+    std.sys.Fs.remove_tree(staged) ?? {}
+    "Couldn't copy the update."
+}
+
+priv fn update_exec(words: [str]) -> bool needs { std.sys.Process } {
+    let command = std.sys.command(words[0])
+    for word in words[1..words.len()] { command.args.push(word.clone()) }
+    let out = std.sys.Process.run_status(command) ?? { return false }
+    out.status == .Code { code: 0 }
+}
+
+priv fn with_c(text: str, f: |std.ffi.CStr| -> bool) -> bool {
+    provide { std.mem.Arena } { try { f(std.ffi.CStr.from_str(text)?) } catch { std.Malformed { .. } => false } }
+}
+
+// The network, for tests: checking and downloading stay there, offline and damaged fail, current finds nothing new, behind
+// finds an older one, and ready goes all the way.
+
+fn update_fake_check(scenario: str, current_build: i64) -> Done needs { Native } {
+    if scenario == "offline" { return .Checked { latest: UpdateLatest {}, error: "offline" } }
+    while scenario == "checking" && Native.stopped() == 0 { Native.wait(20) }
+    let build = match scenario { "current" => current_build, "behind" => current_build - 1, _ => current_build + 1 }
+    .Checked { latest: UpdateLatest { version: "9.9.9", build }, error: "" }
+}
+
+fn update_fake_download(scenario: str) -> Done needs { Native } {
+    Native.report(4_300_000, 10_700_000)
+    while scenario == "downloading" && Native.stopped() == 0 { Native.wait(20) }
+    .Downloaded { error: if scenario == "damaged" { "The download was damaged. Try again." } else { "" }, stopped: Native.stopped() != 0 }
+}

@@ -1,0 +1,226 @@
+namespace panels
+
+// The sidebar's head, and its list of pages: open, add, rename, reorder by dragging, delete.
+
+const HEAD_H: f32 = 48.0
+const LIST_PAD: f32 = 8.0
+const PAGE_TEXT: kit.Text = kit.Text { variant: .Compact }
+
+fn sidebar<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    let style = v.style(floating(a, theme.RADIUS_XL))
+    kit.at(mut v, "sidebar", rect_of(core.sidebar_rect(a)), ui.Box { style }) { mut v =>
+        v.col("panel", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            sidebar_head(s, a, mut v)
+            // Rules opens over the window; the sidebar keeps showing Pages or Layers under it.
+            match s.tab {
+                .Pages => pages_list(s, a, k, mut v)
+                .Layers => layers_list(s.layers, a, k, mut v)
+            }
+        }
+    }
+}
+
+fn sidebar_head<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, mut v: ui.View<M>) {
+    let line = hairline(a)
+    v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: HEAD_H - line }, pad: ui.Insets { left: LIST_PAD, right: LIST_PAD, top: line }, gap: 2.0, align: .Center }) { mut v =>
+        sidebar_tab(mut v, "Pages", s.tab == .Pages && !a.over.rules, .ShowTab(.Pages))
+        sidebar_tab(mut v, "Layers", s.tab == .Layers && !a.over.rules, .ShowTab(.Layers))
+        sidebar_tab(mut v, "Rules", a.over.rules, .Rules)
+        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+        if s.tab == .Pages { kit.icon_button(mut v, "new-page", .Plus, kit.IconButton { tip: "New page", size: core.ROW_H }, Host.from_panels<M>(.NewPage)) }
+    }
+    let ruled = v.style(ui.Style { bg: .Some(kit.ink(theme.LINE_SUBTLE)) })
+    v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: line }, style: ruled })
+}
+
+fn sidebar_tab<M: Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, name: str, active: bool, move msg: Msg) {
+    let style = v.style(ui.Style { radius: theme.RADIUS_MD, bg: if active { .Some(kit.ink(theme.SELECTED)) } else { .None } })
+    let text = kit.Text { variant: .Compact, weight: .Semibold }
+    v.row(name, ui.Box { w: .Hug, h: .Fixed { pt: core.ROW_H }, pad: ui.Insets.xy(10.0, 0.0), align: .Center, justify: .Center, style }) { mut v =>
+        if active { kit.label(mut v, name, text) } else { kit.label_hover(mut v, name, kit.Text { tone: .Muted, ..text }, theme.INK_SECONDARY) }
+    }
+    on_press(mut v, Host.from_panels<M>(move msg))
+    v.describe(if active { ui.SELECTED } else { 0 }, "")
+    kit.role(mut v, "tab", name)
+}
+
+fn pages_list<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    kit.scroll(mut v, k, PAGES, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(LIST_PAD) }) { mut v =>
+        kit.reorder(mut v, k, PAGES, kit.Order { gap: 2.0 }, a.pages.len(), { from, to => Host.from_panels<M>(.MovePage { from, to }) }) { mut v, i =>
+            let page = a.pages[i].row
+            if s.page_renaming == page.id {
+                let field = kit.Field { style: .Filled, label: page.name.clone(), text: PAGE_TEXT, height: core.ROW_H, autofocus: true }
+                kit.field(mut v, k, "name", page.name, field) { move name => Host.from_panels<M>(.PageName { page: page.id, name }) }
+            } else { page_row(s, a, k, mut v, page) }
+        }
+    }
+}
+
+fn page_menu_name(page: i64) -> str { "page:$page" }
+
+fn page_options_name(page: i64) -> str { "page-options:$page" }
+
+fn page_row<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>, page: db.PageRow) {
+    let dragging = k.dragged(PAGES) is .Some(_)
+    let menu_open = k.is_open(page_menu_name(page.id)) || k.is_open(page_options_name(page.id))
+    let open = page.id == a.page
+    let style = v.style(ui.Style {
+        radius: theme.RADIUS_MD
+        // Also under its own button and while its menu is open.
+        bg: if open { .Some(kit.ink(theme.SELECTED)) } else if menu_open || s.page_over == page.id { .Some(kit.ink(theme.SURFACE_RAISED)) } else { .None }
+        hover_bg: if open { .Some(kit.ink(theme.SELECTED)) } else if dragging { .None } else { .Some(kit.ink(theme.SURFACE_RAISED)) }
+    })
+    v.row("page", ui.Box { w: .Fill, h: .Fixed { pt: core.ROW_H }, pad: ui.Insets { left: 8.0, right: 2.0 }, gap: 4.0, align: .Center, style }) { mut v =>
+        kit.label(mut v, page.name, kit.Text { width: .Fill, ..PAGE_TEXT })
+        page_options(mut v, page, menu_open, dragging, if open { theme.SELECTED } else { theme.SURFACE_RAISED })
+    }
+    v.on_click(Host.from_panels<M>(.OpenPage(page.id)))
+    kit.presses(mut v, kit.Presses<M> { menu: page_menu_name(page.id), double: .Some(Host.from_panels<M>(.RenamePage(page.id))) })
+    kit.role(mut v, "page", page.name)
+}
+
+/// The button with the page's menu, seen while the pointer is on the row or the menu is open. under: the row's fill.
+fn page_options<M: kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, page: db.PageRow, menu_open: bool, dragging: bool, under: design.Color) {
+    let lit = if dragging { 0.0 } else { 1.0 }
+    let seen = v.style(if menu_open { ui.Style {} } else { ui.Style { opacity: 0.0, hover_opacity: .Some(lit), pressed_opacity: .Some(lit), inherit_hover: true } })
+    let strong = kit.ink_over(under, theme.FILL_STRONG)
+    let style = v.style(ui.Style { radius: 4.0, bg: if menu_open { .Some(strong) } else { .None }, hover_bg: .Some(strong) })
+    let size = ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 } }
+    v.stack("seen", ui.Box { style: seen, ..size }) { mut v =>
+        v.row("options", ui.Box { align: .Center, justify: .Center, style, ..size }) { mut v => icon_lit(mut v, .More, 16.0, theme.INK_SECONDARY, theme.INK) }
+        kit.opens(mut v, page_options_name(page.id))
+        kit.role(mut v, "button", "Options ${page.name}")
+    }
+}
+
+/// The page under the pointer while it's dragged.
+fn page_ghost<M: std.Storable + std.Clone>(a: core.App, k: kit.State, mut v: ui.View<M>) {
+    let shadow = theme.Shadow { offset: [0.0, 10.0], blur: 24.0, color: look.shade(theme.BLACK, 120) }
+    let style = ui.Style { radius: theme.RADIUS_MD, bg: .Some(kit.ink(theme.SURFACE_RAISED)) }
+    kit.drag_preview(mut v, k, PAGES, kit.Preview { style, shadow }) { mut v, i =>
+        if i < a.pages.len() {
+            v.row("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 8.0, right: 28.0 }, align: .Center }) { mut v =>
+                kit.label(mut v, a.pages[i].row.name, kit.Text { width: .Fill, ..PAGE_TEXT })
+            }
+        }
+    }
+}
+
+fn page_menus<M: Host + kit.Host + std.Clone + std.Storable>(a: core.App, k: kit.State, mut v: ui.View<M>) {
+    if !k.any_open() { return }
+    for page in a.pages {
+        for name in [page_menu_name(page.row.id), page_options_name(page.row.id)] {
+            if !k.is_open(name) { continue }
+            kit.menu(mut v, k, name, kit.MenuBox { width: 200.0 }) { mut m =>
+                // ⌘C copies only the open page.
+                m.item("Copy reference", kit.Item { icon: .Copy, shortcut: if page.row.id == a.page { "⌘C" } else { "" } }, Host.from_panels<M>(.CopyPage(page.row.id)))
+                m.item("Rename page", kit.Item { icon: .Pencil }, Host.from_panels<M>(.RenamePage(page.row.id)))
+                m.separator()
+                m.item("Delete page", kit.Item { icon: .Trash, danger: true }, Host.from_panels<M>(.DeletePage(page.row.id)))
+            }
+        }
+    }
+}
+
+fn new_page(mut a: core.App) needs { core.Host } {
+    match try db.page_create(mut a.db, a.project.id, "Page ${a.pages.len() + 1}") {
+        .Ok(page) => {
+            core.reload_pages(mut a)
+            core.open_page(mut a, page)
+        }
+        .Err(e) => core.toast_failed(mut a, e, "Can't create the page")
+    }
+}
+
+fn rename_page(mut a: core.App, page: i64, typed: str) needs { core.Host } {
+    let name = typed.trim()
+    if name == "" { return }
+    if (try db.page_rename(mut a.db, page, name)) is .Err(e) {
+        core.toast_failed(mut a, e, "Can't rename the page")
+        return
+    }
+    for i in 0..a.pages.len() { if a.pages[i].row.id == page { a.pages[i].row.name = name.clone() } }
+}
+
+fn move_page(mut a: core.App, from: u64, to: u64) needs { core.Host } {
+    if from >= a.pages.len() { return }
+    let page = a.pages[from].row.id
+    let project = a.project.id
+    let failed: Option<db.Error> = .None
+    if (try db.begin(mut a.db)) is .Err(e) { failed = .Some(e) } else {
+        try {
+            db.page_move(mut a.db, project, page, to.to_i64())?
+            db.project_touch(mut a.db, project)?
+            db.commit(mut a.db)?
+        } catch {
+            e => {
+                let _ = try db.rollback(mut a.db)
+                failed = .Some(e)
+            }
+        }
+    }
+    if failed is .Some(e) { core.toast_failed(mut a, e, "Can't move the page") }
+    core.reload_pages(mut a)
+}
+
+fn page_frame_ids(a: core.App, page: i64) -> Vec<i64> { [frame.id for frame in a.designs.frames if frame.page == page] }
+
+fn ask_delete_page(mut a: core.App, page: i64) needs { core.Host } {
+    if a.pages.len() <= 1 {
+        core.toast(mut a, "A project keeps at least one page")
+        return
+    }
+    let at = a.pages.find_index({ p => p.row.id == page }) ?? { return }
+    let name = a.pages[at].row.name.clone()
+    match try library.users_of(a.designs, mut a.db, page_frame_ids(a, page)) {
+        .Ok(users) => core.ask(mut a, .Dialog(core.Dialog { kind: .DeletePage, id: page, name, uses: users.len() }))
+        .Err(e) => core.toast_failed(mut a, e, CANT_DELETE)
+    }
+}
+
+const CANT_DELETE: str = "Can't delete the page"
+
+/// Deletes a page and its frames, detached in the frames of other pages that place them. It can't be undone.
+pub fn delete_page(mut a: core.App, page: i64) needs { core.Host } {
+    core.end_text_edit(mut a)
+    core.outside_refresh(mut a)
+
+    let gone = page_frame_ids(a, page)
+    let detaching = library.Detaching {}
+    let problem = try { library.detach_users(mut a.designs, mut a.db, gone, mut detaching)?; "" } catch {
+        design.Error { message } => message,
+        e => library.cli_db_error(a.db, e),
+    }
+    if problem != "" {
+        core.toast(mut a, "$CANT_DELETE: $problem")
+        return
+    }
+    if (try db.begin(mut a.db)) is .Err(e) {
+        core.toast_failed(mut a, e, CANT_DELETE)
+        return
+    }
+
+    problem = try {
+        library.move_detached_arrows(a.designs, mut a.db, detaching)?
+        let changed = library.detached_frames(mut a.designs, detaching)
+        library.save_designs(mut a.designs, mut a.db, changed, gone)?
+        db.page_delete(mut a.db, page)?
+        db.project_touch(mut a.db, a.project.id)?
+        db.commit(mut a.db)?
+        ""
+    } catch {
+        design.Error { message } => message,
+        e => library.cli_db_error(a.db, e),
+    }
+    if problem != "" {
+        let _ = try db.rollback(mut a.db)
+        core.toast(mut a, "$CANT_DELETE: $problem")
+        core.load_project_designs(mut a, a.project.id)
+        return
+    }
+
+    core.reload_pages(mut a)
+    core.clear_history(mut a)
+    core.load_project_designs(mut a, a.project.id)
+    if a.pages.len() > 0 { core.open_page(mut a, a.pages[0].row.id) }
+}

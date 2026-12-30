@@ -1,0 +1,171 @@
+namespace design
+
+// The font families the renderer can load, which font-family values are checked against.
+
+@derive(Eq)
+pub struct Font {
+    pub family: str = ""
+    /// in lower case, to search by
+    pub lower_family: str = ""
+    pub category: str = ""
+    pub weights: Vec<i64> = []
+    pub italics: Vec<i64> = []
+    pub wght: Vec<f64> = []
+    pub symbols: bool = false
+}
+
+/// Every family known: Google's, those added to the app and those installed on the computer.
+pub struct Fonts {
+    pub google: Vec<Font> = []
+    pub indexes: Map<str, u64> = Map.new()
+    /// by family in lower case
+    pub custom: Map<str, Font> = Map.new()
+    pub installed: Map<str, Font> = Map.new()
+}
+
+priv fn parse_ints(text: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for part in split_on(text, ',') { if css_int(part) is .Some(n) { out.push(n) } }
+    move out
+}
+
+/// Fonts with Google's families, and no others yet.
+pub fn Fonts.new() -> Fonts {
+    let fonts = Fonts {}
+    for line in GOOGLE_FONTS.split_views("\n") {
+        if line.len() == 0 || line.byte(0) == '#' { continue }
+        let columns = split_on(line, '\t')
+        if columns.len() < 5 { continue }
+        let lower_family = lower(columns[0])
+        fonts.indexes.insert(lower_family.clone(), fonts.google.len())
+        fonts.google.push(Font {
+            family: columns[0].to_owned(),
+            lower_family: move lower_family,
+            category: columns[1].to_owned(),
+            weights: parse_ints(columns[2]),
+            italics: parse_ints(columns[3]),
+            wght: [n.to_f64() for n in parse_ints(columns[4])],
+            symbols: columns.len() > 5 && columns[5] == "1",
+        })
+    }
+    move fonts
+}
+
+pub fn lookup_font(fonts: Fonts, family: str) -> Option<view Font> from { fonts } {
+    let key = lower(family)
+    if fonts.custom.get_view_str(key) is .Some(font) { return .Some(font) }
+    if fonts.indexes.lookup_str(key) is .Some(index) { return .Some(fonts.google[index]) }
+    fonts.installed.get_view_str(key)
+}
+
+pub fn lookup_google_font(fonts: Fonts, family: str) -> Option<view Font> from { fonts } {
+    let index = fonts.indexes.lookup_str(lower(family)) ?? { return .None }
+    .Some(fonts.google[index])
+}
+
+pub fn set_installed_fonts(mut fonts: Fonts, move list: Vec<Font>) {
+    fonts.installed = Map.new()
+    for font in move list { fonts.installed.insert(lower(font.family), move font) }
+}
+
+pub fn register_font(mut fonts: Fonts, move font: Font) { fonts.custom.insert(lower(font.family), move font) }
+
+pub fn unregister_font(mut fonts: Fonts, family: str) { let _ = fonts.custom.shift_remove(lower(family)) }
+
+/// The families of `fonts.custom` or `fonts.installed`, by name.
+pub fn font_list(fonts: Map<str, Font>) -> Vec<Font> {
+    let list = fonts.values()
+    list.sort_by { a, b => lower(a.family).cmp(lower(b.family)) }
+    move list
+}
+
+/// The indexes of Google's families that match `query`: those it starts, then those with a word
+/// it starts, then those it's inside of.
+pub fn match_fonts(fonts: Fonts, text: str) -> Vec<u64> {
+    let query = lower(std.text.join([w.to_owned() for w in fields(text)], " "))
+    let ranks: [Vec<u64>; 3] = [[], [], []]
+    let as_word = " $query"
+    for i in 0..fonts.google.len() {
+        let family: view str = fonts.google[i].lower_family
+        if family.starts_with(query) {
+            ranks[0].push(i)
+        } else if family.contains(as_word) {
+            ranks[1].push(i)
+        } else if family.contains(query) {
+            ranks[2].push(i)
+        }
+    }
+    let out = ranks[0].clone()
+    out.append_copy(ranks[1])
+    out.append_copy(ranks[2])
+    move out
+}
+
+/// Edit distance is quadratic; no family is this long.
+priv const MAX_FONT_QUERY: u64 = 64
+priv const MIN_FIRST_WORD_LENGTH: u64 = 4
+
+/// Suggests up to `max_count` Google Fonts families for a name that is not one: those it starts
+/// or contains first, then the closest by edit distance, popular families first on ties.
+pub fn nearest_fonts(fonts: Fonts, name: str, max_count: u64) -> Vec<str> {
+    let query = lower(std.text.join([w.to_owned() for w in fields(name)], " "))
+    if query == "" || max_count == 0 { return [] }
+
+    let close: Vec<(u64, u64)> = []
+    let query_length = rune_count(query)
+    let max_distance = std.num.max(2, query_length / 3)
+    if query_length <= MAX_FONT_QUERY {
+        for i in 0..fonts.google.len() {
+            let family: view str = fonts.google[i].lower_family
+            // Names this unlike in length are at least that far apart.
+            let length = rune_count(family)
+            if std.num.max(length, query_length) - std.num.min(length, query_length) > max_distance { continue }
+            let distance = edit_distance(query, family)
+            if distance <= max_distance { close.push((distance, i)) }
+        }
+    }
+    close.sort_by { a, b => a.0.cmp(b.0) }
+
+    let order: Vec<u64> = [c.1 for c in close if c.0 <= 1]
+    order.append_move(match_fonts(fonts, query))
+    for c in close { order.push(c.1) }
+
+    // "Geist Sans" is no family, but "Geist" is.
+    if index_byte(query, ' ') is .Some(space) {
+        if space >= MIN_FIRST_WORD_LENGTH {
+            let first = query[0..space].clone()
+            for i in match_fonts(fonts, first) { if fonts.google[i].lower_family.starts_with(first) { order.push(i) } }
+        }
+    }
+
+    let names: Vec<str> = []
+    for i in order {
+        if names.len() < max_count && !names.contains(fonts.google[i].family) { names.push(fonts.google[i].family.clone()) }
+    }
+    move names
+}
+
+pub fn rune_count(s: str) -> u64 {
+    let b: [u8] = s
+    let count: u64 = 0
+    for c in b { if c < 128 || c >= 192 { count += 1 } }
+    count
+}
+
+pub fn edit_distance(a: str, b: str) -> u64 {
+    let columns = [c for c in b.chars()]
+    let row = [i for i in 0..=columns.len()]
+    let i: u64 = 0
+    for c in a.chars() {
+        i += 1
+        let diagonal = row[0]
+        row[0] = i
+        for j in 0..columns.len() {
+            let above = row[j + 1]
+            let swap = if c == columns[j] { diagonal } else { diagonal + 1 }
+            row[j + 1] = std.num.min(std.num.min(above + 1, row[j] + 1), swap)
+            diagonal = above
+        }
+    }
+    row[columns.len()]
+}

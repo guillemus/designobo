@@ -1,0 +1,40 @@
+namespace gfx
+
+test "the scheduler learns and answers as dui's" {
+    provide { std.sys.Host } {
+        let sched = Scheduler.new()
+        let raster = sched_kind(mut sched, "raster", raster: true)
+        let plain = sched_kind(mut sched, "plain", .{})
+        sched_set_rate(mut sched, 120.0)
+
+        let said = ""
+        let took: [f64; 8] = [2.0, 1.5, 9.0, 0.25, 3.0, 3.0, 0.01, 12.0]
+        for i in 0..8u64 {
+            let ms = took[i]
+            sched_note(mut sched, raster, ms, i * 3)
+            sched_note(mut sched, plain, ms / 2.0, 1)
+            sched_note(mut sched, UNIT_STAGE, ms / 4.0, i)
+            said.push("${std.f64.to_bits(sched_estimate(sched, raster, 5))}\n")
+            said.push("${std.f64.to_bits(sched_estimate(sched, plain, 1))}\n")
+            said.push("${std.f64.to_bits(sched_stage_ms(sched, i * 100_000))}\n")
+        }
+        said.push("${std.f64.to_bits(sched_budget(sched))}\n")
+
+        // Frames that start far too late: only what the scheduler lets through regardless runs.
+        for frame in 0..7u64 {
+            let busy = frame == 3 || frame == 4
+            sched_begin(mut sched, busy, .Some(real_ms() - 1000.0))
+            for ms in [0.02f64, 5.0, 0.5, 40.0] {
+                let room = sched_room_ms(mut sched, ms)
+                said.push("${room}\n")
+                if room && frame > 0 {
+                    sched_unit_begin(mut sched, plain)
+                    said.push("${sched_room_ms(mut sched, 0.3)}\n")
+                    sched_unit_end(mut sched, 1)
+                }
+            }
+            said.push("${sched_end(mut sched)}\n")
+        }
+        std.test.assert_eq_str("sched", said, std.sys.Fs.read_text("gpu/testdata/sched.txt")?)
+    }
+}

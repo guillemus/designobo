@@ -1,0 +1,149 @@
+namespace anim
+
+pub const EASE_OUT: [f32; 4] = [0.16, 1.0, 0.3, 1.0]
+pub const EASE_IN: [f32; 4] = [0.7, 0.0, 0.84, 0.0]
+pub const EASE_IN_OUT: [f32; 4] = [0.65, 0.0, 0.35, 1.0]
+pub const EASE_STANDARD: [f32; 4] = [0.2, 0.0, 0.0, 1.0]
+
+priv const BEZIER_SEARCH_STEPS: u64 = 24
+
+@inline
+pub fn clamp01(x: f32) -> f32 { std.f32.clamp(x, 0.0, 1.0) }
+
+@inline
+pub fn lerp(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
+
+/// How far t is into a stretch of time, 0 to 1.
+pub fn progress(t: f32, start: f32, duration: f32) -> f32 {
+    if duration <= 0.0 { return if t >= start { 1.0 } else { 0.0 } }
+
+    clamp01((t - start) / duration)
+}
+
+/// CSS's cubic-bezier(curve) at x.
+pub fn bezier(curve: [f32; 4], x: f32) -> f32 {
+    if x <= 0.0 { return 0.0 }
+    if x >= 1.0 { return 1.0 }
+
+    let low: f32 = 0.0
+    let high: f32 = 1.0
+    let u: f32 = 0.0
+    for _ in 0..BEZIER_SEARCH_STEPS {
+        u = (low + high) * 0.5
+        if cubic(curve[0], curve[2], u) < x { low = u } else { high = u }
+    }
+    cubic(curve[1], curve[3], u)
+}
+
+@inline
+priv fn cubic(p1: f32, p2: f32, u: f32) -> f32 {
+    let v = 1.0 - u
+    3.0 * v * v * u * p1 + 3.0 * v * u * u * p2 + u * u * u
+}
+
+pub fn ease(t: f32, start: f32, duration: f32, curve: [f32; 4]) -> f32 { bezier(curve, progress(t, start, duration)) }
+
+/// A spring let go at start: 0 before, then toward 1, past it with a bounce over 0.
+pub fn spring(t: f32, start: f32, duration: f32, bounce: f32) -> f32 {
+    let elapsed = t - start
+    if elapsed <= 0.0 { return 0.0 }
+
+    let speed = 2.0 * std.f32.PI / duration.max(0.01)
+    let damping = 1.0 - std.f32.clamp(bounce, -4.0, 0.95)
+    if damping < 1.0 {
+        let damped_speed = speed * (1.0 - damping * damping).sqrt()
+        let decay = exp(-damping * speed * elapsed)
+        let sine_weight = damping * speed / damped_speed
+        let angle = damped_speed * elapsed
+        return 1.0 - decay * (cos(angle) + sine_weight * sin(angle))
+    }
+    if damping == 1.0 { return 1.0 - exp(-speed * elapsed) * (1.0 + speed * elapsed) }
+
+    let spread = (damping * damping - 1.0).sqrt()
+    let fast_root = -speed * (damping - spread)
+    let slow_root = -speed * (damping + spread)
+    let fast_weight = slow_root / (slow_root - fast_root)
+    let slow_weight = -fast_root / (slow_root - fast_root)
+    1.0 - (fast_weight * exp(fast_root * elapsed) + slow_weight * exp(slow_root * elapsed))
+}
+
+/// Up from 0 to 1 and back.
+pub fn pulse(t: f32, start: f32, duration: f32) -> f32 { sin(std.f32.PI * progress(t, start, duration)) }
+
+/// What's typed of a text so far, at so many characters a second.
+pub fn typed(full: view str, t: f32, start: f32, per_second: f32) -> view str {
+    let shown = ((t - start).max(0.0) * per_second).to_u64()
+    let end: u64 = 0
+    for _ in 0..shown {
+        if end >= full.len() { return full }
+        end += std.text.decode_char(full, end).len
+    }
+    full[0..end]
+}
+
+/// Times that follow each other, each a tuned gap after the last.
+@derive(Copy)
+pub struct Beats {
+    pub time: f32 = 0.0
+}
+
+pub fn beat(mut m: Motion, mut beats: Beats, name: str, gap: f32) -> f32 {
+    beats.time += tune(mut m, name, gap)
+    beats.time
+}
+
+pub fn smooth(x: f32) -> f32 {
+    let k = clamp01(x)
+    k * k * (3.0 - 2.0 * k)
+}
+
+@derive(Copy)
+pub struct Key {
+    pub time: f32
+    pub point: [f32; 2]
+}
+
+/// Where something that passes the keys' points is at t.
+pub fn path(keys: [Key], t: f32, curve: [f32; 4]) -> [f32; 2] {
+    if keys.len() == 0 { return [0.0, 0.0] }
+    if t <= keys[0].time { return keys[0].point }
+
+    for i in 1..keys.len() {
+        if t < keys[i].time {
+            let from = keys[i - 1]
+            let to = keys[i]
+            let k = bezier(curve, (t - from.time) / (to.time - from.time).max(1e-4))
+            return plus(from.point, times(minus(to.point, from.point), k))
+        }
+    }
+    keys[keys.len() - 1].point
+}
+
+// Rounded once from f64, which is what macOS's sinf, cosf and expf give 99 times in 100: std.f32's are further
+// off, which moves pieces a hair from the golden positions.
+
+@inline
+priv fn sin(x: f32) -> f32 { std.f64.sin(x.to_f64()).to_f32() }
+
+@inline
+priv fn cos(x: f32) -> f32 { std.f64.cos(x.to_f64()).to_f32() }
+
+@inline
+priv fn exp(x: f32) -> f32 { std.f64.exp(x.to_f64()).to_f32() }
+
+@inline
+priv fn plus(a: [f32; 2], b: [f32; 2]) -> [f32; 2] { [a[0] + b[0], a[1] + b[1]] }
+
+@inline
+priv fn minus(a: [f32; 2], b: [f32; 2]) -> [f32; 2] { [a[0] - b[0], a[1] - b[1]] }
+
+@inline
+priv fn times(v: [f32; 2], k: f32) -> [f32; 2] { [v[0] * k, v[1] * k] }
+
+@inline
+priv fn length(v: [f32; 2]) -> f32 { (v[0] * v[0] + v[1] * v[1]).sqrt() }
+
+priv fn norm(v: [f32; 2]) -> [f32; 2] {
+    let long = length(v)
+    if long > 0.0 { [v[0] / long, v[1] / long] } else { [0.0, 0.0] }
+}

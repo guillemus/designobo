@@ -1,0 +1,212 @@
+namespace home
+
+// What these screens work out and do, on a database of their own. How they look is checked against pictures.
+
+/// An app on an empty library, whose HOME is a folder of its own.
+priv fn test_app(home: str) -> core.App needs { core.Host } fails { db.Error, db.SchemaError } {
+    let painter = render.painter_new(gfx.offscreen_init() ?? gfx.Renderer {}, 2.0)
+    let config = config.Config { home: home.clone(), shell: "/bin/zsh" }
+    let a = core.app_new(config, db.open_at(":memory:")?, render.canvas_new(move painter, 1440.0, 900.0), design.Env.new(), library.FontFiles {})
+    core.clock_tick(mut a, 1.0)
+    core.open_dashboard(mut a)
+    a
+}
+
+/// Moves the clock on and does a turn's work.
+priv fn turn(mut s: State, mut a: core.App, seconds: f64) needs { core.Host, library.Native } {
+    core.clock_tick(mut a, a.clock.time + seconds)
+    let k = kit.State {}
+    tick(mut s, mut a, mut k)
+}
+
+priv fn key_of(key: core.Key) -> core.Shortcut { core.shortcut_of(core.NO_MODS, key) }
+
+priv fn names(a: core.App) -> str { std.text.join([project.row.name.clone() for project in a.projects], ",") }
+
+test "a card says when it was edited in calendar days" {
+    let now: i64 = 20000 * 86400 + 3600
+    for (days, said) in [(-1i64, "today"), (0, "today"), (1, "yesterday"), (2, "2 days ago"), (7, "1 week ago"), (29, "4 weeks ago"), (30, "1 month ago"), (364, "12 months ago"), (365, "1 year ago"), (800, "2 years ago")] {
+        assert relative_date(now, now - days * 86400) == said
+    }
+    assert relative_date(now, now - 7200) == "yesterday"
+}
+
+test "a description is one line, cut between letters" {
+    assert one_line("  Icons\n and\tlogos ") == "Icons and logos"
+    let long = one_line("é".repeat(80))
+    assert long.len() <= DESCRIPTION_MAX && long == "é".repeat(long.len() / 2)
+}
+
+test "a card keeps its place on the sheet while it shows" {
+    let s = Sheet {}
+    sheet_fill(mut s, [Card.Project(1), Card.Project(2), Card.Project(3)], 250.3, 156.4, 2.0)
+    assert s.moved && s.cells.len() == SHEET_COLS && s.px == [501, 313]
+    s.moved = false
+    sheet_fill(mut s, [Card.Project(3), Card.Project(2)], 250.3, 156.4, 2.0)
+    assert !s.moved && sheet_find(s, .Project(3)) == .Some(2) && sheet_find(s, .Project(1)) == .None
+    sheet_fill(mut s, [Card.Project(3), Card.Project(4)], 250.3, 156.4, 2.0)
+    assert s.moved && sheet_find(s, .Project(4)) == .Some(0)
+    sheet_fill(mut s, [Card.Project(4)], 300.0, 187.5, 2.0)
+    assert s.px == [600, 375] && sheet_find(s, .Project(4)) == .Some(0)
+}
+
+/// Which cards of a grid show, one by one: what `grid_wanted` answers without looking at each.
+priv fn grid_shown(b: Board, count: u64, skip: u64, top: f32, seen: [f32; 2]) -> Vec<Card> {
+    let shown: Vec<Card> = []
+    for i in 0..count {
+        let y = top + ((i + skip) / b.cols).to_f32() * (b.card_h() + GAP)
+        if y >= seen[0] && y <= seen[1] { shown.push(.Project(i.to_i64())) }
+    }
+    shown
+}
+
+test "the cards near the screen are those of the rows that show" {
+    let b = Board {}
+    board_measure(mut b, 1440.0)
+    assert b.cols > 1
+    let pitch = b.card_h() + GAP
+    for count in [0u64, 1, b.cols - 1, b.cols, b.cols + 1, 97] {
+        for skip in [0u64, 1] {
+            for scroll in [-1000.0f32, 0.0, 333.0, pitch * 3.0, 4000.0, 100000.0] {
+                let seen: [f32; 2] = [scroll - pitch, scroll + 900.0 + pitch]
+                let wanted: Vec<Card> = []
+                let end = grid_wanted(b, count, skip, 120.0, seen, mut wanted) { i => Card.Project(i.to_i64()) }
+                assert wanted == grid_shown(b, count, skip, 120.0, seen)
+                assert end == 120.0 + ((count + skip + b.cols - 1) / b.cols).to_f32() * pitch - GAP
+            }
+        }
+    }
+    // One that's wanted already isn't twice.
+    let wanted: Vec<Card> = [Card.Project(1)]
+    let _ = grid_wanted(b, 3, 0, 0.0, [0.0, 900.0], mut wanted) { i => Card.Project(i.to_i64()) }
+    assert wanted == [Card.Project(1), Card.Project(0), Card.Project(2)]
+}
+
+test "the dashboard reads its lists again when a project it shows changes" {
+    let one = db.Project { row: db.ProjectRow { id: 1, name: "One", updated_at: 5 }, frames: 2, cover: 7, favorite: false }
+    let two = db.Project { row: db.ProjectRow { id: 2, name: "Two" }, frames: 0, cover: 0, favorite: true }
+    let seen = projects_seen([one.clone(), two.clone()])
+    assert projects_same(seen, [one.clone(), two.clone()])
+    assert !projects_same(seen, [one.clone()]) && !projects_same(seen, [two.clone(), one.clone()]) && projects_same([], [])
+    let changes: Vec<db.Project> = Vec.filled<db.Project>(8, one.clone())
+    changes[0].row.name = "Une"
+    changes[1].row.updated_at = 6
+    changes[2].frames = 3
+    changes[3].cover = 8
+    changes[4].favorite = true
+    changes[5].row.page = 1
+    changes[6].row.cover_frame = .Some(7)
+    changes[7].row.theme = .Some(1)
+    for changed in changes { assert !projects_same(seen, [changed.clone(), two.clone()]) }
+}
+
+test "the setup's buttons say what they do" {
+    let ok = library.SetupItem { ok: true }
+    let agent = library.SetupAgentState {}
+    let w = Welcome { report: library.SetupReport { agents: [agent.clone(), agent.clone()] }, picked: [false, false] }
+    assert setup_buttons(w, false) == ("Install", "Skip for now")
+    assert setup_note(w.report) == ("Also adds the designobo command to your terminal.", false)
+    w.report.link = ok.clone()
+    w.report.skill = ok.clone()
+    assert setup_buttons(w, false) == ("Start designing", "")
+    assert setup_buttons(w, true) == ("Done", "")
+    w.picked[1] = true
+    assert setup_buttons(w, true) == ("Update", "Skip for now")
+    w.report.skill = library.SetupItem { err: "No room" }
+    assert setup_buttons(w, true) == ("Try again", "Continue anyway")
+    assert setup_note(w.report) == ("No room", true)
+}
+
+test "the dashboard, its dialogs, the rules and the first run" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, library.Native, text.TextLib, gfx.Metal } {
+        let home = "${std.sys.temp_dir()}/designobo-home-${std.sys.Process.pid()}"
+        let a = test_app(home)?
+        let s = State {}
+        projects_check(mut s, mut a)
+        rules_check(mut s, mut a)?
+        first_run_check(mut a)?
+        setup_job_check(a)?
+        std.sys.Fs.remove_tree(home) ?? {}
+    }
+}
+
+/// Cards are made, renamed, starred, duplicated and deleted, and dialogs do what their keys say.
+priv fn projects_check(mut s: State, mut a: core.App) needs { core.Host, library.Native } {
+    project_new(mut a)
+    let id = a.project.id
+    assert a.screen == .Editor && id > 0
+    core.open_dashboard(mut a)
+    turn(mut s, mut a, 0.1)
+
+    card_ask(mut s, mut a, .Project(id), true)
+    asked_name(mut s, "  Shop ")
+    let _ = key(mut s, mut a, mut kit.State {}, key_of(.Enter))
+    assert s.asked.is_none() && names(a) == "Shop"
+
+    card_ask(mut s, mut a, .Project(id), true)
+    asked_name(mut s, "Other")
+    let _ = key(mut s, mut a, mut kit.State {}, key_of(.Escape))
+    assert s.asked.is_none() && names(a) == "Shop"
+
+    card_star(mut s, mut a, .Project(id))
+    assert favorite_at(s.board, 0) == .Some(.Project(id))
+    card_duplicate(mut s, mut a, .Project(id))
+    assert a.projects.len() == 2 && a.projects.any({ project => project.row.name == "Shop copy" && !project.favorite })
+
+    // Enter presses the button that deletes nothing.
+    card_ask(mut s, mut a, .Project(id), false)
+    let _ = key(mut s, mut a, mut kit.State {}, key_of(.Enter))
+    assert s.asked.is_none() && a.projects.len() == 2
+    card_ask(mut s, mut a, .Project(id), false)
+    asked_ok(mut s, mut a)
+    assert names(a) == "Shop copy"
+
+    dialog_open(mut s, mut a, core.Dialog { kind: .DeletePage, id: 7, name: "Page" })
+    asked_ok(mut s, mut a)
+    assert page_delete_take(mut s) == .Some(7) && page_delete_take(mut s) == .None
+}
+
+/// Rules are saved as they're typed, unless an agent changed them meanwhile.
+priv fn rules_check(mut s: State, mut a: core.App) needs { core.Host, library.Native } fails { db.Error } {
+    core.open_project(mut a, a.projects[0].row.id)
+    rules_open(mut s, mut a)
+    assert s.rules.tab == .Project
+    s.rules.tab = .Page
+    rules_save(mut s, mut a, .Project, "Blue buttons\n")
+    about_save(mut s, mut a, .Page, "Two\nlines")
+    assert db.project_get(mut a.db, a.project.id)?.rules == "Blue buttons"
+    assert db.page_get(mut a.db, a.page)?.description == "Two lines"
+    let _ = key(mut s, mut a, mut kit.State {}, key_of(.Escape))
+    assert !s.rules.open
+    rules_open(mut s, mut a)
+    assert s.rules.tab == .Page
+}
+
+/// An empty library gets the tour the first time only.
+priv fn first_run_check(mut a: core.App) needs { core.Host, library.Native, std.sys.Process } fails { db.Error } {
+    for project in a.projects.clone() { db.project_delete(mut a.db, project.row.id)? }
+    let s = State {}
+    assert onboarding_due(mut a)
+    start(mut s, mut a)
+    assert a.screen == .Welcome && s.welcome.step == .Animation && s.tour.len() == 6
+
+    let _ = key(mut s, mut a, mut kit.State {}, key_of(.Escape))
+    for _ in 0..60 { turn(mut s, mut a, 0.05) }
+    assert s.welcome.step == .Setup && setup_ready(s.welcome)
+    let _ = key(mut s, mut a, mut kit.State {}, key_of(.Escape))
+    turn(mut s, mut a, 0.05)
+    assert a.screen == .Editor && a.project.name == "Welcome" && a.frames.len() == 6 && onboarding_seen(mut a)
+
+    onboarding_open(mut s, mut a)
+    onboarding_finish(mut s, mut a)
+    assert a.screen == .Editor && db.project_list(mut a.db)?.len() == 1
+}
+
+/// The job sets up the ticked agents, in a HOME of its own.
+priv fn setup_job_check(a: core.App) needs { core.Host, library.Native, std.sys.Process } fails { std.sys.IoError } {
+    let done = job_run(.Install { env: a.config.clone(), picked: ["kiro"] })
+    let .Installed(report) = done else { return }
+    assert report.skill.ok && !setup_failed(report)
+    assert [agent.linked for agent in report.agents] == [false, false, false, false, false, true]
+    assert std.sys.Fs.exists("${a.config.home}/.kiro/skills/designobo")? && !std.sys.Fs.exists("${a.config.home}/.claude/skills")?
+}

@@ -1,0 +1,277 @@
+namespace perf
+
+// The file --trace names: a line for each thing, its fields apart by tabs, the first saying what it is.
+// tests/bench/canvas.nu, tools/profile.nu and tools/profile.py read it.
+
+/// Ids this big aren't of frames.
+priv const TRACE_MAX_ID: i64 = 4194304
+priv const TRACE_CLOSER: f32 = 0.8
+/// Zones are written for frames with more work than this, those longer than the other.
+priv const TRACE_ZONE_WORK_MS: f64 = 7.5
+priv const TRACE_ZONE_MS: f64 = 0.3
+priv const TRACE_PICTURE_EVERY: u64 = 4
+
+/// What a screen has looked like.
+@derive(Copy)
+priv struct TraceScreen {
+    visit: u64 = 0
+    ever: bool = false
+    flat: bool = false
+    w: f32 = 0.0
+    h: f32 = 0.0
+}
+
+@derive(Copy)
+priv struct TraceNew { id: i64, distance: f32, kind: render.ProbeKind }
+
+/// How the screens in view are drawn.
+@derive(Copy, Eq, Show)
+priv struct TraceCounts {
+    visible: u64 = 0
+    sharp: u64 = 0
+    soft: u64 = 0
+    never: u64 = 0
+    regressed: u64 = 0
+    dots: u64 = 0
+}
+
+priv struct Trace {
+    /// -1 when there's no trace.
+    file: i32 = -1
+    screens: Map<i64, TraceScreen> = Map.new()
+    /// The page that's open, and how many were.
+    page: i64 = -1
+    shown: core.Screen = .Welcome
+    visit: u64 = 0
+    /// What writing this took, which isn't the app's.
+    spent: f64 = 0.0
+    gpu_ms: f64 = 0.0
+    cpu_ns: u64 = 0
+    builds: u64 = 0
+    ticks: u64 = 0
+    pictured: u64 = 0
+    meta: bool = false
+    counts: TraceCounts = TraceCounts {}
+    /// The lines of what `trace_probe` found, to write once the frame ends, with "@" for the time.
+    found: str = ""
+    /// The picture a script takes of this frame.
+    shot: str = ""
+}
+
+priv fn wall_ms() -> f64 needs { std.sys.Clock } { std.time.wall_ns().to_f64() / 1e6 }
+
+priv fn bit(on: bool) -> str { if on { "1" } else { "0" } }
+
+priv fn trace_init(mut t: Trace, mut a: core.App) needs { prof.Prof, std.sys.Fs } {
+    if a.config.trace == "" { return }
+    let fd = std.sys.Fs.open(a.config.trace, std.sys.OpenHow.Truncate) ?? { return }
+    t.file = std.os.into_raw(move fd)
+    a.c.probe.on = true
+    prof.start()
+}
+
+priv fn trace_write(t: Trace, lines: str) needs { std.sys.Fs } {
+    if lines == "" || t.file < 0 { return }
+    let fd = std.os.from_raw(t.file)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(lines)) ?? {}
+    let _ = std.os.into_raw(move fd)
+}
+
+/// A script starts a step.
+pub fn trace_step(mut s: State, index: u64, step: str) needs { prof.Prof, std.sys.Clock, std.sys.Fs } {
+    if s.trace.file < 0 { return }
+    let started = gfx.real_ms()
+    trace_write(s.trace, "step\t${fixed(wall_ms(), 3)}\t$index\t${prof.footprint()}\t$step\n")
+    s.trace.spent += gfx.real_ms() - started
+}
+
+/// The next frame is one a script takes a picture of: the trace says where its screens are.
+pub fn trace_shot(mut s: State, name: str) { s.trace.shot = name.clone() }
+
+/// How the screens in view were just drawn.
+priv fn trace_probe(mut t: Trace, a: core.App) {
+    if t.file < 0 { return }
+    let started = gfx.real_ms()
+    t.counts = TraceCounts {}
+    t.found = ""
+    if a.screen == .Editor {
+        if a.page != t.page || t.shown != .Editor {
+            t.visit += 1
+            t.found.push("visit\t@\t${t.visit}\t${a.page}\t${a.frames.len()}\n")
+        }
+        trace_screens(mut t, a)
+    }
+    t.page = a.page
+    t.shown = a.screen
+    t.shot = ""
+    t.spent += gfx.real_ms() - started
+}
+
+priv fn trace_screens(mut t: Trace, a: core.App) {
+    let ratio = a.c.p.pixel_ratio
+    let rect = core.canvas_rect(a)
+    let view = render.Rect { x: rect.x * ratio, y: rect.y * ratio, w: rect.w * ratio, h: rect.h * ratio }
+    let center = [view.x + view.w / 2.0, view.y + view.h / 2.0]
+    let zoom = a.c.camera.zoom.to_f32() / a.c.cache.reuse[0] * ratio
+    let reuse = a.c.cache.reuse
+    let live: Set<u64> = Set.new()
+    for ref in a.c.cache.refs { if ref.entry.is_some() { let _ = live.insert(ref.slot) } }
+
+    let flat: Vec<f32> = []
+    let new: Vec<TraceNew> = []
+    for note in a.c.probe.notes {
+        if note.slot >= a.c.frames.len() { continue }
+        let uid = a.c.frames[note.slot].uid
+        if uid != note.uid || a.c.frames[note.slot].nodes.len() == 0 { continue }
+        let kind = if live.contains(note.slot) { render.ProbeKind.Live } else { note.kind }
+        let at = render.Rect { x: note.rect.x * reuse[0] + reuse[1], y: note.rect.y * reuse[0] + reuse[2], w: note.rect.w * reuse[0], h: note.rect.h * reuse[0] }
+        if !overlap(at, view) { continue }
+        let id = core.key_frame(a.c.frames[note.slot].nodes[0].id)
+        if id <= 0 || id >= TRACE_MAX_ID { continue }
+
+        let dx = at.x + at.w / 2.0 - center[0]
+        let dy = at.y + at.h / 2.0 - center[1]
+        let distance = (dx * dx + dy * dy).sqrt()
+        t.counts.visible += 1
+        if t.shot != "" { t.found.push("shotrect\t${t.shot}\t$id\t${kind_name(kind)}\t${fixed(at.x.to_f64(), 1)}\t${fixed(at.y.to_f64(), 1)}\t${fixed(at.w.to_f64(), 1)}\t${fixed(at.h.to_f64(), 1)}\n") }
+
+        let screen = t.screens.get(id) ?? TraceScreen {}
+        match kind {
+            .Dot => t.counts.dots += 1
+            .Flat => {
+                if screen.ever {
+                    t.counts.regressed += 1
+                    if !screen.flat { t.found.push("lost\t@\t${t.visit}\t$id\t${fixed(distance.to_f64(), 1)}\n") }
+                } else { t.counts.never += 1 }
+                screen.flat = true
+                flat.push(distance)
+            }
+            .Sharp | .Soft | .Live => {
+                if kind == .Soft { t.counts.soft += 1 } else { t.counts.sharp += 1 }
+                if screen.visit != t.visit { new.push(TraceNew { id, distance, kind }) }
+                screen = TraceScreen { visit: t.visit, ever: true, flat: false, w: note.rect.w / zoom, h: note.rect.h / zoom }
+            }
+            .None => {}
+        }
+        t.screens.insert(id, screen)
+    }
+    if a.c.frames.len() < a.frames.len() { trace_gaps(mut t, a, view, ratio) }
+    if new.len() > 0 { trace_firsts(mut t, flat, new) }
+}
+
+priv fn overlap(a: render.Rect, b: render.Rect) -> bool { a.x < b.x + b.w && a.y < b.y + b.h && a.x + a.w > b.x && a.y + a.h > b.y }
+
+/// Screens drawn once and in view, that the canvas doesn't have now.
+priv fn trace_gaps(mut t: Trace, a: core.App, view: render.Rect, ratio: f32) {
+    let camera = a.c.camera
+    let zoom = camera.zoom * ratio.to_f64()
+    for id in a.frames {
+        let screen = t.screens.get(id) ?? { continue }
+        if !screen.ever || a.c.frame_slot(core.frame_key(id)).is_some() { continue }
+        let at = core.design_at(a, id) ?? { continue }
+        let frame = a.designs.frames[at]
+        let rect = render.Rect {
+            x: ((frame.x - camera.x) * zoom).to_f32()
+            y: ((frame.y - camera.y) * zoom).to_f32()
+            w: screen.w * zoom.to_f32()
+            h: screen.h * zoom.to_f32()
+        }
+        if !overlap(rect, view) { continue }
+        t.counts.visible += 1
+        t.counts.regressed += 1
+    }
+}
+
+/// How many are below `value`.
+priv fn count_below(values: [f32], value: f32) -> u64 {
+    let count: u64 = 0
+    for one in values { if one < value { count += 1 } }
+    count
+}
+
+/// Screens drawn for the first time in this visit: how many nearer the middle came before, or still wait.
+priv fn trace_firsts(mut t: Trace, flat: [f32], new: [TraceNew]) {
+    let distances: Vec<f32> = [one.distance for one in new]
+    let waiting = flat.len() + new.len()
+    for one in new {
+        let rank = count_below(flat, one.distance) + count_below(distances, one.distance)
+        let closer = count_below(flat, one.distance * TRACE_CLOSER)
+        t.found.push("first\t@\t${t.visit}\t${one.id}\t${fixed(one.distance.to_f64(), 1)}\t$rank\t$closer\t$waiting\t${kind_name(one.kind)}\n")
+    }
+}
+
+priv fn kind_name(kind: render.ProbeKind) -> str {
+    match kind {
+        .None => "None"
+        .Sharp => "Sharp"
+        .Soft => "Soft"
+        .Flat => "Flat"
+        .Live => "Live"
+        .Dot => "Dot"
+    }
+}
+
+priv fn image_bytes(c: render.Canvas) -> u64 { c.p.images.cache.bytes.to_u64() }
+
+/// The CPU time of a turn that did nothing, which isn't the next frame's, and the memory in use.
+priv fn trace_idle(mut t: Trace) needs { prof.Prof, std.sys.Clock, std.sys.Fs } {
+    if t.file < 0 { return }
+    let spent = prof.thread_cpu_ns() - t.cpu_ns
+    trace_write(t, "idle\t${fixed(wall_ms(), 3)}\t${fixed(spent.to_f64() / 1e6, 3)}\t${prof.footprint()}\n")
+    t.cpu_ns = prof.thread_cpu_ns()
+}
+
+/// The frame's lines.
+priv fn trace_frame(mut t: Trace, a: core.App, frame: Frame, notes: [Note]) needs { prof.Prof, std.sys.Clock, std.sys.Fs } {
+    if t.file < 0 { return }
+    let started = gfx.real_ms()
+    let now = wall_ms()
+    let began = now - (started - frame.began)
+    let out = std.text.Builder.new()
+    if !t.meta {
+        t.meta = true
+        out.push_str("meta\t${fixed(1000.0 / gfx.frame_timing(a.c.p.gpu).period_ms, 3)}\t${fixed(a.window.w.to_f64(), 0)}\t${fixed(a.window.h.to_f64(), 0)}\t${fixed(a.window.density.to_f64(), 2)}\n")
+    }
+    let editor = a.screen == .Editor
+    out.push_str(t.found.replace("\t@\t", "\t${fixed(now, 3)}\t"))
+    t.found = ""
+
+    let stats = a.c.p.stats
+    let footprint = prof.footprint()
+    out.push_str("frame\t${fixed(began, 3)}\t${fixed(frame.step_ms, 3)}\t${fixed(frame.work_ms, 3)}\t${stats.instances}\t${stats.nodes_visited}\t${stats.draw_calls}\t${image_bytes(a.c)}\t$footprint\n")
+
+    if t.ticks % TRACE_PICTURE_EVERY == 0 { t.pictured = if editor { a.c.pictured() } else { 0 } }
+    t.ticks += 1
+    let builds = a.c.probe.builds - t.builds
+    t.builds = a.c.probe.builds
+    let total = started - frame.began
+    let work = (total - frame.wait_ms - t.spent).max(0.0)
+    let n = t.counts
+    let sched = a.c.p.gpu.sched
+    out.push_str("tick\t${fixed(began, 3)}\t${fixed(work, 3)}\t${fixed(frame.wait_ms, 3)}\t${fixed(total, 3)}")
+    out.push_str("\t${fixed(frame.step_ms, 3)}\t${fixed(frame.work_ms, 3)}\t${fixed(frame.after_ms, 3)}\t${fixed(t.spent, 3)}")
+    out.push_str("\t${n.visible}\t${n.sharp}\t${n.soft}\t${n.never}\t${n.regressed}\t${n.dots}\t${t.pictured}\t${if editor { a.frames.len() } else { 0u64 }}")
+    out.push_str("\t${bit(a.c.p.more_frames)}\t${bit(frame.settled)}\t${bit(a.c.p.zooming)}\t${bit(a.c.moving)}\t$builds\t${stats.instances}\t$footprint")
+    out.push_str("\t${fixed(sched.spent, 3)}\t${bit(sched.last_busy)}\t${stats.layer_moves}\n")
+
+    let cpu_ns = prof.thread_cpu_ns()
+    out.push_str("cpu\t${fixed((cpu_ns - t.cpu_ns).to_f64() / 1e6, 3)}\n")
+    out.push_str("gpu\t${fixed(now, 3)}\t${fixed(sched.gpu_ms - t.gpu_ms, 3)}\n")
+    t.gpu_ms = sched.gpu_ms
+    if editor {
+        let mag = a.c.live_magnified()
+        out.push_str("mag\t${fixed(now, 3)}\t${fixed(a.c.camera.zoom, 5)}\t${fixed(mag.scale.to_f64(), 4)}\t${fixed(mag.magnification.to_f64(), 4)}\t${mag.drawn}\t${mag.over}\n")
+    }
+    let main_thread = prof.thread_id()
+    for track in prof.take() {
+        if track.thread_id != main_thread || work <= TRACE_ZONE_WORK_MS { continue }
+        for event in track.events {
+            let ms = event.duration.to_f64() / 1e6
+            if ms >= TRACE_ZONE_MS { out.push_str("zone\t${event.name}\t${fixed(ms, 3)}\n") }
+        }
+    }
+    for unit in notes { if unit.unit { out.push_str("unit\t${unit.name}\t${fixed(unit.ms, 4)}\t${unit.weight}\n") } }
+    trace_write(t, out.finish())
+    t.cpu_ns = prof.thread_cpu_ns()
+    t.spent = 0.0
+}

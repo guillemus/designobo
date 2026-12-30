@@ -1,0 +1,45 @@
+namespace design
+
+// A link is an <a href> around a run of a text, and Span.link holds its address. How it looks is
+// the run's own style, as for any text: link_span gives the one links made here have.
+
+/// As readable on white as on the default dark canvas, like the ink of notes (HAND_NOTE_INK).
+pub const LINK_COLOR: Color = Color { r: 0x40, g: 0x78, b: 0xe8, a: 255 }
+pub const LINK_CSS: str = "color: #4078e8; text-decoration: underline"
+pub const MAX_LINK_BYTES: u64 = 2048
+
+/// The address of an element when it's a link.
+pub fn link_href(node: HtmlNode) -> Option<view str> from { node } {
+    if node.data != "a" { return .None }
+    let written = html_attr(node, "href") ?? { return .None }
+    let href = trim_in(written, 0, written.len())
+    if href.is_empty() || href.len() > MAX_LINK_BYTES { .None } else { .Some(href) }
+}
+
+priv fn link_decoration() -> Decoration { Decoration { lines: with_line(DecorationLines {}, .Underline) } }
+
+/// `span` as a link to `link`, or with "" as text again, without the look of one.
+pub fn link_span(span: Span, link: str) -> Span {
+    let linked = span.clone()
+    linked.link = link.clone()
+    if !link.is_empty() {
+        linked.color = .Some(LINK_COLOR)
+        linked.decoration = .Some(link_decoration())
+        return move linked
+    }
+    if linked.color == .Some(LINK_COLOR) { linked.color = .None }
+    if linked.decoration == .Some(link_decoration()) { linked.decoration = .None }
+    move linked
+}
+
+/// Where the run of text at `span_index` goes, "" when it's no link. A text drawn without spans has
+/// one run.
+pub fn text_link(text: TextNode, span_index: u64) -> str {
+    let link = ""
+    if span_index < text.spans.len() {
+        link = text.spans[span_index].link.clone()
+    } else if text.folded is .Some(folded) {
+        link = folded.view().span.link.clone()
+    }
+    if link.is_empty() { text.link.clone() } else { move link }
+}

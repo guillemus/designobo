@@ -1,0 +1,33 @@
+namespace db
+
+pub fn project_set_rules(mut c: Conn, project: i64, rules: str) needs { Sql } fails { Error } {
+    let query = "
+        UPDATE projects
+        SET rules = ?
+        WHERE id = ?"
+    c.sql.exec(query, [.Text(rules), .Int(project)])?
+}
+
+pub fn page_set_rules(mut c: Conn, page: i64, rules: str) needs { Sql } fails { Error } {
+    let query = "
+        UPDATE pages
+        SET rules = ?
+        WHERE id = ?"
+    c.sql.exec(query, [.Text(rules), .Int(page)])?
+}
+
+pub fn project_set_description(mut c: Conn, project: i64, description: str) needs { Sql } fails { Error } {
+    let query = "
+        UPDATE projects
+        SET description = ?
+        WHERE id = ?"
+    c.sql.exec(query, [.Text(description), .Int(project)])?
+}
+
+pub fn page_set_description(mut c: Conn, page: i64, description: str) needs { Sql } fails { Error } {
+    let query = "
+        UPDATE pages
+        SET description = ?
+        WHERE id = ?"
+    c.sql.exec(query, [.Text(description), .Int(page)])?
+}

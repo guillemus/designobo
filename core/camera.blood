@@ -1,0 +1,381 @@
+namespace core
+
+// Where the canvas shows between the panels, and moves that would jump (fit, zoom keys and buttons, a
+// mouse's wheel notches): they get there over a short ease-out instead.
+
+priv const TRAFFIC_LIGHTS_Y: f32 = 26.0
+pub const TITLE_H: f32 = 52.0
+pub const ROW_H: f32 = 28.0
+/// Between the panels and the window's edges.
+pub const INSET: f32 = 12.0
+pub const PANEL_W: f32 = 280.0
+pub const EXPORT_H: f32 = 82.0
+pub const RAIL_W: f32 = 40.0
+pub const RAIL_H: f32 = 107.0
+
+pub fn sidebar_shown(a: App) -> bool { !a.focus && !a.sidebar_hidden }
+
+pub fn inspector_shown(a: App) -> bool { !a.focus }
+
+pub fn sidebar_rect(a: App) -> render.Rect { render.Rect { x: INSET, y: TITLE_H, w: PANEL_W, h: (a.window.h - TITLE_H - EXPORT_H - 2.0 * INSET).max(120.0) } }
+
+pub fn inspector_rect(a: App) -> render.Rect {
+    render.Rect { x: a.window.w - INSET - PANEL_W, y: TITLE_H, w: PANEL_W, h: (a.window.h - TITLE_H - ROW_H - 2.0 * INSET).max(120.0) }
+}
+
+/// The tools beside the sidebar, or at the window's edge without it.
+pub fn rail_rect(a: App) -> render.Rect {
+    let x = if sidebar_shown(a) { INSET + PANEL_W + INSET } else { INSET }
+    render.Rect { x, y: ((a.window.h - RAIL_H) / 2.0).round(), w: RAIL_W, h: RAIL_H }
+}
+
+/// The canvas that no panel covers.
+pub fn canvas_rect(a: App) -> render.Rect {
+    let left: f32 = 0.0
+    let right = a.window.w
+    if !a.focus {
+        let rail = rail_rect(a)
+        left = rail.x + rail.w
+        right = inspector_rect(a).x
+    }
+    render.Rect { x: left, y: TITLE_H, w: (right - left).max(1.0), h: (a.window.h - TITLE_H).max(1.0) }
+}
+
+/// A point of the window in the canvas's world.
+pub fn world_at(a: App, x: f32, y: f32) -> [f64; 2] { [a.c.camera.x + x.to_f64() / a.c.camera.zoom, a.c.camera.y + y.to_f64() / a.c.camera.zoom] }
+
+pub fn screen_of(a: App, x: f64, y: f64) -> [f32; 2] { [((x - a.c.camera.x) * a.c.camera.zoom).to_f32(), ((y - a.c.camera.y) * a.c.camera.zoom).to_f32()] }
+
+@derive(Copy)
+pub struct CameraGlide {
+    pub active: bool = false
+    from: render.Camera = render.Camera {}
+    to: render.Camera = render.Camera {}
+    /// The camera as the glide last left it.
+    last: render.Camera = render.Camera {}
+    start: f64 = 0.0
+    duration: f64 = 0.0
+}
+
+/// A wheel's zoom on its way to where it's headed, or a pan that goes on after it's let go.
+@derive(Copy)
+pub struct CameraSmooth {
+    pub zooming: bool = false
+    pub coasting: bool = false
+    target_zoom: f64 = 1.0
+    anchor: [f64; 2] = [0.0, 0.0]
+    velocity: [f64; 2] = [0.0, 0.0]
+    last_time: f64 = 0.0
+    last: render.Camera = render.Camera {}
+}
+
+/// Where a pan's pointer was in the last moments.
+priv struct PanTrack { samples: Vec<PanSample> = [] }
+
+@derive(Copy, Eq)
+priv struct PanSample { x: f32, y: f32, time: f64 }
+
+pub const ZOOM_GLIDE_S: f64 = 0.2
+pub const FIT_GLIDE_S: f64 = 0.3
+pub const ZOOM_STEP: f64 = 1.25
+pub const ZOOM_FIT_MARGIN: f64 = 128.0
+
+/// Where an animation takes the camera, for the renderer to make ready what will show; zoom 0 for none.
+pub fn cam_headed(a: App) -> render.Camera {
+    let camera = a.c.camera
+    if a.smooth.zooming {
+        let zoom = a.smooth.target_zoom
+        let anchor = a.smooth.anchor
+        return render.Camera { x: camera.x + anchor[0] / camera.zoom - anchor[0] / zoom, y: camera.y + anchor[1] / camera.zoom - anchor[1] / zoom, zoom }
+    }
+    if a.glide.active { a.glide.to } else { render.Camera { zoom: 0.0 } }
+}
+
+/// Where the camera is headed: moves made during a glide add to its end.
+pub fn cam_target(a: App) -> render.Camera { if a.glide.active { a.glide.to } else { a.c.camera } }
+
+pub fn cam_stop(mut a: App) {
+    a.smooth = CameraSmooth {}
+    a.glide.active = false
+}
+
+/// Puts the camera back where it was before a move, and glides to where the move left it.
+pub fn glide_from(mut a: App, before: render.Camera, duration: f64) {
+    a.smooth = CameraSmooth {}
+    let target = a.c.camera
+    if target == before { return }
+    render.camera_set_view(mut a.c, before.x, before.y, before.zoom)
+    a.glide = CameraGlide { active: true, from: before, to: target, last: a.c.camera, start: a.clock.time, duration }
+    a.clock.animating = true
+}
+
+/// Before the canvas takes input. A camera moved by anything else (a drag, a trackpad) ends it.
+pub fn cam_glide_step(mut a: App) {
+    cam_smooth_step(mut a)
+    if !a.glide.active { return }
+    if a.c.camera != a.glide.last || a.screen != .Editor {
+        a.glide.active = false
+        return
+    }
+
+    let progress = std.f64.clamp((a.clock.time - a.glide.start) / a.glide.duration, 0.0, 1.0)
+    let left = 1.0 - progress
+    let eased = 1.0 - left * left * left
+    let from = a.glide.from
+    let to = a.glide.to
+    let from_log = std.f64.ln(from.zoom)
+    let zoom = std.f64.exp(from_log + (std.f64.ln(to.zoom) - from_log) * eased)
+
+    // x is a - s/zoom for a zoom about any fixed screen point s, so moving it with 1/zoom keeps that point still
+    // all the way; a plain pan has no such point and moves evenly.
+    let part = eased
+    if (1.0 / to.zoom - 1.0 / from.zoom).abs() > 1e-9 * (1.0 / from.zoom) { part = (1.0 / zoom - 1.0 / from.zoom) / (1.0 / to.zoom - 1.0 / from.zoom) }
+    render.camera_set_view(mut a.c, from.x + (to.x - from.x) * part, from.y + (to.y - from.y) * part, zoom)
+    a.glide.last = a.c.camera
+
+    if progress >= 1.0 { a.glide.active = false } else { a.clock.animating = true }
+    a.camera_moved_at = a.clock.time
+}
+
+priv const ZOOM_PER_PX: f64 = 0.002
+priv const ZOOM_SMOOTH_S: f64 = 0.04
+priv const ZOOM_SETTLE: f64 = 0.001
+priv const COAST_WINDOW_S: f64 = 0.08
+priv const COAST_STALE_S: f64 = 0.05
+priv const COAST_FRICTION_S: f64 = 0.2
+priv const COAST_MAX_SPEED: f64 = 4000.0
+priv const COAST_START_SPEED: f64 = 100.0
+priv const COAST_STOP_SPEED: f64 = 20.0
+priv const PAN_SAMPLES: u64 = 32
+
+pub fn wheel_zoom(mut a: App, delta: f64, x: f32, y: f32) {
+    a.glide.active = false
+    if !a.smooth.zooming { a.smooth = CameraSmooth { zooming: true, target_zoom: a.c.camera.zoom, last_time: a.clock.time, last: a.c.camera } }
+    a.smooth.target_zoom = std.f64.clamp(a.smooth.target_zoom * std.f64.exp(-delta * ZOOM_PER_PX), render.MIN_ZOOM, render.MAX_ZOOM)
+    a.smooth.anchor = [x.to_f64(), y.to_f64()]
+    a.clock.animating = true
+}
+
+priv fn cam_smooth_step(mut a: App) {
+    if !a.smooth.zooming && !a.smooth.coasting { return }
+    if a.c.camera != a.smooth.last || a.screen != .Editor {
+        a.smooth = CameraSmooth {}
+        return
+    }
+
+    let elapsed = (a.clock.time - a.smooth.last_time).max(0.0)
+    a.smooth.last_time = a.clock.time
+    if a.smooth.zooming {
+        let zoom = a.c.camera.zoom
+        let approach = 1.0 - std.f64.exp(-elapsed / ZOOM_SMOOTH_S)
+        let next = zoom * std.f64.pow(a.smooth.target_zoom / zoom, approach)
+        if std.f64.ln(a.smooth.target_zoom / next).abs() < ZOOM_SETTLE {
+            next = a.smooth.target_zoom
+            a.smooth.zooming = false
+        }
+        render.camera_zoom(mut a.c, next / zoom, a.smooth.anchor[0], a.smooth.anchor[1])
+    } else {
+        let decay = std.f64.exp(-elapsed / COAST_FRICTION_S)
+        let far = COAST_FRICTION_S * (1.0 - decay)
+        render.camera_pan_by(mut a.c, a.smooth.velocity[0] * far, a.smooth.velocity[1] * far)
+        a.smooth.velocity = [a.smooth.velocity[0] * decay, a.smooth.velocity[1] * decay]
+        if std.f64.hypot(a.smooth.velocity[0], a.smooth.velocity[1]) < COAST_STOP_SPEED { a.smooth.coasting = false }
+    }
+    a.smooth.last = a.c.camera
+    if a.smooth.zooming || a.smooth.coasting { a.clock.animating = true }
+    a.camera_moved_at = a.clock.time
+}
+
+pub fn pan_start(mut a: App) { a.pan.samples = [] }
+
+pub fn pan_sample(mut a: App, x: f32, y: f32) {
+    let now = a.clock.time
+    let count = a.pan.samples.len()
+    if count > 0 && a.pan.samples[count - 1].x == x && a.pan.samples[count - 1].y == y { return }
+    a.pan.samples.retain({ sample => now - sample.time <= COAST_WINDOW_S })
+    if a.pan.samples.len() == PAN_SAMPLES { a.pan.samples.drop_front(1) }
+    a.pan.samples.push(PanSample { x, y, time: now })
+}
+
+/// Lets the canvas go on moving after a pan, slower and slower.
+pub fn coast_start(mut a: App) {
+    let samples = std.mem.take(mut a.pan.samples)
+    if samples.len() < 2 { return }
+    let first = samples[0]
+    let last = samples[samples.len() - 1]
+    if a.clock.time - last.time > COAST_STALE_S || last.time == first.time { return }
+
+    let seconds = last.time - first.time
+    let velocity = [(last.x - first.x).to_f64() / seconds, (last.y - first.y).to_f64() / seconds]
+    let speed = std.f64.hypot(velocity[0], velocity[1])
+    if speed < COAST_START_SPEED { return }
+    let kept = (COAST_MAX_SPEED / speed).min(1.0)
+    a.smooth = CameraSmooth { coasting: true, velocity: [velocity[0] * kept, velocity[1] * kept], last_time: a.clock.time, last: a.c.camera }
+    a.clock.animating = true
+}
+
+/// Zooms about the middle of the canvas.
+pub fn zoom_center(mut a: App, factor: f64) {
+    let before = a.c.camera
+    let target = cam_target(a)
+    render.camera_set_view(mut a.c, target.x, target.y, target.zoom)
+    let canvas = canvas_rect(a)
+    render.camera_zoom(mut a.c, factor, (canvas.x + canvas.w / 2.0).to_f64(), (canvas.y + canvas.h / 2.0).to_f64())
+    glide_from(mut a, before, ZOOM_GLIDE_S)
+    a.camera_moved_at = a.clock.time
+}
+
+/// Shows a frame in the middle, zoomed out as much as it takes.
+pub fn center_frame(mut a: App, id: i64) needs { Host } {
+    let rect = render.node_world_rect(mut a.c, frame_key(id)) ?? { return }
+    if rect[2] <= 0.0 || rect[3] <= 0.0 { return }
+    let zoom = a.c.camera.zoom.min(zoom_to_fit(a, rect[2], rect[3], render.MAX_ZOOM))
+    view_centred(mut a, rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0, zoom)
+}
+
+priv fn zoom_to_fit(a: App, w: f64, h: f64, max_zoom: f64) -> f64 {
+    let canvas = canvas_rect(a)
+    let fit = ((canvas.w.to_f64() - ZOOM_FIT_MARGIN) / w).min((canvas.h.to_f64() - ZOOM_FIT_MARGIN) / h)
+    std.f64.clamp(fit, render.MIN_ZOOM, max_zoom)
+}
+
+priv fn view_centred(mut a: App, x: f64, y: f64, zoom: f64) {
+    let canvas = canvas_rect(a)
+    let before = a.c.camera
+    render.camera_set_view(mut a.c, x - (canvas.x + canvas.w / 2.0).to_f64() / zoom, y - (canvas.y + canvas.h / 2.0).to_f64() / zoom, zoom)
+    glide_from(mut a, before, FIT_GLIDE_S)
+    a.camera_moved_at = a.clock.time
+}
+
+pub fn zoom_to_selection(mut a: App) needs { Host } {
+    if a.selection.len() == 0 { fit_view(mut a) } else { zoom_to_nodes(mut a, a.selection.clone()) }
+}
+
+pub fn zoom_to_nodes(mut a: App, ids: Vec<str>, max_zoom: f64 = render.MAX_ZOOM) needs { Host } {
+    let all = render.Span4 { x0: std.f64.MAX, y0: std.f64.MAX, x1: -std.f64.MAX, y1: -std.f64.MAX }
+    for id in ids {
+        let rect = render.node_world_rect(mut a.c, id) ?? { continue }
+        all = render.span_union(all, render.Span4 { x0: rect[0], y0: rect[1], x1: rect[0] + rect[2], y1: rect[1] + rect[3] })
+    }
+    if all.x1 <= all.x0 { return }
+    view_centred(mut a, (all.x0 + all.x1) / 2.0, (all.y0 + all.y1) / 2.0, zoom_to_fit(a, all.x1 - all.x0, all.y1 - all.y0, max_zoom))
+}
+
+priv const FIT_GUESS_W: f64 = 1440.0
+priv const FIT_GUESS_H: f64 = 1024.0
+priv const FIT_GUESS_LABEL_H: f64 = 24.0
+priv const FIT_PADDING: f64 = 64.0
+
+/// The renderer fits things in a viewport the size of the canvas at the window's origin; this moves it between the
+/// panels after.
+priv fn fit_between_panels(mut a: App) {
+    let canvas = canvas_rect(a)
+    a.c.camera.x -= canvas.x.to_f64() / a.c.camera.zoom
+    a.c.camera.y -= canvas.y.to_f64() / a.c.camera.zoom
+    a.c.css_w = a.window.w
+    a.c.css_h = a.window.h
+    a.c.dirty = true
+}
+
+/// Shows the page's frames, guessing the size of those whose card hasn't come.
+fn fit_guess(mut a: App) {
+    let size = [FIT_GUESS_W, FIT_GUESS_H]
+    for id in a.frames {
+        if card_size(a, id) is .Some(known) {
+            size = known
+            break
+        }
+    }
+    let all = render.Span4 { x0: std.f64.MAX, y0: std.f64.MAX, x1: -std.f64.MAX, y1: -std.f64.MAX }
+    for id in a.frames {
+        let at = design_at(a, id) ?? { continue }
+        let own = card_size(a, id) ?? size
+        let x = a.designs.frames[at].x
+        let y = a.designs.frames[at].y
+        if !std.f64.is_finite(x + y + own[0] + own[1]) { continue }
+        all = render.span_union(all, render.Span4 { x0: x, y0: y - FIT_GUESS_LABEL_H, x1: x + own[0], y1: y + own[1] })
+    }
+    let canvas = canvas_rect(a)
+    a.c.css_w = canvas.w
+    a.c.css_h = canvas.h
+    render.camera_fit_box(mut a.c, all, FIT_PADDING)
+    fit_between_panels(mut a)
+}
+
+fn card_size(a: App, id: i64) -> Option<[f64; 2]> {
+    let view = a.views.get_view(id) ?? { return .None }
+    let .Some(card) = view.card else { return .None }
+    .Some([card.geometry.root.box.w.to_f64(), card.geometry.root.box.h.to_f64()])
+}
+
+/// Fits the page again once its cards are there, unless the camera moved.
+fn fit_settle(mut a: App) needs { Host } {
+    if !a.fit_pending { return }
+    for id in a.frames { if a.views.get_view(id) is .Some(view) { if view.card_wait { return } } }
+    a.fit_pending = false
+    if a.c.camera == a.camera_before_fit { fit_view(mut a) }
+}
+
+pub fn fit_view(mut a: App, glide: bool = true) needs { Host } {
+    if a.c.frames.len() == 0 { return }
+    let before = a.c.camera
+    let canvas = canvas_rect(a)
+    a.c.css_w = canvas.w
+    a.c.css_h = canvas.h
+    render.camera_fit_all(mut a.c, FIT_PADDING)
+    fit_between_panels(mut a)
+    if glide { glide_from(mut a, before, FIT_GLIDE_S) }
+}
+
+/// Jumping to a 32px icon shouldn't fill the screen with it.
+priv const JUMP_MAX_ZOOM: f64 = 2.0
+
+/// Zooms to frames of the open page. Just after it opens they may still be loading: then the jump waits for
+/// them, unless the camera moves first.
+pub fn jump_to_frames(mut a: App, ids: Vec<i64>) needs { Host } {
+    a.jump_frames = ids.clone()
+    // The frame's end would unsnap it, which jump_settle would take for a move.
+    render.camera_unsnap(mut a.c)
+    a.camera_before_jump = a.c.camera
+    jump_settle(mut a)
+}
+
+fn jump_settle(mut a: App) needs { Host } {
+    if a.jump_frames.len() == 0 { return }
+    if a.screen != .Editor || a.c.camera != a.camera_before_jump {
+        a.jump_frames = []
+        return
+    }
+    let keys: Vec<str> = []
+    for id in a.jump_frames {
+        if !on_page(a, id) { continue }
+        let key = frame_key(id)
+        if a.c.frame_slot(key).is_none() { return }
+        keys.push(move key)
+    }
+    a.jump_frames = []
+    a.fit_pending = false
+    zoom_to_nodes(mut a, keys, JUMP_MAX_ZOOM)
+}
+
+/// Remembers where the open page is seen from.
+pub fn save_camera_now(mut a: App) needs { Host } {
+    if a.screen != .Editor || a.page == 0 || a.c.camera == a.saved_camera { return }
+    let camera = a.c.camera
+    if (try db.page_save_camera(mut a.db, a.page, [camera.x, camera.y, camera.zoom])) is .Err(_) { std.Log.warn("camera not saved") }
+    for i in 0..a.pages.len() { if a.pages[i].row.id == a.page { a.pages[i].camera = [camera.x, camera.y, camera.zoom] } }
+    a.saved_camera = camera
+}
+
+pub const CAMERA_SAVE_DELAY_S: f64 = 1.0
+
+/// Saves the camera once it has stayed put for a while.
+pub fn camera_save_step(mut a: App) needs { Host } {
+    if a.camera_moved_at <= 0.0 { return }
+    if a.clock.time - a.camera_moved_at > CAMERA_SAVE_DELAY_S {
+        save_camera_now(mut a)
+        a.camera_moved_at = 0.0
+    } else {
+        wake_in(mut a, CAMERA_SAVE_DELAY_S + 0.05)
+    }
+}

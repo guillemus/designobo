@@ -1,0 +1,338 @@
+namespace cli
+
+// What's wrong with a page as a board: what `board` prints for an agent to fix. The scene holds the page,
+// seen as in its picture.
+
+priv const BOARD_GAP: f64 = 120.0
+
+priv struct BoardItem {
+    at: u64
+    area: pagemap.Area
+}
+
+priv struct Routed {
+    arrow: db.ArrowRow
+    name: str
+    route: pagemap.Route
+}
+
+/// The page as its picture shows it, and what's wrong with it.
+priv struct Issues {
+    page: pagemap.PageScene
+    items: Vec<BoardItem> = []
+    lines: Vec<str> = []
+}
+
+/// The frames `only` names, ids with commas between, and what's in them; every frame without it.
+priv fn pictured_frames(designs: library.Designs, page: pagemap.PageScene, only: str) -> Vec<i64> {
+    if only == "" { return [designs.frames[at].id for at in page.frames] }
+    let pictured: Vec<i64> = []
+    for part in design.split_on(only, ',') {
+        let id = library.parse_id(design.trim_text(part).to_owned()) ?? { continue }
+        // 0 is what frames in no section have for a parent.
+        if id != 0 && !pictured.contains(id) { pictured.push(id) }
+    }
+    let next: u64 = 0
+    while next < pictured.len() {
+        for at in page.frames {
+            let frame = designs.frames[at]
+            if frame.parent == pictured[next] && !pictured.contains(frame.id) { pictured.push(frame.id) }
+        }
+        next += 1
+    }
+    pictured
+}
+
+pub fn board_issues(mut c: render.Canvas, designs: library.Designs, page: pagemap.PageScene, only: str) -> str needs { text.TextLib } {
+    let pictured = pictured_frames(designs, page, only)
+    let r = Issues { page: pagemap.PageScene { frames: page.frames.clone(), arrows: page.arrows.clone() } }
+    for at in page.frames {
+        let id = designs.frames[at].id
+        if !pictured.contains(id) { continue }
+        let rect = render.node_world_rect(mut c, design.root_id(id)) ?? { continue }
+        r.items.push(BoardItem { at, area: pagemap.Area { x: rect[0], y: rect[1], w: rect[2], h: rect[3] } })
+    }
+
+    let head = page_line(r, c.camera.zoom)
+    pair_issues(mut r, designs)
+    for item in r.items.clone() {
+        if library.is_design(designs.frames[item.at]) { design_issues(mut c, mut r, designs, item) } else { note_issues(mut c, mut r, designs, item) }
+    }
+    scale_issues(mut r, designs)
+    arrow_issues(mut c, mut r, designs, pictured, only)
+    if r.lines.is_empty() { return "${head}no issues\n" }
+    "$head${std.text.join(["issue: $line\n" for line in r.lines], "")}"
+}
+
+priv fn page_line(r: Issues, zoom: f64) -> str {
+    let all: Option<pagemap.Area> = .None
+    for item in r.items { all = area_joined(all, item.area) }
+    let area = all ?? { return "" }
+    "page: ${r.items.len()} frames, ${r.page.arrows.len()} arrows, ${whole(area.w)}x${whole(area.h)} at ${whole(area.x)},${whole(area.y)}, seen at ${tenths(zoom * 100.0)}% zoom\n"
+}
+
+priv fn whole(v: f64) -> str { std.text.fmt_f64_fixed_ties_even(v, 0) }
+
+priv fn tenths(v: f64) -> str { std.text.fmt_f64_fixed_ties_even(v, 1) }
+
+priv fn item_name(frame: library.Design) -> str { "${if frame.kind is "" | "design" { "frame" } else { frame.kind.clone() }} ${frame.id} ${design.quoted(frame.name)}" }
+
+priv fn overlap(a: pagemap.Area, b: pagemap.Area) -> Option<[f64; 2]> {
+    let w = (a.x + a.w).min(b.x + b.w) - a.x.max(b.x)
+    let h = (a.y + a.h).min(b.y + b.h) - a.y.max(b.y)
+    if w > 0.0 && h > 0.0 { .Some([w, h]) } else { .None }
+}
+
+priv fn is_inside(a: pagemap.Area, b: pagemap.Area) -> bool { a.x >= b.x - 0.5 && a.y >= b.y - 0.5 && a.x + a.w <= b.x + b.w + 0.5 && a.y + a.h <= b.y + b.h + 0.5 }
+
+/// Whether one of two frames is in or on the other, however deep.
+priv fn is_related(designs: library.Designs, a: library.Design, b: library.Design) -> bool { is_under(designs, a, b.id) || is_under(designs, b, a.id) }
+
+priv fn is_under(designs: library.Designs, frame: library.Design, id: i64) -> bool {
+    let current = frame.id
+    let parent = frame.parent
+    while true {
+        if parent == id { return true }
+        if parent == 0 || parent == current { return false }
+        let at = library.find_design(designs, parent) ?? { return false }
+        current = parent
+        parent = designs.frames[at].parent
+    }
+    false
+}
+
+/// The command that puts the later of two frames after the other.
+priv fn move_hint(designs: library.Designs, a: BoardItem, b: BoardItem, vertical: bool) -> str {
+    let b_first = if vertical { b.area.y < a.area.y } else { b.area.x < a.area.x }
+    let first = designs.frames[if b_first { b.at } else { a.at }].id
+    let second = designs.frames[if b_first { a.at } else { b.at }].id
+    "move $second ${if vertical { "-below" } else { "-right-of" }} $first"
+}
+
+// Frames against each other
+
+priv fn pair_issues(mut r: Issues, designs: library.Designs) {
+    for i in 0..r.items.len() {
+        for j in i + 1..r.items.len() {
+            for line in pair_lines(designs, r.items[i], r.items[j]) { r.lines.push(line.clone()) }
+        }
+    }
+}
+
+priv fn pair_lines(designs: library.Designs, first: BoardItem, second: BoardItem) -> Vec<str> {
+    let lines: Vec<str> = []
+    let a = designs.frames[first.at]
+    let b = designs.frames[second.at]
+    if a.parent == 0 && b.parent == 0 {
+        let gap_x = (second.area.x - (first.area.x + first.area.w)).max(first.area.x - (second.area.x + second.area.w))
+        let gap_y = (second.area.y - (first.area.y + first.area.h)).max(first.area.y - (second.area.y + second.area.h))
+        let gap = gap_x.max(gap_y)
+        if gap >= 0.0 && gap < BOARD_GAP {
+            lines.push("${item_name(a)} and ${item_name(b)} are only ${whole(gap)} apart: leave ${whole(BOARD_GAP)} or more (${move_hint(designs, first, second, gap_y >= gap_x)})")
+        }
+    }
+
+    if library.is_section(a) || library.is_section(b) {
+        let line = if library.is_section(a) { section_line(designs, first, second) } else { section_line(designs, second, first) }
+        if line is .Some(said) { lines.push(said) }
+        return lines
+    }
+    // A disc lies on its frame.
+    if (a.kind == "disc" && a.parent == b.id) || (b.kind == "disc" && b.parent == a.id) { return lines }
+    if overlap(first.area, second.area) is .Some(size) {
+        lines.push("${item_name(a)} and ${item_name(b)} overlap by ${whole(size[0])}x${whole(size[1])}: ${move_hint(designs, first, second, size[0] >= size[1])}, or arrange them")
+    }
+    lines
+}
+
+priv fn section_line(designs: library.Designs, section_item: BoardItem, other_item: BoardItem) -> Option<str> {
+    let section = designs.frames[section_item.at]
+    let other = designs.frames[other_item.at]
+    let shared = overlap(section_item.area, other_item.area)
+    if library.is_section(other) {
+        let size = shared?
+        return .Some("${item_name(section)} and ${item_name(other)} overlap by ${whole(size[0])}x${whole(size[1])}: arrange them apart")
+    }
+    if is_related(designs, other, section) {
+        if is_inside(other_item.area, section_item.area) { return .None }
+        return .Some("${item_name(other)} sticks out of its ${item_name(section)}: section ${section.id} fits it round its frames again")
+    }
+    if shared.is_none() { return .None }
+    .Some("${item_name(other)} lies on ${item_name(section)} but isn't in it: section ${section.id} -add ${other.id} puts it in, or move it off")
+}
+
+// Frames on their own
+
+priv fn design_issues(mut c: render.Canvas, mut r: Issues, designs: library.Designs, item: BoardItem) needs { text.TextLib } {
+    let frame = designs.frames[item.at]
+    let key = design.root_id(frame.id)
+    let name = item_name(frame)
+    let width = item.area.w * c.camera.zoom
+    if width < 80.0 {
+        r.lines.push("$name is ${whole(width)} px wide at fit, too small to show its name: make the board more compact")
+    } else if !render.frame_label_shown(mut c, key) {
+        r.lines.push("the name of $name is hidden: something covers the band above it, leave a gap of 40 or more over it")
+    }
+
+    let extent = render.frame_content_extent(mut c, key) ?? { return }
+    let empty = extent.height - extent.bottom
+    if !extent.cropped && extent.bottom > extent.height + 2.0 {
+        r.lines.push("$name cuts off its content ${whole(extent.bottom - extent.height)} px past its bottom: fit ${frame.id}")
+    } else if extent.height >= 900.0 && empty > (extent.height * 0.3).max(240.0) && extent.top < extent.height * 0.15 {
+        r.lines.push("$name has ${whole(empty)} px of empty space under its content: fit ${frame.id}")
+    }
+}
+
+priv fn note_issues(mut c: render.Canvas, mut r: Issues, designs: library.Designs, item: BoardItem) needs { text.TextLib } {
+    let frame = designs.frames[item.at]
+    let sizes = render.frame_text_px(c, design.root_id(frame.id))
+    let zoom = c.camera.zoom.to_f32()
+    let smallest = sizes[0] * zoom
+    let largest = sizes[1] * zoom
+    if sizes[1] > 0.0 && largest < 7.0 {
+        r.lines.push("${item_name(frame)} reads at ${tenths(largest.to_f64())} px at fit, too small for anyone to read: give it a bigger role or arrange the board tighter")
+    } else if sizes[0] > 0.0 && smallest < 4.0 && library.is_section(frame) {
+        r.lines.push("the description of ${item_name(frame)} is ${tenths(smallest.to_f64())} px at fit")
+    }
+
+    if frame.kind != "note" || frame.parent == 0 { return }
+    let captioned = library.find_design(designs, frame.parent) ?? { return }
+    if library.is_section(designs.frames[captioned]) { return }
+    let rect = render.node_world_rect(mut c, design.root_id(frame.parent)) ?? { return }
+    let bottom = rect[1] + rect[3]
+    if item.area.y < bottom || item.area.y > bottom + 400.0 {
+        let of = designs.frames[captioned]
+        r.lines.push("${item_name(frame)} isn't under the frame it captions (${item_name(of)}): caption ${of.id} moves it back")
+    }
+}
+
+/// Views side by side that show their screens at different scales.
+priv fn scale_issues(mut r: Issues, designs: library.Designs) {
+    let groups: Vec<(i64, Vec<f64>)> = []
+    for item in r.items {
+        let scale = view_scale(designs.frames[item.at]) ?? { continue }
+        let group = section_on(designs, designs.frames[item.at].parent)
+        let at = groups.find_index({ known => known.0 == group }) ?? groups.len()
+        if at == groups.len() { groups.push((group, [])) }
+        if !groups[at].1.contains(scale) { groups[at].1.push(scale) }
+    }
+    for group in groups {
+        if group.1.len() < 2 { continue }
+        let scales = group.1.clone()
+        scales.sort_by({ a, b => float_order(a, b) })
+        let place = if library.find_design(designs, group.0) is .Some(at) { item_name(designs.frames[at]) } else { "this page" }
+        let list = std.text.join(["${library.float_text(scale)}×" for scale in scales], ", ")
+        r.lines.push("the views in $place show their screens at $list: give them one -scale, so the same text reads the same size")
+    }
+}
+
+priv fn view_scale(frame: library.Design) -> Option<f64> {
+    if !library.is_design(frame) || frame.read != .Read { return .None }
+    let doc = frame.doc_view() ?? { return .None }
+    if doc.root.children.len() != 1 { return .None }
+    let child = doc.root.children[0]
+    if !(child.kind is .Instance(_)) { return .None }
+    for transform in child.base.transforms { if transform.kind == .Scale { return .Some((transform.x.value * 100.0).round() / 100.0) } }
+    .Some(1.0)
+}
+
+// Arrows
+
+priv fn arrow_issues(mut c: render.Canvas, mut r: Issues, designs: library.Designs, pictured: Vec<i64>, only: str) needs { text.TextLib } {
+    let routed: Vec<Routed> = []
+    let routes = pagemap.route_arrows(mut c, designs, r.page)
+    for i in 0..routes.len() {
+        let arrow = r.page.arrows[i].clone()
+        let is_pictured = pictured.contains(arrow.from_frame) && pictured.contains(arrow.to_frame)
+        if only != "" && !is_pictured { continue }
+        let from = library.find_design(designs, arrow.from_frame)
+        let to = library.find_design(designs, arrow.to_frame)
+        if from.is_none() || to.is_none() {
+            r.lines.push("arrow ${arrow.id} has lost an end (frame ${arrow.from_frame} or ${arrow.to_frame} is gone): delete-arrow ${arrow.id}")
+            continue
+        }
+        if !routes[i].ok || !is_pictured { continue }
+        let name = if arrow.label == "" { "arrow ${arrow.id}" } else { "arrow ${arrow.id} ${design.quoted(arrow.label)}" }
+        routed.push(Routed { arrow, name, route: routes[i].clone() })
+    }
+
+    let labels: Vec<pagemap.Area> = []
+    for i in 0..routed.len() {
+        line_issues(mut r, designs, routed, i, c.camera.zoom)
+        label_issues(mut c, mut r, routed, i, mut labels)
+    }
+}
+
+priv fn crosses(points: Vec<[f64; 2]>, area: pagemap.Area) -> bool {
+    for i in 1..points.len() {
+        let leg = pagemap.leg_area(points[i - 1], points[i])
+        if leg.x + leg.w > area.x + 1.0 && leg.x < area.x + area.w - 1.0 && leg.y + leg.h > area.y + 1.0 && leg.y < area.y + area.h - 1.0 { return true }
+    }
+    false
+}
+
+/// Whether two paths run along each other for longer than `long`, less than `near` apart.
+priv fn side_by_side(a: Vec<[f64; 2]>, b: Vec<[f64; 2]>, near: f64, long: f64) -> bool {
+    for i in 1..a.len() {
+        for j in 1..b.len() {
+            for axis in 0..2u64 {
+                let other = 1 - axis
+                let a_moves = (a[i - 1][axis] - a[i][axis]).abs() > 0.5
+                let b_moves = (b[j - 1][axis] - b[j][axis]).abs() > 0.5
+                if a_moves || b_moves || (a[i - 1][axis] - b[j - 1][axis]).abs() >= near { continue }
+                let lo = a[i - 1][other].min(a[i][other]).max(b[j - 1][other].min(b[j][other]))
+                let hi = a[i - 1][other].max(a[i][other]).min(b[j - 1][other].max(b[j][other]))
+                if hi - lo > long { return true }
+            }
+        }
+    }
+    false
+}
+
+/// What the line of an arrow runs over.
+priv fn line_issues(mut r: Issues, designs: library.Designs, routed: Vec<Routed>, i: u64, zoom: f64) {
+    let arrow = routed[i].arrow.clone()
+    let name = routed[i].name.clone()
+    let points = routed[i].route.points.clone()
+    if arrow.heads != "dot" {
+        for other in routed[0..i] {
+            if other.arrow.heads == "dot" || !side_by_side(points, other.route.points, 16.0 / zoom, 48.0 / zoom) { continue }
+            r.lines.push("$name runs alongside ${other.name}: give one of them sides (-from-side, -to-side)")
+            break
+        }
+        for end in [arrow.from_frame, arrow.to_frame] {
+            let own = r.items.find_index({ item => designs.frames[item.at].id == end }) ?? { continue }
+            if !crosses(points, r.items[own].area) { continue }
+            r.lines.push("$name runs over its own frame $end: an arrow leaves one edge and enters the next; give it sides that face each other (-from-side, -to-side)")
+            break
+        }
+    }
+
+    for item in r.items.clone() {
+        let frame = designs.frames[item.at]
+        if frame.id == arrow.from_frame || frame.id == arrow.to_frame || library.is_section(frame) { continue }
+        if (frame.kind == "note" && frame.parent == arrow.from_frame) || !crosses(points, item.area) { continue }
+        r.lines.push("$name crosses ${item_name(frame)}: move it out of the way or give the arrow sides (-from-side, -to-side)")
+    }
+}
+
+priv fn label_issues(mut c: render.Canvas, mut r: Issues, routed: Vec<Routed>, i: u64, mut labels: Vec<pagemap.Area>) needs { text.TextLib } {
+    let name = routed[i].name.clone()
+    let label = routed[i].arrow.label.clone()
+    if label == "" { return }
+    if !routed[i].route.label_ok {
+        r.lines.push("$name's label has no room on its line with the whole page on screen: shorten it to a word or two, or move its frames apart")
+        return
+    }
+
+    let own = pagemap.arrow_label_area(mut c, label, routed[i].route.label_at)
+    if labels.any({ other => overlap(other, own).is_some() }) {
+        r.lines.push("$name's label lies on another arrow's label: move the frames apart, or give one of them sides")
+    }
+    labels.push(own)
+    for other in routed {
+        if other.arrow.id == routed[i].arrow.id || !crosses(other.route.points, own) { continue }
+        r.lines.push("$name's label sits on the line of ${other.name}, so a reader can't tell whose it is: move the frames apart, or give one of them sides")
+        break
+    }
+}

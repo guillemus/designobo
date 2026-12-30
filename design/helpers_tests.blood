@@ -1,0 +1,180 @@
+namespace design
+
+// What the tests share: building documents, finding layers by name, and a library of frames.
+
+priv const RED: Color = Color { r: 255, a: 255 }
+priv const GREEN: Color = Color { g: 255, a: 255 }
+priv const BLUE: Color = Color { b: 255, a: 255 }
+
+/// What the tests read frames with: the fonts, a theme, and a project's frames as components.
+priv struct TestLib { env: Env, frames: Library }
+
+/// A design project without frames or theme.
+priv fn new_lib() -> TestLib { TestLib { env: Env.new(), frames: Library.new() } }
+
+/// Outside any project.
+priv fn no_lib() -> TestLib { TestLib { env: Env.new(), frames: Library {} } }
+
+/// Puts a frame in the library, over the one its file had.
+priv fn lib_put(mut lib: TestLib, file: i64, name: str, doc: Document) {
+    lib_remove(mut lib, file)
+    Library.add(mut lib.frames, file, name)
+    lib.frames.components.insert(file, Component { file, name: name.clone(), doc: doc.clone() })
+}
+
+priv fn lib_remove(mut lib: TestLib, file: i64) {
+    if lib.frames.frames.find_index({ frame => frame.file == file }) is .Some(at) { let _ = lib.frames.frames.remove(at) ?? { return } }
+    let _ = lib.frames.components.shift_remove(file)
+}
+
+/// Adds a frame made of `src` to the library, 400×300 unless `styles` size it.
+priv fn lib_frame(mut lib: TestLib, file: i64, name: str, styles: [(str, str)], src: str) -> Document fails { Error } {
+    let sized: Vec<(str, str)> = []
+    for side in [("width", "400px"), ("height", "300px")] {
+        if !styles.any({ own => own.0 == side.0 }) { sized.push((side.0.clone(), side.1.clone())) }
+    }
+    for own in styles { sized.push(own.clone()) }
+    let loaded = new_document(lib.env, lib.frames, file, name, sized)?
+    let written = insert_html(lib.env, lib.frames, loaded.doc, .Into(root_id(file), .None), src)?
+    lib_put(mut lib, file, name, written.doc)
+    move written.doc
+}
+
+/// Frame 5, "Test", 800×600 and empty.
+priv fn new_doc(lib: TestLib) -> Document fails { Error } {
+    let loaded = new_document(lib.env, lib.frames, 5, "Test", [("width", "800px"), ("height", "600px")])?
+    move loaded.doc
+}
+
+/// Writes `src` at the end of a box.
+priv fn write_into(lib: TestLib, doc: Document, parent: str, src: str) -> Written fails { Error } {
+    insert_html(lib.env, lib.frames, doc, .Into(parent.clone(), .None), src)?
+}
+
+/// `src` written in a new frame.
+priv fn written(lib: TestLib, src: str) -> Written fails { Error } { write_into(lib, new_doc(lib)?, "5-0", src)? }
+
+/// `src` written in a new frame, without a warning.
+priv fn quietly_written(lib: TestLib, src: str) -> Document needs { std.test.Asserts } fails { Error } {
+    let out = written(lib, src)?
+    expect_warnings(out.warnings, [])
+    move out.doc
+}
+
+priv fn styled(lib: TestLib, doc: Document, id: str, styles: [(str, str)]) -> Styled fails { Error } {
+    update_styles(lib.env, lib.frames, doc, [id.clone()], styles)?
+}
+
+/// What a call failed with, "" when it didn't.
+priv fn error_of<T>(result: Result<T, Error>) -> str {
+    match result {
+        .Ok(_) => "",
+        .Err(e) => e.message.clone(),
+    }
+}
+
+/// A call fails with `want`.
+priv fn expect_error<T>(result: Result<T, Error>, want: str) needs { std.test.Asserts } { expect_has("error: ${error_of(result)}", want) }
+
+/// The last text whose content has `content`.
+priv fn text_with(doc: Document, content: str) -> view Node from { doc } fails { Error } {
+    let found: Option<view Node> = .None
+    for node in all_nodes(doc.root) {
+        if node.kind is .Text(text) { if text.text.contains(content) { found = .Some(node) } }
+    }
+    found ?? { fail Error { message: "no text $content" } }
+}
+
+priv fn node_named(doc: Document, name: str) -> view Node from { doc } fails { Error } {
+    for node in all_nodes(doc.root) { if node.base.name == name { return node } }
+    fail Error { message: "no node named $name" }
+}
+
+priv fn node_with_id(doc: Document, id: str) -> view Node from { doc } fails { Error } { located_node(doc.root, tree_find(doc, id)?) }
+
+priv fn id_named(doc: Document, name: str) -> str fails { Error } { node_named(doc, name)?.base.id.clone() }
+
+priv fn text_named(doc: Document, name: str) -> TextNode fails { Error } { as_text(node_named(doc, name)?)? }
+
+priv fn box_named(doc: Document, name: str) -> BoxNode fails { Error } { as_box(node_named(doc, name)?)? }
+
+priv fn as_text(node: Node) -> TextNode fails { Error } {
+    match node.kind {
+        .Text(text) => text.clone(),
+        _ => fail other_kind(node, "text"),
+    }
+}
+
+priv fn as_box(node: Node) -> BoxNode fails { Error } {
+    match node.kind {
+        .Box(box) => box.clone(),
+        _ => fail other_kind(node, "box"),
+    }
+}
+
+priv fn as_image(node: Node) -> ImageNode fails { Error } {
+    match node.kind {
+        .Image(image) => image.clone(),
+        _ => fail other_kind(node, "image"),
+    }
+}
+
+priv fn as_svg(node: Node) -> SvgNode fails { Error } {
+    match node.kind {
+        .Svg(svg) => svg.clone(),
+        _ => fail other_kind(node, "svg"),
+    }
+}
+
+priv fn other_kind(node: Node, want: str) -> Error { Error { message: "${node.base.id} is a ${type_of(node)}, not a $want" } }
+
+priv fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color { Color { r, g, b, a } }
+
+/// How many times `part` is in `text`.
+priv fn times_in(text: str, part: str) -> u64 { text.split(part).len() - 1 }
+
+priv fn warning_lines(warnings: [Warning]) -> str { std.text.join(["  ${warning_string(warning)}" for warning in warnings], "\n") }
+
+/// Each warning has the words wanted of it, and there are no more.
+priv fn expect_warnings(got: [Warning], want: [str]) needs { std.test.Asserts } {
+    if got.len() != want.len() {
+        std.test.fail_msg("got ${got.len()} warnings, want ${want.len()}:\n${warning_lines(got)}")
+        return
+    }
+    for i in 0..want.len() { expect_has(warning_string(got[i]), want[i]) }
+}
+
+priv fn expect_has(text: str, want: str) needs { std.test.Asserts } { if !text.contains(want) { std.test.fail_msg("no $want in:\n$text") } }
+
+priv fn expect_lacks(text: str, unwanted: str) needs { std.test.Asserts } { if text.contains(unwanted) { std.test.fail_msg("$unwanted in:\n$text") } }
+
+/// A document as the database keeps it.
+priv fn must_store(lib: TestLib, doc: Document) -> str fails { Error } {
+    let stored = store_frame(lib.env, lib.frames, doc)?
+    "${stored.html}\nnext ${stored.next_id}"
+}
+
+/// A document read back from how the database keeps it.
+priv fn stored_again(lib: TestLib, doc: Document) -> Document fails { Error } { load_stored(lib.env, lib.frames, store_frame(lib.env, lib.frames, doc)?)? }
+
+/// A node's HTML, as its frame's source has it.
+priv fn must_html(lib: TestLib, doc: Document, id: str) -> str fails { Error } { write_html(lib.env, lib.frames, doc, id, false)? }
+
+/// A node's HTML, made from what was read of it.
+priv fn html_without_source(lib: TestLib, doc: Document, id: str) -> str fails { Error } {
+    let unsourced = doc.clone()
+    unsourced.source = ""
+    must_html(lib, unsourced, id)?
+}
+
+/// The node called `name` written as a frame without its source would, and read again.
+priv fn write_back(lib: TestLib, doc: Document, name: str) -> Document needs { std.test.Asserts } fails { Error } {
+    quietly_written(lib, html_without_source(lib, doc, id_named(doc, name)?)?)?
+}
+
+/// Each part is the one wanted, in order.
+priv fn expect_list(got: [view str], want: [str]) needs { std.test.Asserts } {
+    let same = got.len() == want.len()
+    if same { for i in 0..want.len() { if got[i] != want[i] { same = false } } }
+    if !same { std.test.fail_msg("got  ${join(got, " | ")}\nwant ${std.text.join(want.to_vec(), " | ")}") }
+}

@@ -1,0 +1,326 @@
+namespace settings
+
+// What these screens work out: finding things, the recorder, the license and updates, with Polar faked and no network.
+// How they look is checked against pictures.
+
+priv fn open_app(polar: str) -> core.App needs { core.Host } fails { db.Error, db.SchemaError } {
+    let conn = db.open_at(":memory:")?
+    let painter = render.painter_new(gfx.offscreen_init() ?? gfx.Renderer {}, 2.0)
+    let config = config.Config { fake_polar: polar.clone() }
+    let a = core.app_new(config, move conn, render.canvas_new(move painter, 1440.0, 900.0), design.Env.new(), library.FontFiles {})
+    core.clock_tick(mut a, 1.0)
+    core.prefs_load(mut a)
+    a
+}
+
+/// Does what the screens asked for, as desktop's threads do.
+priv fn jobs_all(mut s: State, mut a: core.App) needs { core.Host, Native, library.Native, std.sys.Process } {
+    for job in move jobs_take(mut s) { job_done(mut s, mut a, job_run(move job)) }
+}
+
+priv fn item(kind: PaletteKind, label: str, detail: str) -> PaletteItem { PaletteItem { kind, label: label.clone(), detail: detail.clone() } }
+
+priv fn labels(p: Palette) -> str { std.text.join([p.items[i].label.clone() for i in p.shown], ",") }
+
+priv fn score(label: str, detail: str, query: str) -> i64 { palette_score(item(.Page, label, detail), query).0 }
+
+test "a name's start beats its middle, that beats its place, and letters in order come last" {
+    let start = score("Landing", "", "land")
+    let word = score("My landing", "", "land")
+    let middle = score("Island", "", "land")
+    let place = score("Home", "Landing", "land")
+    let letters = score("Long and wide", "", "land")
+    assert start > word
+    assert word > middle
+    assert middle > place
+    assert place > letters
+    assert letters > 0
+    assert score("Home", "", "land") == -1
+    assert score("Landing page", "Shop", "shop page") > 0
+    assert score("Landing page", "Shop", "shop cart") == -1
+}
+
+test "a note's words show around what matched" {
+    let note = PaletteItem { text: "the quick brown fox jumps over the lazy dog and then it goes back home to sleep for a week", ..item(.Note, "Zzz", "") }
+    let (score, found) = palette_score(note, "lazy")
+    assert score == TEXT_SCORE
+    assert found.contains("lazy dog")
+    assert found.starts_with("…")
+    assert found.ends_with("…")
+    // Never cut inside a letter.
+    let accents = "é".repeat(60)
+    assert found_words("$accents x $accents", accents.len() + 1, 1).contains("x")
+}
+
+test "the palette groups by kind, the best match's first, and hides a project's only page" {
+    let p = Palette {
+        items: [
+            PaletteItem { project: 1, pages: 1, ..item(.Project, "Shop", "") }
+            PaletteItem { project: 1, page: 1, pages: 1, opened: true, ..item(.Page, "Shop page", "Shop") }
+            PaletteItem { project: 2, pages: 2, ..item(.Project, "Old shop", "") }
+            PaletteItem { project: 2, page: 2, pages: 2, opened: true, ..item(.Page, "Shop cart", "Old shop") }
+            item(.Action, "Settings", "")
+        ]
+        item_count: 5
+    }
+    palette_filter(mut p, " SHOP ")
+    assert labels(p) == "Shop,Old shop,Shop cart"
+    assert starts_section(p, 0)
+    assert !starts_section(p, 1)
+    assert starts_section(p, 2)
+    palette_filter(mut p, "sett")
+    assert labels(p) == "Settings"
+    // Nothing typed: where to go back to, but not where it is.
+    p.project = 1
+    p.page = 1
+    palette_filter(mut p, "  ")
+    assert labels(p) == "Shop cart,Old shop,Settings"
+}
+
+test "a link goes to a frame, an address or a new note, or away" {
+    let p = Palette { mode: .Link, page: 1, items: [PaletteItem { page: 1, frame: 7, ..item(.Frame, "Home", "") }, PaletteItem { page: 2, frame: 8, ..item(.Frame, "Cart", "") }], item_count: 2 }
+    palette_filter(mut p, "")
+    assert labels(p) == "Home"
+    palette_filter(mut p, "Cart")
+    assert labels(p) == "Cart,Cart"
+    assert p.items[p.shown[1]].kind == .NewNote
+    palette_filter(mut p, "https://example.com")
+    assert p.items[p.shown[0]].kind == .Address
+    p.link.linked = true
+    palette_filter(mut p, "")
+    assert labels(p) == "Remove link,Home"
+}
+
+priv fn press(mut s: State, mut a: core.App, mut k: kit.State, pressed: core.Shortcut) needs { core.Host } {
+    key_down(mut s, pressed)
+    keys_tick(mut s, mut a, mut k)
+}
+
+/// Opens the recorder of Search frames.
+priv fn record(mut s: State, mut a: core.App, mut k: kit.State) needs { core.Host } {
+    on(mut s, mut a, mut k, .Record { command: .SearchFrames, at: ui.Rect.zero() })
+    // The key that opened it isn't recorded.
+    press(mut s, mut a, mut k, key_alone(.Enter))
+    shortcuts_tick(mut s, mut a, mut k)
+}
+
+test "the recorder saves what's pressed, asks about a taken one, and goes away with Escape" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app("")?
+        let s = State {}
+        let k = kit.State {}
+        let free = core.shortcut_of(core.Mods { cmd: true, shift: true, ..core.NO_MODS }, .J)
+
+        // Saved on its own after a moment.
+        record(mut s, mut a, mut k)
+        assert s.recorder.command == .SearchFrames
+        press(mut s, mut a, mut k, free)
+        shortcuts_tick(mut s, mut a, mut k)
+        assert s.recorder.command == .SearchFrames
+        core.clock_tick(mut a, a.clock.time + RECORDER_SAVE_S)
+        shortcuts_tick(mut s, mut a, mut k)
+        assert s.recorder.command == .None
+        assert core.shortcut_command(a, free) == .SearchFrames
+
+        // One that's taken waits, and Enter takes it.
+        let search = core.shortcut_of(core.CMD, .K)
+        record(mut s, mut a, mut k)
+        press(mut s, mut a, mut k, search)
+        core.clock_tick(mut a, a.clock.time + RECORDER_SAVE_S * 2.0)
+        shortcuts_tick(mut s, mut a, mut k)
+        assert core.shortcut_command(a, search) == .Search
+        press(mut s, mut a, mut k, key_alone(.Enter))
+        assert core.shortcut_command(a, search) == .SearchFrames
+        assert core.shortcut_keys(a, .Search)[0].key == .None
+
+        // One of the app's own can't be had.
+        record(mut s, mut a, mut k)
+        press(mut s, mut a, mut k, core.shortcut_of(core.CMD, .Z))
+        press(mut s, mut a, mut k, key_alone(.Enter))
+        assert s.recorder.command == .SearchFrames
+        press(mut s, mut a, mut k, key_alone(.Escape))
+        assert s.recorder.command == .None
+        assert core.shortcut_command(a, search) == .SearchFrames
+
+        // Putting back ⌘K asks first, because the other one has it now.
+        on(mut s, mut a, mut k, .ShortcutReset(.Search))
+        assert s.recorder.resetting
+        on(mut s, mut a, mut k, .RecordSave)
+        assert core.shortcut_command(a, search) == .Search
+        assert core.shortcut_keys(a, .SearchFrames)[0].key == .None
+
+        // Backspace takes it away.
+        on(mut s, mut a, mut k, .ShortcutsResetAll)
+        assert !core.shortcuts_any_changed(a)
+        record(mut s, mut a, mut k)
+        press(mut s, mut a, mut k, key_alone(.Backspace))
+        assert core.shortcut_keys(a, .SearchFrames)[0].key == .None
+    }
+}
+
+test "a license is activated, checked and removed" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal, Native, library.Native } {
+        let a = open_app("ok")?
+        let s = State {}
+        license_start(mut s, mut a)
+        assert jobs_take(mut s).len() == 0
+        license_activate_typed(mut s, mut a, "  ")
+        assert s.license.error == "Paste your license key first."
+
+        license_activate_typed(mut s, mut a, " DESIGNOBO-FAKE ")
+        assert s.license.busy
+        assert s.license.error == ""
+        jobs_all(mut s, mut a)
+        license_tick(mut s.license, mut a)
+        assert !s.license.busy
+        assert license_view(s).status == .Active
+        assert s.license.license.name == "Jane Doe"
+
+        a.config.fake_polar = "offline"
+        license_remove(mut s, mut a)
+        jobs_all(mut s, mut a)
+        assert s.license.error != ""
+        assert s.license.license.key != ""
+
+        // Polar no longer knows it.
+        s.license.license.checked = 1
+        library.license_save(mut a.db, s.license.license)?
+        a.config.fake_polar = "ended"
+        license_start(mut s, mut a)
+        jobs_all(mut s, mut a)
+        license_tick(mut s.license, mut a)
+        assert license_view(s).status == .Ended
+
+        a.config.fake_polar = "ok"
+        license_remove(mut s, mut a)
+        jobs_all(mut s, mut a)
+        license_tick(mut s.license, mut a)
+        assert license_view(s).status == .Personal
+        assert a.toast == "Removed the license from this Mac"
+    }
+}
+
+priv fn banner_shows(mut s: State, mut a: core.App) -> bool needs { core.Host } {
+    s.license.read_at = -1000.0
+    license_tick(mut s.license, mut a)
+    work_banner_due(s)
+}
+
+test "the banner shows once the trial is over, and a week after Not now" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app("ok")?
+        let s = State {}
+        license_start(mut s, mut a)
+        license_tick(mut s.license, mut a)
+        assert !work_banner_due(s)
+        db.pref_set(mut a.db, "first_seen", "${db.now_unix() - 31 * 86400}")?
+        assert banner_shows(mut s, mut a)
+        banner_snooze(mut s.license, mut a)
+        assert !banner_shows(mut s, mut a)
+        db.pref_set(mut a.db, "license_snoozed", "${db.now_unix() - 8 * 86400}")?
+        assert banner_shows(mut s, mut a)
+    }
+}
+
+priv fn latest(version: str, build: i64) -> UpdateLatest { UpdateLatest { version: version.clone(), build } }
+
+test "which release is newer, and what the feed says" {
+    assert update_newer(latest("1.0.0", 11), "1.0.0", 10)
+    assert !update_newer(latest("1.0.0", 9), "1.0.0", 10)
+    assert !update_newer(latest("1.0.0", 10), "1.0.0", 10)
+    assert update_newer(latest("1.0.0", 10), "nightly", 10)
+    assert !update_newer(latest("nightly", 10), "nightly", 10)
+
+    let feed = feed_parse(std.bytes.of_str("{\"version\":\"0.0.12\",\"build\":40,\"sha256\":\"ab\",\"other\":1}")) ?? UpdateLatest {}
+    assert feed == UpdateLatest { version: "0.0.12", build: 40, sha256: "ab" }
+    assert feed_parse(std.bytes.of_str("{\"build\":40}")) == .None
+    assert feed_parse(std.bytes.of_str("<html>")) == .None
+
+    assert update_bundle("/Applications/Designobo.app/Contents/MacOS/Designobo") == "/Applications/Designobo.app"
+    assert update_bundle("/usr/local/bin/designobo") == ""
+    assert checked_text(Update { checked: 1000 }, 1030) == "Checked just now."
+    assert checked_text(Update { checked: 1000 }, 1065) == "Checked a minute ago."
+    assert checked_text(Update { checked: 1000 }, 1000 + 7300) == "Checked 2 hours ago."
+}
+
+test "an update is found, downloaded, cancelled and tried again" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal, Native, library.Native } {
+        let a = open_app("ok")?
+        let s = State { update: Update { enabled: true, fake: "damaged" } }
+        update_tick(mut s, mut a)
+        assert s.update.state == .Checking
+        jobs_all(mut s, mut a)
+        assert s.update.state == .Available
+        update(mut s, mut a)
+        assert s.update.state == .Downloading
+        jobs_all(mut s, mut a)
+        assert s.update.error == "The download was damaged. Try again."
+
+        // Stopped before it began: it's there to download again.
+        s.update.fake = "ready"
+        update(mut s, mut a)
+        let jobs = jobs_take(mut s)
+        update_cancel(mut s.update)
+        let _ = jobs_take(mut s)
+        for job in move jobs { job_done(mut s, mut a, job_run(move job)) }
+        assert s.update.state == .Available
+        update(mut s, mut a)
+        jobs_all(mut s, mut a)
+        assert s.update.state == .Ready
+
+        // Another channel while a check runs: what that one finds is dropped, and it checks again.
+        s.update.state = .Idle
+        s.update.fake = "behind"
+        update_check(mut s)
+        let old = jobs_take(mut s)
+        update_set_channel(mut s, mut a, .Stable)
+        for job in move old { job_done(mut s, mut a, job_run(move job)) }
+        assert s.update.state == .Checking
+        jobs_all(mut s, mut a)
+        assert s.update.state == .Current
+    }
+}
+
+priv fn write(path: str, words: str) needs { std.sys.Fs } { std.sys.Fs.write(path, std.bytes.of_str(words)) ?? {} }
+
+priv fn read(path: str) -> str needs { std.sys.Fs } { std.text.from_utf8(std.sys.Fs.read(path) ?? []) ?? "" }
+
+priv fn sum(path: str) -> str needs { std.sys.Fs } { std.text.to_hex(std.crypto.sha256(std.sys.Fs.read(path) ?? []).to_vec()) }
+
+priv fn install(dir: str, name: str, sha256: str) -> str needs { Native, std.sys.Fs, std.sys.Process } {
+    update_install("$dir/apps/Designobo.app", "$dir/tmp", "file://$dir/$name", sha256)
+}
+
+test "an update takes the app's place only when it's whole and signed" {
+    provide { std.sys.Host, Native } {
+        let dir = "${std.sys.temp_dir()}/designobo-settings-test-${std.sys.Process.pid()}"
+        std.sys.Fs.remove_tree(dir) ?? {}
+        let app = "$dir/apps/Designobo.app"
+        std.sys.Fs.make_dir_all(app)?
+        write("$app/which", "old")
+
+        // A real disk image with an app nobody signed.
+        std.sys.Fs.make_dir_all("$dir/image/Designobo.app/Contents")?
+        write("$dir/image/Designobo.app/Contents/which", "new")
+        assert update_exec(["/usr/bin/hdiutil", "create", "-quiet", "-srcfolder", "$dir/image", "-volname", "Designobo", "$dir/good.dmg"])
+        write("$dir/bad.dmg", "not an image")
+        Native.begin()
+        assert install(dir, "none.dmg", "") == "Couldn't download the update. Check your internet connection."
+        assert install(dir, "good.dmg", "00") == "The download was damaged. Try again."
+        assert install(dir, "bad.dmg", sum("$dir/bad.dmg")) == "Couldn't open the update."
+        assert install(dir, "good.dmg", sum("$dir/good.dmg")) == "The update isn't signed by Designobo."
+        assert !(std.sys.Fs.exists(staged_path(app)) ?? true)
+        assert !(std.sys.Fs.exists("$dir/tmp") ?? true)
+
+        // Nothing staged: the app stays as it was.
+        assert !update_swap(app)
+        assert read("$app/which") == "old"
+        assert update_work_restart(app) == .Missing
+        std.sys.Fs.make_dir_all(staged_path(app))?
+        write("${staged_path(app)}/which", "new")
+        assert update_swap(app)
+        assert read("$app/which") == "new"
+        assert !(std.sys.Fs.exists("$dir/apps/.Designobo.app.old") ?? true)
+        std.sys.Fs.remove_tree(dir) ?? {}
+    }
+}

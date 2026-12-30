@@ -1,0 +1,969 @@
+namespace design
+
+// The properties that don't inherit.
+
+pub const MIN_ASPECT_RATIO: f64 = 1e-3
+pub const MEDIUM_BORDER: f64 = 3.0
+pub const SIDES: [str; 4] = ["top", "right", "bottom", "left"]
+pub const CORNERS: [str; 4] = ["top-left", "top-right", "bottom-right", "bottom-left"]
+
+/// Properties with no effect on a static design, which are dropped without a warning.
+pub fn is_ignored_prop(prop: str) -> bool {
+    prop is "cursor" | "order" | "transition" | "transition-property" | "transition-duration" | "transition-timing-function"
+        | "transition-delay" | "animation" | "animation-name" | "animation-duration" | "animation-delay" | "animation-iteration-count"
+        | "animation-timing-function" | "pointer-events" | "user-select" | "-webkit-user-select" | "-webkit-font-smoothing"
+        | "-moz-osx-font-smoothing" | "text-rendering" | "will-change" | "-webkit-tap-highlight-color" | "appearance"
+        | "-webkit-appearance" | "resize" | "scroll-behavior" | "touch-action" | "-webkit-box-orient" | "font-display" | "color-scheme"
+        | "text-size-adjust" | "-webkit-text-size-adjust"
+}
+
+/// The problem with a property that isn't supported, and what to use.
+pub fn unsupported_for(prop: str) -> Option<(str, str)> {
+    match prop {
+        "caption-side" => .Some(("caption-side is not supported, so the caption is drawn above the table", "put the caption in a div below the table")),
+        "transform-box" => .Some(("transform-box is not supported", "transform-origin is relative to the border box")),
+        "float" => .Some(("floats are not supported", "use display: flex")),
+        "columns" => .Some(("multi-column layout is not supported", "use a flex row of columns")),
+        _ => if prop.starts_with("grid") {
+            .Some(("$prop is not supported", "use grid-template-columns and grid-template-rows"))
+        } else if prop.starts_with("mask") || prop.starts_with("text-underline") {
+            .Some(("$prop is not supported", ""))
+        } else {
+            .None
+        },
+    }
+}
+
+/// Applies a non-inherited property; it reports whether it was used.
+pub fn box_decl(mut c: Computer, mut scope: Scope, decl: Decl) -> bool {
+    let value = keyword(decl)
+    if box_prop(mut c, mut scope, decl, value) is .Some(used) { return used }
+    if is_ignored_prop(decl.prop) { return false }
+
+    if unsupported_for(decl.prop) is .Some(unsupported) {
+        if !(value is "none" | "auto" | "normal" | "0") { warn(mut scope, decl.prop, decl.value, unsupported.0, unsupported.1) }
+        return false
+    }
+    if border_prop(decl.prop) is .Some(border) {
+        let side = c.style.border[border.0].clone()
+        border_decl(c, mut scope, decl, mut side, border.1)
+        c.style.border[border.0] = move side
+        return true
+    }
+    if radius_prop(decl.prop) is .Some(corner) {
+        c.style.radius[corner] = move value
+        return true
+    }
+    // Read by the form controls it applies to.
+    if decl.prop == "accent-color" { return false }
+
+    warn(mut scope, decl.prop, decl.value, "property is not supported", "")
+    false
+}
+
+
+/// Reads a length with a percentage in it.
+pub fn percent_length_of(font: Lengths, value: str) -> Option<PercentLength> {
+    if is_percent(value) is .Some(percent) {
+        return if percent != 0.0 { .Some(PercentLength { percent: round4(percent) }) } else { .None }
+    }
+    if !value.starts_with("calc(") { return .None }
+    let result = eval_math(value, font.viewport, .None, .Some(font)) ?? { return .None }
+    if result.percent != 0.0 { .Some(PercentLength { percent: round4(result.percent), px: round2(result.value) }) } else { .None }
+}
+
+priv fn with_base(font: Lengths, base: Option<f64>) -> Lengths {
+    let lengths = font
+    lengths.percent = base
+    lengths
+}
+
+pub fn computer_length(c: Computer, mut scope: Scope, decl: Decl, base: Option<f64>) -> Option<f64> {
+    let length = lengths_px(with_base(c.font, base), keyword(decl))
+    if length.is_none() { warn_unsupported(c, mut scope, decl, "use px") }
+    length
+}
+
+pub fn optional_length(c: Computer, mut scope: Scope, decl: Decl, base: Option<f64>) -> Option<f64> {
+    let value = keyword(decl)
+    if value == "auto" || value == "none" || is_global(value) { return .None }
+    computer_length(c, mut scope, decl, base)
+}
+
+/// The length as an absolute box takes it, when it has a percentage of the padding box `outer`:
+/// `length` is the same resolved against the content box.
+priv fn absolute_length(font: Lengths, value: str, length: Option<f64>, outer: Option<f64>) -> Option<f64> {
+    if length.is_none() || !value.contains("%") { return length }
+    if outer.is_none() { return .None }
+    let px = lengths_px(with_base(font, outer), value)
+    if px.is_some() { px } else { length }
+}
+
+/// Reads a width or height; `.Some(.None)` is auto.
+pub fn computer_size(c: Computer, mut scope: Scope, decl: Decl, base: Option<f64>) -> Option<Option<SizeSpec>> {
+    let value = keyword(decl)
+    match value {
+        "auto" | "none" | "initial" | "unset" => { return .Some(.None) },
+        "stretch" | "-webkit-fill-available" | "-moz-available" => {
+            return .Some(.Some(SizeSpec { size: Size { mode: .Percent, percent: 100.0 }, stretch: true }))
+        },
+        "fit-content" | "-webkit-fit-content" | "-moz-fit-content" => { return .Some(.Some(SizeSpec { fit_content: true })) },
+        "max-content" => { return .Some(.Some(SizeSpec { fit_content: true, max_content: true })) },
+        "min-content" => { return .Some(.Some(SizeSpec { fit_content: true, min_content: true })) },
+        _ => {},
+    }
+
+    if is_percent(value) is .Some(percent) {
+        if percent < 0.0 {
+            warn_unsupported(c, mut scope, decl, "use px, a percentage or fit-content")
+            return .None
+        }
+        if percent == 0.0 { return .Some(.Some(SizeSpec { size: fixed(0.0) })) }
+        let px = base.map { move of => round2(of * percent / 100.0) }
+        return .Some(.Some(SizeSpec { size: Size { mode: .Percent, percent: round4(percent) }, px }))
+    }
+
+    if value.starts_with("calc(") {
+        if eval_math(value, c.font.viewport, .None, .Some(c.font)) is .Some(result) {
+            if result.percent > 0.0 {
+                let size = Size { mode: .Percent, percent: round4(result.percent), offset: round2(result.value) }
+                let px = base.map { move of => std.f64.max(round2(of * result.percent / 100.0 + result.value), 0.0) }
+                return .Some(.Some(SizeSpec { size, px }))
+            }
+        }
+    }
+
+    if limited_percent(value, c.font.viewport, .Some(c.font)) is .Some(limited) {
+        let percent = limited.percent
+        if percent.percent > 0.0 {
+            let size = Size {
+                mode: .Percent,
+                percent: round4(percent.percent),
+                offset: round2(percent.value),
+                lo: limited.lo,
+                hi: limited.hi,
+            }
+            let px = base.map { move of => size_limited(size, round2(of * percent.percent / 100.0 + percent.value)) }
+            return .Some(.Some(SizeSpec { size, px }))
+        }
+    }
+
+    let length = lengths_px(with_base(c.font, base), value) ?? -1.0
+    if length < 0.0 {
+        warn_unsupported(c, mut scope, decl, "use px, 100% or fit-content")
+        return .None
+    }
+    .Some(.Some(SizeSpec { size: fixed(length) }))
+}
+
+/// A value without the safe or unsafe in front of an alignment.
+priv fn unprefixed(value: view str) -> view str {
+    let rest: view str = cut_prefix(value, "unsafe ") ?? value
+    cut_prefix(rest, "safe ") ?? rest
+}
+
+pub fn align_value(value: str) -> Option<Align> {
+    match unprefixed(value) {
+        "flex-start" | "start" | "self-start" | "left" => .Some(.Start),
+        "center" => .Some(.Center),
+        "flex-end" | "end" | "self-end" | "right" => .Some(.End),
+        "stretch" | "normal" => .Some(.Stretch),
+        "baseline" | "first baseline" => .Some(.Baseline),
+        _ => .None,
+    }
+}
+
+pub fn justify_value(value: str) -> Option<Justify> {
+    match unprefixed(value) {
+        "flex-start" | "start" | "left" | "normal" | "stretch" => .Some(.Start),
+        "center" => .Some(.Center),
+        "flex-end" | "end" | "right" => .Some(.End),
+        "space-between" => .Some(.SpaceBetween),
+        "space-around" => .Some(.SpaceAround),
+        "space-evenly" => .Some(.SpaceEvenly),
+        _ => .None,
+    }
+}
+
+/// Whether an alignment names a side of the box, which stays where it is when the line runs
+/// backwards, as flex-start and flex-end don't.
+pub fn names_side(value: str) -> bool { unprefixed(value) is "start" | "end" | "self-start" | "self-end" | "left" | "right" }
+
+pub fn align_opposite(align: Align) -> Align { if align == .Start { .End } else if align == .End { .Start } else { align } }
+
+pub fn justify_opposite(justify: Justify) -> Justify {
+    if justify == .Start { .End } else if justify == .End { .Start } else { justify }
+}
+
+priv fn side_of(prop: str) -> u64 {
+    for i in 0..4 { if prop.ends_with(SIDES[i]) { return i } }
+    0
+}
+
+/// Applies one non-inherited property: whether its value was used, or none when it isn't one of
+/// these.
+priv fn box_prop(mut c: Computer, mut scope: Scope, decl: Decl, value: str) -> Option<bool> {
+    match decl.prop {
+        "display" => match value {
+            "flex" | "inline-flex" | "block" | "inline" | "inline-block" | "none" | "flow-root" | "list-item" | "-webkit-box" | "contents"
+                | "grid" | "inline-grid" | "table" | "inline-table" | "table-row" | "table-cell" | "table-row-group"
+                | "table-header-group" | "table-footer-group" | "table-column" | "table-column-group" | "table-caption" => {
+                c.style.display = value.clone()
+            },
+            _ => warn_unsupported(c, mut scope, decl, "use flex or block"),
+        },
+
+        "flex-direction" => match value {
+            "row" | "row-reverse" => {
+                c.style.direction = .Row
+                c.style.reversed = value != "row"
+            },
+            "column" | "column-reverse" => {
+                c.style.direction = .Column
+                c.style.reversed = value != "column"
+            },
+            _ => warn_unsupported(c, mut scope, decl, "use row or column"),
+        },
+
+        "flex-wrap" => match value {
+            "wrap" | "wrap-reverse" => {
+                c.style.wrap = true
+                c.style.wrap_back = value != "wrap"
+            },
+            "nowrap" => {
+                c.style.wrap = false
+                c.style.wrap_back = false
+            },
+            _ => warn_unsupported(c, mut scope, decl, "use wrap or nowrap"),
+        },
+
+        "row-gap" | "column-gap" => {
+            if value == "normal" { return .Some(true) }
+            let axis: u64 = if decl.prop == "row-gap" { 0 } else { 1 }
+            c.style.percent_gap[axis] = 0.0
+            let length = percent_length_of(c.font, value) ?? PercentLength {}
+            let gap = length.px
+            if length.percent > 0.0 {
+                c.style.percent_gap[axis] = length.percent
+            } else if value.contains("%") {
+                c.style.gap_math[axis] = value.clone()
+                return .Some(true)
+            } else {
+                gap = computer_length(c, mut scope, decl, .None) ?? { return .Some(false) }
+            }
+            c.style.gap_math[axis] = ""
+            if axis == 0 { c.style.row_gap = .Some(gap) } else { c.style.column_gap = .Some(gap) }
+        },
+
+        "align-items" | "align-self" => {
+            if decl.prop == "align-self" && value == "auto" {
+                c.style.align_self = .None
+                return .Some(true)
+            }
+            // Items share a last baseline at the end of their line, which is where one alone goes.
+            let align: Option<Align> = match value { "left" | "right" => .None, "last baseline" => .Some(.End), _ => align_value(value) }
+            if align.is_none() {
+                warn_unsupported(c, mut scope, decl, "use flex-start, center, flex-end, stretch or baseline")
+                return .Some(false)
+            }
+            if decl.prop == "align-items" {
+                c.style.align = align
+                c.style.safe_align = value.starts_with("safe ")
+                c.style.align_physical = names_side(value)
+            } else {
+                c.style.align_self = align
+                c.style.safe_align_self = value.starts_with("safe ")
+                c.style.self_physical = names_side(value)
+            }
+        },
+
+        "justify-content" => {
+            let justify = justify_value(value)
+            if justify.is_none() {
+                warn_unsupported(c, mut scope, decl, "use flex-start, center, flex-end or space-between")
+                return .Some(false)
+            }
+            c.style.justify = justify
+            c.style.safe_justify = value.starts_with("safe ")
+            c.style.justify_side = value == "left" || value == "right"
+            c.style.justify_physical = names_side(value)
+        },
+
+        "grid-template-columns" | "grid-template-rows" => {
+            let subgrid = value == "subgrid" || value.starts_with("subgrid ")
+            let tracks: Vec<Track> = if subgrid { [] } else { track_list(c, mut scope, decl) ?? { return .Some(false) } }
+            if decl.prop == "grid-template-columns" {
+                c.style.columns = move tracks
+                c.style.sub_columns = subgrid
+            } else {
+                c.style.rows = move tracks
+                c.style.sub_rows = subgrid
+            }
+        },
+
+        "grid-auto-rows" | "grid-auto-columns" => {
+            let tracks = track_list(c, mut scope, decl) ?? { return .Some(false) }
+            if tracks.len() == 0 { return .Some(false) }
+            if decl.prop == "grid-auto-rows" { c.style.auto_rows = move tracks } else { c.style.auto_columns = move tracks }
+        },
+
+        "grid-template-areas" => {
+            if value == "none" {
+                c.style.areas = Map.new()
+                return .Some(true)
+            }
+            let .Some(areas) = grid_areas(decl.value) else {
+                warn_unsupported(c, mut scope, decl, "write one quoted string per row, such as \"head head\" \"side main\"")
+                return .Some(false)
+            }
+            c.style.areas = move areas
+        },
+
+        "grid-auto-flow" => {
+            if !(value is "row" | "column" | "dense" | "row dense" | "dense row" | "column dense" | "dense column") {
+                warn_unsupported(c, mut scope, decl, "use row, column or dense")
+                return .Some(false)
+            }
+            c.style.flow_column = value.contains("column")
+            c.style.flow_dense = value.contains("dense")
+        },
+
+        "grid-column-start" | "grid-column-end" => {
+            let place = c.style.grid_column
+            let used = grid_line(c, mut scope, decl, mut place)
+            c.style.grid_column = place
+            return .Some(used)
+        },
+        "grid-row-start" | "grid-row-end" => {
+            let place = c.style.grid_row
+            let used = grid_line(c, mut scope, decl, mut place)
+            c.style.grid_row = place
+            return .Some(used)
+        },
+
+        "justify-items" | "justify-self" => {
+            // normal stretches where the items' own alignment is something else.
+            if value == "normal" && decl.prop == "justify-self" {
+                c.style.justify_self = .Some(.Stretch)
+                return .Some(true)
+            }
+            if value == "auto" || value == "normal" || value == "legacy" {
+                if decl.prop == "justify-items" { c.style.justify_items = .None } else { c.style.justify_self = .None }
+                return .Some(true)
+            }
+            let align = align_value(value)
+            if value == "last baseline" {
+                align = .Some(if decl.prop == "justify-self" && c.parent.flow { .Start } else { .End })
+            }
+            if align.is_none() {
+                warn_unsupported(c, mut scope, decl, "use start, center, end or stretch")
+                return .Some(false)
+            }
+            // Along the row there are no baselines to share.
+            if align == .Some(.Baseline) { align = .Some(.Start) }
+            if decl.prop == "justify-items" {
+                c.style.justify_items = align
+                c.style.safe_justify_items = value.starts_with("safe ")
+            } else {
+                c.style.justify_self = align
+                c.style.safe_justify_self = value.starts_with("safe ")
+            }
+        },
+
+        "align-content" => {
+            if value == "normal" || value == "stretch" {
+                c.style.align_content = .None
+                return .Some(true)
+            }
+            let content = justify_value(value)
+            if content.is_none() || value == "left" || value == "right" {
+                warn_unsupported(c, mut scope, decl, "use start, center, end or space-between")
+                return .Some(false)
+            }
+            c.style.align_content = content
+            c.style.content_physical = names_side(value)
+            c.style.safe_content = value.starts_with("safe ")
+        },
+
+        "flex-grow" | "flex-shrink" => {
+            let grows = decl.prop == "flex-grow"
+            let factor = css_number(value) ?? -1.0
+            if factor < 0.0 {
+                warn_unsupported(c, mut scope, decl, if grows { "use 1 to fill the free space" } else { "use 0 to keep the size, or 1" })
+                return .Some(false)
+            }
+            if grows { c.style.grow = .Some(factor) } else { c.style.shrink = .Some(factor) }
+        },
+
+        "flex-basis" => {
+            if value == "auto" {
+                c.style.basis = .None
+                return .Some(true)
+            }
+            if value is "content" | "max-content" | "fit-content" | "min-content" {
+                c.style.basis = .Some(SIZE_HUG)
+                c.style.basis_min = value == "min-content"
+                return .Some(true)
+            }
+            let base = if c.parent.layout == .Column { c.inner_h } else { c.inner_w }
+            if is_percent(value) is .Some(percent) {
+                if percent == 0.0 {
+                    c.style.basis = .Some(fixed(0.0))
+                    return .Some(true)
+                }
+                if percent > 0.0 {
+                    let basis = Size { mode: .Percent, percent: round4(percent) }
+                    if base is .Some(of) { basis.px = round2(of * percent / 100.0) }
+                    c.style.basis = .Some(basis)
+                    return .Some(true)
+                }
+            }
+            if base.is_none() {
+                if percent_length_of(c.font, value) is .Some(length) {
+                    c.style.basis = .Some(Size { mode: .Percent, percent: length.percent, offset: length.px })
+                    return .Some(true)
+                }
+            }
+            let basis = lengths_px(with_base(c.font, base), value) ?? -1.0
+            if basis < 0.0 {
+                warn_unsupported(c, mut scope, decl, "use px or a percentage")
+                return .Some(false)
+            }
+            c.style.basis = .Some(fixed(basis))
+        },
+
+        "min-width" | "max-width" | "min-height" | "max-height" => { return .Some(size_limit(mut c, mut scope, decl, value)) },
+
+        "width" => { c.style.width = computer_size(c, mut scope, decl, c.inner_w) ?? { return .Some(false) } },
+        "height" => { c.style.height = computer_size(c, mut scope, decl, c.inner_h) ?? { return .Some(false) } },
+
+        "aspect-ratio" => {
+            // auto alone is no ratio; before or after one, an image's own wins.
+            c.style.aspect_auto = false
+            if value == "auto" {
+                c.style.aspect = .None
+                return .Some(true)
+            }
+            let text: view str = value
+            if cut_prefix(value, "auto ") is .Some(rest) {
+                text = rest
+                c.style.aspect_auto = true
+            }
+            if cut_suffix(text, " auto") is .Some(rest) {
+                text = rest
+                c.style.aspect_auto = true
+            }
+            let ratio = if cut(text, "/") is .Some(parts) {
+                let below = css_number(parts.1) ?? 0.0
+                if below > 0.0 { (css_number(parts.0) ?? 0.0) / below } else { 0.0 }
+            } else {
+                css_number(text) ?? 0.0
+            }
+            if ratio <= 0.0 {
+                warn_unsupported(c, mut scope, decl, "use a ratio such as 16 / 9")
+                return .Some(false)
+            }
+            if ratio < MIN_ASPECT_RATIO || ratio > 1.0 / MIN_ASPECT_RATIO {
+                warn(mut scope, decl.prop, decl.value, "aspect ratios go from 1 / 1000 to 1000 / 1, ignored", "")
+                return .Some(false)
+            }
+            c.style.aspect = .Some(ratio)
+        },
+
+        "position" => {
+            if positioning_keyword(value) is .Some(position) {
+                c.style.position = position
+            } else {
+                warn_unsupported(c, mut scope, decl, "use absolute")
+            }
+        },
+
+        "top" | "right" | "bottom" | "left" => {
+            let side = side_of(decl.prop)
+            let vertical = side == 0 || side == 2
+            let inner = if vertical { c.inner_h } else { c.inner_w }
+            let outer = if vertical { c.outer_h } else { c.outer_w }
+            if percent_length_of(c.font, value) is .Some(length) {
+                c.style.percent_insets[side] = length
+                c.style.insets[side] = percent_px(length, inner)
+                c.style.absolute_insets[side] = percent_px(length, outer)
+            } else {
+                let offset = optional_length(c, mut scope, decl, inner)
+                c.style.percent_insets[side] = PercentLength {}
+                c.style.insets[side] = offset
+                c.style.absolute_insets[side] = absolute_length(c.font, value, offset, outer)
+            }
+        },
+
+        "padding-top" | "padding-right" | "padding-bottom" | "padding-left" => {
+            let side = side_of(decl.prop)
+            let length = percent_length_of(c.font, value) ?? PercentLength {}
+            if length.percent > 0.0 {
+                c.style.padding[side] = 0.0
+                c.style.percent_padding[side] = length
+                return .Some(true)
+            }
+            let padding = computer_length(c, mut scope, decl, c.inner_w) ?? { return .Some(false) }
+            c.style.padding[side] = std.f64.max(padding, 0.0)
+            c.style.percent_padding[side] = PercentLength {}
+        },
+
+        "margin-top" | "margin-right" | "margin-bottom" | "margin-left" => {
+            let side = side_of(decl.prop)
+            c.style.percent_margin[side] = PercentLength {}
+            c.style.absolute_margins[side] = .None
+            if value == "auto" {
+                c.style.margin.px[side] = 0.0
+                c.style.margin.auto[side] = true
+                return .Some(true)
+            }
+            if percent_length_of(c.font, value) is .Some(length) {
+                c.style.margin.px[side] = 0.0
+                c.style.margin.auto[side] = false
+                c.style.percent_margin[side] = length
+                return .Some(true)
+            }
+            let margin = computer_length(c, mut scope, decl, c.inner_w) ?? { return .Some(false) }
+            c.style.margin.px[side] = margin
+            c.style.margin.auto[side] = false
+            c.style.absolute_margins[side] = absolute_length(c.font, value, .Some(margin), c.outer_w)
+        },
+
+        "transform" | "translate" | "rotate" | "scale" | "transform-origin" | "perspective" | "perspective-origin" | "backface-visibility"
+            | "transform-style" => { return .Some(transform_decl(mut c, mut scope, decl)) },
+
+        "isolation" => {
+            if value != "isolate" && value != "auto" {
+                warn_unsupported(c, mut scope, decl, "use isolate or auto")
+                return .Some(false)
+            }
+            c.style.isolate = value == "isolate"
+        },
+
+        "visibility" => {
+            if value != "visible" && value != "hidden" && value != "collapse" {
+                warn_unsupported(c, mut scope, decl, "use visible or hidden")
+                return .Some(false)
+            }
+        },
+
+        "border-spacing" => {
+            let .Some(spacing) = border_spacing(c.font, decl.value) else {
+                warn_unsupported(c, mut scope, decl, "use one or two lengths")
+                return .Some(false)
+            }
+            c.style.spacing = .Some(spacing)
+        },
+
+        "border-collapse" => {
+            if value != "separate" && value != "collapse" {
+                warn_unsupported(c, mut scope, decl, "border-collapse only takes collapse or separate")
+                return .Some(false)
+            }
+            c.style.collapse = value == "collapse"
+        },
+
+        "table-layout" => {
+            if value != "fixed" && value != "auto" {
+                warn_unsupported(c, mut scope, decl, "use fixed or auto")
+                return .Some(false)
+            }
+            c.style.fixed_layout = value == "fixed"
+        },
+
+        "box-sizing" => {
+            if value != "content-box" && value != "border-box" {
+                warn_unsupported(c, mut scope, decl, "use border-box or content-box")
+                return .Some(false)
+            }
+            c.style.content_box = value == "content-box"
+        },
+
+        "z-index" => {
+            if value == "auto" {
+                c.style.z_index = .None
+                return .Some(true)
+            }
+            let .Some(z) = css_int(value) else {
+                warn_unsupported(c, mut scope, decl, "use a whole number, such as 1")
+                return .Some(false)
+            }
+            c.style.z_index = .Some(std.num.min(std.num.max(z, -2147483648), 2147483647))
+        },
+
+        "background-color" => { c.style.bg_color = .Some(computer_color(c, mut scope, decl) ?? { return .Some(false) }) },
+        "background-image" => { c.style.bg_image = if value == "none" { "" } else { decl.value.clone() } },
+        "background-size" => { c.style.bg_size = value.clone() },
+        "background-position" => {
+            c.style.bg_position = value.clone()
+            c.style.bg_position_x = ""
+            c.style.bg_position_y = ""
+        },
+        "background-position-x" => { c.style.bg_position_x = value.clone() },
+        "background-position-y" => { c.style.bg_position_y = value.clone() },
+        "background-repeat" => { c.style.bg_repeat = value.clone() },
+
+        "background-clip" | "-webkit-background-clip" => {
+            for clip in split_top(value, ',') {
+                if clip is "text" | "border-box" | "padding-box" | "content-box" { continue }
+                warn_unsupported(c, mut scope, decl, "use border-box, padding-box, content-box or text")
+                return .Some(false)
+            }
+            c.style.bg_clip = value.clone()
+        },
+
+        "background-origin" => {
+            for origin in split_top(value, ',') {
+                if origin is "border-box" | "padding-box" | "content-box" { continue }
+                warn_unsupported(c, mut scope, decl, "use border-box, padding-box or content-box")
+                return .Some(false)
+            }
+            c.style.bg_origin = value.clone()
+        },
+
+        "text-box-trim" => match value {
+            "none" => { c.style.text_trim = [false, false] },
+            "trim-start" => { c.style.text_trim = [true, false] },
+            "trim-end" => { c.style.text_trim = [false, true] },
+            "trim-both" => { c.style.text_trim = [true, true] },
+            _ => {
+                warn_unsupported(c, mut scope, decl, "use trim-both, trim-start, trim-end or none")
+                return .Some(false)
+            },
+        },
+
+        "text-box-edge" => {
+            let .Some(edges) = text_edges(value) else {
+                warn_unsupported(c, mut scope, decl, "use auto, text, or an edge each, such as cap alphabetic")
+                return .Some(false)
+            }
+            c.style.text_edges = edges
+        },
+
+        "filter" | "backdrop-filter" | "-webkit-backdrop-filter" => {
+            let .Some(filters) = parse_filters(decl.value, c.font, c.style.inherit.typo.color) else {
+                warn_unsupported(c, mut scope, decl, "use up to 8 of blur(), brightness(), contrast(), drop-shadow(), grayscale(), hue-rotate(), invert(), opacity(), saturate() and sepia()")
+                return .Some(false)
+            }
+            if decl.prop == "filter" { c.style.effects.filter = move filters } else { c.style.effects.backdrop = move filters }
+        },
+
+        "vertical-align" => {
+            if value is "top" | "bottom" | "middle" | "baseline" {
+                if c.style.display == "table-cell" {
+                    c.style.valign = .Some(if value == "baseline" { .Baseline } else { valign_of(value) })
+                    return .Some(true)
+                }
+            } else if !(value is "sub" | "super" | "text-top" | "text-bottom") && is_percent(value).is_none() && lengths_px(c.font, value).is_none() {
+                warn_unsupported(c, mut scope, decl, "use baseline, sub, super, middle, text-top, text-bottom, top, bottom, a length or a percentage; to centre items use a flex row with align-items")
+                return .Some(false)
+            }
+            c.style.vertical_align = value.clone()
+        },
+
+        "mix-blend-mode" => {
+            let .Some(mode) = parse_blend(value) else {
+                warn_unsupported(c, mut scope, decl, "use multiply, screen, overlay, darken, lighten, color-dodge, color-burn, hard-light, soft-light, difference, exclusion, hue, saturation, color, luminosity or plus-lighter")
+                return .Some(false)
+            }
+            c.style.effects.blend = mode
+        },
+
+        "clip-path" => {
+            let .Some(clip) = parse_clip_path(decl.value, c.font) else {
+                warn_unsupported(c, mut scope, decl, "use inset(), circle(), ellipse(), polygon(), path(), rect() or xywh(), such as circle(50% at 50% 50%)")
+                return .Some(false)
+            }
+            c.style.effects.clip = move clip
+        },
+
+        "mask" | "-webkit-mask" => {
+            for longhand in expand_background(decl, mut scope) {
+                match longhand.prop {
+                    "background-image" => { c.style.mask_image = longhand.value.clone() },
+                    "background-size" => { c.style.mask_size = longhand.value.clone() },
+                    "background-position" => { c.style.mask_position = longhand.value.clone() },
+                    "background-repeat" => { c.style.mask_repeat = longhand.value.clone() },
+                    _ => {},
+                }
+            }
+        },
+        "mask-image" | "-webkit-mask-image" => { c.style.mask_image = decl.value.trim() },
+        "mask-size" | "-webkit-mask-size" => { c.style.mask_size = value.clone() },
+        "mask-position" | "-webkit-mask-position" => { c.style.mask_position = value.clone() },
+        "mask-repeat" | "-webkit-mask-repeat" => { c.style.mask_repeat = value.clone() },
+
+        "box-shadow" => {
+            let .Some(read) = parse_shadows(decl.value, c.font, c.style.inherit.typo.color) else {
+                warn_unsupported(c, mut scope, decl, "write it as x y blur spread colour, such as 0 4px 12px rgba(0, 0, 0, 0.1)")
+                return .Some(false)
+            }
+            if !read.1.is_empty() { warn(mut scope, decl.prop, decl.value, read.1, "") }
+            c.style.shadows = read.0.clone()
+        },
+
+        "opacity" => {
+            let read: Option<f64> = if is_percent(value) is .Some(percent) { .Some(percent / 100.0) } else { css_number(value) }
+            let .Some(opacity) = read else {
+                warn_unsupported(c, mut scope, decl, "use 0 to 1")
+                return .Some(false)
+            }
+            c.style.opacity = .Some(std.f64.min(std.f64.max(opacity, 0.0), 1.0))
+        },
+
+        "overflow-x" | "overflow-y" => {
+            let axis: u64 = if decl.prop == "overflow-x" { 0 } else { 1 }
+            if value is "hidden" | "clip" | "auto" | "scroll" | "visible" {
+                c.style.clip[axis] = value != "visible"
+                c.style.scroll[axis] = value != "clip" && value != "visible"
+            } else {
+                warn_unsupported(c, mut scope, decl, "use hidden")
+            }
+        },
+
+        "object-fit" => match value {
+            "cover" => { c.style.fit = .Some(.Cover) },
+            "contain" => { c.style.fit = .Some(.Contain) },
+            "none" => { c.style.fit = .Some(.None) },
+            "scale-down" => { c.style.fit = .Some(.ScaleDown) },
+            "fill" => { c.style.fit = .Some(.Fill) },
+            _ => warn_unsupported(c, mut scope, decl, "use cover, contain or fill"),
+        },
+
+        "object-position" => {
+            let .Some(placed) = background_position(value, c.font) else {
+                warn_unsupported(c, mut scope, decl, "use keywords, percentages or lengths, such as center, top or 50% 20px")
+                return .Some(false)
+            }
+            c.style.object_pos = .Some(placed.fraction)
+            c.style.object_offset = placed.offset
+        },
+
+        "line-clamp" => {
+            let lines = if value == "none" { 0 } else { css_int(value) ?? -1 }
+            if value != "none" && lines < 1 {
+                warn_unsupported(c, mut scope, decl, "use a number of lines")
+                return .Some(false)
+            }
+            c.style.line_clamp = lines
+        },
+
+        "text-overflow" => match value {
+            "ellipsis" => { c.style.ellipsis = true },
+            "clip" => { c.style.ellipsis = false },
+            _ => warn_unsupported(c, mut scope, decl, "use ellipsis"),
+        },
+
+        "list-style-type" => {
+            let .Some(kind) = marker_kind(value) else {
+                warn_unsupported(c, mut scope, decl, "use disc, decimal, lower-alpha, upper-roman or none")
+                return .Some(false)
+            }
+            c.style.inherit.list_style = kind
+        },
+        "list-style-position" => {
+            if value == "inside" {
+                warn(mut scope, decl.prop, decl.value, "markers are drawn outside the item", "use outside, or put the marker in the text")
+            } else if value != "outside" {
+                warn_unsupported(c, mut scope, decl, "use outside")
+                return .Some(false)
+            }
+        },
+        "list-style-image" => {
+            if value != "none" {
+                warn(mut scope, decl.prop, decl.value, "list-style-image is not supported", "use list-style: none and an svg or image in the item")
+                return .Some(false)
+            }
+        },
+
+        "fill" | "stroke" => warn(mut scope, decl.prop, decl.value, "SVG paint belongs on the svg's own elements", "use fill and stroke attributes inside the svg"),
+
+        "outline-width" | "outline-style" | "outline-color" => {
+            if decl.prop == "outline-style" && value == "hidden" {
+                warn_unsupported(c, mut scope, decl, "an outline can't be hidden; use none")
+                return .Some(false)
+            }
+            let outline = c.style.outline.clone()
+            border_decl(c, mut scope, decl, mut outline, decl.prop[8..decl.prop.len()])
+            c.style.outline = move outline
+        },
+        "outline-offset" => { c.style.outline_offset = computer_length(c, mut scope, decl, .None) ?? { return .Some(false) } },
+
+        _ => { return .None },
+    }
+    .Some(true)
+}
+
+priv fn border_spacing(font: Lengths, value: str) -> Option<[f64; 2]> {
+    let parts = fields(value)
+    if parts.len() == 0 || parts.len() > 2 { return .None }
+    let first = lengths_px(font, parts[0]) ?? { return .None }
+    let second = lengths_px(font, parts[parts.len() - 1]) ?? { return .None }
+    if first < 0.0 || second < 0.0 { .None } else { .Some([first, second]) }
+}
+
+/// Applies min-width, max-width, min-height or max-height.
+priv fn size_limit(mut c: Computer, mut scope: Scope, decl: Decl, value: str) -> bool {
+    let is_max = decl.prop.starts_with("max-")
+    let is_height = decl.prop.ends_with("height")
+    let base = if is_height { c.inner_h } else { c.inner_w }
+    let slot: u64 = (if is_height { 2 } else { 0 }) + (if is_max { 1 } else { 0 })
+
+    let content: ContentSize = match value {
+        "min-content" => .MinContent,
+        "max-content" => .MaxContent,
+        "fit-content" => .FitContent,
+        _ => .None,
+    }
+    c.style.content_limits[slot] = content
+    if content != .None {
+        match slot {
+            0 => {
+                c.style.min_w = .None
+                c.style.min_w_pct = 0.0
+            },
+            1 => {
+                c.style.max_w = .None
+                c.style.max_w_pct = 0.0
+            },
+            2 => {
+                c.style.min_h = .None
+                c.style.percent_min_h = PercentLength {}
+            },
+            _ => {
+                c.style.max_h = .None
+                c.style.percent_max_h = PercentLength {}
+            },
+        }
+        return true
+    }
+
+    let percent = is_percent(value)
+    let offset = 0.0
+    if value.starts_with("calc(") {
+        if eval_math(value, c.font.viewport, .None, .None) is .Some(result) {
+            if result.percent != 0.0 {
+                percent = .Some(result.percent)
+                offset = result.value
+            }
+        }
+    }
+    if percent is .Some(of) {
+        if !is_height {
+            if of < 0.0 {
+                warn_unsupported(c, mut scope, decl, "use px or a percentage")
+                return false
+            }
+            if is_max {
+                c.style.max_w = .None
+                c.style.max_w_pct = round4(of / 100.0)
+                c.style.max_w_offset = round2(offset)
+            } else {
+                c.style.min_w = .None
+                c.style.min_w_pct = round4(of / 100.0)
+                c.style.min_w_offset = round2(offset)
+            }
+            return true
+        }
+    }
+
+    // In a grid it's of the item's cells, which the layout finds.
+    if base.is_none() || c.parent.layout == .Grid {
+        let length = percent_length_of(c.font, value) ?? PercentLength {}
+        if length.percent > 0.0 {
+            if is_max {
+                c.style.max_h = .Some(length.px)
+                c.style.percent_max_h = length
+            } else {
+                c.style.min_h = .Some(length.px)
+                c.style.percent_min_h = length
+            }
+            return true
+        }
+    }
+
+    let limit = optional_length(c, mut scope, decl, base)
+    match slot {
+        0 => {
+            c.style.min_w = limit
+            c.style.min_w_pct = 0.0
+            c.style.min_w_offset = 0.0
+        },
+        1 => {
+            c.style.max_w = limit
+            c.style.max_w_pct = 0.0
+            c.style.max_w_offset = 0.0
+        },
+        2 => {
+            c.style.min_h = limit
+            c.style.percent_min_h = PercentLength {}
+        },
+        _ => {
+            c.style.max_h = limit
+            c.style.percent_max_h = PercentLength {}
+        },
+    }
+    true
+}
+
+/// Whether every number in a value is 0.
+pub fn is_zero(value: str) -> bool {
+    for part in fields(value) {
+        let b: [u8] = part
+        let end = b.len()
+        while end > 0 && (b[end - 1] is 'p' | 'x' | 'r' | 'e' | 'm' | 'v' | 'w' | 'h' | '%') { end -= 1 }
+        if css_number(part[0..end]) != .Some(0.0) { return false }
+    }
+    true
+}
+
+pub fn computer_color(c: Computer, mut scope: Scope, decl: Decl) -> Option<Color> {
+    let value = keyword(decl)
+    if value == "currentcolor" { return .Some(c.style.inherit.typo.color) }
+    let color = parse_color(value)
+    if color.is_none() { warn_unsupported(c, mut scope, decl, "use a hex, rgb(), hsl(), oklch() or color-mix() colour") }
+    color
+}
+
+/// The side and the part (width, style or color) a border property sets.
+pub fn border_prop(prop: str) -> Option<(u64, str)> {
+    if !prop.starts_with("border-") { return .None }
+    for i in 0..4 {
+        for part in ["width", "style", "color"] {
+            if prop.len() == 8 + SIDES[i].len() + part.len() && starts_at(prop, 7, SIDES[i]) && prop.ends_with(part) { return .Some((i, part.clone())) }
+        }
+    }
+    .None
+}
+
+pub fn radius_prop(prop: str) -> Option<u64> {
+    for i in 0..4 { if prop == "border-${CORNERS[i]}-radius" { return .Some(i) } }
+    .None
+}
+
+pub fn border_decl(c: Computer, mut scope: Scope, decl: Decl, mut side: BorderSide, part: str) {
+    let value = keyword(decl)
+    match part {
+        "width" => {
+            side.sized = true
+            let width = match value { "thin" => 1.0, "medium" => MEDIUM_BORDER, "thick" => 5.0, _ => lengths_px(c.font, value) ?? -1.0 }
+            if width < 0.0 { warn_unsupported(c, mut scope, decl, "use px") } else { side.width = width }
+        },
+        "style" => {
+            if !is_border_style(value) {
+                warn_unsupported(c, mut scope, decl, "use solid, dashed or dotted")
+                return
+            }
+            side.style = move value
+            if !side.sized { side.width = if border_has_style(side) { MEDIUM_BORDER } else { 0.0 } }
+        },
+        _ => {
+            if value == "currentcolor" {
+                side.color = .None
+                return
+            }
+            let color = computer_color(c, mut scope, decl)
+            if color.is_some() { side.color = color }
+        },
+    }
+}

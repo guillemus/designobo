@@ -1,0 +1,158 @@
+namespace render
+
+/// What the drawing of a box reads of its node, to change for one of its parts (a layer, a ring of its
+/// border) without copying the node.
+@derive(Copy)
+priv struct Look {
+    kind: NodeKind = .Box
+    /// Drawn in the frame's playing video, when that is this one's.
+    playing: bool = false
+    table: design.TablePart = .None
+    collapse: bool = false
+    edge_inset: [f32; 4] = [0.0; 4]
+    joints: [[f32; 2]; 4] = [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
+    box: Rect = Rect {}
+    xform: Xform = Xform {}
+    padding: [f32; 4] = [0.0; 4]
+    radius: [f32; 4] = [0.0; 4]
+    radius_y: [f32; 4] = [0.0; 4]
+
+    fill_kind: FillKind = .None
+    fill: design.Color = design.Color {}
+    under: design.Color = design.Color {}
+    gradient: u64 = 0
+    layer_first: u64 = 0
+    layer_count: u64 = 0
+    fills_clipped: bool = false
+    bg_clip: design.BackgroundClip = .BorderBox
+    fill_clip: design.BackgroundClip = .BorderBox
+    fill_origin: design.BackgroundOrigin = .BorderBox
+    image: Option<u32> = .None
+    svg: Option<u32> = .None
+    fit: design.Fit = .Cover
+    image_pos: [f32; 2] = [0.5, 0.5]
+    image_px: [f32; 2] = [0.0, 0.0]
+    tile: TileSize = TileSize {}
+
+    stroke: design.Color = design.Color {}
+    stroke_align: design.StrokeAlign = .Inside
+    stroke_style: design.StrokeStyle = .Solid
+    stroke_sides: bool = false
+    stroke_multi: bool = false
+    stroke_width: f32 = 0.0
+    stroke_widths: [f32; 4] = [0.0; 4]
+    stroke_colors: [design.Color; 4] = [design.Color {}; 4]
+    stroke_styles: [design.StrokeStyle; 4] = [design.StrokeStyle.Solid; 4]
+
+    outline: design.Color = design.Color {}
+    outline_style: design.StrokeStyle = .Solid
+    outline_width: f32 = 0.0
+    outline_offset: f32 = 0.0
+
+    shadow_first: u64 = 0
+    shadow_count: u64 = 0
+    effect: Option<u64> = .None
+}
+
+priv fn look_of(node: Node) -> Look {
+    Look {
+        kind: node.kind
+        table: node.table
+        collapse: node.collapse
+        edge_inset: node.edge_inset
+        joints: node.joints
+        box: node.box
+        xform: node.xform
+        padding: node.padding
+        radius: node.radius
+        radius_y: node.radius_y
+        fill_kind: node.fill_kind
+        fill: node.fill
+        under: node.under
+        gradient: node.gradient
+        layer_first: node.layer_first
+        layer_count: node.layer_count
+        fills_clipped: node.fills_clipped
+        bg_clip: node.bg_clip
+        fill_clip: node.fill_clip
+        fill_origin: node.fill_origin
+        image: node.image
+        svg: node.svg
+        fit: node.fit
+        image_pos: node.image_pos
+        image_px: node.image_px
+        tile: node.tile
+        stroke: node.stroke
+        stroke_align: node.stroke_align
+        stroke_style: node.stroke_style
+        stroke_sides: node.stroke_sides
+        stroke_multi: node.stroke_multi
+        stroke_width: node.stroke_width
+        stroke_widths: node.stroke_widths
+        stroke_colors: node.stroke_colors
+        stroke_styles: node.stroke_styles
+        outline: node.outline
+        outline_style: node.outline_style
+        outline_width: node.outline_width
+        outline_offset: node.outline_offset
+        shadow_first: node.shadow_first
+        shadow_count: node.shadow_count
+        effect: node.effect
+    }
+}
+
+/// How far a box's border reaches into it: top, right, bottom, left.
+priv fn look_inset(look: Look) -> [f32; 4] {
+    if look.collapse { return look.edge_inset }
+    if look.stroke_width <= 0.0 { return [0.0; 4] }
+    if look.stroke_sides || look.stroke_align == .Inside { return look.stroke_widths }
+    if look.stroke_align == .Outside { return [0.0; 4] }
+    scaled(look.stroke_widths, 0.5)
+}
+
+/// Without backgrounds.
+priv fn look_bare(look: Look) -> Look { Look { fill_kind: .None, layer_count: 0, under: design.Color {}, ..look } }
+
+/// Without a border.
+priv fn look_borderless(look: Look) -> Look {
+    Look { stroke_width: 0.0, stroke_widths: [0.0; 4], stroke_sides: false, stroke_multi: false, ..look }
+}
+
+/// With a background layer as its only fill.
+priv fn look_layer(frame: Frame, look: Look, at: u64) -> Look {
+    let layer = frame.fills[at]
+    Look {
+        under: design.Color {}
+        layer_count: 0
+        fill_kind: layer.kind
+        fill: layer.color
+        image: layer.image
+        fit: layer.fit
+        image_pos: layer.image_pos
+        image_px: layer.image_px
+        tile: layer.tile
+        fill_clip: layer.clip
+        fill_origin: layer.origin
+        gradient: if layer.kind == .Gradient { at } else { look.gradient }
+        ..look
+    }
+}
+
+@inline
+priv fn scaled(values: [f32; 4], by: f32) -> [f32; 4] { [values[0] * by, values[1] * by, values[2] * by, values[3] * by] }
+
+@inline
+priv fn is_zero(values: [f32; 4]) -> bool { values[0] == 0.0 && values[1] == 0.0 && values[2] == 0.0 && values[3] == 0.0 }
+
+@inline
+priv fn rect_array(rect: Rect) -> [f32; 4] { [rect.x, rect.y, rect.w, rect.h] }
+
+@inline
+priv fn array_rect(rect: [f32; 4]) -> Rect { Rect { x: rect[0], y: rect[1], w: rect[2], h: rect[3] } }
+
+/// A place in the glyph store's bands as an instance carries it.
+@inline
+priv fn at_bytes(at: u32) -> [u8; 4] { [(at & 0xff).to_u8(), (at >> 8 & 0xff).to_u8(), (at >> 16 & 0xff).to_u8(), (at >> 24).to_u8()] }
+
+@inline
+priv fn at_words(at: u32) -> [u16; 2] { [(at & 0xffff).to_u16(), (at >> 16).to_u16()] }

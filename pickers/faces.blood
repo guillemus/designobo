@@ -1,0 +1,177 @@
+namespace pickers
+
+// Texts in other fonts than the app's. A font is asked for each turn it's drawn; it's read, or downloaded, and then
+// takes a place among the window's fonts, which `face` gives. The one not drawn for longest gives its place to a new one.
+
+/// A font of a project or of Google, at a weight.
+@derive(Eq)
+pub struct FaceWant {
+    pub family: str
+    pub weight: i64 = 400
+}
+
+const FACE_FIRST: u8 = ui.FACE_USER + 5
+const FACES_MAX: u64 = 256 - (ui.FACE_USER + 5).to_u64()
+/// Reading a font takes a bit, so the rest wait for the next turns.
+const FACES_A_TURN: u64 = 6
+/// Reading one of the computer's takes longer.
+const INSTALLED_A_TURN: u64 = 1
+const FETCH_RETRY_S: f64 = 30.0
+/// Inter, which stands for the weights of a font that are not here yet.
+const INTER_FACE: str = "inter/"
+/// Where it is among `library.bundled_fonts`.
+const INTER_BUNDLED: u64 = 0
+
+/// A place among the window's fonts.
+struct Face {
+    /// The family, or "preview/" or "sample/" and the family for a file with only some letters.
+    name: str
+    weight: i64
+    /// The file it was read from.
+    key: str
+    ready: bool
+    /// The turn that last asked for it.
+    used: u64
+}
+
+struct Faces {
+    faces: Vec<Face> = []
+    wants: Vec<FaceWant> = []
+    /// The files read, by key, as the window calls them.
+    files: Map<str, shell.FontId> = Map.new()
+    /// Downloads on their way, and when others failed.
+    queued: Map<str, bool> = Map.new()
+    failed: Map<str, f64> = Map.new()
+    turn: u64 = 1
+    /// Changes when a font came or went.
+    news: u64 = 1
+    /// The computer's fonts these are of.
+    installed: u64 = 0
+}
+
+/// Keeps a font ready for the next frames. Call it in every turn that something draws in it.
+pub fn want_face(mut s: State, family: str, weight: i64) {
+    if family == "" { return }
+    for i in 0..s.faces.faces.len() {
+        if s.faces.faces[i].name == family && s.faces.faces[i].weight == weight {
+            s.faces.faces[i].used = s.faces.turn
+            return
+        }
+    }
+    for want in s.faces.wants { if want.family == family && want.weight == weight { return } }
+    s.faces.wants.push(FaceWant { family: family.clone(), weight })
+}
+
+pub fn want_faces(mut s: State, wants: [FaceWant]) { for want in wants { want_face(mut s, want.family, want.weight) } }
+
+/// The font for `kit.Text.face`: 0, the app's own, until it's there.
+pub fn face(s: State, family: str, weight: i64) -> u8 { face_of(s.faces, family, weight) ?? 0 }
+
+fn face_of(f: Faces, name: str, weight: i64) -> Option<u8> {
+    for i in 0..f.faces.len() {
+        if f.faces[i].name == name && f.faces[i].weight == weight { return if f.faces[i].ready { .Some(FACE_FIRST + i.to_u8()) } else { .None } }
+    }
+    .None
+}
+
+/// Reads the fonts asked for in this turn into the window, and has those that aren't here downloaded. Call it once a
+/// turn, after every `tick` and `want_faces`, before drawing.
+pub fn faces_load(mut s: State, mut a: core.App, mut sh: shell.Shell) needs { core.Host, library.Native, shell.Native, ui.WindowHost } {
+    if s.faces.installed != a.files.installed_hash {
+        s.faces.installed = a.files.installed_hash
+        faces_drop(mut s.faces) { face => face.key.starts_with(library.INSTALLED_KEY) }
+    }
+    let left: Vec<FaceWant> = []
+    let read: u64 = 0
+    let installed: u64 = 0
+    for want in std.mem.take(mut s.faces.wants) {
+        if read >= FACES_A_TURN || installed >= INSTALLED_A_TURN {
+            left.push(want.clone())
+            continue
+        }
+        let key = match source_of(mut a, want) {
+            .None => continue
+            .Fetch { key, family, url } => {
+                fetch(mut s, a, key, family, url)
+                continue
+            }
+            .File { key, .. } => key.clone()
+        }
+        if key.starts_with(library.INSTALLED_KEY) { installed += 1 }
+        read += 1
+        let at = face_place(s.faces) ?? continue
+        let ready = face_read(mut s.faces, mut a, mut sh, FACE_FIRST + at.to_u8(), key, want.weight)
+        let taken = Face { name: want.family.clone(), weight: want.weight, key, ready, used: s.faces.turn }
+        if at == s.faces.faces.len() { s.faces.faces.push(move taken) } else { s.faces.faces[at] = move taken }
+        // What was drawn before this font came is drawn again with it.
+        a.clock.busy = true
+    }
+    if left.len() > 0 { a.clock.busy = true }
+    s.faces.turn += 1
+}
+
+/// A free place, or that of the font unused for longest, but none drawn in this turn.
+fn face_place(f: Faces) -> Option<u64> {
+    if f.faces.len() < FACES_MAX { return .Some(f.faces.len()) }
+    let oldest: u64 = 0
+    for i in 0..f.faces.len() { if f.faces[i].used < f.faces[oldest].used { oldest = i } }
+    if f.faces[oldest].used < f.turn { .Some(oldest) } else { .None }
+}
+
+priv fn face_read(mut f: Faces, mut a: core.App, mut sh: shell.Shell, slot: u8, key: str, weight: i64) -> bool needs { core.Host, library.Native, shell.Native, ui.WindowHost } {
+    if f.files.lookup(key) is .Some(id) { return sh.font_face(slot, id, weight.to_f32()) }
+    let id: Option<shell.FontId> = if key == INTER_FACE { shell.font_load(library.bundled_fonts()[INTER_BUNDLED].view_of()) } else { shell.font_load(library.font_file(mut a.db, key) ?? { return false }) }
+    let .Some(id) = id else { return false }
+    f.files.insert(key.clone(), id)
+    sh.font_face(slot, id, weight.to_f32())
+}
+
+/// Where the file of a font is, by its name with "preview/" or "sample/" before for one with only some letters.
+priv fn source_of(mut a: core.App, want: FaceWant) -> library.FontSource needs { core.Host } {
+    let name = want.family
+    if name == INTER_FACE { return .File { key: INTER_FACE, synth: false } }
+    if name.starts_with(library.FONT_PREVIEW) { return library.preview_source(mut a.files, a.env, mut a.db, name[library.FONT_PREVIEW.len()..name.len()]) }
+    if name.starts_with(library.FONT_SAMPLE) { return library.sample_source(mut a.files, a.env, mut a.db, name[library.FONT_SAMPLE.len()..name.len()], want.weight, SAMPLE_TEXT) }
+    library.font_source(mut a.files, a.env, mut a.db, name, want.weight, false)
+}
+
+/// Has a font downloaded, unless it's on its way or failed a while ago.
+fn fetch(mut s: State, a: core.App, key: str, family: str, url: str) {
+    if a.config.fonts_offline || s.faces.queued.contains(key) { return }
+    if s.faces.failed.lookup(key) is .Some(at) { if a.clock.time - at < FETCH_RETRY_S { return } }
+    let _ = s.faces.failed.shift_remove(key)
+    s.faces.queued.insert(key.clone(), true)
+    s.jobs.push(.Fetch { key: key.clone(), family: family.clone(), url: url.clone() })
+}
+
+/// Keeps a font that was downloaded.
+fn fetched(mut s: State, mut a: core.App, key: str, family: str, bytes: Option<Vec<u8>>) needs { core.Host } {
+    let _ = s.faces.queued.shift_remove(key)
+    let kept = false
+    if bytes is .Some(file) {
+        match try db.font_put(mut a.db, key, file) {
+            .Ok(_) => kept = true
+            .Err(e) => core.toast_failed(mut a, e, "Can't save fonts")
+        }
+    }
+    if !kept { s.faces.failed.insert(key.clone(), a.clock.time) }
+    // The canvas may be waiting for the same font.
+    let part = key.starts_with(library.FONT_PREVIEW) || key.starts_with(library.FONT_SAMPLE)
+    if kept && !part { text.font_family_arrived(mut a.c.p.text.fonts, family) }
+    s.faces.news += 1
+    a.clock.busy = true
+}
+
+/// Reads again the fonts of a family that was added, or removed.
+fn faces_forget(mut s: State, family: str) { faces_drop(mut s.faces) { face => design.equal_fold(face.name, family) } }
+
+priv fn faces_drop(mut f: Faces, gone: |Face| -> bool) {
+    f.news += 1
+    for i in 0..f.faces.len() {
+        if !gone(f.faces[i]) { continue }
+        f.faces[i].name = ""
+        f.faces[i].ready = false
+        f.faces[i].used = 0
+        let _ = f.files.shift_remove(f.faces[i].key)
+    }
+}

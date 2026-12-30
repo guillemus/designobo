@@ -1,0 +1,79 @@
+namespace db
+
+// An arrow is its whole row, ArrowRow.
+
+pub fn arrow_list(mut c: Conn, page: i64) -> Vec<ArrowRow> needs { Sql } fails { Error } {
+    let query = "
+        SELECT id, page, from_frame, from_side, to_frame, to_node, to_side, label, color, dashed, heads
+        FROM arrows
+        WHERE page = ?
+        ORDER BY id"
+    c.sql.select<ArrowRow>(query, [.Int(page)])?
+}
+
+pub fn arrow_get(mut c: Conn, id: i64) -> ArrowRow needs { Sql } fails { Error } {
+    let query = "
+        SELECT id, page, from_frame, from_side, to_frame, to_node, to_side, label, color, dashed, heads
+        FROM arrows
+        WHERE id = ?"
+    c.sql.get<ArrowRow>(query, [.Int(id)])?
+}
+
+pub fn arrow_insert(mut c: Conn, arrow: ArrowRow) -> i64 needs { Sql } fails { Error } {
+    let query = "
+        INSERT INTO arrows (page, from_frame, from_side, to_frame, to_node, to_side, label, color, dashed, heads)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        RETURNING id"
+    c.sql.get<i64>(query, [
+        .Int(arrow.page), .Int(arrow.from_frame), .Text(arrow.from_side), .Int(arrow.to_frame), .Text(arrow.to_node),
+        .Text(arrow.to_side), .Text(arrow.label), .Text(arrow.color), .Bool(arrow.dashed), .Text(arrow.heads),
+    ])?
+}
+
+/// Writes `arrow` with its id, as it was before a change undone.
+pub fn arrow_put(mut c: Conn, arrow: ArrowRow) needs { Sql } fails { Error } {
+    let query = "
+        INSERT OR REPLACE INTO arrows (id, page, from_frame, from_side, to_frame, to_node, to_side, label, color, dashed, heads)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    c.sql.exec(query, [
+        .Int(arrow.id), .Int(arrow.page), .Int(arrow.from_frame), .Text(arrow.from_side), .Int(arrow.to_frame),
+        .Text(arrow.to_node), .Text(arrow.to_side), .Text(arrow.label), .Text(arrow.color), .Bool(arrow.dashed),
+        .Text(arrow.heads),
+    ])?
+}
+
+pub fn arrow_update(mut c: Conn, arrow: ArrowRow) needs { Sql } fails { Error } {
+    let query = "
+        UPDATE arrows
+        SET from_frame = ?, from_side = ?, to_frame = ?, to_node = ?, to_side = ?, label = ?, color = ?,
+            dashed = ?, heads = ?
+        WHERE id = ?"
+    c.sql.exec(query, [
+        .Int(arrow.from_frame), .Text(arrow.from_side), .Int(arrow.to_frame), .Text(arrow.to_node), .Text(arrow.to_side),
+        .Text(arrow.label), .Text(arrow.color), .Bool(arrow.dashed), .Text(arrow.heads), .Int(arrow.id),
+    ])?
+}
+
+/// Deletes arrow `id`: `.NoRows` when there's none.
+pub fn arrow_delete(mut c: Conn, id: i64) needs { Sql } fails { Error } {
+    let query = "
+        DELETE FROM arrows
+        WHERE id = ?
+        RETURNING id"
+    let _ = c.sql.get<i64>(query, [.Int(id)])?
+}
+
+pub fn arrow_delete_by_frame(mut c: Conn, frame: i64) needs { Sql } fails { Error } {
+    let query = "
+        DELETE FROM arrows
+        WHERE from_frame = ? OR to_frame = ?"
+    c.sql.exec(query, [.Int(frame), .Int(frame)])?
+}
+
+pub fn arrow_move_by_frame(mut c: Conn, frame: i64, page: i64) needs { Sql } fails { Error } {
+    let query = "
+        UPDATE arrows
+        SET page = ?
+        WHERE from_frame = ? OR to_frame = ?"
+    c.sql.exec(query, [.Int(page), .Int(frame), .Int(frame)])?
+}

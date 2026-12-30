@@ -1,0 +1,110 @@
+namespace desktop
+
+// The screens' slow work, such as the license's server or the font folders, on threads of its own.
+
+/// What a job may use: only what threads can share.
+bundle Work = { embed.Assets, library.Native, settings.Native, text.TextLib, std.sys.Clock, std.sys.Fs, std.sys.Process }
+
+const JOB_WORKERS: u64 = 4
+
+pub enum Job {
+    Home(home.Job)
+    Settings(settings.Job)
+    Pickers { job: pickers.Job, fake: str }
+    /// Lists the fonts installed on this computer.
+    ScanFonts { home: str }
+    /// Brings the agents' skill up to date with this version of the app.
+    RefreshSkill(config.Config)
+}
+
+pub enum Done {
+    Home(home.Done)
+    Settings(settings.Done)
+    Pickers(pickers.Done)
+    Fonts(str)
+    Nothing
+}
+
+/// Does jobs until the channel closes.
+fn job_worker(t: Threads) needs { prof.Prof, Work, shell.Waker } {
+    prof.thread_label("jobs")
+    while true {
+        let job = t.jobs.recv() ?? { break }
+        let _ = t.jobs_done.send(job_do(move job))
+        shell.Waker.wake()
+    }
+}
+
+priv fn job_do(move job: Job) -> Done needs { Work } {
+    match move job {
+        .Home(job) => .Home(home.job_run(job))
+        .Settings(job) => .Settings(settings.job_run(move job))
+        .Pickers { job, fake } => .Pickers(if library.fonts_are_fake(fake) {
+            match job { .Fetch { key, family, url: _ } => .Fetched { key: key.clone(), family: family.clone(), bytes: library.font_fake(fake) } }
+        } else { pickers.job_run(job) })
+        .ScanFonts { home } => .Fonts(library.installed_scan(home))
+        .RefreshSkill(env) => {
+            library.setup_refresh(env)
+            .Nothing
+        }
+    }
+}
+
+fn job_send(mut stage: Stage, t: Threads, move job: Job) {
+    if !job_stays(job) { stage.jobs += 1 }
+    let _ = t.jobs.send(move job)
+}
+
+/// A made up update that never ends, so nothing waits for it.
+priv fn job_stays(job: Job) -> bool {
+    match job {
+        .Settings(.Check { fake, nightly: _ }) => fake == "checking"
+        .Settings(.Download { fake, bundle: _, tmp: _, latest: _ }) => fake == "downloading"
+        _ => false
+    }
+}
+
+/// Gives the threads what the screens ask for.
+fn jobs_give(mut d: Desk, mut stage: Stage, t: Threads) needs { Mac } {
+    for job in move home.jobs_take(mut d.home) { job_send(mut stage, t, .Home(move job)) }
+    for job in move settings.jobs_take(mut d.settings) { job_send(mut stage, t, .Settings(move job)) }
+    for job in move pickers.jobs_take(mut d.pickers) {
+        if library.fonts_are_fake(d.a.config.fake_fonts) && d.a.config.fake_fonts == "stuck" { continue }
+        job_send(mut stage, t, .Pickers { job: move job, fake: d.a.config.fake_fonts.clone() })
+    }
+}
+
+/// Hears of the jobs that ended; whether any did.
+fn jobs_hear(mut d: Desk, mut stage: Stage, t: Threads) -> bool needs { Mac } {
+    let came = false
+    while true {
+        let done = match t.jobs_done.try_recv() {
+            .Ok(done) => move done
+            .Err(_) => break
+        }
+        came = true
+        stage.jobs = stage.jobs.saturating_sub(1)
+        match move done {
+            .Home(done) => home.job_done(mut d.home, mut d.a, done)
+            .Settings(done) => settings.job_done(mut d.settings, mut d.a, move done)
+            .Pickers(done) => pickers.job_done(mut d.pickers, mut d.a, move done)
+            .Fonts(list) => {
+                d.pickers.scanned = true
+                installed_take(mut d.a, list)
+            }
+            .Nothing => {}
+        }
+    }
+    came
+}
+
+/// Keeps what the scan found when it's new, and redraws the text that uses those fonts.
+priv fn installed_take(mut a: core.App, list: str) needs { core.Host } {
+    if list == (db.pref_get(mut a.db, library.INSTALLED_PREF) ?? "") { return }
+    let before = a.files.installed.keys()
+    if (try db.pref_set(mut a.db, library.INSTALLED_PREF, list)) is .Err(e) { core.toast_failed(mut a, e, "Can't save installed fonts") }
+    library.installed_apply(mut a.files, mut a.env, list)
+    a.designs.env.fonts = a.env.fonts.clone()
+    for family in a.files.installed.keys() { if !before.contains(family) { text.font_family_arrived(mut a.c.p.text.fonts, family) } }
+    for family in before { if !a.files.installed.contains(family) { text.font_family_gone(mut a.c.p.text.fonts, family) } }
+}

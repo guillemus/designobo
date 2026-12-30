@@ -1,0 +1,47 @@
+namespace db
+
+@derive(dsql.Read)
+priv struct Column {
+    name: str
+    r#type: str
+    notnull: bool
+    pk: i64
+}
+
+priv fn type_fits(kind: dsql.Kind, column_type: str) -> bool {
+    match kind {
+        .Int | .Bool => column_type == "INTEGER",
+        .Real => column_type == "REAL",
+        .Text => column_type == "TEXT",
+        .Bytes => column_type == "BLOB",
+    }
+}
+
+test "schema.blood matches schema.sql" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_at(":memory:")?
+        defer close(move c)?
+        let query = "
+            SELECT name
+            FROM sqlite_schema
+            WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+            ORDER BY name"
+        let tables = c.sql.select<str>(query, [])?
+        let rows = schema_rows()
+        std.test.assert_eq("tables", rows.len(), tables.len())
+
+        for entry in rows {
+            let (table, fields) = entry
+            let columns = c.sql.select<Column>("SELECT name, type, \"notnull\", pk FROM pragma_table_info(?) ORDER BY cid", [.Text(table)])?
+            std.test.assert_eq("${table}'s columns", fields.len(), columns.len())
+            for i in 0..std.num.min(columns.len(), fields.len()) {
+                let column = columns[i]
+                let label = "${table}.${column.name}"
+                std.test.assert_eq(label, fields[i].name.clone(), column.name.clone())
+                // An INTEGER PRIMARY KEY is the rowid, never NULL, though table_info doesn't say so.
+                std.test.assert_eq("${label}: Option only for a nullable column", fields[i].nullable, !column.notnull && column.pk == 0)
+                if !type_fits(fields[i].kind, column.r#type) { std.test.fail_msg("${label} is ${column.r#type}, its field ${fields[i].kind}") }
+            }
+        }
+    }
+}

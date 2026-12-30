@@ -1,0 +1,302 @@
+namespace core
+
+// The open page's frames on the canvas.
+
+/// Reads the project's frames afresh, dropping what was read before.
+pub fn load_project_designs(mut a: App, project: i64) needs { Host } {
+    drawn_forget(mut a)
+    a.designs = if project == 0 { library.new_designs(0, a.env) } else { library.load_designs(mut a.db, a.env, project) }
+    loaded_note(mut a)
+    theme_draft_apply(mut a)
+    page_frames(mut a)
+}
+
+/// `load_project_designs` for the open project, whose rows are `rows`. With `keep`, what was read stays where nothing
+/// it was read from changed; `changed` are frames that did.
+fn reload_project_designs(mut a: App, rows: Vec<db.Frame>, keep: bool, changed: [i64]) needs { Host } {
+    if a.designs.project != a.project.id {
+        load_project_designs(mut a, a.project.id)
+        return
+    }
+
+    let same = a.loaded_fonts == font_hash(a) && a.loaded_names == names_hash(mut a)
+    drawn_forget(mut a)
+    // Whoever changes the app's fonts gives them to the designs too.
+    library.reload_designs(mut a.designs, mut a.db, rows, keep && same, changed)
+    loaded_note(mut a)
+    theme_draft_apply(mut a)
+    page_frames(mut a)
+}
+
+/// Notes what the frames just loaded will be read with.
+priv fn loaded_note(mut a: App) {
+    a.loaded_fonts = font_hash(a)
+    a.loaded_names = names_hash(mut a)
+}
+
+/// Forgets what the canvas knows of the project's frames, and the ones being read for it.
+priv fn drawn_forget(mut a: App) {
+    a.ahead = .None
+    a.frames = []
+    a.page_designs = 0
+    loader_reset(mut a)
+    a.views = Map.new()
+    a.names = .None
+    a.far_cards_requested = false
+}
+
+/// The open page's frames in paint order: sections first, then by position.
+pub fn page_frames(mut a: App) needs { Host } {
+    a.frames = []
+    a.page_designs = 0
+    a.arrows = db.arrow_list(mut a.db, a.page) ?? []
+    arrow_routes_forget(mut a)
+    if a.designs.project == 0 { return }
+
+    let shown: Vec<(bool, i64, i64)> = []
+    let plain: Vec<str> = []
+    for frame in a.designs.frames {
+        if frame.page != a.page { continue }
+        shown.push((!library.is_section(frame), frame.position, frame.id))
+        if library.is_design(frame) { a.page_designs += 1 } else { plain.push(frame_key(frame.id)) }
+    }
+    shown.sort()
+    a.frames = [frame.2 for frame in shown]
+    render.set_plain(mut a.c, plain)
+}
+
+/// Paints the canvas's frames in the page's order.
+pub fn order_scene(mut a: App) {
+    let keys = [frame_key(id) for id in a.frames]
+    render.order_frames(mut a.c, keys)
+}
+
+fn frame_root(a: App, at: u64, key: str) -> render.FrameRoot {
+    render.FrameRoot { id: key.clone(), name: a.designs.frames[at].name.clone(), x: a.designs.frames[at].x, y: a.designs.frames[at].y }
+}
+
+/// Draws a frame on the canvas, its instances expanded. One not drawn yet, unless `detail`, starts as
+/// its card and is drawn when seen.
+pub fn draw_frame(mut a: App, id: i64, detail: bool = false) needs { Host } {
+    let key = frame_key(id)
+    if !detail && !drawn_in_full(a, key) && card_place(mut a, id) { return }
+    draw_frame_as(mut a, id, key)
+    let _ = a.redraws.shift_remove(id)
+}
+
+/// Draws a frame under another key, as a project's cover is.
+pub fn draw_frame_as(mut a: App, id: i64, key: str) needs { Host } {
+    let at = design_at(a, id) ?? { return }
+    let root = frame_root(a, at, key)
+    let source = library.peek_design(mut a.designs, mut a.db, at) ?? {
+        // A name it couldn't find may turn up.
+        let names = names_hash(mut a)
+        view_edit(mut a, id) { mut view => view.names = names }
+        return
+    }
+    let doc = design.expand_frame(a.designs.env, a.designs.library, source)
+    let deps = library.drawn_deps(a.designs, at, [])
+    let names: i64 = if deps_named(a.designs, deps) { names_hash(mut a) } else { 0 }
+    if !deps_edited(a, deps) { root.version = drawn_version(deps, font_hash(a), names) }
+
+    let _ = render.put_frame(mut a.c, doc, root)
+    frame_drawn(mut a, id, move deps, names)
+}
+
+/// Changes what the canvas knows of a frame.
+fn view_edit(mut a: App, id: i64, edit: |mut FrameView| -> ()) {
+    let _ = a.views.ensure(id, FrameView {})
+    let _ = a.views.modify(id) { mut view => edit(mut view) }
+}
+
+pub fn font_hash(a: App) -> i64 { library.font_hash(a.files).cast_signed() }
+
+/// Whether any of the frames drawn places a component by its name alone.
+fn deps_named(designs: library.Designs, deps: Vec<(i64, i64)>) -> bool {
+    for dep in deps {
+        let at = library.find_design(designs, dep.0) ?? { continue }
+        if !designs.frames[at].stored.html.contains("of=\"") && designs.frames[at].uses.len() == 0 { continue }
+        for placed in design.placed_components(designs.frames[at].stored.html, designs.library) {
+            if library.file_of(placed.1).is_none() { return true }
+        }
+    }
+    false
+}
+
+/// What a drawing made from `deps` is known by, for the pictures kept of it.
+fn drawn_version(deps: [(i64, i64)], fonts: i64, names: i64) -> u64 {
+    let hash: u64 = 14695981039346656037
+    for dep in deps {
+        hash = version_mix(hash, dep.0)
+        hash = version_mix(hash, dep.1)
+    }
+    hash = version_mix(hash, fonts)
+    hash = version_mix(hash, names)
+    (hash & (std.u64.MAX ^ render.VERSION_FRESH)) | 1
+}
+
+priv fn version_mix(hash: u64, value: i64) -> u64 {
+    let out = hash
+    let rest = value.cast_unsigned()
+    for _ in 0..8u64 {
+        out = (out ^ (rest & 0xff)).wrapping_mul(1099511628211)
+        rest = rest >> 8
+    }
+    out
+}
+
+/// Notes what a frame was drawn from.
+fn frame_drawn(mut a: App, id: i64, move deps: Vec<(i64, i64)>, names: i64) {
+    let fonts = font_hash(a)
+    let source: Option<CardSource> = if deps_edited(a, deps) { .None } else { .Some(CardSource { fonts, names, deps: deps.clone() }) }
+    let files = [dep.0 for dep in deps]
+    view_edit(mut a, id) { mut view =>
+        view.deps = files.clone()
+        view.names = names
+        view.card_source = source.clone()
+    }
+}
+
+pub fn drawn_in_full(a: App, key: str) -> bool { if a.c.frame_slot(key) is .Some(slot) { !a.c.is_stub(slot) } else { false } }
+
+/// Whether a drawing made from `deps` shows changes that aren't saved.
+fn deps_edited(a: App, deps: [(i64, i64)]) -> bool { theme_drafted(a) || frames_edited(a, deps) }
+
+fn frames_edited(a: App, deps: [(i64, i64)]) -> bool {
+    for dep in deps {
+        if design_at(a, dep.0) is .Some(at) { if a.designs.frames[at].edited { return true } }
+    }
+    false
+}
+
+/// Changes when a frame is added, dropped or renamed.
+pub fn names_hash(mut a: App) -> i64 {
+    if a.names is .Some(known) { return known }
+    let sum: u64 = 0
+    for frame in a.designs.frames {
+        let id = 14695981039346656037u64
+        let rest = frame.id.cast_unsigned()
+        for _ in 0..8u64 {
+            id = (id ^ (rest & 0xff)).wrapping_mul(1099511628211)
+            rest = rest >> 8
+        }
+        let key = 14695981039346656037u64
+        for byte in std.bytes.of_str(design.component_key(frame.name)) { key = (key ^ byte.to_u64()).wrapping_mul(1099511628211) }
+        sum = sum.wrapping_add(id ^ key)
+    }
+    let hash = (sum | 1).cast_signed()
+    a.names = .Some(hash)
+    hash
+}
+
+/// Forgets what `names_hash` answered: a frame was added, dropped or renamed.
+pub fn names_changed(mut a: App) { a.names = .None }
+
+/// Puts a frame of the page on the canvas: its card, or drawn if it has none and the threads can't
+/// read it.
+pub fn place_frame(mut a: App, id: i64) needs { Host } {
+    if card_place(mut a, id) || loader_can_parse(a, id) { return }
+    draw_frame(mut a, id)
+}
+
+priv const SELECTED_FULL_PX: f64 = 160.0
+const FULL_DRAW_WEIGHT: u64 = 64
+
+/// Fills in the frames that show as cards and are wanted, nearest the middle of the screen first: the
+/// threads read them, and finished ones are put in while the app's frame has room. Those they can't read are
+/// drawn here. Selected ones in view and big enough to work in load first and stay in full.
+pub fn load_frames(mut a: App) needs { Host } {
+    if a.designs.project == 0 || a.ahead.is_some() { return }
+
+    let ids: Vec<i64> = []
+    let fresh = false
+    for node in a.selection.clone() {
+        let id = if a.c.node_ref(node) is .Some(_) { frame_of_node(a, node) } else { key_frame(node) }
+        let slot = a.c.frame_slot(frame_key(id)) ?? { continue }
+        if !a.c.is_stub(slot) {
+            render.frame_set_lazy(mut a.c, slot, false)
+            continue
+        }
+        if !frame_in_reach(a, slot) || !on_page(a, id) { continue }
+        if loader_can_parse(a, id) {
+            ids.push(id)
+            fresh = true
+        } else {
+            draw_in_full_if_room(mut a, id, false)
+        }
+    }
+
+    let wanted = render.take_wanted(mut a.c)
+    if wanted.1 { fresh = true }
+    for key in wanted.0 {
+        if ids.len() >= LOAD_REQUEST_MAX { break }
+        let slot = a.c.frame_slot(key) ?? { continue }
+        let id = key_frame(key)
+        if !a.c.is_stub(slot) || !on_page(a, id) { continue }
+        if loader_can_parse(a, id) { ids.push(id) } else { draw_in_full_if_room(mut a, id, true) }
+    }
+
+    if fresh { loader_request(mut a, ids, false) }
+    let due = redraws_due(mut a)
+    if due.len() > 0 { loader_request(mut a, due, true) }
+
+    cards_install(mut a)
+    fit_settle(mut a)
+    jump_settle(mut a)
+    theme_stale_draw(mut a)
+    loader_install(mut a)
+}
+
+priv fn draw_in_full_if_room(mut a: App, id: i64, lazy: bool) needs { Host } {
+    if !gfx.sched_room(mut a.c.p.gpu.sched, a.unit_full, FULL_DRAW_WEIGHT) { return }
+    gfx.sched_unit_begin(mut a.c.p.gpu.sched, a.unit_full)
+    draw_in_full(mut a, id, lazy)
+    gfx.sched_unit_end(mut a.c.p.gpu.sched, FULL_DRAW_WEIGHT)
+}
+
+/// Whether a selected frame shows, big enough to work in.
+priv fn frame_in_reach(a: App, slot: u64) -> bool {
+    let bounds = a.c.frames[slot].nodes[0].bounds
+    if bounds.w.max(bounds.h).to_f64() * a.c.camera.zoom < SELECTED_FULL_PX { return false }
+    frame_on_canvas(a, slot)
+}
+
+pub fn frame_on_canvas(a: App, slot: u64) -> bool {
+    let bounds = a.c.frames[slot].nodes[0].bounds
+    let camera = a.c.camera
+    let x = (a.c.frames[slot].x + bounds.x.to_f64() - camera.x) * camera.zoom
+    let y = (a.c.frames[slot].y + bounds.y.to_f64() - camera.y) * camera.zoom
+    let canvas = canvas_rect(a)
+    let left = canvas.x.to_f64()
+    let top = canvas.y.to_f64()
+    x < left + canvas.w.to_f64() && x + bounds.w.to_f64() * camera.zoom > left && y < top + canvas.h.to_f64() && y + bounds.h.to_f64() * camera.zoom > top
+}
+
+/// Draws the frame of a card in full. A lazy one goes back to its card once the renderer has its picture.
+pub fn draw_in_full(mut a: App, id: i64, lazy: bool) needs { Host } {
+    if !on_page(a, id) { return }
+    draw_frame(mut a, id, true)
+    let key = frame_key(id)
+    let slot = a.c.frame_slot(key) ?? { return }
+    if a.c.is_stub(slot) {
+        let _ = render.remove_frames(mut a.c, [key])
+        return
+    }
+    render.frame_set_lazy(mut a.c, slot, lazy)
+}
+
+/// Draws again the page's frames of `files` and those placing them, however deep.
+pub fn redraw(mut a: App, files: Vec<i64>) needs { Host } {
+    for id in a.frames.clone() {
+        let uses = files.contains(id)
+        if !uses {
+            if a.views.get_view(id) is .Some(view) { uses = view.deps.find_index({ dep => files.contains(dep) }).is_some() }
+        }
+        if uses { draw_frame(mut a, id) }
+    }
+}
+
+pub fn clear_scene(mut a: App) needs { Host } {
+    render.text_edit_stop(mut a.c)
+    render.clear_frames(mut a.c)
+}

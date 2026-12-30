@@ -1,0 +1,257 @@
+namespace render
+
+// The scene's last pixels, kept apart from the labels and highlights drawn over them. While the camera pans
+// by whole pixels and the scene stays the same, they move over and only the strips that came into view are
+// drawn: zoomed in, a screen is many layers per pixel to draw again.
+
+priv struct SceneLayer {
+    textures: [u32; 2] = [0, 0]
+    /// Which of textures holds the scene.
+    current: u64 = 0
+    valid: bool = false
+    /// What the scene draws apart from where and which build (layer_content).
+    content: u64 = 0
+    builds: u64 = 0
+    /// Every pixel is at final quality.
+    last: bool = false
+    camera: Camera = Camera {}
+    /// The scene was drawn where the camera says (layer_in_place).
+    in_place: bool = false
+    /// The textures the pixels came from, with their generations, and the live screens.
+    sources: Vec<[u32; 2]> = []
+    lives: Vec<LayerLive> = []
+    /// Set by canvas_flush: textures the scene reads may have changed under it.
+    stale: bool = false
+}
+
+@derive(Copy)
+priv struct LayerLive {
+    uid: u64
+    /// What the entry draws (layer_live_words).
+    words: u64
+    transform: [f32; 3]
+}
+
+/// Draws the scene through the layer into the target. False when it can't: draw it straight.
+priv fn layer_draw(mut c: Canvas) -> bool needs { gfx.Metal } {
+    if !c.layered || c.p.background.a != 255 {
+        layer_free(mut c)
+        return false
+    }
+    // Every frame of a zoom is drawn again: going through the layer would only copy it.
+    if c.p.zooming {
+        c.layer.valid = false
+        return false
+    }
+
+    let size = gfx.texture_size(c.p.gpu, c.target)
+    if size[0] == 0 || size[1] == 0 { return false }
+    for i in 0..2u64 {
+        let texture = c.layer.textures[i]
+        if texture != 0 && gfx.texture_size(c.p.gpu, texture) == size { continue }
+
+        gfx.texture_destroy(mut c.p.gpu, texture)
+        c.layer.textures[i] = gfx.target_create(mut c.p.gpu, size[0], size[1])
+        c.layer.valid = false
+        if c.layer.textures[i] == 0 { return false }
+    }
+
+    let content = layer_content(c)
+    let w = size[0].to_f32()
+    let h = size[1].to_f32()
+    let (shift, whole) = layer_shift(c)
+    let in_place = layer_in_place(c)
+    let still = shift == [0.0, 0.0]
+    // Two builds of the same scene at final quality draw the same pixels where both reach.
+    let same_build = c.cache.builds == c.layer.builds
+    // A strip's backdrop would read the moved pixels; pixels kept in place need no strips.
+    let moves = c.layer.valid
+        && c.layer.in_place
+        && in_place
+        && !c.layer.stale
+        && whole
+        && content == c.layer.content
+        && (same_build || c.layer.last)
+        && shift[0].abs() < w
+        && shift[1].abs() < h
+        && layer_sources_kept(c)
+        && layer_lives_follow(c, shift, same_build)
+        && (still || !layer_backdrops(c))
+    c.layer.stale = false
+
+    if !moves || !still {
+        let from = c.layer.textures[c.layer.current]
+        let next = 1 - c.layer.current
+        c.layer.valid = false
+        let into = c.layer.textures[next]
+        let background = rgba(c.p.background)
+        if !scene_pass_begin(mut c, into, .Some(background)) { return false }
+
+        if moves {
+            gfx.pass_copy(mut c.p.gpu, from, shift, [0.0, 0.0, w, h], 1.0)
+            // What the copy left uncovered: rows across the top or bottom, then the side beside them.
+            let y0 = shift[1].max(0.0)
+            let y1 = (h + shift[1]).min(h)
+            let rows = if shift[1] < 0.0 { [0.0f32, y1, w, h - y1] } else { [0.0f32, 0.0, w, y0] }
+            let side = if shift[0] < 0.0 { [w + shift[0], y0, -shift[0], y1 - y0] } else { [0.0f32, y0, shift[0], y1 - y0] }
+            for strip in [rows, side] {
+                if strip[2] <= 0.0 || strip[3] <= 0.0 { continue }
+                let _ = gfx.pass_scissor(mut c.p.gpu, strip)
+                scene_commands(mut c, .Some(strip))
+            }
+            let _ = gfx.pass_scissor(mut c.p.gpu, [0.0; 4])
+            c.p.stats.layer_moves += 1
+        } else {
+            scene_commands(mut c, .None)
+        }
+        gfx.pass_end(mut c.p.gpu)
+        c.layer.current = next
+    }
+
+    layer_keep(mut c, content, moves, shift)
+    c.layer.in_place = in_place
+    let clear = clear_take(mut c)
+    if gfx.pass_begin(mut c.p.gpu, c.target, gfx.PassOptions { clear }) {
+        gfx.pass_copy(mut c.p.gpu, c.layer.textures[c.layer.current], [0.0, 0.0], [0.0, 0.0, w, h], 1.0)
+        gfx.pass_end(mut c.p.gpu)
+    }
+    true
+}
+
+/// Gives back the layer, two textures as big as the window, for when nothing moves: the next frame that needs it makes it
+/// again and draws the scene whole.
+pub fn layer_trim(mut c: Canvas) { layer_free(mut c) }
+
+priv fn layer_free(mut c: Canvas) {
+    for i in 0..2u64 {
+        let texture = c.layer.textures[i]
+        if texture != 0 { gfx.texture_destroy(mut c.p.gpu, texture) }
+        c.layer.textures[i] = 0
+    }
+    c.layer.valid = false
+}
+
+/// What the layer now holds: after a move, what it held too.
+priv fn layer_keep(mut c: Canvas, content: u64, moved: bool, shift: [f32; 2]) {
+    if !moved {
+        c.layer.sources.clear()
+        c.layer.lives.clear()
+    }
+    // Live screens the build no longer draws moved with the rest.
+    for live in mut c.layer.lives {
+        live.transform[1] += shift[0]
+        live.transform[2] += shift[1]
+    }
+
+    c.layer.last = c.cache.last && (c.layer.last || !moved)
+    c.layer.valid = true
+    c.layer.content = content
+    c.layer.builds = c.cache.builds
+    c.layer.camera = c.camera
+    for texture in c.cache.textures {
+        let source = [texture, gfx.texture_gen(c.p.gpu, texture)]
+        if !c.layer.sources.contains(source) { c.layer.sources.push(source) }
+    }
+    for ref in c.cache.refs {
+        let entry = ref.entry ?? { continue }
+        let live = LayerLive { uid: ref.uid, words: layer_live_words(c, entry), transform: ref.transform }
+        if layer_live_of(c, ref.uid) is .Some(at) { c.layer.lives[at] = live } else { c.layer.lives.push(live) }
+    }
+}
+
+/// How far the camera moved since the layer, in device pixels, and whether by whole pixels.
+priv fn layer_shift(c: Canvas) -> ([f32; 2], bool) {
+    let was = c.layer.camera
+    if was.zoom != c.camera.zoom { return ([0.0, 0.0], false) }
+
+    let scale = c.camera.zoom * c.p.pixel_ratio.to_f64()
+    let x = (was.x - c.camera.x) * scale
+    let y = (was.y - c.camera.y) * scale
+    let whole = (x - x.round()).abs() < 0.01 && (y - y.round()).abs() < 0.01
+    ([x.round().to_f32(), y.round().to_f32()], whole)
+}
+
+/// Whether the scene is drawn where the camera says: scene_reuse moves it by whole pixels, which is exact
+/// only when the camera moved by whole pixels since the build.
+priv fn layer_in_place(c: Canvas) -> bool {
+    let scale = c.camera.zoom * c.p.pixel_ratio.to_f64()
+    let x = (c.cache.camera.x - c.camera.x) * scale
+    let y = (c.cache.camera.y - c.camera.y) * scale
+    (c.cache.reuse[1].to_f64() - x).abs() < 0.01 && (c.cache.reuse[2].to_f64() - y).abs() < 0.01
+}
+
+/// What the scene draws apart from where and which build: the same content at a whole pixel move draws the
+/// same pixels moved.
+priv fn layer_content(c: Canvas) -> u64 {
+    let background = c.p.background
+    let options = c.options
+    hash_words([
+        c.scene_gen
+        c.p.resource_gen
+        c.p.base_gen
+        background.r.to_u64() << 16 | background.g.to_u64() << 8 | background.b.to_u64()
+        std.f64.to_bits(c.camera.zoom)
+        std.f32.to_bits(c.p.pixel_ratio).to_u64()
+        std.f32.to_bits(c.css_w).to_u64()
+        std.f32.to_bits(c.css_h).to_u64()
+        (if options.hide_labels { 1u64 } else { 0 }) | (if options.hide_highlights { 2u64 } else { 0 }) | (if options.readonly { 4u64 } else { 0 })
+        std.f32.to_bits(c.cache.reuse[0]).to_u64()
+        std.hash.fnv1a(c.solo)
+    ])
+}
+
+priv fn layer_live_words(c: Canvas, entry: u64) -> u64 {
+    let hash = hash_words([live_words(c, entry)])
+    for texture in c.lives.entries[entry].textures { hash = hash_word(hash_word(hash, texture[0].to_u64()), gfx.texture_gen(c.p.gpu, texture[0]).to_u64()) }
+    hash
+}
+
+/// Whether no texture the layer's pixels came from was replaced since.
+priv fn layer_sources_kept(c: Canvas) -> bool {
+    for source in c.layer.sources { if gfx.texture_gen(c.p.gpu, source[0]) != source[1] { return false } }
+    true
+}
+
+/// Whether every live screen drew the same as in the layer, moved by shift at the same scale. A screen drawn
+/// live now and not then was a picture there, unless it was out of the window; of the same build, none may
+/// come or go.
+priv fn layer_lives_follow(c: Canvas, shift: [f32; 2], same_build: bool) -> bool {
+    let count: u64 = 0
+    for ref in c.cache.refs {
+        let entry = ref.entry ?? { continue }
+        let at = layer_live_of(c, ref.uid) ?? {
+            if same_build || layer_showed(c, ref, shift) { return false }
+            continue
+        }
+        count += 1
+
+        let was = c.layer.lives[at]
+        if was.words != layer_live_words(c, entry) || ref.transform[0] != was.transform[0] { return false }
+        let x = ref.transform[1] - was.transform[1]
+        let y = ref.transform[2] - was.transform[2]
+        if (x - shift[0]).abs() > 0.01 || (y - shift[1]).abs() > 0.01 { return false }
+    }
+    !same_build || count == c.layer.lives.len()
+}
+
+/// Whether any of a live screen was inside the window before it moved by shift.
+priv fn layer_showed(c: Canvas, ref: LiveRef, shift: [f32; 2]) -> bool {
+    if ref.slot >= c.frames.len() { return true }
+    if c.frames[ref.slot].uid != ref.uid { return true }
+
+    let rect = rect_expand(c.root_rect(ref.slot), 2.0)
+    rect_overlaps(Rect { x: rect.x - shift[0], y: rect.y - shift[1], w: rect.w, h: rect.h }, c.device())
+}
+
+priv fn layer_live_of(c: Canvas, uid: u64) -> Option<u64> {
+    for i in 0..c.layer.lives.len() { if c.layer.lives[i].uid == uid { return .Some(i) } }
+    .None
+}
+
+/// A backdrop blur that is not baked reads pixels around it: drawn in strips it would read the moved ones
+/// instead of what is below it.
+priv fn layer_backdrops(c: Canvas) -> bool {
+    if c.cache.reads_around { return true }
+    for ref in c.cache.refs { if ref.entry is .Some(entry) { if c.lives.entries[entry].reads_around { return true } } }
+    false
+}

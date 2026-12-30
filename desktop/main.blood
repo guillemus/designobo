@@ -1,0 +1,830 @@
+namespace desktop
+
+/// Everything of macOS the app uses.
+pub bundle Mac = { core.Host, drive.Native, library.Native, mac.Foundation, mac.Runtime, perf.Native, prof.Prof, settings.Native, ui.WindowHost, ui.MacUnsafeHost, shell.Native, shell.Waker, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
+
+const MIN_WINDOW: [f32; 2] = [900.0, 560.0]
+const BUSY_MS: i32 = 2000
+/// How often to look for what the command line, run by an agent, wrote.
+const OUTSIDE_EVERY_S: f64 = 0.5
+/// While frames go on, no more often than this. The database's log is watched too, so this is for when that fails. After
+/// news it's also how long the next waits, so an agent that never stops writing doesn't stop the rest.
+const OUTSIDE_POLL_S: f64 = 0.05
+/// Frames that go on after an input.
+const SETTLE_FRAMES: u64 = 2
+/// The exit code that asks tools/dev.nu to rebuild and reopen the app.
+const RESTART_EXIT: u8 = 75
+/// How long nothing has to be new before what the canvas only draws with is given back. Under `OUTSIDE_EVERY_S`, so the first
+/// quiet turn after that does it.
+const SETTLED_S: f64 = 0.4
+const CANVAS_PICTURE: u64 = 1
+/// How long a turn waits for the GPU to finish the canvas it just drew: the window can only show finished frames, so without it
+/// each is a turn late. Only while a page opens, and not while the user moves something: see `Opening`.
+const FINISH_WAIT_MS: u64 = 8
+const PILL_PICTURE: u64 = 2
+const CARD_PICTURE: u64 = 3
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, db.dsql.Sqlite, embed.Assets, mac.Foundation, mac.Runtime, media.ImageIo, media.Svg, movie.AvFoundation, drive.Native, library.Native, settings.Native, text.TextLib, gfx.Metal, perf.Native, prof.Prof, ui.WindowHost, ui.MacUnsafeHost, shell.Native, shell.Waker, std.tasks.PoolTasks } {
+        // A closed pipe fails a print; it doesn't end the process before the command's transaction commits.
+        std.sys.Process.ignore_sigpipe()
+        provide { applog.File(applog.path()) } { start(std.os.args(), false) }
+    }
+}
+
+/// With a command it's the command line; opened by the Finder or the Dock, or with `app [DATABASE]`, the app.
+pub fn start(raw: Vec<str>, dev: bool) -> u8 needs { Mac } {
+    let (config, words) = try { config.parse_args(raw, dev)? } catch { config.ParseError { message } => {
+        std.sys.Stdio.eprintln("designobo: $message")
+        return 1
+    } }
+    config.build = library.build_info()
+    let file = db.path_for(config.db)
+    if words.len() > 0 {
+        if words[0] != "app" { return command_run(config, words) }
+        if words.len() > 1 { file = std.sys.Fs.resolve(words[1]) ?? words[1].clone() }
+    } else if !library.started_by_launchd() && !scripted(config) { return cli.cli_main(config, words) }
+
+    if drive.gpu_slot_take(config, true) is .Some(code) { return code }
+    try { app_run(config, file)? } catch {
+        _ => {
+            std.sys.Stdio.eprintln("designobo: can't open the database at $file")
+            1
+        }
+    }
+}
+
+/// A command of the command line, or one only dev/test builds use.
+fn command_run(vars: config.Config, words: Vec<str>) -> u8 needs { Mac } {
+    if !vars.dev { return cli.cli_main(vars, words) }
+    let rest = words[1..words.len()].to_vec()
+    if words[0] == "ctl" { return drive.ctl_main(vars, rest) }
+    if words[0] == "pixels" { return drive.pixels_main(rest) }
+    drive.timeout_start(vars.timeout)
+    if words[0] == "batch" {
+        return drive.batch_main(vars) { name, rest =>
+            try {
+                cli.cli_run(vars, name, rest)?
+                .None
+            } catch { design.Error { message } => .Some(message) }
+        }
+    }
+    if drive.command_draws(words[0]) { if drive.gpu_slot_take(vars, false) is .Some(code) { return code } }
+    cli.cli_main(vars, words)
+}
+
+/// What the loop keeps besides the app's state: what's drawn into, and what's linear.
+linear struct Stage {
+    /// 0 after a rest (stage_rest), until the next frame.
+    target: u32 = 0
+    size: [u64; 2] = [0, 0]
+    surface: gfx.Surface = gfx.Surface {}
+    /// What the target holds, to not draw it again.
+    mark: Option<u64> = .None
+    /// The target still holds the last frame drawn: a video of the canvas is recorded from it.
+    kept: bool = false
+    /// The canvas behind the frames, which `mark` leaves out.
+    background: design.Color = design.Color {}
+    fonts: Fonts
+    projector: core.Projector
+    settle: u64 = 0
+    /// The last turn left something to do.
+    moving: bool = true
+    reclaim: Reclaim = Reclaim {}
+    /// When the last turn with something new was.
+    drew_at: f64 = 0.0
+    outside_at: f64 = -1.0
+    /// When another process had last written something, and whether the log was written since it was looked at.
+    news_at: f64 = -1.0
+    wrote: bool = false
+    /// Something came this turn that the widgets may show.
+    news: bool = false
+    seen: UiSeen = UiSeen {}
+    /// The Edit menu as the window has it.
+    edit_menu: Option<shell.EditMenu> = .None
+    menus_told: bool = false
+    /// Busy frames in a row without room for any background work.
+    starved: u64 = 0
+    /// How many times `stage_rest` asked macOS to reclaim freed heap pages since something was drawn.
+    rests: u64 = 0
+    shown: bool = false
+    /// macOS is ready for the first typed key.
+    typing_ready: bool = false
+    /// Jobs on their way.
+    jobs: u64 = 0
+    opening: Opening = Opening {}
+}
+
+fn app_run(config: config.Config, file: str) -> u8 needs { Mac } fails { db.Error, db.SchemaError } {
+    prof.thread_label("main")
+    let conn = db.open_at(file, .{ busy_ms: BUSY_MS, sync_off: config.sync_off })?
+    let .Some(control) = drive.control_open(config) else {
+        db.close(move conn) ?? {}
+        return 1
+    }
+    let renderer = gfx.offscreen_init() ?? {
+        std.sys.Stdio.eprintln("designobo: can't open the GPU")
+        drive.control_free(move control)
+        db.close(move conn) ?? {}
+        return 1
+    }
+    let fixed = config.width > 0 && config.height > 0
+    let opened = shell.Shell.open(shell.Options {
+        title: "Designobo"
+        w: if fixed { config.width.to_f32() } else { 1440.0 }
+        h: if fixed { config.height.to_f32() } else { 900.0 }
+        min_w: MIN_WINDOW[0]
+        min_h: MIN_WINDOW[1]
+        maximized: !fixed && !scripted(config)
+        hidden: scripted(config) && !config.show
+    })
+    let .Some(sh) = move opened else {
+        std.sys.Stdio.eprintln("designobo: can't open a window")
+        drive.control_free(move control)
+        gfx.offscreen_destroy(move renderer)
+        db.close(move conn) ?? {}
+        return 1
+    }
+
+    // A test never touches the user's clipboard.
+    if scripted(config) { shell.Native.clip_private(true) }
+
+    let fonts = Fonts { bundled: library.bundled_fonts() }
+    ui_fonts(mut sh, fonts.bundled)
+    let env = design.Env.new()
+    let files = library.FontFiles {}
+    library.load_custom_fonts(mut files, mut env, mut conn)
+    library.installed_load(mut files, mut env, mut conn)
+    let canvas = render.canvas_new(render.painter_new(move renderer, sh.info.density), sh.info.w, sh.info.h)
+    canvas.layered = true
+    let desk = Desk { a: core.app_new(config, move conn, move canvas, move env, move files) }
+    desk.a.caret_steady = scripted(config)
+    core.prefs_load(mut desk.a)
+    settings.start(mut desk.settings, mut desk.a)
+    perf.load(mut desk.perf, mut desk.a)
+
+    std.Log.info("started, pid ${std.sys.Process.pid()} on $file")
+    db.images_keep_for_undo(mut desk.a.db)
+    db.old_views_remove(desk.a.db)
+    let listener = library.notify_listen(config, file)
+    let has_listener = listener.is_some()
+    let notify_ch = std.sync.Channel.new<std.os.Fd>(1)
+    defer {
+        let left = std.sync.Channel.into_vec(move notify_ch)
+        Vec.drain_with(move left) { move fd => std.sys.Net.close_quiet(move fd) }
+    }
+    if move listener is .Some(port) {
+        if notify_ch.try_send(move port) is .Err(err) {
+            match move err {
+                .Full { item } | .Closed { item } => std.sys.Net.close_quiet(move item)
+            }
+        }
+    }
+    notify_ch.close()
+
+    let stage = Stage { fonts: move fonts, projector: core.projector_new() }
+    let threads = threads_new()
+    let decoder = media.decoder_new()
+    let parsers = core.parsers_new()
+    let recorder = perf.recorder_new()
+    let readers = core.parse_threads(library.cores())
+    let failed = false
+    scope {
+        let decoding = fork { std.tasks.parallel_for(media.DECODE_THREADS, { _ => image_worker(decoder, file) }) }
+        let fetching = fork { std.tasks.parallel_for(FONT_WORKERS, { _ => font_worker(threads) }) }
+        let parsing = fork { std.tasks.parallel_for(readers, { _ =>
+            prof.thread_label("parse")
+            core.parse_work(parsers, file, { => shell.Waker.wake() })
+        }) }
+        let saving = fork { save_worker(threads) }
+        let hearing = fork { if (try notify_ch.recv()) is .Ok(port) { notify_worker(threads, move port, config, file) } }
+        let working = fork { std.tasks.parallel_for(JOB_WORKERS, { _ => job_worker(threads) }) }
+        let driving = fork { drive.control_serve(control, { => shell.Waker.wake() }) }
+        let recording = fork { perf.rec_work(recorder, config.dev) }
+        job_send(mut stage, threads, .ScanFonts { home: config.home.clone() })
+        if !scripted(config) { job_send(mut stage, threads, .RefreshSkill(config.clone())) }
+        let scene = sh.scene<Msg>()
+        window_take(mut desk, sh)
+        core.clock_tick(mut desk.a, sh.now_ns.to_f64() / 1e9)
+        // The parse workers above are already running, so opening the last project can place stubs lazily.
+        desk.a.load.running = true
+        home.start(mut desk.home, mut desk.a)
+        let script = drive.script_new(desk.a.config)
+        script.begin(mut sh)
+        let pending = drive.Pending {}
+        while !desk.quit {
+            script.before(mut sh, scene, pending)
+            if script.wake { stage.moving = true }
+            let drew = turn(mut desk, mut stage, mut sh, mut scene, threads, decoder, parsers, recorder)
+            if script.on {
+                pending = pending_now(desk, stage, decoder)
+                script.after(mut desk.a, desk.kit, mut sh, scene, pending, control, mut desk.perf, drew)
+                if script.quit { desk.quit = true }
+            }
+        }
+        failed = script.failed()
+        std.Log.info("app_quit")
+        perf.rec_quit(mut desk.perf, mut desk.a, recorder, stage.target)
+        perf.rec_close(recorder)
+        core.save_camera_now(mut desk.a)
+        core.end_text_edit(mut desk.a)
+        media.decode_stop(decoder)
+        core.parsers_stop(parsers)
+        threads.fonts.close()
+        threads.saves.close()
+        settings.jobs_stop()
+        threads.jobs.close()
+        if has_listener { notify_stop(threads, config, file) }
+        drive.control_stop(control)
+        std.tasks.Task.join_ok(move decoding)
+        std.tasks.Task.join_ok(move fetching)
+        std.tasks.Task.join_ok(move parsing)
+        std.tasks.Task.join_ok(move saving)
+        std.tasks.Task.join_ok(move hearing)
+        std.tasks.Task.join_ok(move working)
+        std.tasks.Task.join_ok(move driving)
+        std.tasks.Task.join_ok(move recording)
+    }
+    core.parsers_free(move parsers)
+    media.decoder_free(move decoder)
+    threads_free(move threads)
+    drive.control_free(move control)
+    perf.recorder_free(move recorder)
+    stage_free(move stage)
+    sh.close()
+    if desk.restart { RESTART_EXIT } else if failed { 1 } else { 0 }
+}
+
+/// Run by a test: hidden, so no window or Dock icon shows, and at a fixed size.
+fn scripted(config: config.Config) -> bool { config.steps != "" || config.control != "" }
+
+fn stage_free(move stage: Stage) needs { Mac } {
+    let Stage { surface, projector, .. } = move stage
+    gfx.surface_destroy(mut surface)
+    core.projector_free(move projector)
+}
+
+/// Funnel Display in the slots the widgets use, with Inter and the emoji font behind it.
+fn ui_fonts(mut sh: shell.Shell, bundled: [std.bytes.Bytes]) needs { Mac } {
+    let inter = shell.font_load(bundled[0].view_of()) ?? { return }
+    let emoji = shell.font_load(bundled[2].view_of()) ?? { return }
+    let funnel = shell.font_load(bundled[3].view_of()) ?? { return }
+    shell.font_fallbacks([inter, emoji])
+    let weights: [f32; 5] = [400.0, 500.0, 600.0, 800.0, 700.0]
+    for i in 0..5u64 { let _ = sh.font_face(ui.FACE_USER + i.to_u8(), funnel, weights[i]) }
+}
+
+fn window_take(mut d: Desk, sh: shell.Shell) {
+    d.info = sh.info
+    d.a.window = core.WindowSize { w: sh.info.w, h: sh.info.h, density: sh.info.density, leading: sh.info.titlebar[0] }
+    d.home.leading = sh.info.titlebar[0]
+    d.a.c.css_w = sh.info.w
+    d.a.c.css_h = sh.info.h
+    d.a.c.p.pixel_ratio = sh.info.density
+}
+
+/// What a script waits for.
+fn pending_now(d: Desk, stage: Stage, decoder: std.sync.Shared<media.Decoder>) -> drive.Pending {
+    let drawing = !d.a.config.null_gpu && (d.a.c.p.more_frames || stage.opening.hold || gfx.surface_pending(stage.surface))
+    let loading = d.a.c.pending_loads() > 0 || core.loader_pending(d.a) || stage.fonts.queued.len() > 0 || media.decode_pending(decoder) > 0
+    drive.Pending { outside: loading || stage.jobs > 0 || d.a.c.p.more_frames || d.a.clock.busy || drawing, animating: d.a.clock.animating, drawing, missing: d.a.c.p.more_frames, shown: stage.surface.frame, welcome: home.welcome_step(d.home) }
+}
+
+/// One turn of the loop: waits for something to happen, then brings the window up to date. False if there was nothing new.
+fn turn(mut d: Desk, mut stage: Stage, mut sh: shell.Shell, mut scene: ui.Scene<Msg>, threads: Threads, decoder: std.sync.Shared<media.Decoder>, parsers: std.sync.Shared<core.Parsers>, recorder: perf.Recorder) -> bool needs { Mac } {
+    let waited = prof.zone_begin()
+    sh.turn(mut scene, mut d, draw, on) { mut d, mut scene, move event =>
+        settings.before_event(mut d.settings, d.a, d.kit, event) || d.kit.before_event(mut scene, event)
+    }
+    prof.zone_end("wait for events", waited)
+    let began = gfx.real_ms()
+    window_take(mut d, sh)
+    right_presses(mut d, sh, mut scene)
+    let wake_at = d.a.clock.wake_at
+    core.clock_tick(mut d.a, sh.now_ns.to_f64() / 1e9)
+    render.clock_set(mut d.a.c, d.a.clock.time * 1000.0)
+
+    let taken = prof.zone_begin()
+    let came = work_take(mut d, mut stage, threads, decoder, parsers)
+    prof.zone_end("outside changes", taken)
+    let due = wake_at > 0.0 && d.a.clock.time >= wake_at
+    if sh.events.len() == 0 && !came && !due && !stage.moving {
+        d.a.clock.wake_at = wake_at
+        turn_quiet(mut d, mut stage, mut sh, mut scene)
+        return false
+    }
+    if came { stage.settle = SETTLE_FRAMES }
+    stage.drew_at = d.a.clock.time
+    stage.rests = 0
+
+    let typing = shell.typing(scene)
+    d.a.over.typing = typing
+    let state = d.input.clone()
+    let input = input_read(mut state, sh.events) { x, y => !d.kit.any_open() && player.over_controls(d.player, x, y) }
+    d.input = move state
+    if d.a.c.text_edit.active {
+        let ime = render.text_edit_ime(mut d.a.c)
+        input.typed = typed_of(sh.events, ime.marked ?? ime.selection)
+    }
+    d.a.over.menu = d.kit.any_open()
+    d.a.over.pressed = d.input.went_down || d.input.down != core.Buttons {}
+    if d.input.went_down && d.a.screen == .Dashboard { if kit.pressed_name(scene) is .Some(name) { home.pressed(mut d.a, name) } }
+    d.a.pointer = d.input.mouse
+    d.a.pointer_inside = d.input.inside
+    perf.turn_begin(mut d.perf, mut d.a, sh.events, began)
+    recorder_keys(mut d, sh.events)
+    window_events(mut d, sh.events)
+    input.focused = !d.kit.any_open() && !pickers.font_shown(d.pickers) && !(pickers.is_open(d.pickers) && !scene.focused().is_none())
+    let keys = std.mem.take(mut input.keys)
+    for pressed in move keys { if !global_key(mut d, pressed) { input.keys.push(pressed) } }
+    if d.input.any {
+        stage.settle = SETTLE_FRAMES
+        stage.reclaim.last_input = d.a.clock.time
+    }
+    let busy = user_moving(d, input)
+    gfx.sched_set_rate(mut d.a.c.p.gpu.sched, sh.info.hz.to_f64())
+    gfx.sched_begin(mut d.a.c.p.gpu.sched, busy && !stage_starved(mut stage, d.a), .None)
+
+    // Before drawing, so frames just read are in this turn's picture instead of the next one's.
+    if came { core.parsers_take(mut d.a, parsers) }
+    core.loader_install(mut d.a)
+
+    let framed = prof.zone_begin()
+    perf.ticks_begin(mut d.perf)
+    d.a.c.page_screens = d.a.frames.len()
+    core.player_tick(mut d.a, mut stage.projector)
+    if d.a.screen == .Editor {
+        core.cam_glide_step(mut d.a)
+        if canvas_free(d) { core.canvas_input(mut d.a, input) } else { d.a.cursor = .Default }
+        prof.zone_end("canvas input", framed)
+        core.links_check(mut d.a)
+        d.a.c.camera_target = core.cam_headed(d.a)
+    }
+    let ticked = prof.zone_begin()
+    player.tick(mut d.player, mut d.a, d.kit)
+    d.pickers.theme = themes.shown(d.themes, d.a)
+    pickers.tick(mut d.pickers, mut d.a, mut d.kit)
+    for change in pickers.changes_take(mut d.pickers) { themes.picked(mut d.themes, mut d.a, change) }
+    for event in sh.events { if event is .Down { x, y, button: .Left, clicks: _, mods: _, over: _, first_mouse: _ } { themes.press(mut d.themes, x, y) } }
+    themes.tick(mut d.themes, mut d.a, mut d.kit)
+    if themes.paste_take(mut d.themes) { themes.pasted(mut d.themes, mut d.a, shell.clipboard_text()) }
+    pickers.want_faces(mut d.pickers, themes.faces(d.themes, d.a))
+    inspector.tick(mut d.inspector, mut d.a, mut d.kit)
+    pickers.want_faces(mut d.pickers, inspector.faces(d.inspector))
+    panels.tick(mut d.panels, mut d.a, mut d.kit)
+    home.tick(mut d.home, mut d.a, mut d.kit)
+    if home.page_delete_take(mut d.home) is .Some(page) { panels.delete_page(mut d.a, page) }
+    settings.tick(mut d.settings, mut d.a, mut d.kit)
+    let license = settings.license_view(d.settings)
+    panels.pill_license(mut d.panels, license.status, license.trial_days)
+    prof.zone_end("editor ui", ticked)
+    asks_answer(mut d, mut sh)
+    core.export_step(mut d.a)
+    if d.a.c.p.zooming { d.a.clock.animating = true }
+    let toast_left = TOAST_S - (d.a.clock.time - d.a.toast_shown_at)
+    if d.a.toast != "" && toast_left > 0.0 { core.wake_in(mut d.a, toast_left + 0.01) }
+    if d.a.copied.shown_at >= 0.0 && d.a.clock.time - d.a.copied.shown_at < core.COPIED_BADGE_SECONDS { core.wake_in(mut d.a, 0.016) }
+
+    pickers.faces_load(mut d.pickers, mut d.a, mut sh)
+    jobs_give(mut d, mut stage, threads)
+    perf.tick(mut d.perf, mut d.a, recorder, stage.target, stage.size)
+    let stamp = ui_stamp(d)
+    stage.opening.turn(if d.a.screen == .Editor { d.a.page } else { 0 }, d.a.clock.time, acted(d, stage, sh.events))
+    // Looking around is for the page opened, not the one still on screen.
+    if input.wheel != [0.0f32, 0.0] || input.pinch != 1.0 { stage.opening.hold = false }
+    let drawing = prof.zone_begin()
+    let wait_ms = canvas_draw(mut d, mut stage)
+    prof.zone_end("canvas", drawing)
+    sh.cursor = cursor_of(d.a.cursor)
+    sh.caret = .None
+    if d.a.c.text_edit.active && !d.kit.any_open() && !d.a.over.palette { sh.caret = caret_of(mut d.a) }
+    sh.canvas_keys = canvas_has_keys(d) && !typing
+
+    core.parsers_take(mut d.a, parsers)
+    stage.moving = canvas_after(mut d, mut stage) || stage.opening.hold
+    core.parsers_give(mut d.a, parsers)
+    if gfx.sched_end(mut d.a.c.p.gpu.sched) { stage.moving = true }
+    // Only now, so the threads read what the drawing asked for while the GPU draws.
+    canvas_show(mut d, mut stage, mut sh, wait_ms ?? if stage.opening.on && !busy { FINISH_WAIT_MS } else { 0 })
+    stage.opening.drawn(core.loader_pending(d.a) || d.a.c.pending_loads() > 0 || d.a.c.p.more_frames)
+    perf.drawn(mut d.perf, mut d.a, recorder, stage.target, stage.surface.frame)
+    let shown = prof.zone_begin()
+    if !busy { reclaim_space(mut stage.reclaim, mut d.a) }
+    menus_show(d, mut stage, sh)
+    pictures_show(mut d, mut sh, false)
+    if d.a.clock.animating { stage.moving = true }
+    let held = d.input.went_down || d.input.down != core.Buttons {}
+    let asked = due || stage.news || kit_due(d.kit, sh) || sh.wants_draw(scene) || (d.a.config.dev && prof.on())
+    let reason = asked || !leaves_ui(sh.events, held, on_canvas_only(d.a.gesture.kind))
+    if ui_changed(mut stage.seen, d, move stamp, reason) { scene.invalidate() }
+    show(mut d, mut sh, mut scene, stage.moving || gfx.surface_pending(stage.surface))
+    panels.pill_find(mut d.panels, mut d.a, scene)
+    prof.zone_end("window", shown)
+    prof.zone_end("frame", framed)
+    perf.turn_end(mut d.perf, mut d.a, stage.moving)
+    sh.canvas = canvas_id()
+    if sh.laid_take() { sh.titlebar(scene, [title_id()]) }
+    if !stage.shown {
+        stage.shown = true
+        sh.reveal_window()
+    }
+
+    turn_sleep(d, stage, mut sh)
+    true
+}
+
+/// The widgets have something to do by now, such as showing a tooltip.
+fn kit_due(k: kit.State, sh: shell.Shell) -> bool { if k.wake_ns() is .Some(at) { at <= sh.now_ns } else { false } }
+
+/// Gives ui the textures the screens drew. `quiet`: nothing happened, so they show what they did.
+fn pictures_show(mut d: Desk, mut sh: shell.Shell, quiet: bool) needs { Mac } {
+    let card = if quiet { settings.card_shown(d.settings) } else { settings.card_draw(mut d.settings, mut d.a, shell.reduce_motion()) }
+    d.settings.card_picture = if card is .Some(drawn) { sh.picture(CARD_PICTURE, drawn.0, drawn.1) } else { ui.ImageId.none() }
+    d.panels.pill.image = sh.picture(PILL_PICTURE, d.panels.pill.texture, d.panels.pill.version)
+}
+
+/// Right presses, which ui's own events don't have. One on the canvas only closes what's open.
+fn right_presses(mut d: Desk, sh: shell.Shell, mut scene: ui.Scene<Msg>) needs { Mac } {
+    for event in sh.events {
+        if event is .Down { x, y, button: .Right, clicks: _, mods: _, over, first_mouse: _ } {
+            let press = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 1 << ui.engine.BUTTON_SHIFT, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: sh.now_ns }
+            if !d.kit.before_event(mut scene, press) && !over {
+                kit.right_press(mut scene, mut d, x, y, draw, on)
+                // Lets go of what it held, or nothing else would be under the pointer.
+                scene.input_with(mut d, .Cancel, draw, on)
+            }
+        }
+    }
+}
+
+/// Tells the shortcut recorder every key, also those that something else took.
+fn recorder_keys(mut d: Desk, events: [shell.Event]) {
+    for event in events { if event is .KeyDown { key, code: _, mods, repeat: false, taken: _ } { settings.key_down(mut d.settings, core.shortcut_of(mods_of(mods), key_of(key))) } }
+    settings.mods(mut d.settings, d.input.mods)
+}
+
+/// Says when to wake though nothing happens.
+fn turn_sleep(d: Desk, stage: Stage, mut sh: shell.Shell) needs { Mac } {
+    sh.wake_in(OUTSIDE_EVERY_S)
+    if stage.wrote { sh.wake_in(stage.news_at + OUTSIDE_POLL_S - d.a.clock.time) }
+    if d.kit.wake_ns() is .Some(at) { sh.wake_in(at.saturating_sub(sh.now_ns).to_f64() / 1e9) }
+    if d.a.clock.wake_at > 0.0 { sh.wake_in(d.a.clock.wake_at - d.a.clock.time) }
+}
+
+/// A turn with nothing new: the GPU may have finished the canvas's last frame, which drawing another would only put off, and ui
+/// may still have something of its own to do, such as a tooltip.
+fn turn_quiet(mut d: Desk, mut stage: Stage, mut sh: shell.Shell, mut scene: ui.Scene<Msg>) needs { Mac } {
+    canvas_show(mut d, mut stage, mut sh, 0)
+    if d.a.clock.time - stage.drew_at > SETTLED_S && !gfx.surface_pending(stage.surface) { stage_rest(mut d, mut stage) }
+    if kit_due(d.kit, sh) { scene.invalidate() }
+    pictures_show(mut d, mut sh, true)
+    sh.cursor = cursor_of(d.a.cursor)
+    show(mut d, mut sh, mut scene, gfx.surface_pending(stage.surface))
+    if !sh.showed { perf.turn_idle(mut d.perf) }
+    if sh.laid_take() { sh.titlebar(scene, [title_id()]) }
+    if stage.shown && !stage.typing_ready { stage.typing_ready = shell.Native.text_warm() }
+    turn_sleep(d, stage, mut sh)
+}
+
+/// Gives back what the canvas only draws with, some textures as big as the window: ui shows the last frame from an image
+/// of its own. A video being recorded reads the target.
+fn stage_rest(mut d: Desk, mut stage: Stage) needs { Mac } {
+    gfx.surface_trim(d.a.c.p.gpu, mut stage.surface)
+    render.layer_trim(mut d.a.c)
+    render.previews_trim(mut d.a.c)
+    if stage.target != 0 && !d.a.c.video.on {
+        gfx.texture_destroy(mut d.a.c.p.gpu, stage.target)
+        stage.target = 0
+        stage.kept = false
+    }
+    gfx.renderer_rest(mut d.a.c.p.gpu)
+    // Again a turn later, for what the threads let go of meanwhile.
+    if stage.rests < 2 {
+        stage.rests += 1
+        prof.release_memory()
+    }
+}
+
+/// Takes what other threads and processes did; whether there was anything.
+fn work_take(mut d: Desk, mut stage: Stage, threads: Threads, decoder: std.sync.Shared<media.Decoder>, parsers: std.sync.Shared<core.Parsers>) -> bool needs { Mac } {
+    stage.news = fonts_take(mut d.a, mut stage.fonts, threads)
+    if export_poll(mut d.a, threads) { stage.news = true }
+    // Pictures and frames read are for the canvas: what the panels say of them is in `UiStamp`.
+    let came = resources_poll(mut d.a, mut stage.fonts, threads, decoder)
+    if core.parsers_ready(parsers) { came = true }
+    if jobs_hear(mut d, mut stage, threads) { stage.news = true }
+    if outside_due(d, mut stage, threads) {
+        stage.outside_at = d.a.clock.time
+        let news = core.outside_changes(mut d.a)
+        if news != .None {
+            stage.news = true
+            stage.news_at = d.a.clock.time
+        }
+        if news is .Changed || news is .ChangedAndOpened { settings.outside_changed(mut d.settings, mut d.a) }
+        // SQLite makes its log anew at times. Not the database itself: see `watch`.
+        let _ = shell.Native.watch("${db.file(d.a.db)}-wal")
+    }
+    came || stage.news
+}
+
+/// Whether to look for what other processes wrote. The app's own writes wake it too: looking then costs one question to SQLite.
+fn outside_due(d: Desk, mut stage: Stage, threads: Threads) -> bool needs { Mac } {
+    if shell.Native.watched() { stage.wrote = true }
+    let now = d.a.clock.time
+    let due = notified(threads) || now - stage.outside_at >= OUTSIDE_POLL_S || (stage.wrote && now - stage.news_at >= OUTSIDE_POLL_S)
+    if due { stage.wrote = false }
+    due
+}
+
+/// The editor is on screen with nothing open over it.
+fn canvas_free(d: Desk) -> bool {
+    let over = d.a.over
+    d.a.screen == .Editor && !d.kit.any_open() && !over.dialog && !over.theme_editor && !over.palette && !over.rules && !over.settings
+}
+
+/// The canvas has the keyboard: ui's own keys, such as Tab, are its until a widget shows that it has the focus.
+fn canvas_has_keys(d: Desk) -> bool { canvas_free(d) && d.kit.ring is .None && !pickers.is_open(d.pickers) }
+
+/// The camera or the pointer moves something.
+fn user_moving(d: Desk, input: core.CanvasInput) -> bool {
+    let camera = d.a.c.moving || d.a.c.p.zooming || d.a.glide.active
+    camera || input.held.left || input.wheel != [0.0f32, 0.0] || input.pinch != 1.0
+}
+
+/// Work that once took longer than a frame never fits a busy one, and only running it again shows it's quicker now: after
+/// so many frames without room for any, one counts as not busy, and runs a unit whatever it takes.
+fn stage_starved(mut stage: Stage, a: core.App) -> bool {
+    if !a.c.p.gpu.sched.stalled {
+        stage.starved = 0
+        return false
+    }
+    stage.starved += 1
+    if stage.starved < STARVED_FRAMES_MAX { return false }
+    stage.starved = 0
+    true
+}
+
+const STARVED_FRAMES_MAX: u64 = 6
+const REPORT_BUG_URL: str = "https://github.com/guillemus/designobo/issues/new"
+
+/// The menu bar, when it changed.
+fn menus_show(d: Desk, mut stage: Stage, sh: shell.Shell) needs { Mac } {
+    let editor = d.a.screen == .Editor
+    let typing = d.a.c.text_edit.active || d.a.over.typing
+    let edit = shell.EditMenu {
+        undo: typing || (editor && d.a.undo.len() > 0)
+        redo: typing || (editor && d.a.redo.len() > 0)
+        selection: typing || (editor && d.a.selection.len() > 0)
+        editable: editor || typing
+        text: editor || typing
+        typing
+    }
+    let shown: Option<shell.EditMenu> = if editor || typing { .Some(edit) } else { .None }
+    if stage.menus_told && shown == stage.edit_menu { return }
+    stage.menus_told = true
+    stage.edit_menu = shown
+    sh.menus(shell.Menus { help: ["Report a Bug"], handled: [.Settings], closes_tab: true, edit: shown })
+}
+
+/// Lays out, draws and shows the screens. The widgets touch up what's laid out before it's drawn, and what they want
+/// done after, such as moving the focus, is for the next turn.
+fn show(mut d: Desk, mut sh: shell.Shell, mut scene: ui.Scene<Msg>, moving: bool) needs { Mac } {
+    let laying = prof.zone_begin()
+    let kind = sh.lay(mut scene, d, draw)
+    let next = d.kit.after_step(mut scene)
+    prof.zone_end("lay out ui", laying)
+    let presenting = prof.zone_begin()
+    sh.present(mut scene, kind, moving)
+    prof.zone_end("present", presenting)
+    if next.len() == 0 { return }
+    for event in next { if !d.kit.before_input(mut scene, event) { scene.input_with(mut d, event, draw, on) } }
+    sh.wake_in(0.0)
+}
+
+fn window_events(mut d: Desk, events: [shell.Event]) needs { Mac } {
+    for event in events {
+        match event {
+            .Quit | .Close => d.quit = true
+            // On a panel they go to the middle of the canvas.
+            .DropFiles { x, y, paths, mods: _, over } => files_come(mut d, paths, if over { .Some([x, y]) } else { .None })
+            .PanelClosed { paths } => {
+                files_picked(mut d, paths)
+            }
+            .OpenUrl { url } => if url.starts_with(LINK_SCHEME) { files_come(mut d, [url.clone()], .None) }
+            .OpenFile { path } => files_come(mut d, [path.clone()], .None)
+            // The files may have changed in another app.
+            .Focus { on: true } => core.video_files_forget(mut d.a)
+            .Menu { command: .Settings } => core.ask(mut d.a, .Settings(.License))
+            .Help { index: 0 } => { let _ = shell.open_url(REPORT_BUG_URL) }
+            .Down { x: _, y: _, button: .Back, clicks: _, mods: _, over: _, first_mouse: _ } => nav_button(mut d, false)
+            .Down { x: _, y: _, button: .Forward, clicks: _, mods: _, over: _, first_mouse: _ } => nav_button(mut d, true)
+            _ => {}
+        }
+    }
+}
+
+/// Files dropped on the window at a point of the canvas, or opened from the Finder or the Dock, and designobo: links among
+/// them. A dialog or the welcome is in the way of both.
+fn files_come(mut d: Desk, paths: [str], at: Option<[f32; 2]>) needs { Mac } {
+    if d.a.over.dialog || d.a.screen == .Welcome { return }
+    let files: Vec<str> = []
+    for path in paths { if path.starts_with(LINK_SCHEME) { core.open_link(mut d.a, path) } else { files.push(path.clone()) } }
+    if files.len() == 0 { return }
+    if pickers.font_shown(d.pickers) { pickers.files_picked(mut d.pickers, mut d.a, files) } else { core.take_files(mut d.a, files, at) }
+}
+
+/// The mouse's buttons to go back and forward.
+fn nav_button(mut d: Desk, forward: bool) needs { Mac } {
+    if d.a.screen == .Welcome || d.a.over.dialog || d.a.over.palette || d.a.over.theme_editor || d.a.over.rules { return }
+    if forward { core.nav_forward(mut d.a) } else { core.nav_back(mut d.a) }
+}
+
+const LINK_SCHEME: str = "designobo:"
+
+/// Does what the canvas asked of the window.
+fn asks_answer(mut d: Desk, mut sh: shell.Shell) needs { Mac } {
+    for ask in core.asks_take(mut d.a) {
+        match ask {
+            .OpenUrl(url) | .OpenFolder(url) => { let _ = shell.open_url(url) }
+            .Copy(copied) => { let _ = shell.clipboard_write_text(copied, "") }
+            .Paste => {
+                let files = shell.clipboard_files()
+                let image: Vec<u8> = []
+                if files.len() == 0 { if shell.clipboard_image() is .Some(found) { image = found.0.clone() } }
+                core.paste(mut d.a, core.PasteIn { files: move files, text: shell.clipboard_text(), image: move image })
+            }
+            .RevealFile(path) => shell.reveal_file(path)
+            .CloseWindow => d.quit = true
+            .PickFiles(wanted) => pick_files(mut d, wanted)
+            .ClosePickers => pickers.close(mut d.pickers)
+            .CanvasMenu { x, y } => panels.canvas_menu(mut d.panels, mut d.a, mut d.kit, x, y)
+            .PickLink(pick) => settings.palette_pick_link(mut d.settings, mut d.a, pick)
+            .Palette(scope) => settings.palette_open(mut d.settings, mut d.a, scope)
+            .ClosePalette => settings.palette_close(mut d.settings)
+            .Settings(section) => settings.open(mut d.settings, mut d.a, section)
+            .Update => settings.update(mut d.settings, mut d.a)
+            .MoveFrames { project, names, users } => home.dialog_open(mut d.home, mut d.a, core.Dialog { kind: .MoveFrames, id: project, name: names.clone(), uses: users })
+            .Dialog(dialog) => home.dialog_open(mut d.home, mut d.a, dialog)
+            .CloseDialog => home.dialog_close(mut d.home)
+            .Rules => home.rules_open(mut d.home, mut d.a)
+            .Onboarding => home.onboarding_open(mut d.home, mut d.a)
+            .EditTheme(id) => themes.editor_open(mut d.themes, mut d.a, id)
+            .NewTheme { from, name, guidelines } => themes.editor_new(mut d.themes, mut d.a, from, name, guidelines)
+        }
+    }
+}
+
+fn pick_files(mut d: Desk, wanted: core.PickFiles) needs { Mac } {
+    let shown = shell.panel_show(shell.Panel {
+        kind: if wanted.folder { .Folder } else { .Open }
+        multiple: wanted.multiple
+        filters: wanted.filters.clone()
+    })
+    if shown { d.picking = .Some(wanted.to.clone()) }
+}
+
+/// Gives the files picked to who asked for them.
+fn files_picked(mut d: Desk, paths: Vec<str>) needs { core.Host } {
+    let asked = std.mem.take(mut d.picking) ?? { return }
+    if paths.len() == 0 { return }
+    match asked {
+        .Images => core.take_files(mut d.a, paths, .None)
+        .Video(path) => core.video_relink(mut d.a, path, paths[0])
+        .Fonts => pickers.files_picked(mut d.pickers, mut d.a, paths)
+        .ExportFolder => panels.export_to(mut d.panels, mut d.a, paths[0])
+        .Other(what) => home.files_picked(mut d.home, mut d.a, what, paths)
+    }
+}
+
+/// Keys that work in every screen and that nothing took: the screens' own first, then the app's.
+fn global_key(mut d: Desk, pressed: core.Shortcut) -> bool needs { Mac } {
+    if perf.dev_key(mut d.perf, d.a, pressed) { return true }
+    if home.key(mut d.home, mut d.a, mut d.kit, pressed) || themes.key(mut d.themes, mut d.a, mut d.kit, pressed) { return true }
+    if settings.key(mut d.settings, mut d.a, mut d.kit, pressed) || pickers.key(mut d.pickers, mut d.a, mut d.kit, pressed) { return true }
+    if d.a.over.dialog || d.a.over.rules || d.a.over.theme_editor { return false }
+    if d.a.config.dev_runner && pressed == core.shortcut_of(core.CMD, .R) {
+        d.quit = true
+        d.restart = true
+        return true
+    }
+    let typing = d.a.c.text_edit.active
+    let command = core.shortcut_command(d.a, pressed)
+    if d.a.screen != .Welcome && !typing {
+        match command {
+            .Settings => {
+                core.ask(mut d.a, .Settings(.License))
+                return true
+            }
+            .Shortcuts => {
+                core.ask(mut d.a, .Settings(.Shortcuts))
+                return true
+            }
+            .Back => {
+                core.nav_back(mut d.a)
+                return true
+            }
+            .Forward => {
+                core.nav_forward(mut d.a)
+                return true
+            }
+            _ => {}
+        }
+    }
+    if !typing && perf.key(mut d.perf, mut d.a, pressed) { return true }
+    if !typing && pressed == core.shortcut_of(core.CMD, .W) {
+        if d.a.screen == .Editor { core.open_dashboard(mut d.a) } else if d.a.screen != .Welcome { d.quit = true }
+        return true
+    }
+    d.a.screen == .Editor && (panels.key(mut d.panels, mut d.a, mut d.kit, pressed) || inspector.key(mut d.inspector, mut d.a, mut d.kit, pressed))
+}
+
+/// Where the input method shows its list, and what's selected of the edited text.
+fn caret_of(mut a: core.App) -> Option<shell.Caret> {
+    let ime = render.text_edit_ime(mut a.c)
+    let at = ime.caret ?? { return .None }
+    .Some(shell.Caret {
+        rect: ui.Rect.new(at.x, at.y, at.w, at.h)
+        from_byte: std.num.min(ime.selection[0], ime.selection[1]).to_u32()
+        to_byte: std.num.max(ime.selection[0], ime.selection[1]).to_u32()
+    })
+}
+
+/// Draws the canvas into its texture, unless it holds the same already. Gives how long `canvas_show` has to wait for it, in ms, or
+/// None when it's new and that's up to the turn.
+fn canvas_draw(mut d: Desk, mut stage: Stage) -> Option<u64> needs { Mac } {
+    render.camera_snap(mut d.a.c)
+    render.canvas_begin(mut d.a.c)
+    gfx.offscreen_frame(mut d.a.c.p.gpu)
+    let ratio = d.info.density
+    let size = home.sheet_size(d.home, d.a) ?? [(d.info.w * ratio + 0.5).to_u64(), (d.info.h * ratio + 0.5).to_u64()]
+    let resized = size != stage.size
+    if resized || stage.target == 0 {
+        if stage.target != 0 { gfx.texture_destroy(mut d.a.c.p.gpu, stage.target) }
+        stage.target = gfx.target_create(mut d.a.c.p.gpu, size[0], size[1])
+        stage.size = size
+    }
+    // The covers' corners are round.
+    let background = if d.a.screen == .Dashboard { kit.CLEAR } else { d.a.c.p.background }
+    render.draw_begin(mut d.a.c, stage.target, .Some(background))
+    if d.a.screen == .Editor {
+        render.scene_push(mut d.a.c)
+        core.draw_board_arrows(mut d.a)
+    } else { home.canvas_paint(mut d.home, mut d.a) }
+    if stage.opening.hold { stage.opening.ready(stage.shown && !resized && !d.a.c.video.on && (core.cards_pending(d.a) || d.a.c.screens_missing())) }
+    let mark = render.draw_mark(d.a.c)
+    // Presenting takes the frame out of the target, and a video that starts needs it there.
+    let keep = d.a.c.video.on
+    let drew = false
+    if keep && !stage.kept { stage.mark = .None }
+    // Pictures and glyphs on their way only come by drawing, also when nothing looks at it.
+    if mark.is_some() && (d.a.config.null_gpu || (!resized && mark == stage.mark && background == stage.background)) {
+        render.draw_skip(mut d.a.c)
+        gfx.offscreen_submit(mut d.a.c.p.gpu)
+    } else if stage.opening.hold {
+        // Drawing it is what makes its pictures.
+        render.draw_end(mut d.a.c)
+        gfx.offscreen_submit(mut d.a.c.p.gpu)
+        stage.mark = .None
+    } else {
+        stage.mark = mark
+        stage.background = background
+        render.draw_end(mut d.a.c)
+        let shows = if keep { gfx.offscreen_present_kept(mut d.a.c.p.gpu, mut stage.surface, stage.target) }
+            else { gfx.offscreen_present(mut d.a.c.p.gpu, mut stage.surface, stage.target) }
+        stage.kept = keep
+        drew = shows
+        // Nothing shows it, so it's drawn again next time.
+        if !shows { stage.mark = .None }
+    }
+    // The first frame waits, so the window opens with something on it. So does one that shows other covers in the places
+    // of those on screen.
+    let wait = !stage.shown || resized || home.sheet_moved(mut d.home)
+    if wait { .Some(1000) } else if drew { .None } else { .Some(0) }
+}
+
+/// Gives ui the canvas's last finished frame, after waiting so many milliseconds for the newest.
+fn canvas_show(mut d: Desk, mut stage: Stage, mut sh: shell.Shell, wait_ms: u64) needs { Mac } {
+    let started = gfx.real_ms()
+    let texture = gfx.surface_texture(d.a.c.p.gpu, mut stage.surface, wait_ms)
+    if wait_ms > 0 { d.a.c.p.gpu.sched.waited += gfx.real_ms() - started }
+    d.canvas = sh.picture(CANVAS_PICTURE, texture, stage.surface.frame)
+    d.home.covers = [sh.part(d.canvas, part) for part in home.sheet_parts(d.home, d.a)]
+}
+
+/// The end of the frame: what the drawing asked for, and whether to draw another soon.
+fn canvas_after(mut d: Desk, mut stage: Stage) -> bool needs { Mac } {
+    let busy = render.canvas_end(mut d.a.c)
+    render.camera_unsnap(mut d.a.c)
+    perf.after_begin(mut d.perf, d.a)
+    let loading = prof.zone_begin()
+    core.load_frames(mut d.a)
+    prof.zone_end("load frames", loading)
+    core.tints_apply(mut d.a)
+    perf.after_end(mut d.perf)
+    core.camera_save_step(mut d.a)
+    if stage.settle > 0 {
+        stage.settle -= 1
+        busy = true
+    }
+    busy || d.a.clock.busy || d.a.clock.animating || d.a.c.dirty || d.a.c.pending_loads() > 0 || core.loader_pending(d.a)
+}

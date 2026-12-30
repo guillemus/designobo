@@ -1,0 +1,6 @@
+/// Every environment variable Designobo reads.
+Package {
+    name: "config"
+    caps: []
+    test_caps: [.Env]
+}

@@ -1,0 +1,199 @@
+namespace render
+
+/// The clips and the layer in effect while a subtree is drawn.
+@derive(Copy)
+pub struct ClipFrame {
+    /// Paint position one past the subtree.
+    end: u64 = std.u64.MAX
+    clip: [f32; 4] = gfx.NO_CLIP
+    radii: [f32; 4] = [0.0; 4]
+    radii_y: [f32; 4] = [0.0; 4]
+    /// Device to the clip's space: a rotated box clips in its own space.
+    clip_xform: [f32; 4] = MAT2_IDENTITY
+    /// Device clip rect of ancestors' clips in another space (Instance.outer).
+    outer: [f32; 4] = gfx.NO_CLIP
+    opacity: f32 = 1.0
+    /// The box whose stroke is drawn when its subtree ends.
+    stroke: Option<u64> = .None
+    owner: Option<u64> = .None
+    depth: u64 = 0
+    layer: u32 = 0
+    layer_rect: [f32; 4] = [0.0; 4]
+    layer_fade: f32 = 0.0
+    /// The owner is a warped node drawn flat: it blends after its warp.
+    flat: bool = false
+    /// Device px worth drawing, before the clips.
+    view: Rect = Rect {}
+    /// In the layer of a filter that reaches past its pixels: the clips around the owner, left out of
+    /// clip, cut the filtered layer instead. Not with a mask or a clip-path, which take the one rounded
+    /// clip the filtered layer has.
+    filtered: bool = false
+}
+
+@inline
+priv fn unclipped(clip: ClipFrame) -> ClipFrame {
+    ClipFrame { clip: gfx.NO_CLIP, outer: gfx.NO_CLIP, radii: [0.0; 4], radii_y: [0.0; 4], clip_xform: MAT2_IDENTITY, ..clip }
+}
+
+/// Puts an instance under a clip.
+@inline
+priv fn clipped(instance: gfx.Instance, clip: ClipFrame) -> gfx.Instance {
+    gfx.Instance { clip: clip.clip, clip_radii: clip.radii, clip_radii_y: clip.radii_y, ..instance }
+}
+
+/// Leaves the axis a box doesn't clip without an edge, which has no corners either.
+priv fn clip_open_axis(axis: ClipAxis, mut box: Rect, mut radii: [f32; 4], mut radii_y: [f32; 4]) {
+    let far: f32 = 1e5
+    match axis {
+        .Both => return,
+        .X => {
+            box.y -= far
+            box.h += 2.0 * far
+        },
+        .Y => {
+            box.x -= far
+            box.w += 2.0 * far
+        },
+    }
+    radii = [0.0; 4]
+    radii_y = [0.0; 4]
+}
+
+/// `next`, a copy of the parent's clip state `parent`, narrowed to `box`, which is in the space
+/// `rotation` maps to device px. Clips in one space intersect into one rounded rect; across spaces the
+/// parent's clip becomes the outer device rect, around its corners.
+priv fn clip_to(next: ClipFrame, parent: ClipFrame, box: Rect, radii: [f32; 4], radii_y: [f32; 4], rotation: [f32; 4]) -> ClipFrame {
+    let clip_xform = mat2_inverse(rotation)
+    if mat2_near(clip_xform, parent.clip_xform) { return intersect_clip(next, parent, box, radii, radii_y) }
+
+    ClipFrame {
+        outer: if parent.clip[2] < 1e8 { rect_array(clip_device_rect(parent)) } else { next.outer }
+        clip: rect_array(box)
+        radii
+        radii_y
+        clip_xform
+        ..next
+    }
+}
+
+@inline
+priv fn mat2_inverse(m: [f32; 4]) -> [f32; 4] { xform_mat2(xform_inverse(mat2_xform(m)) ?? Xform {}) }
+
+@inline
+priv fn mat2_near(a: [f32; 4], b: [f32; 4]) -> bool {
+    (a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4 && (a[2] - b[2]).abs() < 1e-4 && (a[3] - b[3]).abs() < 1e-4
+}
+
+/// The device px a clip state lets through, as a bounding box.
+priv fn clip_device_rect(clip: ClipFrame) -> Rect {
+    let rect = array_rect(clip.clip)
+    if clip.clip_xform != MAT2_IDENTITY && clip.clip[2] < 1e8 {
+        rect = xform_rect(mat2_xform(mat2_inverse(clip.clip_xform)), rect)
+    }
+    rect_intersect(rect, array_rect(clip.outer))
+}
+
+/// Nested rounded clips are approximated by one rounded rect: the intersection of both rects, keeping
+/// the radius of whichever rect owns each corner. A corner set inside the parent's rounded one, as a
+/// child inside a border is, keeps what that curve cuts of it (corner_kept).
+priv fn intersect_clip(next: ClipFrame, parent: ClipFrame, box: Rect, radii: [f32; 4], radii_y: [f32; 4]) -> ClipFrame {
+    let elliptical = !is_zero(radii_y) || !is_zero(parent.radii_y)
+    let parent_rect = array_rect(parent.clip)
+    let shown = rect_intersect(parent_rect, box)
+    let shown_corners = rect_corners(shown)
+    let box_corners = rect_corners(box)
+    let parent_corners = rect_corners(parent_rect)
+    let out = [0.0f32; 4]
+    let out_y = [0.0f32; 4]
+
+    for corner in 0..4 {
+        let at = shown_corners[corner]
+        let of_box = box_corners[corner]
+        let of_parent = parent_corners[corner]
+        if (at.x - of_box.x).abs() < 0.5 && (at.y - of_box.y).abs() < 0.5 {
+            out[corner] = out[corner].max(radii[corner])
+            out_y[corner] = out_y[corner].max(radius_y_of(radii, radii_y, corner))
+        }
+
+        let (kept_x, kept_y) = corner_kept(
+            parent.radii[corner],
+            radius_y_of(parent.radii, parent.radii_y, corner),
+            (at.x - of_parent.x).abs(),
+            (at.y - of_parent.y).abs(),
+        )
+        if (kept_x - kept_y).abs() > 0.01 { elliptical = true }
+        out[corner] = out[corner].max(kept_x)
+        out_y[corner] = out_y[corner].max(kept_y)
+    }
+
+    if !elliptical {
+        out_y = [0.0; 4]
+    } else {
+        for corner in 0..4 {
+            if out[corner] <= 0.0 || out_y[corner] <= 0.0 {
+                out[corner] = 0.0
+                out_y[corner] = 0.0
+            }
+        }
+    }
+    ClipFrame { clip: rect_array(shown), radii: out, radii_y: out_y, ..next }
+}
+
+/// The corner nearest to what a curve of radii rx and ry cuts off a corner set in from the curve's by
+/// inset: it meets the curve halfway, and is square when the curve passes outside.
+priv fn corner_kept(rx: f32, ry: f32, inset_x: f32, inset_y: f32) -> (f32, f32) {
+    if rx <= inset_x || ry <= inset_y { return (0.0, 0.0) }
+    if inset_x == 0.0 && inset_y == 0.0 { return (rx, ry) }
+
+    let cx = 1.0 - inset_x / rx
+    let cy = 1.0 - inset_y / ry
+    let reach = cx * cx + cy * cy
+    if reach <= 1.0 { return (0.0, 0.0) }
+
+    // Where the curve crosses the two edges, then the diagonal between those.
+    let cut_x = cx - (1.0 - cy * cy).sqrt()
+    let cut_y = cy - (1.0 - cx * cx).sqrt()
+    let a = cut_x * cut_x + cut_y * cut_y
+    let b = cx * cut_x + cy * cut_y
+    let c = reach - 1.0
+    let diagonal = (b - (b * b - a * c).max(0.0).sqrt()) / a
+    let scale = diagonal / (1.0 - 1.41421356237309504880 / 2.0)
+    (cut_x * rx * scale, cut_y * ry * scale)
+}
+
+@inline
+priv fn radius_y_of(radii: [f32; 4], radii_y: [f32; 4], corner: u64) -> f32 {
+    if radii_y[corner] > 0.0 { radii_y[corner] } else { radii[corner] }
+}
+
+/// Whether area lies inside box with these corner radii (tl, tr, br, bl), which CSS shrinks together
+/// when two on a side overlap.
+priv fn rounded_contains(box: Rect, radii: [f32; 4], radii_y: [f32; 4], area: Rect) -> bool {
+    if area.x < box.x || area.y < box.y { return false }
+    if area.x + area.w > box.x + box.w || area.y + area.h > box.y + box.h { return false }
+
+    let fit: f32 = 1.0
+    fit = fit.min(box.w / (radii[0] + radii[1]).max(1e-6)).min(box.w / (radii[3] + radii[2]).max(1e-6))
+    fit = fit.min(box.h / (radii_y[0] + radii_y[3]).max(1e-6)).min(box.h / (radii_y[1] + radii_y[2]).max(1e-6))
+    let points = rect_corners(area)
+    for corner in 0..4 {
+        let rx = radii[corner] * fit
+        let ry = radii_y[corner] * fit
+        if rx <= 0.0 || ry <= 0.0 { continue }
+
+        let left = corner == 0 || corner == 3
+        let top = corner < 2
+        let cx = if left { box.x + rx } else { box.x + box.w - rx }
+        let cy = if top { box.y + ry } else { box.y + box.h - ry }
+        for point in points {
+            let beyond_x = if left { point.x < cx } else { point.x > cx }
+            let beyond_y = if top { point.y < cy } else { point.y > cy }
+            if !beyond_x || !beyond_y { continue }
+
+            let dx = (point.x - cx) / rx
+            let dy = (point.y - cy) / ry
+            if dx * dx + dy * dy > 1.0 { return false }
+        }
+    }
+    true
+}

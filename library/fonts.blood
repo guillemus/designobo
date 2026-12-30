@@ -1,0 +1,417 @@
+namespace library
+
+// The font files behind the families an environment knows: those added to the app, those installed on
+// this computer, and Google's, which are downloaded when first drawn. The files Google serves and the
+// added ones are kept in the database by key: KIND/FAMILY/WEIGHT/n or i.
+
+pub struct CustomFace { pub key: str, pub weight: i64, pub italic: bool }
+
+pub struct InstalledFace {
+    pub path: str
+    /// Its place in a collection.
+    pub index: i64 = 0
+    pub weight: i64 = 400
+    pub italic: bool = false
+    pub variable: bool = false
+    pub wght: [f64; 2] = [0.0, 0.0]
+}
+
+/// The files, by family in lower case.
+pub struct FontFiles {
+    pub custom: Map<str, Vec<CustomFace>> = Map.new()
+    pub installed: Map<str, Vec<InstalledFace>> = Map.new()
+    /// The keys known to be in the database.
+    pub cached: Map<str, bool> = Map.new()
+    pub custom_hash: u64 = 0
+    pub installed_hash: u64 = 0
+}
+
+pub enum FontSource {
+    /// Nobody has the family.
+    None
+    /// A file to read with `font_file`, and whether an upright one stands for the italic.
+    File { key: str, synth: bool }
+    /// One to download with `fetch_google_face` and keep with `db.font_put`.
+    Fetch { key: str, family: str, url: str }
+}
+
+/// Changes with any font file, for what's drawn with them.
+pub fn font_hash(files: FontFiles) -> u64 { files.custom_hash ^ files.installed_hash }
+
+pub fn font_key(kind: str, family: str, weight: i64, italic: bool) -> str {
+    "$kind/$family/$weight/${if italic { "i" } else { "n" }}"
+}
+
+/// The bytes of a font file by its key; none for a font that was removed.
+pub fn font_file(mut c: db.Conn, key: str) -> Option<Vec<u8>> needs { Data } {
+    if key.starts_with(INSTALLED_KEY) { return installed_bytes(key) }
+    try { .Some(db.font_bytes(mut c, key)?) } catch {
+        db.Error.NoRows => .None
+        e => {
+            std.Log.warn("font $key not read: ${error_name(e)}")
+            .None
+        }
+    }
+}
+
+/// Reads which fonts were added to the app.
+pub fn load_custom_fonts(mut files: FontFiles, mut env: design.Env, mut c: db.Conn) needs { Data, text.TextLib } {
+    files.custom = Map.new()
+    files.custom_hash = 0
+    let names: Map<str, str> = Map.new()
+    for key in db.font_custom_keys(mut c) ?? [] {
+        files.custom_hash = files.custom_hash.wrapping_add(std.hash.fnv1a(key) ^ std.hash.fnv1a(db.font_bytes(mut c, key) ?? []))
+        let parts = design.split_on(key, '/')
+        if parts.len() != 4 { continue }
+
+        let family = design.lower(parts[1])
+        let faces = files.custom.lookup(family) ?? []
+        faces.push(CustomFace { key: key.clone(), weight: parse_int(parts[2]) ?? 0, italic: parts[3] == "i" })
+        if !names.contains(family) { names.insert(family.clone(), parts[1].to_owned()) }
+        files.custom.insert(move family, move faces)
+    }
+
+    for family in files.custom.keys() {
+        let faces = files.custom.lookup(family) ?? []
+        design.register_font(mut env.fonts, design.Font {
+            family: names.lookup(family) ?? "",
+            lower_family: family.clone(),
+            category: "custom",
+            weights: [face.weight for face in faces if !face.italic],
+            italics: [face.weight for face in faces if face.italic],
+            wght: custom_wght(mut c, faces),
+        })
+    }
+}
+
+/// The weights of a family with a variable font.
+priv fn custom_wght(mut c: db.Conn, faces: Vec<CustomFace>) -> Vec<f64> needs { Data, text.TextLib } {
+    for face in faces {
+        let bytes = db.font_bytes(mut c, face.key) ?? { continue }
+        let info = text.font_file_info(bytes) ?? { continue }
+        if info.variable { return [info.wght[0].to_f64(), info.wght[1].to_f64()].to_vec() }
+    }
+    []
+}
+
+/// Adds a font file and says its family.
+pub fn install_font(mut files: FontFiles, mut env: design.Env, mut c: db.Conn, bytes: [u8]) -> str needs { Data, text.TextLib } fails { design.Error } {
+    let info = text.font_file_info(bytes) ?? { fail failure("isn't a font file (TTF or OTF)") }
+    if info.family.contains("/") { fail failure("has a family name with a slash") }
+
+    let key = font_key("custom", info.family, info.weight, info.italic)
+    try { db.font_put(mut c, key, bytes)? } catch { e => { fail failure("couldn't be saved: ${cli_db_error(c, e)}") } }
+    load_custom_fonts(mut files, mut env, mut c)
+    info.family.clone()
+}
+
+pub fn remove_custom_font(mut files: FontFiles, mut env: design.Env, mut c: db.Conn, family: str) needs { Data, text.TextLib } fails { db.Error } {
+    let keys = db.font_custom_keys(mut c)?
+    db.begin(mut c)?
+    try { font_delete_all(mut c, keys, family)? } catch {
+        e => {
+            let _ = try db.rollback(mut c)
+            fail e
+        },
+    }
+
+    design.unregister_font(mut env.fonts, family)
+    load_custom_fonts(mut files, mut env, mut c)
+}
+
+priv fn font_delete_all(mut c: db.Conn, keys: Vec<str>, family: str) needs { Data } fails { db.Error } {
+    for key in keys {
+        let parts = design.split_on(key, '/')
+        if parts.len() == 4 && design.equal_fold(parts[1], family) { db.font_delete(mut c, key)? }
+    }
+    db.font_set_starred(mut c, family, false)?
+    db.commit(mut c)?
+}
+
+/// How many times the frames of `project` name `family` as a font.
+pub fn font_uses(mut c: db.Conn, project: i64, family: str) -> u64 needs { Data } {
+    let wanted = design.lower(family)
+    let uses: u64 = 0
+    for frame in db.frame_list_placing(mut c, project, family) ?? [] {
+        let html = design.lower(db.frame_html(mut c, frame) ?? { continue })
+        let b: [u8] = html
+        let from: u64 = 0
+        while true {
+            let at = (html.find_from("font", from) ?? { break }) + "font".len()
+            from = at
+            if !design.starts_at(html, at, ":") && !design.starts_at(html, at, "-family:") { continue }
+            let end = at
+            while end < b.len() && b[end] != ';' && b[end] != '"' && b[end] != '}' { end += 1 }
+            let value = html[at..end].clone()
+            if value.contains(wanted) { uses += 1 }
+        }
+    }
+    uses
+}
+
+/// The weight CSS picks for `want` among those a family has.
+pub fn nearest_weight(available: Vec<i64>, want: i64) -> i64 {
+    if available.len() == 0 || available.contains(want) { return want }
+
+    let sorted = available.clone()
+    sorted.sort()
+    let below: i64 = -1
+    let above: i64 = -1
+    for weight in sorted {
+        if weight < want { below = weight }
+        if weight > want && above < 0 { above = weight }
+    }
+    if want >= 400 && want <= 500 && above > 0 && above <= 500 { return above }
+    if want <= 500 { if below >= 0 { below } else { above } } else if above >= 0 { above } else { below }
+}
+
+/// Where the file of `family` at a weight is.
+pub fn font_source(mut files: FontFiles, env: design.Env, mut c: db.Conn, family: str, weight: i64, italic: bool) -> FontSource needs { Data } {
+    if files.custom.lookup(design.lower(family)) is .Some(faces) { return custom_source(faces, weight, italic) }
+
+    let font = design.lookup_google_font(env.fonts, family) ?? { return installed_source(files, family, weight, italic) }
+    let use_italic = italic && font.italics.len() > 0
+    let chosen = nearest_weight(if use_italic { font.italics.clone() } else { font.weights.clone() }, weight)
+    let key = font_key("google", font.family, chosen, use_italic)
+    if font_cached(mut files, mut c, key) { return .File { key, synth: italic && !use_italic } }
+
+    let axis: i64 = if use_italic { 1 } else { 0 }
+    .Fetch {
+        key,
+        family: font.family.clone(),
+        url: "https://fonts.googleapis.com/css2?family=${font.family.replace(" ", "+")}:ital,wght@$axis,$chosen",
+    }
+}
+
+priv fn custom_source(faces: Vec<CustomFace>, weight: i64, italic: bool) -> FontSource {
+    let pool: Vec<i64> = [face.weight for face in faces if face.italic == italic]
+    let want_italic = italic && pool.len() > 0
+    if pool.len() == 0 { pool = [face.weight for face in faces if !face.italic] }
+    if pool.len() == 0 { pool = [face.weight for face in faces] }
+
+    let chosen = nearest_weight(pool, weight)
+    for any_style in [faces.len() == 1, true] {
+        for face in faces {
+            if face.weight == chosen && (any_style || face.italic == want_italic) {
+                return .File { key: face.key.clone(), synth: italic && !face.italic }
+            }
+        }
+    }
+    .None
+}
+
+/// Whether the database has the file `key`.
+priv fn font_cached(mut files: FontFiles, mut c: db.Conn, key: str) -> bool needs { Data } {
+    if files.cached.contains(key) { return true }
+    if !(db.font_exists(mut c, key) ?? false) { return false }
+    files.cached.insert(key.clone(), true)
+    true
+}
+
+/// What starts the family names whose file has only the letters of the family's own name.
+pub const FONT_PREVIEW: str = "preview/"
+
+pub fn preview_source(mut files: FontFiles, env: design.Env, mut c: db.Conn, name: str) -> FontSource needs { Data } {
+    let font = design.lookup_google_font(env.fonts, name) ?? { return .None }
+    let key = "$FONT_PREVIEW${font.family}"
+    if font_cached(mut files, mut c, key) { return .File { key, synth: false } }
+    .Fetch {
+        key: key.clone(),
+        family: key,
+        url: "https://fonts.googleapis.com/css2?family=${font.family.replace(" ", "+")}&text=${url_escape(font.family)}",
+    }
+}
+
+/// What starts the family names whose file has only the characters of `sample`, at one weight: a few
+/// kB, not the whole font.
+pub const FONT_SAMPLE: str = "sample/"
+
+pub fn sample_source(mut files: FontFiles, env: design.Env, mut c: db.Conn, name: str, weight: i64, sample: str) -> FontSource needs { Data } {
+    let font = design.lookup_google_font(env.fonts, name) ?? { return .None }
+    let chosen = nearest_weight(font.weights, weight)
+    let key = "$FONT_SAMPLE${font.family}/$chosen"
+    if font_cached(mut files, mut c, key) { return .File { key, synth: false } }
+    .Fetch {
+        key,
+        family: "$FONT_SAMPLE${font.family}",
+        url: "https://fonts.googleapis.com/css2?family=${font.family.replace(" ", "+")}:wght@$chosen&text=${url_escape("${font.family}$sample")}",
+    }
+}
+
+pub fn url_escape(text: str) -> str {
+    let out = std.text.Builder.new()
+    for c in std.bytes.of_str(text) {
+        if std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' {
+            out.push_byte(c)
+        } else {
+            out.push_byte('%')
+            out.push_byte(std.enc.hex_digit_upper((c >> 4).to_u64()))
+            out.push_byte(std.enc.hex_digit_upper((c & 15).to_u64()))
+        }
+    }
+    move out.finish()
+}
+
+/// Downloads the font file that Google's stylesheet at `css_url` names. It waits for the network, so
+/// the app calls it on a thread of its own.
+pub fn fetch_google_face(http: Http, css_url: str) -> Option<Vec<u8>> needs { Native } {
+    let css = std.text.from_utf8_lossy(http_get_on(http, css_url)?)
+    let start = (css.find("url(") ?? { return .None }) + "url(".len()
+    let end = css.find_from(")", start) ?? { return .None }
+    let bytes = http_get_on(http, design.trim_quotes(css[start..end]))?
+    if is_sfnt(bytes) { .Some(bytes) } else { .None }
+}
+
+/// Whether font downloads are faked, in tests: "inter" gives Inter for every font, "broken" fails
+/// them all, "stuck" never asks.
+pub fn fonts_are_fake(scenario: str) -> bool { scenario != "" }
+
+/// Inter's bytes for "inter", none for a font that is to fail.
+pub fn font_fake(scenario: str) -> Option<Vec<u8>> needs { embed.Assets } {
+    if scenario != "inter" { return .None }
+    .Some(embed.bytes(.FontUpright))
+}
+
+pub fn is_sfnt(bytes: [u8]) -> bool {
+    if bytes.len() < 12 { return false }
+    match std.bytes.load_u32_be(bytes, 0) {
+        // 1.0, OTTO and true
+        0x0001_0000 | 0x4F54_544F | 0x7472_7565 => true,
+        _ => false,
+    }
+}
+
+pub fn is_font_path(path: str) -> bool { file_type(path) is "ttf" | "otf" | "woff2" | "woff" }
+
+/// The extension of a path in lower case, "" for none.
+pub fn file_type(path: str) -> str { design.lower(std.path.extension(path) ?? "") }
+
+// Fonts installed on this computer. The list is kept in prefs so a start knows them at once, and a
+// scan of the font folders refreshes it.
+
+pub const INSTALLED_PREF: str = "installed_fonts"
+pub const INSTALLED_KEY: str = "installed/"
+priv const INSTALLED_NORMAL_WIDTH: i64 = 5
+priv const INSTALLED_COLUMNS: u64 = 9
+priv const INSTALLED_MAX_DEPTH: u64 = 6
+priv const NAMED_WEIGHTS: [i64; 9] = [100, 200, 300, 400, 500, 600, 700, 800, 900]
+
+/// Takes the list of the last scan.
+pub fn installed_load(mut files: FontFiles, mut env: design.Env, mut c: db.Conn) needs { Data } {
+    installed_apply(mut files, mut env, db.pref_get(mut c, INSTALLED_PREF) ?? "")
+}
+
+/// The faces in the font folders, a line each, to keep as INSTALLED_PREF. It opens every font file,
+/// so the app calls it on a thread of its own.
+pub fn installed_scan(home: str) -> str needs { std.sys.Fs, text.TextLib } {
+    let lines: Vec<str> = []
+    for dir in ["/System/Library/Fonts", "/Library/Fonts", "$home/Library/Fonts"] { installed_walk(dir, mut lines, 0) }
+    lines.sort()
+    std.text.join(lines, "\n")
+}
+
+priv fn installed_walk(dir: str, mut lines: Vec<str>, depth: u64) needs { std.sys.Fs, text.TextLib } {
+    if depth > INSTALLED_MAX_DEPTH { return }
+    for entry in std.sys.Fs.list(dir) ?? [] {
+        if entry.name.starts_with(".") { continue }
+        let path = "$dir/${entry.name}"
+        if entry.kind == .Dir {
+            installed_walk(path, mut lines, depth + 1)
+            continue
+        }
+        if !(file_type(path) is "ttf" | "otf" | "ttc" | "otc") { continue }
+        for face in text.font_file_faces(path) {
+            if face.family == "" || face.family.starts_with(".") || face.family.contains("\t") || face.family.contains("\n") { continue }
+            let italic: i64 = if face.italic { 1 } else { 0 }
+            let variable: i64 = if face.variable { 1 } else { 0 }
+            lines.push("${face.family}\t${face.index}\t${face.weight}\t$italic\t${face.width}\t$variable\t${face.wght[0].to_i64()}\t${face.wght[1].to_i64()}\t$path")
+        }
+    }
+}
+
+/// Registers the faces of a scan. A family with faces of normal width leaves its others out.
+pub fn installed_apply(mut files: FontFiles, mut env: design.Env, list: str) {
+    let texts = list.lines()
+    let lines: Vec<Vec<str>> = []
+    for text in texts {
+        let columns: Vec<str> = [column.to_owned() for column in design.split_on(text, '\t')]
+        if columns.len() == INSTALLED_COLUMNS { lines.push(move columns) }
+    }
+    let has_normal: Map<str, bool> = Map.new()
+    let names: Map<str, str> = Map.new()
+    for columns in lines {
+        let family = design.lower(columns[0])
+        if (parse_int(columns[4]) ?? 0) == INSTALLED_NORMAL_WIDTH { has_normal.insert(family.clone(), true) }
+        names.insert(move family, columns[0].clone())
+    }
+
+    files.installed = Map.new()
+    for columns in lines {
+        let family = design.lower(columns[0])
+        if has_normal.contains(family) && (parse_int(columns[4]) ?? 0) != INSTALLED_NORMAL_WIDTH { continue }
+        let face = InstalledFace {
+            path: columns[8].clone(),
+            index: parse_int(columns[1]) ?? 0,
+            weight: parse_int(columns[2]) ?? 0,
+            italic: columns[3] == "1",
+            variable: columns[5] == "1",
+            wght: [(parse_int(columns[6]) ?? 0).to_f64(), (parse_int(columns[7]) ?? 0).to_f64()],
+        }
+        let faces = files.installed.lookup(family) ?? []
+        if faces.any({ known => known.weight == face.weight && known.italic == face.italic }) { continue }
+        faces.push(move face)
+        files.installed.insert(move family, move faces)
+    }
+
+    design.set_installed_fonts(mut env.fonts, [installed_font(names.lookup(family) ?? "", files.installed.lookup(family) ?? []) for family in files.installed.keys()])
+    files.installed_hash = std.hash.fnv1a(list)
+}
+
+priv fn installed_font(name: str, faces: Vec<InstalledFace>) -> design.Font {
+    let weights: Vec<i64> = []
+    let italics: Vec<i64> = []
+    let wght: Vec<f64> = []
+    for face in faces {
+        let takes = [face.weight].to_vec()
+        if face.variable && face.wght[1] > face.wght[0] {
+            wght = face.wght.to_vec()
+            takes = [weight for weight in NAMED_WEIGHTS if weight.to_f64() >= face.wght[0] && weight.to_f64() <= face.wght[1]]
+        }
+        for weight in takes {
+            if face.italic { if !italics.contains(weight) { italics.push(weight) } } else if !weights.contains(weight) { weights.push(weight) }
+        }
+    }
+    weights.sort()
+    italics.sort()
+    design.Font { family: name.clone(), lower_family: design.lower(name), category: "installed", weights, italics, wght }
+}
+
+priv fn installed_source(files: FontFiles, family: str, weight: i64, italic: bool) -> FontSource {
+    let faces = files.installed.lookup(design.lower(family)) ?? { return .None }
+    let pool: Vec<i64> = [face_weight(face, weight) for face in faces if face.italic == italic]
+    let want_italic = italic && pool.len() > 0
+    if pool.len() == 0 { pool = [face_weight(face, weight) for face in faces] }
+
+    let chosen = nearest_weight(pool, weight)
+    for any_style in [false, true] {
+        for face in faces {
+            if face_weight(face, weight) == chosen && (any_style || face.italic == want_italic) {
+                return .File { key: "$INSTALLED_KEY${face.index}/${face.path}", synth: italic && !face.italic }
+            }
+        }
+    }
+    .None
+}
+
+/// A variable face has any weight.
+priv fn face_weight(face: InstalledFace, want: i64) -> i64 { if face.variable { want } else { face.weight } }
+
+priv fn installed_bytes(key: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let halves = design.cut(key[INSTALLED_KEY.len()..key.len()], "/")?
+    let index = parse_int(halves.0) ?? 0
+    let bytes = std.sys.Fs.read(halves.1) ?? { return .None }
+    if bytes.len() < 4 || std.bytes.load_u32_be(bytes, 0) != 0x7474_6366 { return .Some(bytes) }
+    text.collection_font(bytes, index.to_u64())
+}
+
+pub fn installed_family(files: FontFiles, family: str) -> bool { files.installed.contains(design.lower(family)) }

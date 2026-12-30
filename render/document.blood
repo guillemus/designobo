@@ -1,0 +1,746 @@
+namespace render
+
+// A frame is drawn from its design document, expanded: this flattens the tree into the frame's
+// pre-order nodes and pools. Values round as the stored HTML does, to hundredths.
+
+pub fn frame_from_document(mut refs: FrameRefs, doc: design.Document) -> Frame {
+    let frame = Frame {}
+    // Controls have a few more.
+    frame.nodes.reserve(design.count_nodes(doc.root))
+    node_from_design(mut frame, mut refs, doc.root, true, false)
+
+    frame.nodes[0].written_clip = frame.nodes[0].clip
+    frame.nodes[0].clip = true
+    if doc.hug_w { frame.nodes[0].w_mode = .Hug }
+    if doc.hug_h { frame.nodes[0].h_mode = .Hug }
+
+    // text_trim_down has passed the trims of the blocks around the texts.
+    for node in frame.nodes { if node.text is .Some(at) { frame.texts[at].info.trim = node.text_trim } }
+    frame
+}
+
+/// The stores' ids of what FrameRefs names.
+pub struct RefIds {
+    pub fonts: text.FontIds = text.FontIds {}
+    pub images: Vec<u32> = []
+    pub svgs: Vec<u32> = []
+}
+
+/// Puts the stores' ids in a frame just made from a document, once.
+pub fn frame_refs_set(mut frame: Frame, ids: RefIds) {
+    for block in mut frame.texts { text.text_fonts_set(mut block.info, ids.fonts) }
+    for node in mut frame.nodes {
+        if node.image is .Some(image) { node.image = .Some(ids.images[image.to_u64()]) }
+        if node.svg is .Some(svg) { node.svg = .Some(ids.svgs[svg.to_u64()]) }
+    }
+    for fill in mut frame.fills { if fill.image is .Some(image) { fill.image = .Some(ids.images[image.to_u64()]) } }
+}
+
+priv fn image_ref(mut refs: FrameRefs, src: str) -> u32 {
+    for i in 0..refs.images.len() { if refs.images[i] == src { return i.to_u32() } }
+    refs.images.push(src.clone())
+    (refs.images.len() - 1).to_u32()
+}
+
+priv fn svg_ref(mut refs: FrameRefs, markup: str, color: design.Color) -> u32 {
+    for i in 0..refs.svgs.len() { if refs.svgs[i].color == color && refs.svgs[i].markup == markup { return i.to_u32() } }
+    refs.svgs.push(SvgRef { markup: markup.clone(), color })
+    (refs.svgs.len() - 1).to_u32()
+}
+
+@inline
+priv fn round2(value: f64) -> f32 { design.round2(value).to_f32() }
+
+priv fn round_quad(quad: [f64; 4]) -> [f32; 4] { [round2(quad[0]), round2(quad[1]), round2(quad[2]), round2(quad[3])] }
+
+@inline
+priv fn pair(values: [f64; 2]) -> [f32; 2] { [values[0].to_f32(), values[1].to_f32()] }
+
+priv fn length_of(length: design.Length) -> Len {
+    if length.percent { return Len { value: length.value.to_f32() / 100.0, percent: true } }
+    Len { value: design.round4(length.value).to_f32() }
+}
+
+priv fn lengths_of(lengths: [design.Length; 2]) -> [Len; 2] { [length_of(lengths[0]), length_of(lengths[1])] }
+
+/// An effect's length, which isn't rounded.
+priv fn len_of(length: design.Length) -> Len {
+    if length.percent { return Len { value: length.value.to_f32() / 100.0, percent: true } }
+    Len { value: length.value.to_f32() }
+}
+
+/// A size's px, mode and percentage.
+priv fn size_from_design(size: design.Size) -> (f32, SizeMode, f32) {
+    match size.mode {
+        .Hug => (0.0, .Hug, 0.0),
+        .Fill => (round2(size.px), .Fill, 0.0),
+        .Percent => (0.0, .Hug, size.percent.to_f32() / 100.0),
+        .Fixed => (round2(size.px), .Fixed, 0.0),
+    }
+}
+
+priv fn fractions(sides: [f64; 4]) -> [f32; 4] {
+    [sides[0].to_f32() / 100.0, sides[1].to_f32() / 100.0, sides[2].to_f32() / 100.0, sides[3].to_f32() / 100.0]
+}
+
+priv fn percents_from_design(node: Node, at: u64, grid: Option<GridInfo>, base: design.Base) -> Percents {
+    let percents = base.percents
+    let kept = Percents {
+        node: at,
+        inset: fractions(percents.inset),
+        padding: fractions(percents.padding),
+        margin: fractions(percents.margin),
+        inset_px: [node.y, node.right, node.bottom, node.x],
+        padding_px: node.padding,
+        margin_px: node.margin,
+        min_h: (percents.min_h / 100.0).to_f32(),
+        max_h: (percents.max_h / 100.0).to_f32(),
+        basis: (percents.basis / 100.0).to_f32(),
+        w_px: node.w,
+        h_px: node.h,
+        basis_px: node.basis,
+        min_w_px: node.min_w,
+        max_w_px: node.max_w,
+        min_h_px: node.min_h,
+        max_h_px: node.max_h,
+        inner: percents.inner,
+        gap: [percents.gap[0].to_f32() / 100.0, percents.gap[1].to_f32() / 100.0],
+        gap_px: [node.row_gap, node.gap],
+        size_lo: [round2(base.w.lo), round2(base.h.lo)],
+    }
+    if base.w.hi > 0.0 { kept.size_hi[0] = round2(base.w.hi) }
+    if base.h.hi > 0.0 { kept.size_hi[1] = round2(base.h.hi) }
+    if node.layout == .Column { kept.gap_px = [node.gap, node.row_gap] }
+    if node.layout == .Grid { if grid is .Some(info) { kept.gap_px[0] = info.row_gap } }
+    kept
+}
+
+priv fn track_size_of(size: design.TrackSize) -> TrackSize {
+    match size.unit {
+        .Percent => TrackSize { unit: .Percent, value: size.value.to_f32() / 100.0, offset: round2(size.offset) },
+        .Fr => TrackSize { unit: .Fr, value: size.value.to_f32() },
+        .Px | .FitContent => TrackSize { unit: size.unit, value: round2(size.value) },
+        .Auto | .MinContent | .MaxContent => TrackSize { unit: size.unit },
+    }
+}
+
+priv fn tracks_add(mut frame: Frame, tracks: [design.Track]) -> TrackRange {
+    let first = frame.tracks.len()
+    for track in tracks {
+        frame.tracks.push(Track { min: track_size_of(track.min), max: track_size_of(track.max), repeat: track.repeat })
+    }
+    TrackRange { first, count: tracks.len() }
+}
+
+priv const GRID_LINE_LIMIT: i64 = 1000
+
+priv fn grid_place_of(place: design.GridPlace) -> design.GridPlace {
+    design.GridPlace {
+        start: std.num.clamp(place.start, -GRID_LINE_LIMIT, GRID_LINE_LIMIT),
+        end: std.num.clamp(place.end, -GRID_LINE_LIMIT, GRID_LINE_LIMIT),
+        span: if place.span == 1 { 0 } else { std.num.clamp(place.span, -GRID_LINE_LIMIT, GRID_LINE_LIMIT) },
+    }
+}
+
+priv fn fill_layer(mut refs: FrameRefs, fill: design.Fill) -> FillLayer {
+    match fill {
+        .None => FillLayer {},
+        .Solid(color) => FillLayer { kind: .Solid, color },
+        .Gradient(gradient) => if gradient.stops.len() == 0 {
+            FillLayer {}
+        } else {
+            FillLayer {
+                kind: .Gradient,
+                gradient: gradient_of(gradient),
+                tile: TileSize {
+                    sized: gradient.tile.sized,
+                    size: pair(gradient.tile.size),
+                    percent: gradient.tile.size_pct,
+                    repeat: gradient.tile.repeat,
+                },
+            }
+        },
+        .Image(image) => if image.src.is_empty() {
+            FillLayer {}
+        } else {
+            FillLayer {
+                kind: .Image,
+                image: .Some(image_ref(mut refs, image.src)),
+                fit: image.fit,
+                image_pos: pair(image.position),
+                image_px: pair(image.offset),
+                tile: TileSize {
+                    sized: image.sized,
+                    size: pair(image.size),
+                    percent: image.size_pct,
+                    repeat: image.repeat,
+                },
+            }
+        },
+    }
+}
+
+priv fn gradient_of(gradient: design.Gradient) -> Gradient {
+    let made = Gradient {
+        kind: gradient.kind,
+        repeating: gradient.repeating,
+        space: gradient.space,
+        circle: gradient.circle,
+        extent: gradient.extent,
+        corner: gradient.corner,
+        angle: round2(gradient.angle),
+        radius: lengths_of(gradient.radius),
+        at: lengths_of(gradient.at),
+        tile_pos: lengths_of(gradient.tile.position),
+        tile_px: [round2(gradient.tile.offset[0]), round2(gradient.tile.offset[1])],
+    }
+    for stop in gradient.stops {
+        if made.stops.len() == design.MAX_GRADIENT_STOPS { break }
+        made.stops.push(GradientStop { pos: stop.pos.map { move pos => pos.to_f32() }, color: stop.color, px: stop.px, hint: stop.hint })
+    }
+    made
+}
+
+priv fn paint_from_design(mut frame: Frame, mut refs: FrameRefs, mut node: Node, at: u64, paint: design.Paint) {
+    let top = fill_layer(mut refs, paint.fill)
+    node.fill_kind = top.kind
+    match top.kind {
+        .None => {},
+        .Solid => node.fill = top.color,
+        .Image => {
+            node.image = top.image
+            node.fit = top.fit
+            node.image_pos = top.image_pos
+            node.image_px = top.image_px
+            node.tile = top.tile
+        },
+        .Gradient => {
+            node.gradient = frame.fills.len()
+            frame.fills.push(move top)
+        },
+    }
+
+    node.bg_clip = paint.bg_clip
+    node.fill_clip = paint.fill_clips[0]
+    node.fill_origin = paint.fill_origins[0]
+    node.fills_clipped = node.bg_clip != .BorderBox || node.fill_clip != .BorderBox
+    node.layer_first = frame.fills.len()
+    for i in 0..paint.layers.len() {
+        let layer = fill_layer(mut refs, paint.layers[i])
+        if layer.kind == .None { continue }
+
+        if i + 1 < design.MAX_FILLS {
+            layer.clip = paint.fill_clips[i + 1]
+            layer.origin = paint.fill_origins[i + 1]
+        }
+        if layer.clip != .BorderBox { node.fills_clipped = true }
+        frame.fills.push(move layer)
+        node.layer_count += 1
+    }
+
+    stroke_from_design(mut node, paint)
+
+    node.radius = round_quad(paint.radius)
+    node.radius_y = round_quad(paint.radius_y)
+    node.under = paint.under
+    let r = node.radius
+    let alike = r[0] == r[1] && r[0] == r[2] && r[0] == r[3] && node.radius_y == [0.0; 4]
+    if !alike || paint.radius_pct != [0.0; 4] || paint.radius_pct_y != [0.0; 4] {
+        frame.corners.push(Corners {
+            node: at,
+            radius: node.radius,
+            radius_y: node.radius_y,
+            percent: round_quad(paint.radius_pct),
+            percent_y: round_quad(paint.radius_pct_y),
+        })
+    }
+
+    node.shadow_first = frame.shadows.len()
+    node.shadow_count = paint.shadows.len()
+    for shadow in paint.shadows {
+        frame.shadows.push(Shadow {
+            x: round2(shadow.x),
+            y: round2(shadow.y),
+            blur: round2(shadow.blur),
+            spread: round2(shadow.spread),
+            color: shadow.color,
+            inset: shadow.inset,
+        })
+    }
+}
+
+priv fn stroke_from_design(mut node: Node, paint: design.Paint) {
+    let outline = paint.outline
+    if paint.stroke is .Some(stroke) {
+        node.stroke = stroke.color
+        node.stroke_multi = stroke.side_colors.is_some() || stroke.side_styles.is_some()
+        for side in 0..4 { node.stroke_colors[side] = design.stroke_side_color(stroke, side) }
+        node.stroke_styles = stroke.side_styles ?? [stroke.style; 4]
+
+        let widths = round_quad(stroke.width)
+        if stroke_shade(mut node.stroke_styles, mut node.stroke_colors, widths) { node.stroke_multi = true }
+        node.stroke_widths = widths
+        node.stroke_width = widest(widths)
+        node.stroke_sides = node.stroke_multi || widths[0] != widths[1] || widths[1] != widths[2] || widths[2] != widths[3]
+        node.stroke_align = if node.stroke_sides { .Inside } else { stroke.align }
+        node.stroke_style = stroke.style
+
+        if stroke.align != .Inside && outline.is_none() {
+            // Drawn as any outline is, whose corners are square around a square box.
+            let width = stroke.width[0]
+            outline = .Some(design.Outline {
+                color: stroke.color,
+                width,
+                style: stroke.style,
+                offset: if stroke.align == .Center { -width / 2.0 } else { 0.0 },
+            })
+            node.stroke_width = 0.0
+            node.stroke_widths = [0.0; 4]
+            node.stroke_sides = false
+            node.stroke_multi = false
+        }
+    }
+    if outline is .Some(drawn) {
+        node.outline = drawn.color
+        node.outline_width = round2(drawn.width)
+        node.outline_offset = round2(drawn.offset)
+        node.outline_style = drawn.style
+    }
+}
+
+@inline
+pub fn widest(sides: [f32; 4]) -> f32 { sides[0].max(sides[1]).max(sides[2]).max(sides[3]) }
+
+/// Keeps a visibility: hidden node's place but draws none of its own paint; its children still draw
+/// unless they are hidden too.
+priv fn hide_own_paint(mut node: Node, has_children: bool) {
+    if !has_children {
+        node.opacity = 0.0
+        return
+    }
+
+    node.fill_kind = .None
+    node.layer_count = 0
+    node.shadow_count = 0
+    node.stroke = design.Color {}
+    node.stroke_colors = [design.Color {}; 4]
+    node.outline_width = 0.0
+}
+
+priv fn filters_of(filters: [design.FilterFn]) -> Vec<Filter> {
+    let made: Vec<Filter> = []
+    for filter in filters {
+        if made.len() == design.MAX_FILTERS { break }
+        made.push(Filter {
+            kind: filter.kind,
+            amount: filter.amount.to_f32(),
+            x: filter.shadow.x.to_f32(),
+            y: filter.shadow.y.to_f32(),
+            blur: filter.shadow.blur.to_f32(),
+            color: filter.shadow.color,
+        })
+    }
+    made
+}
+
+priv fn clip_from_design(clip: design.ClipPath) -> ClipPath {
+    let points: Vec<[Len; 2]> = []
+    for point in clip.points {
+        if points.len() == design.MAX_CLIP_POINTS { break }
+        points.push([len_of(point[0]), len_of(point[1])])
+    }
+    ClipPath {
+        kind: clip.kind,
+        evenodd: clip.evenodd,
+        extent: clip.extent,
+        inset: [len_of(clip.inset[0]), len_of(clip.inset[1]), len_of(clip.inset[2]), len_of(clip.inset[3])],
+        round: round_quad(clip.round),
+        radius: [len_of(clip.radius[0]), len_of(clip.radius[1])],
+        at: [len_of(clip.at[0]), len_of(clip.at[1])],
+        points,
+    }
+}
+
+priv fn effect_from_design(mut frame: Frame, mut refs: FrameRefs, mut node: Node, effects: design.Effects, text_clip: bool) {
+    if !design.effects_any(effects) && !text_clip { return }
+
+    let effect = Effect {
+        filters: filters_of(effects.filter),
+        backdrop: filters_of(effects.backdrop),
+        blend: effects.blend,
+        text_clip,
+    }
+    if effects.clip is .Some(clip) { effect.clip = .Some(clip_from_design(clip)) }
+    let mask = fill_layer(mut refs, effects.mask)
+    if mask.kind != .None {
+        effect.mask = .Some(frame.fills.len())
+        frame.fills.push(move mask)
+    }
+
+    node.effect = .Some(frame.effects.len())
+    frame.effects.push(move effect)
+}
+
+/// Gives a node the text it draws.
+priv fn text_set(mut frame: Frame, mut refs: FrameRefs, mut node: Node, text_node: design.TextNode) {
+    let info = text.text_from_design(mut refs.fonts, text_node)
+    node.fill = info.color
+    node.fill_kind = .Solid
+    node.line_clamped = info.max_lines > 0
+    node.text = .Some(frame.texts.len())
+    frame.texts.push(TextBlock { info })
+}
+
+priv fn marker_from_design(mut frame: Frame, mut refs: FrameRefs, item_id: str, marker: design.Marker, invisible: bool) {
+    let symbol = design.marker_symbol(marker.kind)
+    let node = Node {
+        id: "$item_id~marker",
+        end: frame.nodes.len() + 1,
+        kind: if symbol { .Rect } else { .Text },
+        absolute: true,
+        w_mode: .Hug,
+        h_mode: .Hug,
+        marker: .Text,
+    }
+    let shown = if symbol { "" } else { design.marker_text(marker) }
+    text_set(mut frame, mut refs, mut node, design.TextNode { typography: marker.typography.clone(), no_wrap: true, text: shown })
+    if symbol { node.line_clamped = false }
+
+    match marker.kind {
+        .Disc => node.marker = .Disc,
+        .Square => node.marker = .Square,
+        .Circle => {
+            node.marker = .Circle
+            node.fill_kind = .None
+            node.stroke = node.fill
+            node.stroke_width = 1.0
+            node.stroke_widths = [1.0; 4]
+        },
+        _ => {},
+    }
+    if invisible { node.opacity = 0.0 }
+    frame.nodes.push(move node)
+}
+
+/// A table's columns as tracks, one per column the spans cover: a px track for a column with a width,
+/// else an auto one.
+priv fn table_columns(mut frame: Frame, cols: [design.Col]) -> TrackRange {
+    let first = frame.tracks.len()
+    for col in cols {
+        let size = TrackSize {}
+        if col.width > 0.0 { size = TrackSize { unit: .Px, value: round2(col.width) } }
+        if col.percent > 0.0 { size = TrackSize { unit: .Percent, value: col.percent.to_f32() / 100.0 } }
+        for _ in 0..col.span { frame.tracks.push(Track { min: size, max: size }) }
+    }
+    TrackRange { first, count: frame.tracks.len() - first }
+}
+
+/// Sets a table part's node: a table's spacing and layout, a cell's spans and vertical alignment.
+priv fn table_from_design(mut frame: Frame, mut node: Node, mut grid: Option<GridInfo>, box: design.BoxNode) {
+    node.table = box.table
+    match box.table {
+        .None | .Row | .Caption => {},
+        .Table => {
+            let spacing: [f64; 2] = if box.collapse { [0.0, 0.0] } else { box.spacing }
+            node.gap = round2(spacing[0])
+            node.collapse = box.collapse
+            node.fixed_layout = box.fixed_layout
+            let info = std.mem.take(mut grid) ?? GridInfo {}
+            info.row_gap = round2(spacing[1])
+            info.columns = table_columns(mut frame, box.cols)
+            grid = .Some(move info)
+        },
+        .Cell => {
+            let info = std.mem.take(mut grid) ?? GridInfo {}
+            info.cell[2] = box.cell.col_span.to_u64()
+            info.cell[3] = box.cell.row_span.to_u64()
+            grid = .Some(move info)
+            node.valign = box.cell.valign
+        },
+    }
+}
+
+/// Passes a block's text-box-trim to its first and last children, whose lines are its own first and
+/// last, unless a padding or border comes between.
+priv fn text_trim_down(mut frame: Frame, at: u64) {
+    let trim = frame.nodes[at].text_trim
+    if trim[0] == .None && trim[1] == .None { return }
+
+    let ends: [Option<u64>; 2] = [.None, .None]
+    let child = at + 1
+    while child < frame.nodes[at].end {
+        if !frame.nodes[child].absolute {
+            if ends[0].is_none() { ends[0] = .Some(child) }
+            ends[1] = .Some(child)
+        }
+        child = frame.nodes[child].end
+    }
+
+    for side in 0..2 {
+        let .Some(end) = ends[side] else { continue }
+        if trim[side] == .None { continue }
+
+        let holder = frame.nodes[end].flow || frame.nodes[end].flow_text
+        if frame.nodes[end].kind != .Text && !holder { continue }
+        let edge = side * 2
+        if frame.nodes[end].padding[edge] + stroke_inset(frame.nodes[end])[edge] > 0.0 { continue }
+
+        if frame.nodes[end].text_trim[side] == .None { frame.nodes[end].text_trim[side] = trim[side] }
+        if holder { text_trim_down(mut frame, end) }
+    }
+}
+
+priv fn place_from_design(mut node: Node, base: design.Base) {
+    node.absolute = design.out_of_flow(base.positioning)
+    node.positioned = base.positioning != .Absolute
+    node.sticky = base.positioning == .Sticky
+    node.fixed = base.positioning == .Fixed
+    if base.x is .Some(x) { node.x = round2(x) }
+    if base.y is .Some(y) { node.y = round2(y) }
+    if base.right is .Some(right) { node.right = round2(right) }
+    if base.bottom is .Some(bottom) { node.bottom = round2(bottom) }
+    node.anchors = Anchors {
+        left: base.x.is_some(),
+        top: base.y.is_some(),
+        right: base.right.is_some(),
+        bottom: base.bottom.is_some(),
+    }
+}
+
+/// What a node has whatever its kind.
+priv fn base_from_design(mut frame: Frame, mut node: Node, base: design.Base, is_root: bool) {
+    let w = size_from_design(base.w)
+    let h = size_from_design(base.h)
+    node.w = w.0
+    node.w_mode = w.1
+    node.percent_w = w.2
+    node.h = h.0
+    node.h_mode = h.1
+    node.percent_h = h.2
+    node.offset_w = round2(base.w.offset)
+    node.offset_h = round2(base.h.offset)
+
+    if is_root {
+        node.anchors = Anchors { left: true, top: true }
+    } else if base.positioning != .Static {
+        place_from_design(mut node, base)
+    }
+
+    if base.min_w is .Some(min_w) {
+        node.min_w = round2(min_w)
+        node.min_w_set = true
+    }
+    if base.max_w is .Some(max_w) { node.max_w = round2(max_w) }
+    node.percent_min_w = base.min_w_pct.to_f32()
+    node.percent_max_w = base.max_w_pct.to_f32()
+    node.offset_min_w = round2(base.min_w_offset)
+    node.offset_max_w = round2(base.max_w_offset)
+    if base.min_h is .Some(min_h) {
+        node.min_h = round2(min_h)
+        node.min_h_set = true
+    }
+    if base.max_h is .Some(max_h) { node.max_h = round2(max_h) }
+    node.content_limits = base.content_limits
+
+    node.grow = round2(base.grow)
+    node.aspect = base.aspect.to_f32()
+    node.aspect_inner = base.aspect_inner
+    node.min_content_w = base.min_content_w
+    node.max_content_w = base.max_content_w
+    node.text_trim = base.text_trim
+    node.safe_self = base.safe_align_self
+    node.safe_justify_self = base.safe_justify_self
+    if base.basis is .Some(basis) {
+        node.basis = round2(basis.px)
+        node.basis_content = basis.mode == .Hug
+        node.basis_min = base.basis_min
+        node.basis_set = true
+    }
+    if base.shrink is .Some(shrink) { node.shrink = shrink.to_f32() }
+    node.align_self = base.align_self
+    node.justify_self = base.justify_self
+    if base.opacity is .Some(opacity) { node.opacity = opacity.to_f32() }
+
+    node.valign_shift = round2(base.valign.shift)
+    node.inline_align = base.valign.align
+    node.margin = round_quad(base.margin.px)
+    node.margin_auto = base.margin.auto
+    node.z = base.z
+    node.isolate = base.isolate
+
+    node.transform_first = frame.transforms.len()
+    node.transform_count = base.transforms.len()
+    for transform in base.transforms {
+        let x = length_of(transform.x)
+        let y = length_of(transform.y)
+        let made = TransformFn { kind: transform.kind, percent: [x.percent, y.percent], values: [x.value, y.value, 0.0, 0.0] }
+        if transform.kind == .Rotate3D {
+            made.values[2] = transform.z.to_f32()
+            made.values[3] = transform.angle.to_f32()
+        }
+        frame.transforms.push(made)
+    }
+    if base.origin is .Some(origin) { node.origin = lengths_of(origin) }
+    node.perspective = base.perspective.to_f32()
+    if base.perspective_origin is .Some(origin) { node.perspective_origin = lengths_of(origin) }
+    node.backface_hidden = base.backface_hidden
+
+    // A box with a transform, perspective or filter is the containing block of the fixed nodes inside
+    // it, as in CSS.
+    let filtered = base.effects.filter.len() > 0 || base.effects.backdrop.len() > 0
+    node.holds_fixed = base.transforms.len() > 0 || base.perspective > 0.0 || filtered
+}
+
+priv fn box_from_design(mut frame: Frame, mut refs: FrameRefs, mut node: Node, mut grid: Option<GridInfo>, at: u64, box: design.BoxNode) {
+    node.layout = box.layout
+    node.gap = round2(box.gap)
+    node.padding = round_quad(box.padding)
+    node.align = box.align
+    node.justify = box.justify
+    node.wrap = box.wrap
+    node.reversed = box.reversed
+    node.safe_main = box.safe_justify
+    node.safe_lines = box.safe_content
+    node.safe_items = box.safe_align
+    node.safe_justify_items = box.grid.safe_items
+    node.wrap_back = box.wrap_back
+    node.clip = box.clip
+    if box.clip_x { node.clip_axis = .X }
+    if box.clip_y { node.clip_axis = .Y }
+    node.scroller = box.clip && !box.clip_only
+    node.inline_block = box.inline_block
+    node.flow = box.flow
+    node.flow_text = box.flow_text
+    node.row_gap = if box.grid.row_gap is .Some(row_gap) { round2(row_gap) } else { node.gap }
+    table_from_design(mut frame, mut node, mut grid, box)
+    if node.layout == .Grid {
+        let info = std.mem.take(mut grid) ?? GridInfo {}
+        info.columns = tracks_add(mut frame, box.grid.columns)
+        info.rows = tracks_add(mut frame, box.grid.rows)
+        info.auto_rows = tracks_add(mut frame, box.grid.auto_rows)
+        info.auto_columns = tracks_add(mut frame, box.grid.auto_columns)
+        info.sub_columns = box.grid.sub_columns
+        info.sub_rows = box.grid.sub_rows
+        info.flow_column = box.grid.flow_column
+        info.dense = box.grid.dense
+        info.row_gap = node.row_gap
+        grid = .Some(move info)
+    }
+    node.justify_items = box.grid.justify_items
+    node.align_content = box.grid.align_content
+    paint_from_design(mut frame, mut refs, mut node, at, box.paint)
+}
+
+priv fn node_from_design(mut frame: Frame, mut refs: FrameRefs, from: design.Node, is_root: bool, in_grid: bool) {
+    let base = from.base
+    let at = frame.nodes.len()
+    let node = Node { id: base.id.clone(), name: base.name.clone(), part: base.part }
+    base_from_design(mut frame, mut node, base, is_root)
+
+    let grid: Option<GridInfo> = .None
+    let column_place = grid_place_of(base.grid_column)
+    let row_place = grid_place_of(base.grid_row)
+    let auto = design.GridPlace {}
+    if in_grid || column_place != auto || row_place != auto { grid = .Some(GridInfo { column_place, row_place }) }
+
+    let text_clip = false
+    match from.kind {
+        // Expansion replaces instances; one left over draws as an empty box.
+        .Instance(_) => {},
+        .Box(box) => {
+            box_from_design(mut frame, mut refs, mut node, mut grid, at, box)
+            text_clip = box.paint.text_clip
+        },
+        .Rect(rect) => {
+            node.kind = .Rect
+            paint_from_design(mut frame, mut refs, mut node, at, rect.paint)
+        },
+        .Image(image) => {
+            node.kind = .Image
+            node.natural = [image.natural.w.to_f32(), image.natural.h.to_f32()]
+            node.padding = round_quad(image.padding)
+            paint_from_design(mut frame, mut refs, mut node, at, image.paint)
+            if !image.src.is_empty() { node.image = .Some(image_ref(mut refs, image.src)) }
+            if !image.video.is_empty() {
+                node.video = image.video.clone()
+                frame.has_video = true
+            }
+            node.fit = image.fit
+            node.image_pos = pair(image.position)
+            node.image_px = pair(image.offset)
+        },
+        .Svg(svg) => {
+            node.kind = .Svg
+            node.natural = [svg.natural.w.to_f32(), svg.natural.h.to_f32()]
+            node.padding = round_quad(svg.padding)
+            paint_from_design(mut frame, mut refs, mut node, at, svg.paint)
+            if !svg.markup.is_empty() { node.svg = .Some(svg_ref(mut refs, svg.markup, svg.color)) }
+        },
+        .Text(text_node) => {
+            node.kind = .Text
+            text_set(mut frame, mut refs, mut node, text_node)
+        },
+    }
+
+    effect_from_design(mut frame, mut refs, mut node, base.effects, text_clip)
+    let parts = design.control_parts(from)
+    let has_children = if parts is .Some(built) { built.len() > 0 } else { from.children.len() > 0 }
+    if base.invisible { hide_own_paint(mut node, has_children) }
+
+    // A border box is never smaller than its borders and padding.
+    let inset = stroke_inset(node)
+    node.min_w = node.min_w.max(node.padding[1] + node.padding[3]).max(inset[1] + inset[3])
+    node.min_h = node.min_h.max(node.padding[0] + node.padding[2]).max(inset[0] + inset[2])
+
+    let limited = base.w.lo > 0.0 || base.w.hi > 0.0 || base.h.lo > 0.0 || base.h.hi > 0.0
+    if limited || base.percents != (design.Percents {}) {
+        node.percents = .Some(frame.percents.len())
+        frame.percents.push(percents_from_design(node, at, grid, base))
+    }
+    if grid is .Some(_) {
+        node.grid = .Some(frame.grids.len())
+        frame.grids.push(move grid ?? GridInfo {})
+    }
+
+    let children_in_grid = node.layout == .Grid
+    let collapses = node.table == .Table && node.collapse
+    frame.nodes.push(move node)
+
+    if base.marker is .Some(held) { marker_from_design(mut frame, mut refs, base.id, held.view(), base.invisible) }
+    if parts is .Some(built) {
+        for child in built { node_from_design(mut frame, mut refs, child, false, children_in_grid) }
+    } else {
+        for child in from.children { node_from_design(mut frame, mut refs, child, false, children_in_grid) }
+    }
+    if from.kind is .Text(text_node) {
+        if text_node.spans.len() > 0 { inline_boxes_from_design(mut frame, mut refs, at, text_node) }
+    }
+
+    frame.nodes[at].end = frame.nodes.len()
+    if from.kind is .Box(box) {
+        if box.control.is_some() || box.flow || box.flow_text { text_trim_down(mut frame, at) }
+    }
+    if collapses { table_collapse(mut frame, at) }
+}
+
+/// Adds the nodes that paint a text's inline boxes, after its atomic inlines.
+priv fn inline_boxes_from_design(mut frame: Frame, mut refs: FrameRefs, text_at: u64, text_node: design.TextNode) {
+    if text_node.boxes.len() == 0 { return }
+
+    if frame.nodes[text_at].text is .Some(at) { frame.texts[at].box_first = frame.nodes.len() - text_at }
+    for span_box in text_node.boxes {
+        let at = frame.nodes.len()
+        let node = Node {
+            end: at + 1,
+            part: true,
+            cut: true,
+            absolute: true,
+            inline_box: true,
+            padding: round_quad(span_box.padding),
+            margin: [0.0, round2(span_box.margin_right), 0.0, round2(span_box.margin_left)],
+        }
+        paint_from_design(mut frame, mut refs, mut node, at, span_box.paint)
+        effect_from_design(mut frame, mut refs, mut node, design.Effects {}, span_box.paint.text_clip)
+        frame.nodes.push(move node)
+    }
+}

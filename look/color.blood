@@ -1,0 +1,17 @@
+namespace look
+
+/// Where a line's baseline is under its middle, in em.
+pub const BASELINE_OFFSET: f32 = 0.36
+
+pub fn rgb(hex: u32, alpha: u8) -> design.Color {
+    design.Color { r: (hex >> 16 & 255).to_u8(), g: (hex >> 8 & 255).to_u8(), b: (hex & 255).to_u8(), a: alpha }
+}
+
+/// The color with another alpha.
+pub fn shade(color: design.Color, alpha: u8) -> design.Color { design.Color { a: alpha, ..color } }
+
+/// The color with `amount`, 0 to 1, of its alpha.
+pub fn fade(color: design.Color, amount: f32) -> design.Color { design.Color { a: (color.a.to_f32() * amount.max(0.0).min(1.0)).to_u8(), ..color } }
+
+/// A rect (x, y, w, h) without `amount` px of each side.
+pub fn inset(rect: [f32; 4], amount: f32) -> [f32; 4] { [rect[0] + amount, rect[1] + amount, rect[2] - 2.0 * amount, rect[3] - 2.0 * amount] }

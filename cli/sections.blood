@@ -1,0 +1,176 @@
+namespace cli
+
+// Sections: panels with a heading and a description that fit round their frames.
+
+priv const SECTION_PAD: f64 = 160.0
+priv const SECTION_HEAD_GAP: f64 = 240.0
+priv const SECTION_MIN_H: f64 = 400.0
+priv const NEW_SECTION_W: f64 = 2000.0
+priv const NEW_SECTION_H: f64 = 1000.0
+priv const SECTION_ROOT: str = "display: flex; flex-direction: column; gap: 36px; padding: 120px 160px; background: rgba(255, 255, 255, 0.035); border: 3px solid rgba(255, 255, 255, 0.08)"
+/// What sections, drawn as dark panels, say.
+priv const SECTION_INK: str = "#f4f5f7"
+priv const SECTION_BODY: str = "#c9cdd4"
+
+priv fn section_html(name: str, text: str) -> str {
+    let heading = "<p data-name=\"Heading\" style=\"margin: 0; ${library.TYPE_HEADING}; color: $SECTION_INK\">${library.html_escape(name)}</p>"
+    if design.trim_text(text).is_empty() { return heading }
+    "$heading<p data-name=\"Description\" style=\"margin: 0; ${library.TYPE_BODY}; color: $SECTION_BODY; max-width: 3200px\">${library.html_escape(text)}</p>"
+}
+
+priv fn fill_section(mut s: Session, mut board: Board, id: i64, name: str, text: str, size: [f64; 2]) needs { App } fails { design.Error } {
+    let styles = parse_styles(SECTION_ROOT)
+    style_put(mut styles, "width", px_text(size[0]))
+    style_put(mut styles, "height", px_text(size[1]))
+    fill_html(mut s, mut board, id, section_html(name, text), styles)?
+    name_frame(mut board, id, name)
+}
+
+priv fn section_description(frame: library.Design) -> str {
+    let description = ""
+    let doc = frame.doc_view() ?? { return "" }
+    for child in doc.root.children {
+        if child.kind is .Text(text) { if child.base.name == "Description" { description = text.text.clone() } }
+    }
+    description
+}
+
+/// Fits a section round its frames, and moves what it grew into out of its way.
+priv fn fit_section(mut s: Session, mut board: Board, id: i64) needs { App } fails { design.Error, db.Error } {
+    let content: Option<pagemap.Area> = .None
+    for member in board.frames() { if board.frame(member).parent == id { content = area_joined(content, board.group(member)) } }
+    let round = content ?? { return }
+
+    let width = round.w + 2.0 * SECTION_PAD
+    let old = board.area(id)
+    // Its heading wraps by its width, which says how high it is.
+    if (old.w - width).abs() > 0.5 || !board.section_heads.contains(id) {
+        set_root_size(mut board, id, width, old.h.max(SECTION_MIN_H))
+        touch(mut board, id)
+        board_save_measured(mut s, mut board)?
+        old = board.area(id)
+    }
+
+    let y = round.y - (board.section_heads.lookup(id) ?? 0.0) - SECTION_HEAD_GAP
+    let height = round.y + round.h + SECTION_PAD - y
+    set_root_size(mut board, id, width, height)
+    let at = board.at(id)
+    board.designs.frames[at].x = (round.x - SECTION_PAD).round()
+    board.designs.frames[at].y = y.round()
+    board.size.insert(id, [width, height])
+    touch(mut board, id)
+    make_room(mut board, id, old)
+}
+
+/// Moves what a frame that grew from `old` runs into by as much as it grew.
+priv fn make_room(mut board: Board, id: i64, old: pagemap.Area) {
+    let new = board.area(id)
+    let grew_down = (new.y + new.h) - (old.y + old.h)
+    let grew_right = (new.x + new.w) - (old.x + old.w)
+    for other in board.frames() {
+        if other == id || board.find(board.frame(other).parent).is_some() { continue }
+        let group = board.group(other)
+        if !areas_hit(new, group) || areas_hit(old, group) { continue }
+
+        let x = board.frame(other).x
+        let y = board.frame(other).y
+        if grew_down > 0.0 && group.y >= old.y + old.h - 1.0 {
+            move_to(mut board, other, x, y + grew_down)
+        } else if grew_right > 0.0 && group.x >= old.x + old.w - 1.0 {
+            move_to(mut board, other, x + grew_right, y)
+        } else {
+            continue
+        }
+        make_room(mut board, other, group)
+    }
+}
+
+/// A size the document refuses leaves it as it was.
+priv fn set_root_size(mut board: Board, id: i64, w: f64, h: f64) {
+    let doc = board.frame(id).doc_cloned()
+    let styles = [("width", px_text(w.round())), ("height", px_text(h.round()))]
+    let styled = try { design.update_styles(board.designs.env, board.designs.library, doc, [doc.root.base.id.clone()], styles)? } catch { design.Error { .. } => { return } }
+    let at = board.at(id)
+    library.set_doc(mut board.designs, at, styled.doc.clone())
+}
+
+/// The frames of a list of ids.
+priv fn cli_ids(text: str) -> Vec<i64> fails { design.Error } {
+    let ids: Vec<i64> = []
+    for part in id_list(text) { ids.push(library.parse_id(part) ?? { fail bad("${design.quoted(part)} is not a frame id") }) }
+    if ids.is_empty() { fail bad("${design.quoted(text)} has no frame ids: give them split by commas") }
+    ids
+}
+
+priv fn board_items(board: Board, ids: Vec<i64>) fails { design.Error } {
+    for id in ids { if !on_page(board.designs, board.find(id), board.page) { fail bad("no frame $id on page ${board.page}") } }
+}
+
+priv fn cli_new_section(mut s: Session, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    let page = cli_need_id(args, 3, "new-section")?
+    let name = design.trim_text(args.positional[1]).to_owned()
+    let ids = cli_ids(args.words(2))?
+    let board = board_open(mut s, page)?
+    board_items(board, ids)?
+    for id in ids { if board.is_section(id) { fail bad("frame $id is a section; sections don't nest") } }
+
+    let layout = if args.flag("as").is_empty() { layout_kept(board, ids) } else { args.flag("as") }
+    if layout != "keep" { arrange(mut s, mut board, ids, layout, args, board.frame(ids[0]).x, board.frame(ids[0]).y)? }
+
+    let section = new_board_frame(mut s, mut board, name, "section")?
+    for id in ids { set_parent(mut board, id, section) }
+    fill_section(mut s, mut board, section, name, args.flag("text"), [NEW_SECTION_W, NEW_SECTION_H])?
+    board_save_measured(mut s, mut board)?
+    fit_section(mut s, mut board, section)?
+    board_save(mut s, mut board)?
+    say("section $section ${design.quoted(name)} round ${ids.len()} frames, at ${xy_text(board.frame(section).x, board.frame(section).y)}")
+}
+
+/// Frames that don't overlap stay where they are; others go in a row.
+priv fn layout_kept(board: Board, ids: Vec<i64>) -> str {
+    for i in 0..ids.len() {
+        for j in i + 1..ids.len() { if areas_hit(board.group(ids[i]), board.group(ids[j])) { return "row" } }
+    }
+    "keep"
+}
+
+priv fn top_left_order(a: library.Design, b: library.Design) -> Ordering { if a.y == b.y { float_order(a.x, b.x) } else { float_order(a.y, b.y) } }
+
+priv fn float_order(a: f64, b: f64) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+priv fn cli_section(mut s: Session, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    let id = cli_need_id(args, 1, "section")?
+    let page = frame_page(mut s, id, "section")?
+    let board = board_open(mut s, page)?
+    if !board.is_section(id) { fail bad("frame $id isn't a section") }
+    // A section that can't be read has no document to say its words.
+    let name = args.flags.lookup("name") ?? board.frame(id).name.clone()
+    let text = args.flags.lookup("text") ?? section_description(board.frame(id))
+
+    if args.flags.lookup("add") is .Some(value) {
+        let ids = cli_ids(value)?
+        board_items(board, ids)?
+        for added in ids {
+            if board.is_section(added) { fail bad("frame $added is a section; sections don't nest") }
+            set_parent(mut board, added, id)
+        }
+    }
+    if args.flags.lookup("remove") is .Some(value) {
+        for removed in cli_ids(value)? {
+            if !(board.find(removed).is_some() && board.frame(removed).parent == id) { fail bad("frame $removed isn't in section $id") }
+            set_parent(mut board, removed, 0)
+        }
+    }
+
+    let members = [member for member in board.frames() if board.frame(member).parent == id]
+    if args.flag("as") != "" && members.len() > 0 {
+        members.sort_by({ a, b => top_left_order(board.frame(a), board.frame(b)) })
+        arrange(mut s, mut board, members, args.flag("as"), args, board.frame(members[0]).x, board.frame(members[0]).y)?
+    }
+
+    let area = board.area(id)
+    fill_section(mut s, mut board, id, name, text, [area.w, area.h])?
+    board_save_measured(mut s, mut board)?
+    fit_section(mut s, mut board, id)?
+    board_save(mut s, mut board)?
+}

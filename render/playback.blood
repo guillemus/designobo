@@ -1,0 +1,115 @@
+namespace render
+
+// The video playing on the canvas: its frames are drawn in place of the still of one image node. Only the live
+// recording of the node's screen draws them: pictures, bakes and exports keep the still. The recording draws
+// a texture whose pixels change under it (playback_show), so it is made once when playing starts and again
+// when it stops, not for every frame of the video.
+
+pub struct Playback {
+    /// Empty while nothing plays.
+    pub node: str = ""
+    priv texture: u32 = 0
+    priv w: i32 = 0
+    priv h: i32 = 0
+    /// Changes when playing starts and stops: recordings made before are stale.
+    priv id: u32 = 0
+    /// Frames of the video so far.
+    pub shown: u64 = 0
+}
+
+pub fn playback_start(mut c: Canvas, node: str, w: i32, h: i32) needs { gfx.Metal } {
+    playback_stop(mut c)
+    c.playback.node = node.clone()
+    c.playback.texture = gfx.texture_create(mut c.p.gpu, 1, 1, .Rgba8)
+    c.playback.w = w
+    c.playback.h = h
+    c.playback.id += 1
+    scene_moved(mut c)
+}
+
+pub fn playback_stop(mut c: Canvas) {
+    if c.playback.node.is_empty() { return }
+
+    c.playback.node = ""
+    gfx.texture_destroy(mut c.p.gpu, c.playback.texture)
+    c.playback.texture = 0
+    scene_moved(mut c)
+}
+
+/// The video's next frame, an id<MTLTexture>.
+pub fn playback_show(mut c: Canvas, frame: u64) needs { gfx.Metal } {
+    if c.playback.node.is_empty() || c.playback.texture == 0 { return }
+
+    gfx.texture_adopt(mut c.p.gpu, c.playback.texture, frame, c.playback.w.to_u64(), c.playback.h.to_u64())
+    c.playback.shown += 1
+    // The scene's last pixels hold the frame before.
+    c.layer.stale = true
+}
+
+pub fn Canvas.playback_in(c: Canvas, slot: u64) -> bool {
+    let ref = c.node_ref(c.playback.node) ?? { return false }
+    ref.frame == slot
+}
+
+/// What a live recording of a frame was made with: equal ids draw the same.
+pub fn Canvas.playback_id(c: Canvas, slot: u64) -> u32 { if c.playback_in(slot) { c.playback.id } else { 0 } }
+
+/// What the recording being made draws in place of a still.
+pub fn Canvas.playing(c: Canvas) -> Option<Playing> {
+    let playback = c.playback
+    if playback.node.is_empty() { return .None }
+    .Some(Playing { node: playback.node.clone(), texture: playback.texture, w: playback.w, h: playback.h })
+}
+
+/// A node drawn as the still of a video: an image whose document names the video's file.
+@derive(Eq)
+pub struct VideoNode {
+    pub id: str
+    pub path: str
+    /// In the world.
+    pub rect: [f64; 4]
+}
+
+pub fn video_of(mut c: Canvas, id: str) -> Option<VideoNode> needs { text.TextLib } {
+    let ref = c.node_ref(id) ?? { return .None }
+    layout_dirty_frames(mut c)
+    video_node(c.frames[ref.frame], ref.node)
+}
+
+/// The videos of the frames in view, but for those with another frame over their middle.
+pub fn videos_on_page(mut c: Canvas) -> Vec<VideoNode> needs { text.TextLib } {
+    layout_dirty_frames(mut c)
+    frame_spans(mut c)
+    let videos: Vec<VideoNode> = []
+    let seen = c.world_span(c.device(), 0.0)
+    for slot in 0..c.frames.len() {
+        let frame = c.frames[slot]
+        if !frame.has_video || !span_overlaps(c.spans.covers[slot], seen) { continue }
+        for idx in 0..frame.nodes.len() {
+            let video = video_node(frame, idx) ?? { continue }
+            if !video_covered(c, video, slot) { videos.push(move video) }
+        }
+    }
+    move videos
+}
+
+priv fn video_covered(c: Canvas, video: VideoNode, slot: u64) -> bool {
+    let raised = c.frames[slot].raised
+    let x = video.rect[0] + video.rect[2] / 2.0
+    let y = video.rect[1] + video.rect[3] / 2.0
+    for i in 0..c.frames.len() {
+        let above = if c.frames[i].raised == raised { i > slot } else { !raised }
+        if above && span_overlaps(c.spans.covers[i], Span4 { x0: x, y0: y, x1: x, y1: y }) { return true }
+    }
+    false
+}
+
+priv fn video_node(frame: Frame, idx: u64) -> Option<VideoNode> {
+    let node = frame.nodes[idx]
+    if node.video.is_empty() { return .None }
+
+    let box = paint_box(frame, idx)
+    if box.w <= 0.0 || box.h <= 0.0 { return .None }
+    let rect = [frame.x + box.x.to_f64(), frame.y + box.y.to_f64(), box.w.to_f64(), box.h.to_f64()]
+    .Some(VideoNode { id: node.id.clone(), path: node.video.clone(), rect })
+}

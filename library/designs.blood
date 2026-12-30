@@ -1,0 +1,654 @@
+namespace library
+
+// A project's frames as designs: each frame's row and stored HTML, read into a document when first
+// needed. The command line edits them, and the app turns its canvas edits into the same operations.
+// A frame's file id, which its layer ids carry, is its row id. Frames are named by where they are in
+// `Designs.frames`, which stays until one is dropped.
+
+@derive(Copy, Eq, Show)
+pub enum ReadState { Unread, Read, Broken }
+
+pub struct Design {
+    pub id: i64 = 0
+    pub page: i64 = 0
+    /// Change it with `set_name`, so the frames that place it by name find it.
+    pub name: str = ""
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub position: i64 = 0
+    pub rev: i64 = 0
+    pub kind: str = ""
+    /// The section it's in or the frame it's about, 0 for none.
+    pub parent: i64 = 0
+    pub stored: design.StoredFrame = design.StoredFrame {}
+    pub loaded: bool = false
+    /// Change it with `set_doc`, so the frames that place it draw what it becomes.
+    /// Stored out-of-line (0 or 1 element) so unread frames don't embed a ~1.3 KB Document inline.
+    pub doc_box: Vec<design.Document> = []
+    pub read: ReadState = .Unread
+    pub err: str = ""
+    /// Set when `doc` changed since it was stored.
+    pub edited: bool = false
+    /// The frames it placed when it was last read.
+    pub uses: Vec<i64> = []
+    /// Its rev when the project was loaded, 0 if it came later: another `rev` means it was written since.
+    row_rev: i64 = 0
+}
+
+pub struct Designs {
+    pub project: i64
+    pub frames: Vec<Design> = []
+    pub by_id: Map<i64, u64> = Map.new()
+    /// The fonts, the sizes of the images met so far and the project's theme, `env.theme`.
+    pub env: design.Env
+    pub library: design.Library = design.Library.new()
+    pub theme_id: i64 = 0
+    pub theme_guidelines: str = ""
+    pub theme_rev: i64 = 0
+    priv empty_doc: design.Document = design.Document {}
+}
+
+/// The frame's parsed document when read, or none.
+pub fn Design.doc_view(frame: Design) -> Option<view design.Document> from { frame } { frame.doc_box.get_view(0) }
+
+/// An owned copy of the frame's document, or an empty one when unread.
+pub fn Design.doc_cloned(frame: Design) -> design.Document {
+    if frame.doc_box.len() > 0 { frame.doc_box[0].clone() } else { design.Document {} }
+}
+
+/// Replaces the frame's stored document (exact capacity 1).
+pub fn Design.put_doc(mut frame: Design, move doc: design.Document) {
+    if frame.doc_box.len() > 0 {
+        frame.doc_box[0] = move doc
+    } else {
+        let one: Vec<design.Document> = Vec.with_capacity(1)
+        one.push(move doc)
+        frame.doc_box = move one
+    }
+}
+
+/// Drops any parsed document on the frame.
+pub fn Design.clear_doc(mut frame: Design) { frame.doc_box = [] }
+
+/// The frame's parsed document, or a shared empty one when unread.
+pub fn Designs.doc(designs: Designs, at: u64) -> view design.Document from { designs } {
+    designs.frames[at].doc_box.get_view(0) ?? designs.empty_doc
+}
+
+/// What `drawn_deps` names the project's theme with, among the ids of frames.
+pub const THEME_DEP: i64 = 0
+
+/// No frames yet. `env` gives the fonts.
+pub fn new_designs(project: i64, env: design.Env) -> Designs {
+    let own = env.clone()
+    own.theme = .None
+    Designs { project, env: move own }
+}
+
+/// Reads the rows of every frame of `project`; their documents are read when needed.
+pub fn load_designs(mut c: db.Conn, env: design.Env, project: i64) -> Designs needs { Data } {
+    let designs = new_designs(project, env)
+    let rows = db.frame_list(mut c, project) ?? []
+    designs.frames = Vec.with_capacity(rows.len())
+    for row in rows { let _ = add_design(mut designs, design_of_row(row)) }
+    load_theme(mut designs, mut c)
+    designs
+}
+
+priv fn design_of_row(row: db.Frame) -> Design {
+    Design {
+        id: row.id,
+        page: row.page,
+        name: row.name.clone(),
+        x: row.x,
+        y: row.y,
+        position: row.position,
+        rev: row.rev,
+        kind: row.kind.clone(),
+        parent: row.parent,
+        stored: design.StoredFrame { next_id: row.next_id },
+        row_rev: row.rev,
+    }
+}
+
+/// Makes the designs what `load_designs` would from `rows`, their project's as `db.frame_list` gives them. With
+/// `keep`, the documents and components read before stay where none of `changed`, nor a frame written since the last
+/// load, is in them; only when no frame was added, dropped or renamed since that load.
+pub fn reload_designs(mut designs: Designs, mut c: db.Conn, rows: Vec<db.Frame>, keep: bool, changed: [i64] = []) needs { Data } {
+    let theme = (designs.theme_id, designs.theme_rev, designs.env.theme.is_some())
+    designs.theme_guidelines = ""
+    load_theme(mut designs, mut c)
+    let same_theme = (designs.theme_id, designs.theme_rev, designs.env.theme.is_some()) == theme
+    let stale: Option<Map<i64, bool>> = if keep && same_theme { stale_reads(designs, rows, changed) } else { .None }
+
+    let frames = std.mem.take(mut designs.frames)
+    let components = std.mem.take(mut designs.library.components)
+    designs.library = design.Library.new()
+    designs.by_id = Map.new()
+    designs.frames = Vec.with_capacity(rows.len())
+    for row in rows { let _ = add_design(mut designs, design_of_row(row)) }
+
+    // The frames are the rows', in the same order, when anything stays.
+    let .Some(gone) = stale else { return }
+    for at in 0..designs.frames.len() {
+        if frames[at].read != .Read || gone.contains(frames[at].id) { continue }
+        std.mem.swap(mut designs.frames[at].doc_box, mut frames[at].doc_box)
+        std.mem.swap(mut designs.frames[at].stored, mut frames[at].stored)
+        std.mem.swap(mut designs.frames[at].uses, mut frames[at].uses)
+        designs.frames[at].loaded = frames[at].loaded
+        designs.frames[at].read = .Read
+    }
+    components.retain({ file, _ => !gone.contains(file) })
+    designs.library.components = move components
+}
+
+/// The frames whose document or component isn't what reading `rows` would give, or none when that could be any: what
+/// a name finds depends on every frame's name, kind and place, and on which can't be read.
+priv fn stale_reads(designs: Designs, rows: Vec<db.Frame>, changed: [i64]) -> Option<Map<i64, bool>> {
+    if rows.len() != designs.frames.len() || designs.library.failed.len() > 0 { return .None }
+
+    let stale: Map<i64, bool> = Map.new()
+    for id in changed { stale.insert(id, true) }
+    let uses: Vec<(i64, Vec<i64>)> = []
+    let named: u64 = 0
+    for i in 0..rows.len() {
+        let frame = designs.frames[i]
+        let row = rows[i]
+        if frame.id != row.id || frame.name != row.name || frame.kind != row.kind || frame.read == .Broken { return .None }
+        if is_component(frame) {
+            if named >= designs.library.frames.len() || designs.library.frames[named].file != frame.id { return .None }
+            named += 1
+        }
+        if frame.edited || frame.rev != row.rev || frame.row_rev != row.rev || frame.stored.next_id != row.next_id { stale.insert(frame.id, true) }
+        // One edited here isn't always as reading what was stored makes it.
+        if frame.read == .Read {
+            if designs.doc(i).source != frame.stored.html { stale.insert(frame.id, true) }
+            uses.push((frame.id, frame.uses.clone()))
+        }
+        if designs.library.components.get_view(frame.id) is .Some(component) {
+            if component.doc.source != frame.stored.html { stale.insert(frame.id, true) }
+            uses.push((frame.id, design.uses(component.doc)))
+        }
+    }
+    if named != designs.library.frames.len() { return .None }
+
+    let spreading = true
+    while spreading {
+        spreading = false
+        for read in uses {
+            if stale.contains(read.0) { continue }
+            // What it was read with is only known of components still there.
+            if read.1.find_index({ used => stale.contains(used) || !designs.library.components.contains(used) }).is_none() { continue }
+            stale.insert(read.0, true)
+            spreading = true
+        }
+    }
+    .Some(move stale)
+}
+
+/// Reads the project's theme, if it has one. When that fails, its designs are drawn without a theme.
+pub fn load_theme(mut designs: Designs, mut c: db.Conn) needs { Data } {
+    designs.env.theme = .None
+    designs.theme_id = 0
+    designs.theme_rev = 0
+
+    let project = try { db.project_get(mut c, designs.project)? } catch {
+        db.Error.NoRows => { return }
+        e => {
+            std.Log.warn("the theme of project ${designs.project} not read: ${error_name(e)}")
+            return
+        }
+    }
+    let .Some(theme) = project.theme else { return }
+    let row = try { db.theme_get(mut c, theme)? } catch {
+        db.Error.NoRows => { return }
+        e => {
+            std.Log.warn("theme $theme not read: ${error_name(e)}")
+            return
+        }
+    }
+
+    let vars: Map<str, design.ThemeVar> = Map.new()
+    for value in db.theme_vars(mut c, theme) ?? [] {
+        vars.insert(value.name.clone(), design.ThemeVar { light: value.light.clone(), dark: value.dark.clone() })
+    }
+    designs.env.theme = .Some(design.Theme { name: row.name.clone(), vars: move vars })
+    designs.theme_id = theme
+    designs.theme_guidelines = row.guidelines.clone()
+    designs.theme_rev = row.rev
+}
+
+pub fn find_design(designs: Designs, id: i64) -> Option<u64> { designs.by_id.lookup(id) }
+
+/// Adds a frame and says where it is.
+pub fn add_design(mut designs: Designs, move frame: Design) -> u64 {
+    let at = designs.frames.len()
+    designs.by_id.insert(frame.id, at)
+    if is_component(frame) { designs.library.add(frame.id, frame.name) }
+    designs.frames.push(move frame)
+    at
+}
+
+/// Drops a frame, and moves those after it a place down.
+pub fn drop_design(mut designs: Designs, id: i64) {
+    let at = find_design(designs, id) ?? { return }
+    let _ = designs.frames.remove(at) ?? { return }
+    designs.by_id = Map.new()
+    for i in 0..designs.frames.len() { designs.by_id.insert(designs.frames[i].id, i) }
+    component_drop(mut designs, id)
+}
+
+priv fn component_drop(mut designs: Designs, id: i64) {
+    designs.library.frames.retain({ frame => frame.file != id })
+    design.library_forget(mut designs.library, id)
+}
+
+/// Whether other frames can place it by its name.
+pub fn is_component(frame: Design) -> bool { frame.read != .Broken && is_design(frame) }
+
+pub fn is_design(frame: Design) -> bool { frame.kind == "" || frame.kind == "design" }
+
+pub fn is_note(frame: Design) -> bool {
+    match frame.kind {
+        "note" | "pointer" | "disc" | "marker" | "title" => true,
+        _ => false,
+    }
+}
+
+pub fn is_section(frame: Design) -> bool { frame.kind == "section" }
+
+/// Gives a frame's document what an edit made of it, and the frames that place it with it.
+pub fn set_doc(mut designs: Designs, at: u64, move doc: design.Document) {
+    designs.frames[at].put_doc(move doc)
+    designs.frames[at].edited = true
+    designs.frames[at].read = .Read
+    designs.frames[at].uses = design.uses(designs.doc(at))
+    component_update(mut designs, at)
+}
+
+pub fn set_name(mut designs: Designs, at: u64, name: str) {
+    designs.frames[at].name = design.cap_name(name)
+    if designs.frames[at].doc_box.len() > 0 { designs.frames[at].doc_box[0].root.base.name = designs.frames[at].name.clone() }
+    let file = designs.frames[at].id
+    if designs.library.frames.find_index({ known => known.file == file }) is .Some(i) {
+        designs.library.frames[i].name = designs.frames[at].name.clone()
+        designs.library.frames[i].key = design.component_key(designs.frames[at].name)
+    }
+    if designs.frames[at].read == .Read { component_update(mut designs, at) }
+}
+
+/// The frames that place a frame draw its document as it is now, saved or not.
+priv fn component_update(mut designs: Designs, at: u64) {
+    let file = designs.frames[at].id
+    let name = designs.frames[at].name.clone()
+    let doc = designs.frames[at].doc_cloned()
+    designs.library.failed.retain({ failed => failed != file })
+    designs.library.components.insert(file, design.Component { file, name: move name, doc: move doc })
+}
+
+/// Reads a frame's stored form, once; the components it places are read first. False when it can't
+/// be, with why in its `err`.
+pub fn read_design(mut designs: Designs, mut c: db.Conn, at: u64) -> bool needs { Data } {
+    match designs.frames[at].read {
+        .Read => { return true },
+        .Broken => { return false },
+        .Unread => {},
+    }
+
+    let doc = peek_design(mut designs, mut c, at) ?? { return false }
+    designs.frames[at].put_doc(move doc)
+    designs.frames[at].read = .Read
+    true
+}
+
+/// A frame's document for one use, which isn't kept unless the frame was read already; the
+/// components it places are.
+pub fn peek_design(mut designs: Designs, mut c: db.Conn, at: u64) -> Option<design.Document> needs { Data } {
+    if designs.frames[at].read == .Read { return .Some(designs.frames[at].doc_cloned()) }
+    if designs.frames[at].read == .Broken { return .None }
+
+    let id = designs.frames[at].id
+    load_stored(mut designs, mut c, at)
+    let html = designs.frames[at].stored.html.clone()
+    designs.library.reading.push(id)
+    components_read(mut designs, mut c, html)
+    designs.library.reading.truncate(designs.library.reading.len() - 1)
+
+    let read = try design.load_stored(designs.env, designs.library, designs.frames[at].stored)
+    match move read {
+        .Ok(doc) => {
+            doc.root.base.name = designs.frames[at].name.clone()
+            designs.frames[at].uses = design.uses(doc)
+            .Some(move doc)
+        },
+        .Err(error) => {
+            broken(mut designs, at, error.message)
+            .None
+        },
+    }
+}
+
+/// Marks a frame that can't be read, which nothing can place by its name then.
+priv fn broken(mut designs: Designs, at: u64, message: str) needs { std.Log } {
+    designs.frames[at].read = .Broken
+    designs.frames[at].err = message.clone()
+    let id = designs.frames[at].id
+    std.Log.error("frame $id ${design.quoted(short_name(designs.frames[at].name))} can't be read: $message")
+    designs.library.frames.retain({ frame => frame.file != id })
+}
+
+/// Reads what parsing `html` needs: the components it places, those they place, and the sizes of all
+/// their images. Call it before any edit that takes HTML.
+pub fn components_read(mut designs: Designs, mut c: db.Conn, html: str) needs { Data } {
+    images_known(mut designs.env, mut c, html)
+    let missing = placed_unread(mut designs, mut c, html)
+    if missing.len() == 0 { return }
+
+    let frames = std.mem.take(mut designs.frames)
+    let by_id = designs.by_id.clone()
+    design.library_load(mut designs.library, designs.env, html, { file =>
+        if by_id.lookup(file) is .Some(at) { .Some(frames[at].stored.clone()) } else { .None }
+    })
+    designs.frames = move frames
+
+    for at in missing {
+        if designs.library.components.contains(designs.frames[at].id) || designs.frames[at].read != .Unread { continue }
+        let failed = try { design.load_stored(designs.env, designs.library, designs.frames[at].stored)?; "" } catch { design.Error { message } => message }
+        if failed != "" { broken(mut designs, at, failed) }
+    }
+}
+
+/// The frames that `html` places and that weren't read as components yet, however far down, with
+/// their stored forms loaded.
+priv fn placed_unread(mut designs: Designs, mut c: db.Conn, html: str) -> Vec<u64> needs { Data } {
+    let found: Vec<u64> = []
+    let texts = [html.clone()].to_vec()
+    while texts.len() > 0 {
+        let text = texts.pop() ?? ""
+        for placed in design.placed_components(text, designs.library) {
+            let files = design.library_named(designs.library, design.component_key(placed.0))
+            if file_of(placed.1) is .Some(of) { files.push(of) }
+            for file in files {
+                if designs.library.components.contains(file) { continue }
+                let at = find_design(designs, file) ?? { continue }
+                if found.contains(at) || designs.library.reading.contains(file) { continue }
+                found.push(at)
+                load_stored(mut designs, mut c, at)
+                images_known(mut designs.env, mut c, designs.frames[at].stored.html)
+                texts.push(designs.frames[at].stored.html.clone())
+            }
+        }
+    }
+    found.reverse()
+    found
+}
+
+pub fn load_stored(mut designs: Designs, mut c: db.Conn, at: u64) needs { Data } {
+    if designs.frames[at].loaded { return }
+    designs.frames[at].loaded = true
+    designs.frames[at].stored.html = db.frame_html(mut c, designs.frames[at].id) ?? ""
+}
+
+/// The frames of `designs` that place `file`, read, for a rename of it to retag.
+pub fn placing(mut designs: Designs, mut c: db.Conn, file: i64) -> Vec<u64> needs { Data } {
+    let found: Vec<u64> = []
+    for id in db.frame_list_placing(mut c, designs.project, placed_as(file)) ?? [] {
+        let at = find_design(designs, id) ?? { continue }
+        if id == file || !is_design(designs.frames[at]) { continue }
+        if read_design(mut designs, mut c, at) { found.push(at) }
+    }
+    found
+}
+
+/// How an instance of `file` is written.
+pub fn placed_as(file: i64) -> str { "of=\"${design.root_id(file)}\"" }
+
+/// Loads the project of frame `id`, and says where that is in it.
+pub fn designs_of_frame(mut c: db.Conn, env: design.Env, id: i64) -> (Designs, u64) needs { Data } fails { design.Error } {
+    let place = try { db.frame_place(mut c, id)? } catch { _ => { fail failure("no frame $id (ls PROJECT lists them)") } }
+    let designs = load_designs(mut c, env, place.0)
+    let at = find_design(designs, id) ?? { fail failure("frame $id can't be read as a design: gone") }
+    if !read_design(mut designs, mut c, at) { fail failure("frame $id can't be read as a design: ${designs.frames[at].err}") }
+    (move designs, at)
+}
+
+/// What a new frame starts as: an empty one of `styles`, a copy of `doc`, or `stored` with the
+/// document it was made from.
+pub struct NewDesign {
+    pub styles: Vec<(str, str)> = []
+    pub doc: Option<design.Document> = .None
+    pub stored: Option<design.StoredFrame> = .None
+    pub kind: str = "design"
+    pub parent: i64 = 0
+}
+
+/// Adds a frame to `page`: its row now, and its design when saved. Says where it is.
+pub fn new_design(mut designs: Designs, mut c: db.Conn, page: i64, name: str, x: f64, y: f64, move start: NewDesign = NewDesign {}) -> u64 needs { Data } fails { design.Error } {
+    let shown = design.cap_name(name)
+    let row = try { db.frame_insert(mut c, page, shown, x, y, start.kind, start.parent)? } catch {
+        db.Error.ForeignKey => { fail failure("no page $page") },
+        e => { fail failure("can't add the frame: ${error_name(e)}") },
+    }
+
+    let frame = Design {
+        id: row.id,
+        page,
+        name: move shown,
+        x,
+        y,
+        position: row.position,
+        rev: row.rev,
+        kind: start.kind.clone(),
+        parent: start.parent,
+        loaded: true,
+    }
+    match try design_start(designs, frame.id, frame.name, start) {
+        .Ok(made) => {
+            frame.stored = made.stored.clone()
+            if made.read == .Read {
+                frame.uses = design.uses(made.doc)
+                frame.put_doc(made.doc.clone())
+            }
+            frame.read = made.read
+            frame.edited = start.stored.is_none()
+        },
+        .Err(error) => {
+            try { db.frame_delete(mut c, row.id)? } catch { e => { fail failure("${error.message} (and can't delete the frame: ${cli_db_error(c, e)})") } }
+            fail error.clone()
+        },
+    }
+
+    let read = frame.read == .Read
+    let at = add_design(mut designs, move frame)
+    if read { component_update(mut designs, at) }
+    at
+}
+
+priv struct DesignStart { doc: design.Document, stored: design.StoredFrame, read: ReadState }
+
+priv fn design_start(designs: Designs, id: i64, name: str, start: NewDesign) -> DesignStart fails { design.Error } {
+    let none: Map<i64, i64> = Map.new()
+    let made = DesignStart { doc: design.Document {}, stored: design.StoredFrame {}, read: .Read }
+    if start.stored is .Some(stored) {
+        made.stored = design.StoredFrame { html: design.move_ids(stored.html, id, none), next_id: stored.next_id }
+        if start.doc.is_none() {
+            made.read = .Unread
+            return made
+        }
+    }
+
+    if start.doc is .Some(doc) {
+        made.doc = design.with_file_id(designs.env, designs.library, doc, id, none)?
+        made.doc.root.base.name = name.clone()
+    } else {
+        made.doc = design.new_document(designs.env, designs.library, id, name, start.styles)?.doc.clone()
+    }
+    made
+}
+
+/// Stores the changed designs and rows, and deletes the frames `gone`. `deleted_next` are frames the
+/// same command deletes after, which may still place them.
+pub fn save_designs(mut designs: Designs, mut c: db.Conn, changed: [u64], gone: Vec<i64> = [], deleted_next: Vec<i64> = []) needs { Data } fails { design.Error, db.Error } {
+    let all_gone = gone.clone()
+    for id in deleted_next { all_gone.push(id) }
+    dangling(designs, mut c, changed, all_gone)?
+
+    for at in changed {
+        set_name(mut designs, at, designs.frames[at].name.clone())
+        if !designs.frames[at].edited { continue }
+        let stored = try { design.store_frame(designs.env, designs.library, designs.doc(at))? } catch {
+            design.Error { message } => { fail failure("frame ${designs.frames[at].id} ${design.quoted(designs.frames[at].name)}: $message") },
+        }
+        designs.frames[at].stored = move stored
+    }
+
+    for id in gone { db.frame_delete(mut c, id)? }
+    for at in changed {
+        write_design(mut designs, mut c, at)?
+        designs.frames[at].edited = false
+    }
+    db.project_touch(mut c, designs.project)?
+}
+
+/// Puts a frame's row and stored form in the database.
+pub fn write_design(mut designs: Designs, mut c: db.Conn, at: u64) needs { Data } fails { db.Error } {
+    load_stored(mut designs, mut c, at)
+    designs.frames[at].rev = db.frame_write(mut c, frame_row(designs.frames[at]), designs.frames[at].stored.html)?
+}
+
+priv fn frame_row(frame: Design) -> db.Frame {
+    db.Frame {
+        id: frame.id,
+        page: frame.page,
+        name: frame.name.clone(),
+        x: frame.x,
+        y: frame.y,
+        position: frame.position,
+        rev: frame.rev,
+        next_id: frame.stored.next_id,
+        kind: frame.kind.clone(),
+        parent: frame.parent,
+    }
+}
+
+/// What a frame's drawing is made from: the frames it places, however far down, each with its rev,
+/// or -1 when it's gone, and the theme as THEME_DEP. `read` are more that drawing it read.
+pub fn drawn_deps(designs: Designs, at: u64, read: [i64] = []) -> Vec<(i64, i64)> {
+    let files = [designs.frames[at].id].to_vec()
+    for id in read { if !files.contains(id) { files.push(id) } }
+    let i: u64 = 0
+    while i < files.len() {
+        if find_design(designs, files[i]) is .Some(placed) {
+            for id in designs.frames[placed].uses { if !files.contains(id) { files.push(id) } }
+        }
+        i += 1
+    }
+
+    let deps = [(id, rev_of(designs, id)) for id in files]
+    if designs.env.theme.is_some() { deps.push((THEME_DEP, designs.theme_rev)) }
+    deps
+}
+
+pub fn deps_current(designs: Designs, deps: [(i64, i64)]) -> bool {
+    for dep in deps {
+        if dep.0 == THEME_DEP {
+            if designs.env.theme.is_none() || designs.theme_rev != dep.1 { return false }
+        } else if rev_of(designs, dep.0) != dep.1 {
+            return false
+        }
+    }
+    true
+}
+
+/// Makes `mine`, a copy of `now` that read frames since, what copying it again would give, in the room it has. `now` has
+/// no documents. False when it has other frames, which leaves `mine` as it was.
+pub fn designs_refresh(mut mine: Designs, now: Designs) -> bool {
+    if mine.project != now.project || mine.frames.len() != now.frames.len() { return false }
+    for at in 0..now.frames.len() { if mine.frames[at].id != now.frames[at].id || mine.frames[at].name != now.frames[at].name { return false } }
+
+    for at in 0..now.frames.len() { mine.frames[at] = now.frames[at].clone() }
+    mine.env = now.env.clone()
+    mine.library = now.library.clone()
+    mine.theme_id = now.theme_id
+    mine.theme_guidelines = now.theme_guidelines.clone()
+    mine.theme_rev = now.theme_rev
+    true
+}
+
+/// Has a frame that changed in the database read again when it's next needed, and with it what was read with it.
+pub fn forget_read(mut designs: Designs, id: i64, rev: i64) {
+    if find_design(designs, id) is .Some(at) { designs.frames[at].rev = rev }
+    for frame in mut designs.frames {
+        if !frame.loaded { continue }
+        frame.loaded = false
+        frame.stored.html = ""
+        frame.uses = []
+        if frame.read == .Read {
+            frame.clear_doc()
+            frame.read = .Unread
+        }
+    }
+    designs.library.components = Map.new()
+    designs.library.failed = []
+}
+
+priv fn rev_of(designs: Designs, id: i64) -> i64 {
+    let at = find_design(designs, id) ?? { return -1 }
+    designs.frames[at].rev
+}
+
+/// Copies the frames of project `from` to the pages of project `to`, by page id; the copies place
+/// each other where the originals did.
+pub fn copy_designs(mut c: db.Conn, env: design.Env, from: i64, to: i64, pages: Map<i64, i64>) needs { Data } fails { design.Error, db.Error } {
+    let originals = load_designs(mut c, env, from)
+    let copies = new_designs(to, env)
+    let copied_ids: Map<i64, i64> = Map.new()
+    for original in originals.frames {
+        let page = pages.lookup(original.page) ?? 0
+        let at = new_design(mut copies, mut c, page, original.name, original.x, original.y, NewDesign { kind: original.kind.clone() })?
+        copies.frames[at].position = original.position
+        copied_ids.insert(original.id, copies.frames[at].id)
+    }
+
+    for i in 0..originals.frames.len() {
+        if originals.frames[i].parent != 0 { copies.frames[i].parent = copied_ids.lookup(originals.frames[i].parent) ?? 0 }
+        let id = copies.frames[i].id
+        if read_design(mut originals, mut c, i) {
+            images_known(mut copies.env, mut c, originals.frames[i].stored.html)
+            let doc = design.with_file_id(copies.env, copies.library, originals.doc(i), id, copied_ids)?
+            set_doc(mut copies, i, move doc)
+        } else {
+            load_stored(mut originals, mut c, i)
+            let html = design.move_ids(originals.frames[i].stored.html, id, copied_ids)
+            copies.frames[i].stored = design.StoredFrame { html: move html, next_id: originals.frames[i].stored.next_id }
+            copies.frames[i].edited = false
+        }
+    }
+
+    for page in pages.keys() { copy_arrows(mut c, page, pages.lookup(page) ?? 0, copied_ids)? }
+
+    if db.project_get(mut c, from)?.cover_frame is .Some(cover) {
+        if copied_ids.lookup(cover) is .Some(copied) { db.project_set_cover(mut c, to, copied)? }
+    }
+    let changed = [i for i in 0..copies.frames.len()]
+    save_designs(mut copies, mut c, changed)?
+}
+
+priv fn copy_arrows(mut c: db.Conn, from: i64, to: i64, copied_ids: Map<i64, i64>) needs { Data } fails { db.Error } {
+    for arrow in db.arrow_list(mut c, from) ?? [] {
+        let copied = arrow.clone()
+        copied.page = to
+        copied.from_frame = copied_ids.lookup(arrow.from_frame) ?? 0
+        copied.to_frame = copied_ids.lookup(arrow.to_frame) ?? 0
+        if copied.from_frame == 0 || copied.to_frame == 0 { continue }
+        copied.to_node = renumber_node(arrow.to_node, arrow.to_frame, copied.to_frame)
+        let _ = db.arrow_insert(mut c, copied)?
+    }
+}
+
+/// A layer's id in the copy of its frame.
+pub fn renumber_node(node: str, from: i64, to: i64) -> str {
+    let prefix = "$from-"
+    if !node.starts_with(prefix) { return node.clone() }
+    "$to-${node[prefix.len()..node.len()]}"
+}

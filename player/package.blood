@@ -1,0 +1,16 @@
+/// The controls laid over the videos on the canvas.
+Package {
+    name: "player"
+    caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net]
+    deps: [
+        Dep { name: "core", source: .Path { path: "../core" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net] },
+        Dep { name: "design", source: .Path { path: "../design" } },
+        Dep { name: "kit", source: .Path { path: "../kit" }, allow_ffi: true },
+        Dep { name: "library", source: .Path { path: "../library" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net] },
+        Dep { name: "look", source: .Path { path: "../look" }, allow_ffi: true },
+        Dep { name: "render", source: .Path { path: "../render" }, allow_ffi: true },
+        Dep { name: "text", source: .Path { path: "../text" }, allow_ffi: true },
+        Dep { name: "theme", source: .Path { path: "../theme" } },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+    ]
+}

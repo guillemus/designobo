@@ -1,0 +1,412 @@
+namespace core
+
+// Copying, cutting and pasting frames. What's copied is the frame's HTML as it was, and its reference as text.
+
+pub struct ClipFrame {
+    id: i64
+    rev: i64
+    name: str
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+    pub stored: design.StoredFrame
+}
+
+pub struct Clip {
+    pub text: str = ""
+    pub project: i64 = 0
+    pub page: i64 = 0
+    pub frames: Vec<ClipFrame> = []
+    /// Frames cut while other frames place them, left where they are until a paste moves them, so what places them
+    /// keeps doing so.
+    cut: Vec<i64> = []
+    pastes: i64 = 0
+}
+
+/// The badge that says something was copied.
+@derive(Copy)
+pub struct Copied { pub at: [f32; 2] = [0.0, 0.0], pub shown_at: f64 = -1.0 }
+
+pub const COPIED_BADGE_SECONDS: f64 = 0.7
+pub const COPIED_FADE_SECONDS: f64 = 0.1
+
+/// What's on the system's clipboard.
+pub struct PasteIn {
+    pub files: Vec<str> = []
+    pub text: str = ""
+    /// A picture's file.
+    pub image: Vec<u8> = []
+}
+
+/// Copies the selection, or the page's reference without one. Says the frames copied.
+pub fn copy_selection(mut a: App) -> Vec<i64> needs { Host } {
+    if a.designs.project == 0 { return [] }
+    end_text_edit(mut a)
+    if a.selection.len() == 0 {
+        copy_page_reference(mut a, a.page)
+        return []
+    }
+    let reference = design_reference(a, a.selection)
+    if reference == "" { return [] }
+
+    let ids: Vec<i64> = []
+    for group in group_by_frame(a, a.selection) {
+        let at = design_at(a, group.frame) ?? { continue }
+        if group.whole && library.read_design(mut a.designs, mut a.db, at) { ids.push(group.frame) }
+    }
+    let frames: Vec<ClipFrame> = []
+    for id in ids { if design_at(a, id) is .Some(at) { frames.push(clip_frame(mut a.designs, mut a.db, at)) } }
+    clip_fill(mut a, a.project.id, move frames, reference)
+    ask(mut a, .Copy(reference))
+    ids
+}
+
+/// A frame that's read, as copied.
+priv fn clip_frame(mut designs: library.Designs, mut c: db.Conn, at: u64) -> ClipFrame needs { Host } {
+    library.load_stored(mut designs, mut c, at)
+    let size = design.frame_size(designs.doc(at))
+    ClipFrame {
+        id: designs.frames[at].id,
+        rev: designs.frames[at].rev,
+        name: designs.frames[at].name.clone(),
+        x: designs.frames[at].x,
+        y: designs.frames[at].y,
+        w: size.w,
+        h: size.h,
+        stored: designs.frames[at].stored.clone(),
+    }
+}
+
+priv fn clip_fill(mut a: App, project: i64, move frames: Vec<ClipFrame>, reference: str) needs { Host } {
+    // An agent may delete a frame, and its pictures with it, before the paste.
+    for frame in frames {
+        if (try db.images_hold(mut a.db, frame.stored.html)) is .Err(e) { std.Log.warn("copied images not kept: ${library.error_name(e)}") }
+        if (try db.videos_hold(mut a.db, frame.stored.html)) is .Err(e) { std.Log.warn("copied videos not kept: ${library.error_name(e)}") }
+    }
+    a.clip = Clip { text: reference.clone(), project, page: a.page, frames: move frames }
+}
+
+pub fn copy_page_reference(mut a: App, page: i64) { if page != 0 { ask(mut a, .Copy(library.reference_text(library.Reference { project: a.project.id, page }))) } }
+
+/// The reference to frames and layers of the page, "" for none.
+pub fn design_reference(a: App, ids: Vec<str>) -> str {
+    let items: Vec<str> = []
+    for id in ids {
+        let frame = frame_of_node(a, id)
+        if design_at(a, frame).is_none() { continue }
+        items.push(if is_root(a, id) { "$frame" } else { id.clone() })
+    }
+    if items.len() == 0 { "" } else { library.reference_text(library.Reference { project: a.project.id, page: a.page, items: move items }) }
+}
+
+/// Says it was copied: at the pointer over the canvas, else under the last layer selected.
+pub fn show_copied(mut a: App) needs { Host } {
+    if a.pointer_inside {
+        a.copied = Copied { at: a.pointer, shown_at: a.clock.time }
+    } else if a.selection.len() > 0 {
+        let last = a.selection[a.selection.len() - 1].clone()
+        let rect = render.node_world_rect(mut a.c, last) ?? NO_RECT
+        a.copied = Copied { at: screen_of(a, rect[0], rect[1] + rect[3]), shown_at: a.clock.time }
+    }
+}
+
+/// Copies the selection and deletes it, but for frames other frames place: those stay until a paste moves them.
+pub fn cut_selection(mut a: App) needs { Host } {
+    if a.selection.len() == 0 { return }
+    let cut = copy_selection(mut a)
+    let users: Vec<i64> = match try library.users_of(a.designs, mut a.db, cut) {
+        .Ok(found) => found.clone(),
+        .Err(e) => {
+            toast_failed(mut a, e, "Can't cut")
+            return
+        },
+    }
+    let placed: Vec<i64> = []
+    for user in users {
+        let at = design_at(a, user) ?? { continue }
+        if library.read_design(mut a.designs, mut a.db, at) { for file in design.uses(a.designs.doc(at)) { placed.push(file) } }
+    }
+    a.clip.cut = [id for id in cut if placed.contains(id)]
+
+    if a.clip.cut.len() > 0 {
+        let kept = [id.clone() for id in a.selection if !a.clip.cut.contains(frame_of_node(a, id))]
+        select_only(mut a, move kept)
+        if design_at(a, a.clip.cut[0]) is .Some(at) { toast(mut a, "${a.designs.frames[at].name} is placed in other frames, so it moves when you paste") }
+    }
+    if a.selection.len() > 0 { delete_selection(mut a) }
+}
+
+/// Pastes what's on the clipboard, in the text being edited or on the page.
+pub fn paste(mut a: App, pasted: PasteIn) needs { Host } {
+    if a.c.text_edit.active {
+        if !link_paste(mut a, pasted.text) { type_text(mut a, pasted.text) }
+        a.clock.caret_time = a.clock.time
+        return
+    }
+    if !page_writable(mut a) { return }
+
+    if pasted.files.len() > 0 {
+        let pictures = install_font_files(mut a, pasted.files)
+        let images = read_image_files(mut a, pictures)
+        paste_images(mut a, images)
+    } else if a.clip.frames.len() > 0 && pasted.text == a.clip.text {
+        paste_frames(mut a)
+    } else if pasted.image.len() > 0 {
+        paste_images(mut a, [library.ImageIn { name: "Image", bytes: pasted.image.clone() }])
+    } else if library.reference_parse(pasted.text) is .Some(reference) {
+        paste_reference(mut a, reference, pasted.text)
+    } else {
+        paste_note(mut a, pasted.text)
+    }
+}
+
+/// Pastes the frames a copied reference names, read from the database, as if they were copied in the app. A reference
+/// to a page or a layer pastes nothing.
+priv fn paste_reference(mut a: App, reference: library.Reference, text: str) needs { Host } {
+    let ids: Vec<i64> = []
+    let project = reference.project
+    for item in reference.items {
+        if library.reference_is_layer(item) { return }
+        let id = library.reference_item_frame(item) ?? { continue }
+        ids.push(id)
+        if project == 0 { if (try db.frame_place(mut a.db, id)) is .Ok(place) { project = place.0 } }
+    }
+    if ids.len() == 0 { return }
+    // Frames that are all gone have no project; pasting then says they're gone.
+    if project == 0 { project = a.project.id }
+
+    let frames: Vec<ClipFrame> = []
+    if project == a.project.id { frames = clip_read(mut a.designs, mut a.db, ids) } else {
+        let designs = library.load_designs(mut a.db, a.env, project)
+        frames = clip_read(mut designs, mut a.db, ids)
+    }
+    if frames.len() == 0 {
+        toast(mut a, if ids.len() == 1 { "The copied frame no longer exists" } else { "The copied frames no longer exist" })
+        return
+    }
+    if frames.len() < ids.len() { toast(mut a, "Some copied frames no longer exist") }
+    clip_fill(mut a, project, move frames, text)
+    paste_frames(mut a)
+}
+
+priv fn clip_read(mut designs: library.Designs, mut c: db.Conn, ids: Vec<i64>) -> Vec<ClipFrame> needs { Host } {
+    let frames: Vec<ClipFrame> = []
+    for id in ids {
+        let at = library.find_design(designs, id) ?? { continue }
+        if library.read_design(mut designs, mut c, at) { frames.push(clip_frame(mut designs, mut c, at)) }
+    }
+    frames
+}
+
+/// Pastes the copied frames as new frames, placing each other as the originals did. A frame cut while placed moves
+/// instead, keeping its id. From another project, instances of frames left there are detached; moving a frame out of
+/// one asks first, as it detaches it there.
+priv fn paste_frames(mut a: App) needs { Host } {
+    let project = a.clip.project
+    let moving = cut_frames(mut a)
+    if project == a.project.id || moving.len() == 0 {
+        paste_clip(mut a)
+        return
+    }
+    let names = [frame.name.clone() for frame in a.clip.frames if moving.contains(frame.id)]
+    let source = library.new_designs(project, a.env)
+    match try library.users_of(source, mut a.db, moving) {
+        .Ok(users) => ask(mut a, .MoveFrames { project, names: std.text.join(names, ", "), users: users.len() }),
+        .Err(e) => toast_failed(mut a, e, "Can't move"),
+    }
+}
+
+/// The frames cut while placed that still exist, to move.
+priv fn cut_frames(mut a: App) -> Vec<i64> needs { Host } {
+    let ids: Vec<i64> = []
+    for id in a.clip.cut.clone() { if (try db.frame_place(mut a.db, id)) is .Ok(place) { if place.0 == a.clip.project { ids.push(id) } } }
+    ids
+}
+
+/// How far from where they were the copied frames land.
+priv fn clip_offset(mut a: App) -> [f64; 2] {
+    let all = render.Span4 { x0: std.f64.INFINITY, y0: std.f64.INFINITY, x1: -std.f64.INFINITY, y1: -std.f64.INFINITY }
+    let on_this_page = false
+    for frame in a.clip.frames {
+        all = render.span_union(all, render.Span4 { x0: frame.x, y0: frame.y, x1: frame.x + frame.w, y1: frame.y + frame.h })
+        if on_page(a, frame.id) { on_this_page = true }
+    }
+
+    let point = paste_point(a)
+    if point.1 { return [(point.0[0] - all.x0).round(), (point.0[1] - all.y0).round()] }
+    if on_this_page {
+        a.clip.pastes += 1
+        return [a.clip.pastes.to_f64() * (all.x1 - all.x0 + IMAGE_GAP), 0.0]
+    }
+    let canvas = canvas_rect(a)
+    let from = world_at(a, canvas.x, canvas.y)
+    let to = world_at(a, canvas.x + canvas.w, canvas.y + canvas.h)
+    if all.x1 >= from[0] && all.x0 <= to[0] && all.y1 >= from[1] && all.y0 <= to[1] { return [0.0, 0.0] }
+    [(point.0[0] - (all.x0 + all.x1) / 2.0).round(), (point.0[1] - (all.y0 + all.y1) / 2.0).round()]
+}
+
+/// Pastes the copied frames, moving the cut ones.
+pub fn paste_clip(mut a: App) needs { Host } {
+    let offset = clip_offset(mut a)
+    end_text_edit(mut a)
+    let elsewhere = a.clip.project != a.project.id
+    let moving = cut_frames(mut a)
+    a.clip.cut = []
+    if elsewhere && moving.len() > 0 {
+        let failed = move_from_project(mut a, a.clip.project, moving, offset)
+        if failed != "" {
+            toast(mut a, "Can't move: $failed")
+            return
+        }
+    }
+
+    let picked: Vec<str> = []
+    let copies: Map<i64, i64> = Map.new()
+    let made: Vec<i64> = []
+    tx_begin(mut a)
+    for i in 0..a.clip.frames.len() {
+        let id = a.clip.frames[i].id
+        let x = a.clip.frames[i].x + offset[0]
+        let y = a.clip.frames[i].y + offset[1]
+        if moving.contains(id) {
+            if !elsewhere { move_to_page(mut a, id, a.page, x, y) }
+            copies.insert(id, id)
+            picked.push(frame_key(id))
+            continue
+        }
+        let copy = paste_frame(mut a, i, x, y) ?? { continue }
+        copies.insert(id, copy)
+        made.push(copy)
+        picked.push(frame_key(copy))
+    }
+    if (try place_copies(mut a, made, copies, elsewhere)) is .Err(error) { toast(mut a, error.message) }
+    tx_commit(mut a)
+    if picked.len() > 0 { select_only(mut a, move picked) }
+}
+
+priv fn paste_frame(mut a: App, i: u64, x: f64, y: f64) -> Option<i64> needs { Host } {
+    let start = library.NewDesign { stored: .Some(a.clip.frames[i].stored.clone()) }
+    if design_at(a, a.clip.frames[i].id) is .Some(at) {
+        let unchanged = a.designs.frames[at].rev == a.clip.frames[i].rev && a.designs.frames[at].read == .Read && !a.designs.frames[at].edited
+        if unchanged { start.doc = .Some(a.designs.frames[at].doc_cloned()) }
+    }
+    let name = a.clip.frames[i].name.clone()
+    match try library.new_design(mut a.designs, mut a.db, a.page, name, x, y, move start) {
+        .Ok(at) => {
+            let id = a.designs.frames[at].id
+            tx_made(mut a, id)
+            .Some(id)
+        },
+        .Err(error) => {
+            toast(mut a, error.message)
+            .None
+        },
+    }
+}
+
+/// Makes pasted frames place the copies pasted with them, as the originals placed each other. Pasted from another
+/// project, they get the layers of the frames left there.
+priv fn place_copies(mut a: App, made: Vec<i64>, copies: Map<i64, i64>, elsewhere: bool) needs { Host } fails { design.Error } {
+    for id in made {
+        let at = design_at(a, id) ?? { continue }
+        if !library.read_design(mut a.designs, mut a.db, at) { continue }
+        let renumbered = false
+        for file in design.uses(a.designs.doc(at)) { if copies.lookup(file) is .Some(copy) { if copy != file { renumbered = true } } }
+        if !renumbered { continue }
+        let doc = design.with_file_id(a.designs.env, a.designs.library, a.designs.doc(at), id, copies)?
+        library.set_doc(mut a.designs, at, move doc)
+    }
+    if !elsewhere { return }
+
+    let source = library.load_designs(mut a.db, a.env, a.clip.project)
+    for id in made {
+        let at = design_at(a, id) ?? { continue }
+        if !library.read_design(mut a.designs, mut a.db, at) { continue }
+        library.components_read(mut source, mut a.db, a.designs.doc(at).source)
+        for _ in 0..design.MAX_NODES {
+            let instance = library.foreign_instance(a.designs, a.designs.doc(at)) ?? { break }
+            match try design.detach(source.env, source.library, a.designs.doc(at), instance) {
+                .Ok(detached) => library.set_doc(mut a.designs, at, detached.doc.clone()),
+                .Err(error) => { fail design.Error { message: "frame ${design.quoted(a.designs.frames[at].name)}: detaching $instance: ${error.message}" } },
+            }
+        }
+    }
+}
+
+/// Moves a frame and the notes on it to a page, in the open change.
+priv fn move_to_page(mut a: App, id: i64, page: i64, x: f64, y: f64) needs { Host } {
+    let moved = design_at(a, id) ?? { return }
+    let dx = x - a.designs.frames[moved].x
+    let dy = y - a.designs.frames[moved].y
+    let position: i64 = 0
+    for frame in a.designs.frames { if frame.page == page && frame.id != id && frame.position >= position { position = frame.position + 1 } }
+
+    for other in [frame.id for frame in a.designs.frames if frame.id == id || frame.parent == id] {
+        tx_touch(mut a, other)
+        let at = design_at(a, other) ?? { continue }
+        a.designs.frames[at].x += dx
+        a.designs.frames[at].y += dy
+        if a.designs.frames[at].page != page {
+            a.designs.frames[at].page = page
+            a.designs.frames[at].position = position
+            position += 1
+        }
+    }
+}
+
+/// Moves frames of another project, and the notes on them, to the open page. The frames there that place them, and
+/// their own instances of frames left there, are detached. It can't be undone. Says what went wrong, "" for nothing.
+priv fn move_from_project(mut a: App, from: i64, ids: Vec<i64>, offset: [f64; 2]) -> str needs { Host } {
+    let source = library.load_designs(mut a.db, a.env, from)
+    let moving = [frame.id for frame in source.frames if ids.contains(frame.id) || ids.contains(frame.parent)]
+    let staying = [frame.id for frame in source.frames if !moving.contains(frame.id)]
+    let detaching = library.Detaching {}
+    let failed = try {
+        library.detach_users(mut source, mut a.db, ids, mut detaching)?
+        for id in moving {
+            let at = library.find_design(source, id) ?? { continue }
+            if library.read_design(mut source, mut a.db, at) { library.detach_placed(mut source, mut a.db, at, staying, mut detaching)? }
+        }
+        ""
+    } catch {
+        design.Error { message } => message,
+        e => library.cli_db_error(a.db, e),
+    }
+    if failed != "" { return failed }
+
+    let position: i64 = 0
+    for frame in a.designs.frames { if frame.page == a.page && frame.position >= position { position = frame.position + 1 } }
+    failed = try {
+        db.begin(mut a.db)?
+        ""
+    } catch { e => library.cli_db_error(a.db, e) }
+    if failed != "" { return failed }
+
+    let project = a.project.id
+    failed = try {
+        library.move_detached_arrows(source, mut a.db, detaching)?
+        let changed = library.detached_frames(mut source, detaching)
+        for id in moving {
+            db.arrow_delete_by_frame(mut a.db, id)?
+            let at = library.find_design(source, id) ?? { continue }
+            source.frames[at].page = a.page
+            source.frames[at].x += offset[0]
+            source.frames[at].y += offset[1]
+            source.frames[at].position = position
+            position += 1
+            if !changed.contains(at) { changed.push(at) }
+        }
+        library.save_designs(mut source, mut a.db, changed, [], moving)?
+        db.project_touch(mut a.db, project)?
+        db.commit(mut a.db)?
+        ""
+    } catch {
+        design.Error { message } => message,
+        e => library.cli_db_error(a.db, e),
+    }
+    if failed != "" { rollback(mut a) }
+    load_project_designs(mut a, project)
+    if failed == "" { page_frames(mut a) }
+    failed
+}

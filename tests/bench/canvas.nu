@@ -1,6 +1,6 @@
 #!/usr/bin/env nu
 # Frame times of the app itself on generated boards, compared like run.nu's (README.md).
-use ../../tools/lib.nu [repo collections rm-db]
+use ../../tools/lib.nu [repo rm-db]
 use lib.nu [out claim builds report]
 
 const here = path self .
@@ -48,27 +48,25 @@ const times = [
     [shown_ms 0.50 0.70 30]
 ]
 
+# The workspace folder of a tree: the root here, or blood/ in an older commit.
+def workspace-of [tree: string] {
+    if ($tree | path join workspace.blood | path exists) { $tree } else { $tree | path join blood }
+}
+
 def build [tree: string, bin: string] {
-    let flags = [
-        ...(collections $tree)
-        $"-out:($bin)"
-        -o:speed
-        -use-separate-modules
-        -minimum-os-version:15.0
-        -define:DUI_TEST=true
-        -define:DESIGNOBO_TRACE=true
-        # Off, as in the build that ships.
-        -define:THREAD_CHECKS=false
-        "-extra-linker-flags:-Wl,-no_warn_duplicate_libraries"
-    ]
-    ^odin build $"($tree)/src" ...$flags
+    let native = $tree | path join tools/blood-native.nu
+    if ($native | path exists) { ^$nu.current-exe --no-config-file $native }
+    cd (workspace-of $tree)
+    let built = ^blood build desktop.dev.main --release -o $bin | complete
+    if $built.exit_code != 0 { error make {msg: $"blood build desktop.dev.main failed\n($built.stdout)($built.stderr)"} }
 }
 
 # Each build seeds its own database, as their schemas may differ.
 def fixture [build: record] {
     let db = $"($out)/canvas/($build.name).db"
     rm-db $db
-    with-env {DESIGNOBO_DB: $db} { cd $repo; ^$build.bin seed | ignore }
+    cd $repo
+    ^$build.bin --db $db seed | ignore
 
     cd $boards
     open --raw board.sql | ^sqlite3 -bail $db
@@ -171,7 +169,9 @@ def read-trace [file: string] {
             mb: (($tick.column23 | into int) / 1048576)
         }
     }
-    {steps: $steps, ticks: $ticks}
+    # Blood's app writes these instead of ticks for the turns of its loop that do nothing.
+    let idle = $kinds.idle? | default [] | each {|line| {at: ($line.column1 | into float), cpu: ($line.column2 | into float), mb: (($line.column3 | into int) / 1048576)} }
+    {steps: $steps, ticks: $ticks, idle: $idle}
 }
 
 def round [places: int = 3] { math round -p $places }
@@ -214,11 +214,12 @@ def opening [trace: record] {
     let ticks = $trace.ticks | where end > $visit
     let drawn = $ticks | where visible > 0 and missing == 0 and end < $rest | get -o 0.end
     let resting = $ticks | where at >= $rest and at < $rest + $rest_ms
+    let idle = $trace.idle | where at >= $rest and at < $rest + $rest_ms
     {
         first_ms: ($ticks.0.end - $visit | round 1)
         open_ms: (if $drawn != null { $drawn - $visit | round 1 })
-        rest_ms: ($resting.cpu | math sum | round 1)
-        memory_mb: ($resting.mb | math max | round 1)
+        rest_ms: ([0.0 ...$resting.cpu ...$idle.cpu] | math sum | round 1)
+        memory_mb: ([...$resting.mb ...$idle.mb] | math max | round 1)
     }
 }
 
@@ -226,7 +227,7 @@ def opening [trace: record] {
 def run-page [build: record, page: record, shots: any] {
     let dir = $"($out)/canvas"
     let db = $"($dir)/run.db"
-    let trace = $"($dir)/trace.tsv"
+    let trace = $"($dir)/trace-($build.name).tsv"
     let script = $"($dir)/steps"
     let writes = $"($dir)/writes.json"
     rm-db $db
@@ -236,15 +237,7 @@ def run-page [build: record, page: record, shots: any] {
 
     let frame = $page.target + 1
     let writer = job spawn { write-outside $db $trace $frame | to json | save --force $writes }
-    let vars = {
-        DESIGNOBO_DB: $db
-        DESIGNOBO_TRACE: $trace
-        DESIGNOBO_DO: $"@($script)"
-        DESIGNOBO_SIZE: "1728x1080"
-        DESIGNOBO_HZ: "120"
-        DESIGNOBO_FONTS: offline
-    }
-    let done = with-env $vars { ^$build.bin app | complete }
+    let done = ^$build.bin --db $db --trace $trace --do $"@($script)" --size 1728x1080 --hz 120 --offline-fonts app | complete
     if $done.exit_code != 0 or ($done.stdout | str contains "FAIL") {
         try { job kill $writer }
         print -e $"\n($page.name) failed\n($done.stdout)\n($done.stderr)"
@@ -307,7 +300,8 @@ def main [
 
     mkdir $"($out)/bin" $"($out)/shots" $"($out)/canvas"
     claim
-    let to_measure = builds $against canvas {|tree, bin| build $tree $bin }
+    let builder = {|tree, bin| build $tree $bin }
+    let to_measure = builds $against canvas $builder
     for build in $to_measure { fixture $build }
 
     if $shots {

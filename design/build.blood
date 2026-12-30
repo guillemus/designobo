@@ -1,0 +1,1039 @@
+namespace design
+
+// Building nodes from computed styles.
+
+@derive(Copy, Eq)
+pub enum PropGroup { Base, Layout, Paint, Text, Image, Clip }
+
+pub const FULLY_ROUND_RADIUS: f64 = 9999.0
+pub const IMAGE_FALLBACK_SIZE: f64 = 100.0
+
+pub fn group_of(prop: str, value: str) -> PropGroup {
+    if prop == "gap" || prop == "flex-flow" || (prop.starts_with("place-") && prop != "place-self") { return .Layout }
+    if is_text_prop(prop) || prop == "line-clamp" || prop == "text-overflow" { return .Text }
+    if prop == "display" { return if lower(value) is "flex" | "inline-flex" | "grid" | "inline-grid" { .Layout } else { .Base } }
+    if prop is "flex-direction" | "flex-wrap" | "row-gap" | "column-gap" | "align-items" | "justify-content" | "justify-items" | "align-content"
+        || prop.starts_with("padding") || prop.starts_with("grid-template") || prop.starts_with("grid-auto") {
+        return .Layout
+    }
+    if prop.starts_with("background") || prop.starts_with("border") || prop.starts_with("outline") || prop == "box-shadow" { return .Paint }
+    if prop.starts_with("object-") { return .Image }
+    if prop.starts_with("overflow") { return .Clip }
+    .Base
+}
+
+/// Whether a layout property means something on an image or an svg.
+priv fn fits_image(decl: Decl) -> bool {
+    decl.prop.starts_with("padding") || (decl.prop == "display" && !decl.value.contains("table"))
+}
+
+/// Reports properties that a node of this kind can't show. Text properties on leaves that aren't
+/// text are only reported when an agent targets the node directly.
+pub fn warn_inert(kind: Kind, decls: [Decl], mut scope: Scope, direct: bool) {
+    if scope.discard { return }
+    for decl in decls {
+        let value = keyword(decl)
+        if value is "none" | "normal" | "auto" | "initial" | "transparent" || is_zero(value) { continue }
+        let found = inert_problem(kind, decl, group_of(decl.prop, decl.value), direct)
+        if !found.0.is_empty() { warn(mut scope, decl.prop, decl.value, found.0, found.1) }
+    }
+}
+
+priv fn inert_problem(kind: Kind, decl: Decl, group: PropGroup, direct: bool) -> (str, str) {
+    match kind {
+        .Box(_) => if group == .Image { ("only applies to images", "") } else { ("", "") },
+        .Rect(_) => if group == .Layout || (group == .Text && direct) || group == .Image { ("has no effect on a rect", "") } else { ("", "") },
+        .Text(_) => if group == .Layout || group == .Paint || group == .Image {
+            (
+                "text nodes have no box to paint or lay out",
+                "put it on a box around the text (write_html replace with a div that holds the text)",
+            )
+        } else {
+            ("", "")
+        },
+        .Image(_) => if (group == .Layout && !fits_image(decl)) || (group == .Text && direct) { ("has no effect on an image", "") } else { ("", "") },
+        .Svg(_) => if (group == .Layout && !fits_image(decl)) || group == .Image {
+            ("has no effect on an svg", "put it on a box around the svg, or draw it inside the svg")
+        } else if group == .Text && direct && decl.prop != "color" {
+            ("has no effect on an svg", "")
+        } else {
+            ("", "")
+        },
+        // Other properties override the component's root.
+        .Instance(_) => ("", ""),
+    }
+}
+
+pub fn style_is_flex(style: Style) -> bool { style.display == "flex" || style.display == "inline-flex" }
+
+pub fn style_is_inline_level(style: Style) -> bool {
+    style.display is "inline" | "inline-block" | "inline-flex" | "inline-table" | "inline-grid"
+}
+
+const NO_SIDES: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+
+priv fn any_percent(lengths: [PercentLength; 4]) -> bool {
+    for length in lengths { if length.percent != 0.0 || length.px != 0.0 { return true } }
+    false
+}
+
+/// Whether a style has paint or spacing that a text node can't carry.
+pub fn style_has_box(style: Style) -> bool {
+    if style.padding != NO_SIDES || any_percent(style.percent_padding) || style.shadows.len() > 0 || !style.bg_image.is_empty()
+        || border_visible(style.outline) {
+        return true
+    }
+    if style.bg_color is .Some(color) { if color.a > 0 { return true } }
+    for side in style.border { if border_visible(side) { return true } }
+    false
+}
+
+priv fn raised(value: Option<f64>, border: f64) -> Option<f64> { value.map { move px => round2(px + border) } }
+
+pub fn percent_px(length: PercentLength, base: Option<f64>) -> Option<f64> {
+    base.map { move px => round2(length.px + length.percent * px / 100.0) }
+}
+
+pub fn apply_base(style: Style, mut base: Base, parent: ParentContext, mut scope: Scope) {
+    base.positioning = style.position
+    base.percents = Percents { inner: style.content_box && any_percent(style.percent_padding) }
+    let absolute = out_of_flow(base.positioning)
+
+    let has_offsets = any_percent(style.percent_insets)
+    for inset in style.insets { if inset.is_some() { has_offsets = true } }
+    if base.positioning == .Static && has_offsets {
+        warn(mut scope, "top/left/right/bottom", "", "offsets only move positioned nodes", "add position: relative or absolute, or use padding and gap")
+    }
+
+    apply_margin(style, mut base, parent)
+    // z-index only orders positioned boxes and the items of a flex box or grid.
+    base.z = if parent.flow && style.position == .Static { .None } else { style.z_index }
+    base.isolate = style.isolate
+    let no_margin = Margin {}
+    if parent.layout == .None && !absolute && base.margin != no_margin {
+        warn(mut scope, "margin", "", "margins have no effect on the frame itself", "use padding inside it")
+        base.margin = Margin {}
+    }
+    if parent.inline { base.margin.auto = [false, false, false, false] }
+
+    // The translate, rotate and scale properties join the transform list, which get_html writes
+    // back.
+    base.transforms = style_transforms(style)
+    base.origin = if base.transforms.len() > 0 { style.origin } else { .None }
+    base.perspective = style.perspective
+    base.perspective_origin = if base.perspective != 0.0 { style.perspective_origin } else { .None }
+    base.backface_hidden = style.backface_hidden
+    base.invisible = style.inherit.invisible
+    if parent.layout == .None && !absolute && base.transforms.len() > 0 {
+        warn(mut scope, "transform", "", "transforms have no effect on the frame itself", "move or resize the frame")
+        base.transforms = []
+        base.origin = .None
+    }
+
+    if base.positioning != .Static { apply_insets(style, mut base, parent) }
+
+    if style.width is .Some(width) {
+        base.w = width.size
+        base.min_content_w = width.min_content
+        base.max_content_w = width.max_content
+        // stretch fills the parent with the margins.
+        if width.stretch { base.w.offset = -(base.margin.px[1] + base.margin.px[3]) }
+    }
+    if style.height is .Some(height) {
+        base.h = height.size
+        if height.stretch { base.h.offset = -(base.margin.px[0] + base.margin.px[2]) }
+    }
+    for side in 0..2 {
+        let edge = style.text_edges[side]
+        base.text_trim[side] = if !style.text_trim[side] { .None } else if edge == .None { .Text } else { edge }
+    }
+
+    // A block container stacks its children like a flex column, but there vertical auto margins
+    // are 0 and a child of auto width spans the line before horizontal ones center or push it
+    // (margin: 0 auto with a max-width).
+    if parent.flow && !absolute {
+        base.margin.auto[0] = false
+        base.margin.auto[2] = false
+        if base.margin.auto[1] || base.margin.auto[3] {
+            if (style.justify_self ?? parent.align) == .Stretch && style.width.is_none() && base.w.mode == .Hug { base.w = SIZE_FILL }
+        }
+    }
+
+    let in_grid = parent.layout == .Grid && !absolute
+    let unplaced = GridPlace {}
+    if parent.layout == .Grid {
+        base.grid_column = style.grid_column
+        base.grid_row = style.grid_row
+        if in_grid { apply_cell(style, mut base, parent) }
+    } else if style.grid_column != unplaced || style.grid_row != unplaced {
+        warn(mut scope, "grid-column/grid-row", "", "only children of a grid are placed in its cells", "put display: grid on the parent")
+    }
+
+    let in_flex = !absolute && parent.layout != .None && !in_grid
+    base.grow = 0.0
+    base.basis = .None
+    base.shrink = .None
+    if in_flex && !parent.flow { apply_flex(style, mut base, parent) }
+    // A frame's root keeps its own, which count where it is placed as a component.
+    if parent.layout == .None && !absolute { base.shrink = style.shrink }
+    let grow = style.grow ?? 0.0
+    if grow > 0.0 && (!in_flex || parent.flow) {
+        warn(mut scope, "flex", css_format_number(grow), "only children of a flex parent can grow", "set a width or height")
+    }
+
+    apply_alignment(style, mut base, parent)
+
+    // A block container lets a child overflow where a flex column would shrink it, which only one
+    // with a set height or that clips can.
+    let set_h = base.h.mode != .Hug || base.aspect > 0.0 || style.min_h.is_some()
+    if in_flex && parent.flow && base.shrink.is_none() && (set_h || style_clips(style)) { base.shrink = .Some(0.0) }
+
+    // min-width: 0 and min-height: 0 are kept: they turn off a flex item's automatic minimum.
+    base.min_w = style.min_w
+    base.max_w = style.max_w
+    base.min_w_pct = style.min_w_pct
+    base.max_w_pct = style.max_w_pct
+    base.min_w_offset = style.min_w_offset
+    base.max_w_offset = style.max_w_offset
+    base.min_h = style.min_h
+    base.max_h = style.max_h
+    base.content_limits = style.content_limits
+    base.percents.min_h = style.percent_min_h.percent
+    base.percents.max_h = style.percent_max_h.percent
+
+    if style.opacity is .Some(opacity) { if opacity < 1.0 { base.opacity = .Some(round4(opacity)) } }
+    apply_effects(style, mut base, mut scope)
+}
+
+priv fn apply_margin(style: Style, mut base: Base, parent: ParentContext) {
+    base.margin = style.margin
+    if base.positioning == .Absolute {
+        for side in 0..4 { if style.absolute_margins[side] is .Some(px) { base.margin.px[side] = px } }
+    }
+    for side in 0..4 {
+        let length = style.percent_margin[side]
+        if length.percent == 0.0 { continue }
+        if percent_px(length, edges_base(base, parent)) is .Some(px) {
+            base.margin.px[side] = px
+        } else {
+            base.margin.px[side] = length.px
+            base.percents.margin[side] = length.percent
+        }
+    }
+}
+
+priv fn apply_insets(style: Style, mut base: Base, parent: ParentContext) {
+    let border = NO_SIDES
+    let insets = style.insets
+    let absolute = out_of_flow(base.positioning)
+    let zero = PercentLength {}
+    if base.positioning == .Absolute {
+        border = parent.border
+        for side in 0..4 {
+            let inset = style.absolute_insets[side]
+            if inset.is_some() || style.percent_insets[side] != zero { insets[side] = inset }
+        }
+    }
+    // Those of a sticky box are of what scrolls it, and a grid item's of its cells.
+    let port_or_cells = base.positioning == .Sticky || (parent.layout == .Grid && !absolute)
+    for side in 0..4 {
+        let length = style.percent_insets[side]
+        if length.percent == 0.0 || (insets[side].is_some() && !port_or_cells) { continue }
+        insets[side] = .Some(length.px)
+        base.percents.inset[side] = length.percent
+    }
+    base.x = raised(insets[3], border[3])
+    base.y = raised(insets[0], border[0])
+    base.right = raised(insets[1], border[1])
+    base.bottom = raised(insets[2], border[2])
+}
+
+/// The alignment and margins of a grid item in its cells.
+priv fn apply_cell(style: Style, mut base: Base, parent: ParentContext) {
+    base.justify_self = style.justify_self
+    base.safe_justify_self = style.safe_justify_self
+    for side in 0..4 {
+        let length = style.percent_margin[side]
+        if length.percent == 0.0 { continue }
+        if percent_px(length, grid_cell_width(base, parent)) is .Some(px) {
+            base.margin.px[side] = px
+            base.percents.margin[side] = 0.0
+        }
+    }
+}
+
+/// The growth, basis and shrinking of a flex item.
+priv fn apply_flex(style: Style, mut base: Base, parent: ParentContext) {
+    let down = parent.layout == .Column
+    let main = if down { base.h } else { base.w }
+    let basis = style.basis
+    // The layout finds what a percentage basis is of when it isn't known here.
+    if basis is .Some(of) {
+        if of.mode == .Percent && of.px == 0.0 {
+            base.percents.basis = of.percent
+            basis = .Some(Size { mode: .Fixed, px: of.offset, offset: of.offset })
+        }
+    }
+
+    let grow = style.grow ?? 0.0
+    if grow > 0.0 {
+        base.basis = grow_basis(main, if down { style.height } else { style.width }, basis)
+        if basis.is_none() && base.basis.is_none() && main.mode == .Percent {
+            base.percents.basis = main.percent
+            base.basis = .Some(fixed(main.offset))
+        }
+        // A set size stays as the item's max-content contribution.
+        let fill = Size { mode: .Fill, px: if main.mode == .Fixed { main.px } else { 0.0 } }
+        if down { base.h = fill } else { base.w = fill }
+        if grow != 1.0 { base.grow = grow }
+    } else if basis is .Some(of) {
+        // The basis replaces the size while the line is resolved; the size still bounds the item's
+        // automatic minimum, as in CSS.
+        base.basis = .Some(if base.percents.basis > 0.0 { fixed(of.offset) } else if of.mode == .Hug { SIZE_HUG } else { fixed(of.px) })
+    }
+    if basis is .Some(of) { base.basis_min = of.mode == .Hug && style.basis_min } else { base.basis_min = false }
+    if style.shrink is .Some(shrink) { if shrink != 1.0 { base.shrink = .Some(shrink) } }
+}
+
+priv fn apply_alignment(style: Style, mut base: Base, parent: ParentContext) {
+    let absolute = out_of_flow(base.positioning)
+    let in_grid = parent.layout == .Grid && !absolute
+    let in_flex = !absolute && parent.layout != .None && !in_grid
+    base.align_self = style.align_self
+    base.safe_align_self = style.safe_align_self
+
+    // In a row, height: stretch is as tall as the line, whose height may come from the others.
+    if style.height is .Some(height) {
+        if height.stretch && in_flex && !parent.flow && parent.layout == .Row && !parent.wrap {
+            base.h = SIZE_HUG
+            base.align_self = .Some(.Stretch)
+        }
+    }
+    if style.align_self is .Some(align) {
+        if parent.wrap_back && style.self_physical { base.align_self = .Some(align_opposite(align)) }
+    }
+    if parent.flow {
+        // Blocks are placed along the line by justify-self, which only inline-level ones ignore.
+        base.align_self = if absolute { style.align_self } else if parent.inline { .None } else { style.justify_self }
+        if absolute { base.justify_self = style.justify_self }
+    }
+    let align_set = base.align_self.is_some()
+
+    // A grid stretches its items on both axes; one sized to its content keeps that size.
+    if in_grid {
+        let fits_w = (style.width ?? SizeSpec {}).fit_content
+        if fits_w && base.justify_self.is_none() && parent.justify_items == .Stretch { base.justify_self = .Some(.Start) }
+        let fits_h = (style.height ?? SizeSpec {}).fit_content
+        if fits_h && !align_set && parent.align == .Stretch { base.align_self = .Some(.Start) }
+        align_set = true
+    }
+    if !align_set && !absolute && parent.align == .Stretch {
+        let cross = if parent.layout == .Row { style.height } else { style.width }
+        if (cross ?? SizeSpec {}).fit_content {
+            base.align_self = .Some(.Start)
+            align_set = true
+        }
+    }
+    if !align_set && parent.inline && !absolute && parent.layout == .Column && base.w.mode != .Fixed {
+        base.align_self = .Some(match parent.inherit.typo.text_align { .Center => .Center, .Right => .End, _ => .Start })
+    }
+
+    if style.aspect is .Some(ratio) {
+        base.aspect = ratio
+        base.aspect_inner = style.content_box || style.aspect_auto
+        // With a ratio, a grid item's normal alignment keeps it: it takes its width, or its height's.
+        let stretched = base.w.mode == .Hug && (style.justify_self ?? parent.justify_items) == .Stretch
+        let has_align = style.align_self.is_some() || parent.align != .Stretch
+        if in_grid && (stretched || base.w.mode != .Hug) && !has_align && base.h.mode == .Hug { base.align_self = .Some(.Start) }
+        if in_grid && base.justify_self.is_none() && base.h.mode != .Hug && base.w.mode == .Hug && parent.justify_items == .Stretch {
+            base.justify_self = .Some(.Start)
+        }
+    }
+}
+
+priv fn apply_effects(style: Style, mut base: Base, mut scope: Scope) {
+    base.effects = style.effects.clone()
+    let mask = style.mask_image.trim()
+    if mask.is_empty() || lower(mask) == "none" { return }
+    if css_url(mask).is_some() {
+        warn(mut scope, "mask-image", mask, "masks take a gradient, not an image", "use an svg or a lucide icon in the colour you want")
+        return
+    }
+    let layer = BackgroundLayer {
+        size: style.mask_size.clone(),
+        position: style.mask_position.clone(),
+        repeat: style.mask_repeat.clone(),
+    }
+    let fill = image_fill(style, mask, layer, mut scope)
+    if fill is .Gradient(_) { base.effects.mask = move fill }
+}
+
+/// Whether an instance's prop joins the style of its component's root, instead of placing it.
+pub fn styles_root(prop: str, value: str) -> bool {
+    let bare: str = (cut_prefix(prop, "-webkit-") ?? prop).to_owned()
+    if bare is "filter" | "backdrop-filter" | "mix-blend-mode" | "clip-path" | "mask" | "mask-image" | "mask-size" | "mask-position"
+        | "mask-repeat" | "perspective" | "perspective-origin" | "box-sizing" | "list-style-type" | "list-style-position"
+        | "list-style-image" {
+        return true
+    }
+    for longhand in longhands_of(bare) { if longhand != bare && styles_root(longhand, "") { return true } }
+    group_of(bare, value) != .Base
+}
+
+/// Which sizes an instance's CSS sets; the others are its component's.
+pub fn instance_sized(style: Style, parent: ParentContext) -> (bool, bool) {
+    let flexes = style.basis.is_some() || (style.grow ?? 0.0) > 0.0
+    let grows = !out_of_flow(style.position) && parent.layout != .None && !parent.flow && flexes
+    let main_is_width = parent.layout != .Column
+    (style.width.is_some() || (grows && main_is_width), style.height.is_some() || (grows && !main_is_width))
+}
+
+pub fn apply_paint(style: Style, mut paint: Paint, size: Option<Dimensions>, mut scope: Scope) {
+    let current = style.inherit.typo.color
+    let fills: Vec<Fill> = []
+    let blank = Paint {}
+    paint.fill_clips = blank.fill_clips
+    paint.fill_origins = blank.fill_origins
+    let clips = split_top(style.bg_clip, ',')
+    let origins = split_top(style.bg_origin, ',')
+    let color_layer: u64 = 0
+    if !style.bg_image.trim_view().is_empty() {
+        let images = split_top(style.bg_image, ',')
+        let sizes = split_top(style.bg_size, ',')
+        let positions = split_top(style.bg_position, ',')
+        let repeats = split_top(style.bg_repeat, ',')
+        let positions_x = split_top(style.bg_position_x, ',')
+        let positions_y = split_top(style.bg_position_y, ',')
+        if images.len() > MAX_FILLS {
+            warn(mut scope, "background-image", style.bg_image.trim(), "backgrounds keep at most $MAX_FILLS layers; the top ones were kept", "")
+        }
+        for i in 0..std.num.min(images.len(), MAX_FILLS) {
+            if lower(images[i]) == "none" { continue }
+            let layer = BackgroundLayer {
+                size: cycled(sizes, i),
+                position: cycled(positions, i),
+                repeat: cycled(repeats, i),
+                x: cycled(positions_x, i),
+                y: cycled(positions_y, i),
+            }
+            let fill = image_fill(style, images[i].to_owned(), layer, mut scope)
+            if fill is .None { continue }
+            paint.fill_clips[fills.len()] = background_clip(cycled(clips, i))
+            paint.fill_origins[fills.len()] = background_origin(cycled(origins, i))
+            fills.push(move fill)
+        }
+        color_layer = std.num.max(images.len(), 1) - 1
+    }
+
+    paint.bg_clip = background_clip(cycled(clips, color_layer))
+    paint.under = Color {}
+    let color = style.bg_color ?? Color {}
+    if color.a > 0 {
+        if fills.len() > 0 {
+            paint.under = color
+        } else {
+            paint.fill_clips[0] = paint.bg_clip
+            fills.push(.Solid(color))
+        }
+    }
+    fills.reverse()
+    paint.fill = fills.pop() ?? Fill.None
+    fills.reverse()
+    paint.layers = move fills
+
+    paint.stroke = style_stroke(style, current, mut scope)
+    paint.outline = .None
+    let outline_in_stroke = if paint.stroke is .Some(stroke) { stroke.align != .Inside } else { false }
+    if border_visible(style.outline) && !outline_in_stroke {
+        paint.outline = .Some(Outline {
+            color: style.outline.color ?? current,
+            width: style.outline.width,
+            style: stroke_style(style.outline.style, "outline-style", mut scope),
+            offset: style.outline_offset,
+        })
+    }
+    let corners = style_corners(style, size, mut scope)
+    paint.radius = corners.px
+    paint.radius_y = corners.px_y
+    paint.radius_pct = corners.pct
+    paint.radius_pct_y = corners.pct_y
+    paint.shadows = style.shadows.clone()
+    paint.text_clip = style.bg_clip.contains("text")
+}
+
+priv fn background_clip(value: str) -> BackgroundClip { match value { "padding-box" => .PaddingBox, "content-box" => .ContentBox, _ => .BorderBox } }
+
+priv fn background_origin(value: str) -> BackgroundOrigin { match value { "border-box" => .BorderBox, "content-box" => .ContentBox, _ => .PaddingBox } }
+
+/// What background-size, -position and -repeat give one layer.
+pub struct BackgroundLayer {
+    pub size: str = ""
+    pub position: str = ""
+    pub repeat: str = ""
+    /// background-position-x and -y, which replace that side of position
+    pub x: str = ""
+    pub y: str = ""
+}
+
+priv fn layer_moves(layer: BackgroundLayer) -> bool { !layer.position.is_empty() || !layer.x.is_empty() || !layer.y.is_empty() }
+
+/// A layer's background_position with what replaces one side of it.
+priv fn layer_position(layer: BackgroundLayer, lengths: Lengths) -> Option<Placed> {
+    let placed = Placed { fraction: [0.0, 0.0], offset: [0.0, 0.0] }
+    if !layer.position.is_empty() { placed = background_position(layer.position, lengths) ?? { return .None } }
+    // With the edge offset form, as in right 5px, the other side comes with its keyword too.
+    if !layer.x.is_empty() {
+        let side = background_position("${layer.x} center", lengths) ?? { return .None }
+        placed.fraction[0] = side.fraction[0]
+        placed.offset[0] = side.offset[0]
+    }
+    if !layer.y.is_empty() {
+        let side = background_position("center ${layer.y}", lengths) ?? { return .None }
+        placed.fraction[1] = side.fraction[1]
+        placed.offset[1] = side.offset[1]
+    }
+    .Some(placed)
+}
+
+/// A list's value for layer i: CSS repeats a short list for the layers past its end.
+priv fn cycled(values: [view str], i: u64) -> str { if values.len() == 0 { "" } else { values[i % values.len()].to_owned() } }
+
+pub fn image_fill(style: Style, value: str, layer: BackgroundLayer, mut scope: Scope) -> Fill {
+    let font_size = style.inherit.typo.font_size
+    let repeat = background_repeat(layer.repeat, mut scope)
+    if css_url(value) is .Some(src) {
+        let fill = ImageFill { src: src.to_owned(), repeat }
+        match layer.size {
+            "cover" => {},
+            "contain" => { fill.fit = .Contain },
+            "100% 100%" => { fill.fit = .Fill },
+            _ => if background_size(layer.size, font_size) is .Some(size) {
+                fill.sized = true
+                fill.size = size.0
+                fill.size_pct = size.1
+            } else {
+                warn(mut scope, "background-size", layer.size, "use cover, contain, auto, or one or two lengths or percentages; cover was used", "")
+            },
+        }
+        if layer_moves(layer) {
+            if layer_position(layer, Lengths { font_size }) is .Some(placed) {
+                fill.position = placed.fraction
+                fill.offset = placed.offset
+            } else {
+                warn(mut scope, "background-position", layer.position, "use keywords, percentages or lengths, such as right 12px center; the top left corner was used", "")
+            }
+        }
+        check_image_url(fill.src, "background-image", mut scope)
+        return .Image(move fill)
+    }
+
+    let .Some(read) = parse_gradient(value, style.inherit.typo.color, font_size) else {
+        warn(mut scope, "background-image", value, "unsupported background, ignored", "use a colour, a linear-, radial- or conic-gradient(), or url()")
+        return .None
+    }
+    if !read.1.is_empty() { warn(mut scope, "background-image", value, read.1, "") }
+    let gradient = read.0.clone()
+    gradient.tile.repeat = repeat
+    gradient.tile.position = [Length { percent: true }, Length { percent: true }]
+    if !(layer.size is "" | "auto" | "auto auto" | "cover" | "contain" | "100% 100%") {
+        if background_size(layer.size, font_size) is .Some(size) {
+            gradient.tile.sized = true
+            gradient.tile.size = size.0
+            gradient.tile.size_pct = size.1
+        } else {
+            warn(mut scope, "background-size", layer.size, "use auto, or one or two lengths or percentages; auto was used", "")
+        }
+    }
+    if layer_moves(layer) {
+        if layer_position(layer, Lengths { font_size }) is .Some(placed) {
+            for axis in 0..2 {
+                if placed.fraction[axis] == 0.0 && placed.offset[axis] != 0.0 {
+                    gradient.tile.position[axis] = Length { value: placed.offset[axis] }
+                } else {
+                    gradient.tile.position[axis] = Length { value: placed.fraction[axis] * 100.0, percent: true }
+                    gradient.tile.offset[axis] = placed.offset[axis]
+                }
+            }
+        } else {
+            warn(mut scope, "background-position", layer.position, "use one or two keywords, percentages or lengths; the top left corner was used", "")
+        }
+    }
+    .Gradient(move gradient)
+}
+
+priv fn background_repeat(value: str, mut scope: Scope) -> [bool; 2] {
+    match value {
+        "" | "repeat" | "repeat repeat" => {},
+        "no-repeat" | "no-repeat no-repeat" => { return [false, false] },
+        "repeat-x" | "repeat no-repeat" => { return [true, false] },
+        "repeat-y" | "no-repeat repeat" => { return [false, true] },
+        _ => warn(mut scope, "background-repeat", value, "only repeat, repeat-x, repeat-y and no-repeat are supported; repeat was used", ""),
+    }
+    [true, true]
+}
+
+pub fn check_image_url(src: str, prop: str, mut scope: Scope) {
+    let lowered = lower(src)
+    for prefix in ["https://", "http://", "data:image/", "image:", "/"] { if lowered.starts_with(prefix) { return } }
+    warn(mut scope, prop, src, "images need an absolute path or URL", "use an absolute file path, or add the image with add-image")
+}
+
+priv fn style_stroke(style: Style, current: Color, mut scope: Scope) -> Option<Stroke> {
+    let widths = NO_SIDES
+    let colors = [current, current, current, current]
+    let styles: [StrokeStyle; 4] = [.Solid, .Solid, .Solid, .Solid]
+    let first: Option<u64> = .None
+    let styled: Option<u64> = .None
+    for i in 0..4 {
+        let side = style.border[i]
+        if side.width > 0.0 && side.style.is_empty() {
+            warn(mut scope, "border-${SIDES[i]}", css_px(side.width), "a border without a style draws nothing in CSS", "add a style, such as 1px solid #e5e7eb")
+        }
+        colors[i] = side.color ?? current
+        if border_has_style(side) && styled.is_none() { styled = .Some(i) }
+        if !border_visible(side) { continue }
+        if first.is_none() { first = .Some(i) }
+        widths[i] = side.width
+        styles[i] = stroke_style(side.style, "border-style", mut scope)
+    }
+
+    if first is .Some(at) {
+        let stroke = Stroke { color: colors[at], width: widths, style: styles[at] }
+        for i in 0..4 {
+            if widths[i] <= 0.0 { continue }
+            if colors[i] != colors[at] { stroke.side_colors = .Some(colors) }
+            if styles[i] != styles[at] { stroke.side_styles = .Some(styles) }
+        }
+        return .Some(stroke)
+    }
+    // A styled border with no width yet keeps its colour and style for a later style to give it one.
+    if styled is .Some(i) {
+        return .Some(Stroke { color: colors[i], style: stroke_style(style.border[i].style, "border-style", mut scope) })
+    }
+
+    // An outline at offset 0 or -width/2 is the stroke, drawn outside or centred; any other is
+    // Paint.outline, as are those of more than one ring.
+    let outline = style.outline
+    if !border_visible(outline) || outline.style is "double" | "groove" | "ridge" | "inset" | "outset" { return .None }
+    let width = outline.width
+    if style.outline_offset != 0.0 && style.outline_offset != -width / 2.0 { return .None }
+    .Some(Stroke {
+        color: outline.color ?? current,
+        width: [width, width, width, width],
+        align: if style.outline_offset == 0.0 { .Outside } else { .Center },
+        style: stroke_style(outline.style, "outline-style", mut scope),
+    })
+}
+
+pub fn stroke_style(style: str, prop: str, mut scope: Scope) -> StrokeStyle {
+    match style {
+        "solid" => .Solid,
+        "dashed" => .Dashed,
+        "dotted" => .Dotted,
+        "double" => .Double,
+        "groove" => .Groove,
+        "ridge" => .Ridge,
+        "inset" => .Inset,
+        "outset" => .Outset,
+        _ => {
+            warn(mut scope, prop, style, "not a border style; drawn solid", "")
+            .Solid
+        },
+    }
+}
+
+/// Corner radii: px and percentages, and the vertical ones when they differ.
+priv struct CornerRadii {
+    px: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    px_y: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    pct: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    pct_y: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+}
+
+priv fn style_corners(style: Style, size: Option<Dimensions>, mut scope: Scope) -> CornerRadii {
+    let out = CornerRadii {}
+    let elliptical = false
+    let font_size = style.inherit.typo.font_size
+    for i in 0..4 {
+        let raw = style.radius[i].clone()
+        if raw.is_empty() { continue }
+        let parts: Vec<str> = split_top(raw, ' ').map { part => part.to_owned() }
+        if parts.len() == 0 || parts.len() > 2 {
+            warn(mut scope, "border-radius", raw, "unsupported value, ignored", "use px")
+            continue
+        }
+        let last = parts.len() - 1
+
+        if raw.contains("%") {
+            let x = corner_length(font_size, parts[0], mut scope)
+            let y = corner_length(font_size, parts[last], mut scope)
+            let zero = PercentLength {}
+            let across = x ?? zero
+            let down = y ?? zero
+            if across == zero || down == zero { continue }
+            out.px[i] = across.px
+            out.pct[i] = across.percent
+            if across != down {
+                out.px_y[i] = down.px
+                out.pct_y[i] = down.percent
+            }
+            continue
+        }
+
+        let x = corner_px(font_size, parts[0], mut scope)
+        let y = if last > 0 { corner_px(font_size, parts[last], mut scope) } else { x }
+        let across = x ?? 0.0
+        let down = y ?? 0.0
+        if across <= 0.0 || down <= 0.0 { continue }
+        out.px[i] = across
+        if across != down {
+            out.px_y[i] = down
+            elliptical = true
+        }
+    }
+    if !elliptical { return out }
+
+    for i in 0..4 {
+        if out.px_y[i] == 0.0 && out.pct_y[i] == 0.0 {
+            out.px_y[i] = out.px[i]
+            out.pct_y[i] = out.pct[i]
+        }
+    }
+    if out.pct != NO_SIDES || out.pct_y != NO_SIDES { return out }
+
+    if size is .Some(box) {
+        let factor = 1.0
+        let sums = [out.px[0] + out.px[1], out.px_y[1] + out.px_y[2], out.px[2] + out.px[3], out.px_y[3] + out.px_y[0]]
+        for side in 0..4 {
+            let room = if side % 2 == 0 { box.w } else { box.h }
+            if sums[side] > room && sums[side] > 0.0 { factor = std.f64.min(factor, room / sums[side]) }
+        }
+        if factor < 1.0 {
+            for i in 0..4 {
+                out.px[i] = round2(out.px[i] * factor)
+                out.px_y[i] = round2(out.px_y[i] * factor)
+            }
+        }
+    }
+    out
+}
+
+/// A corner's radius on one axis: px, a percentage of the box, or both in calc().
+priv fn corner_length(font_size: f64, raw: str, mut scope: Scope) -> Option<PercentLength> {
+    let lengths = Lengths { font_size }
+    if is_percent(raw) is .Some(percent) { return .Some(PercentLength { percent: std.f64.max(percent, 0.0) }) }
+    if raw.starts_with("calc(") {
+        if eval_math(raw, lengths.viewport, .None, .Some(lengths)) is .Some(result) {
+            return .Some(PercentLength { percent: round4(result.percent), px: round2(result.value) })
+        }
+    }
+    corner_px(font_size, raw, mut scope).map { move px => PercentLength { px } }
+}
+
+priv fn corner_px(font_size: f64, raw: str, mut scope: Scope) -> Option<f64> {
+    let .Some(px) = lengths_px(Lengths { font_size }, raw) else {
+        warn(mut scope, "border-radius", raw, "unsupported value, ignored", "use px")
+        return .None
+    }
+    .Some(std.f64.max(px, 0.0))
+}
+
+pub fn apply_box(style: Style, mut base: Base, mut box: BoxNode, parent: ParentContext, mut scope: Scope) {
+    apply_base(style, mut base, parent, mut scope)
+
+    let flex = style_is_flex(style)
+    let grid = style_is_grid(style)
+    box.layout = if grid { .Grid } else if flex && style.direction != .Column { .Row } else { .Column }
+    box.align = style.align ?? .Stretch
+    box.justify = style.justify ?? .Start
+    box.grid = Grid {}
+    if !flex && !grid {
+        // A block container only takes align-content, and puts everything it holds together. Its
+        // blocks go along the line as justify-items says.
+        box.align = style.justify_items ?? .Stretch
+        box.justify = match style.align_content ?? .Start { .Center | .SpaceAround | .SpaceEvenly => .Center, .End => .End, _ => .Start }
+    }
+    if grid {
+        apply_grid(style, mut box)
+    } else if style.align_content is .Some(content) {
+        // A wrapping box places its lines like a grid its rows; without align-content they stretch.
+        if style.wrap && flex {
+            let back = style.wrap_back && style.content_physical
+            box.grid.align_content = .Some(if back { justify_opposite(content) } else { content })
+        }
+    }
+
+    box.wrap = style.wrap && flex
+    box.wrap_back = style.wrap_back && box.wrap
+    box.reversed = style.reversed && flex
+    box.safe_justify = style.safe_justify
+    box.safe_content = style.safe_content
+    box.safe_align = style.safe_align
+
+    let row_gap = style.row_gap ?? 0.0
+    let column_gap = style.column_gap ?? 0.0
+    if box.layout == .Row {
+        box.gap = column_gap
+        if box.wrap && row_gap != column_gap { box.grid.row_gap = .Some(row_gap) }
+    } else if box.layout == .Column {
+        // A block container has no gaps.
+        if flex { box.gap = row_gap }
+        if box.wrap && row_gap != column_gap { box.grid.row_gap = .Some(column_gap) }
+    }
+    if flex || grid { base.percents.gap = style.percent_gap }
+    if box.layout == .Column && style.justify_side { box.justify = .Start }
+    if box.reversed && style.justify_physical { box.justify = justify_opposite(box.justify) }
+    if box.wrap_back && style.align_physical { box.align = align_opposite(box.align) }
+
+    box.padding = padding_of(style, mut base, parent)
+    box.clip = style_clips(style)
+    box.clip_only = box.clip && !style.scroll[0] && !style.scroll[1]
+    box.clip_x = box.clip_only && !style.clip[1]
+    box.clip_y = box.clip_only && !style.clip[0]
+    box.text_style = style.text.clone()
+    apply_paint(style, mut box.paint, fixed_size(base), mut scope)
+
+    // Strokes take no layout space in the renderer, so a CSS border also pads the content.
+    box.padding = with_border(box.padding, box.paint)
+    if style.content_box { add_padding_to_sizes(mut base, box.padding, parent) }
+}
+
+pub fn with_border(padding: [f64; 4], paint: Paint) -> [f64; 4] {
+    let border = inside_stroke(paint)
+    [padding[0] + border[0], padding[1] + border[1], padding[2] + border[2], padding[3] + border[3]]
+}
+
+/// Turns box-sizing: content-box sizes into the border-box ones nodes have, by adding padding
+/// (border included) to every set size.
+pub fn add_padding_to_sizes(mut base: Base, padding: [f64; 4], parent: ParentContext) {
+    let extra_x = padding[1] + padding[3]
+    let extra_y = padding[0] + padding[2]
+    base.w = grown(base.w, extra_x)
+    base.h = grown(base.h, extra_y)
+    base.min_w = raised(base.min_w, extra_x)
+    base.max_w = raised(base.max_w, extra_x)
+    base.min_h = raised(base.min_h, extra_y)
+    base.max_h = raised(base.max_h, extra_y)
+    if base.min_w_pct > 0.0 { base.min_w_offset = round2(base.min_w_offset + extra_x) }
+    if base.max_w_pct > 0.0 { base.max_w_offset = round2(base.max_w_offset + extra_x) }
+    if base.basis is .Some(basis) {
+        if basis.mode == .Fixed {
+            let extra = if parent.layout == .Column { extra_y } else { extra_x }
+            base.basis = .Some(fixed(round2(basis.px + extra)))
+        }
+    }
+}
+
+priv fn grown(size: Size, extra: f64) -> Size {
+    let out = size
+    if size.mode == .Fixed || ((size.mode == .Percent || size.mode == .Fill) && size.px > 0.0) { out.px = round2(size.px + extra) }
+    if size.mode == .Percent {
+        out.offset = round2(size.offset + extra)
+        if size.lo > 0.0 { out.lo = round2(size.lo + extra) }
+        if size.hi > 0.0 { out.hi = round2(size.hi + extra) }
+    }
+    out
+}
+
+/// Reads background-size: a length or a fraction for each axis, and which are fractions.
+pub fn background_size(value: str, font_size: f64) -> Option<([f64; 2], [bool; 2])> {
+    let words = fields(value)
+    if words.len() > 2 { return .None }
+    let size = [0.0f64, 0.0]
+    let pct = [false, false]
+    for axis in 0..words.len() {
+        if words[axis] == "auto" { continue }
+        let percent = is_percent(words[axis]) ?? -1.0
+        if percent >= 0.0 {
+            size[axis] = percent / 100.0
+            pct[axis] = true
+            continue
+        }
+        let px = lengths_px(Lengths { font_size }, words[axis]) ?? { return .None }
+        if px < 0.0 { return .None }
+        size[axis] = px
+    }
+    .Some((size, pct))
+}
+
+priv fn grow_basis(main: Size, spec: Option<SizeSpec>, basis: Option<Size>) -> Option<Size> {
+    let size = basis ?? main
+    if basis.is_none() && main.mode == .Percent { if spec is .Some(own) { return own.px.map { move px => fixed(px) } } }
+    if size.mode == .Hug { return .Some(SIZE_HUG) }
+    if size.mode != .Fill && size.px > 0.0 { .Some(fixed(size.px)) } else { .None }
+}
+
+/// The width of a grid item's cells, what its percentages are of, when the grid knows it.
+pub fn grid_cell_width(base: Base, parent: ParentContext) -> Option<f64> {
+    if parent.layout != .Grid { return .None }
+    parent.grid.map { move cells => cells_width(cells, base.grid_column) }
+}
+
+pub fn clamp_limits(px: f64, low: Option<f64>, high: Option<f64>) -> f64 { std.f64.max(std.f64.min(px, high ?? px), low ?? 0.0) }
+
+/// An absolute box's width between its left and right insets, or else its height between top and
+/// bottom, when its parent's padding box is known.
+pub fn inset_sizes(base: Base, parent: ParentContext) -> (Option<f64>, Option<f64>) {
+    if parent.outer_w.is_some() && base.x.is_some() && base.right.is_some() {
+        let inner = (parent.outer_w ?? 0.0) - ((base.x ?? 0.0) - parent.border[3]) - ((base.right ?? 0.0) - parent.border[1])
+        return (.Some(std.f64.max(inner - base.margin.px[1] - base.margin.px[3], 0.0)), .None)
+    }
+    if parent.outer_h.is_some() && base.y.is_some() && base.bottom.is_some() {
+        let inner = (parent.outer_h ?? 0.0) - ((base.y ?? 0.0) - parent.border[0]) - ((base.bottom ?? 0.0) - parent.border[2])
+        return (.None, .Some(std.f64.max(inner - base.margin.px[0] - base.margin.px[2], 0.0)))
+    }
+    (.None, .None)
+}
+
+pub fn style_clips(style: Style) -> bool { style.clip[0] || style.clip[1] }
+
+pub fn apply_text(env: Env, style: Style, mut base: Base, mut text: TextNode, parent: ParentContext, mut scope: Scope) {
+    apply_base(style, mut base, parent, mut scope)
+    text.typography = inherited_typography(style.inherit)
+    text.transform = style.inherit.transform
+    text.own = own_props(style.text)
+    text.max_lines = style_max_lines(style)
+    text.no_wrap = style.nowrap && text.max_lines == 0
+    if style.ellipsis { check_ellipsis(style, true, mut scope) }
+    check_font_face(env.fonts, text.typography, mut scope)
+}
+
+/// The line limit the CSS asks for. As in browsers, text-overflow: ellipsis only truncates a text
+/// that doesn't wrap and clips its overflow.
+pub fn style_max_lines(style: Style) -> i64 {
+    if style.line_clamp > 0 { return style.line_clamp }
+    if style.ellipsis && style.nowrap && style_clips(style) { 1 } else { 0 }
+}
+
+/// Reports a text-overflow: ellipsis that truncates nothing.
+pub fn check_ellipsis(style: Style, is_text: bool, mut scope: Scope) {
+    let fix = "write white-space: nowrap; overflow: hidden; text-overflow: ellipsis on the text element itself"
+    if !is_text {
+        warn(mut scope, "text-overflow", "ellipsis", "only truncates the text of the element it is on, not the children of a box", fix)
+    } else if style.line_clamp == 0 && (!style.nowrap || !style_clips(style)) {
+        warn(mut scope, "text-overflow", "ellipsis", "needs white-space: nowrap and overflow: hidden on the same element, so it truncates nothing", fix)
+    }
+}
+
+/// `intrinsic` is the size its width and height attributes set.
+pub fn apply_image(mut style: Style, mut base: Base, mut image: ImageNode, parent: ParentContext, intrinsic: [Option<f64>; 2], mut scope: Scope) {
+    image.fit = style.fit ?? image_default_fit(image)
+    image.position = style.object_pos ?? [0.5, 0.5]
+    image.offset = style.object_offset
+    if image.natural.w > 0.0 && image.natural.h > 0.0 {
+        image_natural_base(mut style, mut base, parent, intrinsic, mut scope)
+    } else {
+        apply_base(style, mut base, parent, mut scope)
+        leaf_percent(style, mut base)
+        fix_leaf_size(mut base, intrinsic, style.aspect, known_width(base, parent), mut scope, IMAGE_FALLBACK_SIZE)
+    }
+    apply_paint(style, mut image.paint, fixed_size(base), mut scope)
+    image.padding = with_border(padding_of(style, mut base, parent), image.paint)
+    if style.content_box { add_padding_to_sizes(mut base, image.padding, parent) }
+}
+
+/// Places an image whose own size is known, which the layout sizes from it.
+pub fn image_natural_base(mut style: Style, mut base: Base, parent: ParentContext, intrinsic: [Option<f64>; 2], mut scope: Scope) {
+    let written = (style.aspect, style.width, style.height)
+    style.aspect = .None
+    if intrinsic[0] is .Some(width) { style.width = .Some(SizeSpec { size: fixed(width) }) }
+    if intrinsic[1] is .Some(height) { style.height = .Some(SizeSpec { size: fixed(height) }) }
+    apply_base(style, mut base, parent, mut scope)
+    style.aspect = written.0
+    style.width = written.1
+    style.height = written.2
+    base.aspect = if style.aspect_auto { 0.0 } else { style.aspect ?? 0.0 }
+    base.aspect_inner = style.content_box
+
+    // A block container or a grid doesn't stretch an image unless told to.
+    if out_of_flow(base.positioning) { return }
+    let in_grid = parent.layout == .Grid
+    if in_grid && base.justify_self.is_none() && base.w.mode == .Hug && parent.justify_items == .Stretch { base.justify_self = .Some(.Start) }
+    if ((in_grid && parent.align == .Stretch) || parent.flow) && base.align_self.is_none() { base.align_self = .Some(.Start) }
+}
+
+/// The width a node's percentages of margin and padding are of, when known: its grid cell's, its
+/// parent's padding box for an absolute one, else its parent's content box.
+pub fn edges_base(base: Base, parent: ParentContext) -> Option<f64> {
+    if base.positioning == .Fixed { return .Some(parent.viewport.w) }
+    if base.positioning == .Absolute { return parent.outer_w }
+    if parent.layout == .Grid { return grid_cell_width(base, parent) }
+    parent.inner_w
+}
+
+/// A style's padding in px. The percentages the layout has to work out go in base.percents.
+pub fn padding_of(style: Style, mut base: Base, parent: ParentContext) -> [f64; 4] {
+    let padding = style.padding
+    for side in 0..4 {
+        let length = style.percent_padding[side]
+        if length.percent == 0.0 { continue }
+        if percent_px(length, edges_base(base, parent)) is .Some(px) {
+            padding[side] = std.f64.max(px, 0.0)
+            base.percents.padding[side] = 0.0
+        } else {
+            padding[side] = length.px
+            base.percents.padding[side] = length.percent
+        }
+    }
+    padding
+}
+
+/// The object-fit CSS gives an image, and a video, which it doesn't stretch.
+pub fn image_default_fit(image: ImageNode) -> Fit { if image.video.is_empty() { .Fill } else { .Contain } }
+
+/// Turns the percentages of an image into px where its parent's size is known; the layout resolves
+/// the others.
+pub fn leaf_percent(style: Style, mut base: Base) {
+    if base.w.mode == .Percent { let width = style.width ?? SizeSpec {}
+        if width.px is .Some(px) { base.w = fixed(px) } }
+    if base.h.mode == .Percent { let height = style.height ?? SizeSpec {}
+        if height.px is .Some(px) { base.h = fixed(px) } }
+}
+
+/// Gives images, svgs and rects a size, which they need: the server can't measure their content.
+pub fn fix_leaf_size(mut base: Base, intrinsic: [Option<f64>; 2], aspect: Option<f64>, width: Option<f64>, mut scope: Scope, fallback: f64) {
+    let own_w = intrinsic[0] ?? 0.0
+    let own_h = intrinsic[1] ?? 0.0
+    if base.w.mode == .Hug && intrinsic[0].is_some() { base.w = fixed(own_w) }
+    if base.h.mode == .Hug && intrinsic[1].is_some() { base.h = fixed(own_h) }
+
+    let ratio = aspect
+    if ratio.is_none() && intrinsic[0].is_some() && own_h > 0.0 { ratio = .Some(own_w / own_h) }
+    if ratio is .Some(of) {
+        if base.w.mode == .Fixed && base.h.mode == .Hug { base.h = fixed(round2(base.w.px / of)) }
+        if base.h.mode == .Fixed && base.w.mode == .Hug { base.w = fixed(round2(base.h.px * of)) }
+        if width is .Some(known) { if base.w.mode == .Fill && base.h.mode == .Hug { base.h = fixed(round2(known / of)) } }
+        // With a percentage on one side, the layout makes the other from the ratio.
+        if (base.w.mode == .Percent && base.h.mode == .Hug) || (base.h.mode == .Percent && base.w.mode == .Hug) {
+            base.aspect = of
+            return
+        }
+    }
+    if base.w.mode != .Hug && base.h.mode != .Hug { return }
+    warn(
+        mut scope,
+        "width/height",
+        "",
+        "the size could not be determined; ${css_format_number(fallback)}px was used",
+        "set width and height in px, or width: 100% with aspect-ratio inside a parent of known width",
+    )
+    if base.w.mode == .Hug { base.w = fixed(fallback) }
+    if base.h.mode == .Hug { base.h = fixed(fallback) }
+}
+
+pub fn apply_rect(mut style: Style, mut base: Base, mut rect: RectNode, parent: ParentContext, mut scope: Scope, is_hr: bool) {
+    apply_base(style, mut base, parent, mut scope)
+    if base.w.mode == .Hug && base.aspect == 0.0 { base.w = SIZE_FILL }
+    if is_hr && base.h.mode == .Hug && style.bg_color.is_none() {
+        if border_visible(style.border[0]) {
+            base.h = fixed(style.border[0].width)
+            style.bg_color = .Some(style.border[0].color ?? style.inherit.typo.color)
+            style.border = [BorderSide {}, BorderSide {}, BorderSide {}, BorderSide {}]
+        } else if !style_has_box(style) {
+            base.h = fixed(1.0)
+            style.bg_color = .Some(Color { r: 229, g: 229, b: 229, a: 255 })
+        }
+    }
+    if base.h.mode == .Hug && base.aspect == 0.0 { base.h = fixed(0.0) }
+    apply_paint(style, mut rect.paint, fixed_size(base), mut scope)
+}

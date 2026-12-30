@@ -1,0 +1,870 @@
+/// The Metal calls gpu/*.blood makes, one function each: what to draw, and when, is decided there.
+/// Objects cross as u64 handles that own a reference, given back with dz_gpu_release.
+namespace gfx
+
+priv const INSTANCE_BUFFER: u64 = 14
+priv const INSTANCE_BYTES: u64 = 192
+
+extern service GpuFfi {
+    fn memcpy(dst: u64, src: u64, n: u64) -> u64 = "memcpy";
+    fn malloc(n: u64) -> u64 = "malloc";
+    fn free(p: u64) = "free";
+    fn os_atomic_add(amount: i64, ptr: u64) -> i64 = "OSAtomicAdd64";
+    fn mtl_create_default_device() -> u64 = "MTLCreateSystemDefaultDevice";
+
+    @c_symbol("dz_gpu_mark_dealloc")
+    fn mark_dealloc_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> ()>;
+
+    @objc_class("NSObject")
+    fn nsobject_cls() -> mac.Cls;
+    @objc("new")
+    fn new_obj(cls: mac.Cls) -> mac.Obj;
+    @objc_super("dealloc")
+    fn super_dealloc(obj: mac.Obj, cls: mac.Cls);
+
+    @objc("newCommandQueue")
+    fn device_new_queue(device: mac.Obj) -> Option<mac.Obj>;
+    @objc("newSharedEvent")
+    fn device_new_event(device: mac.Obj) -> Option<mac.Obj>;
+    @objc("newSamplerStateWithDescriptor:")
+    fn device_new_sampler(device: mac.Obj, desc: mac.Obj) -> Option<mac.Obj>;
+    @objc("newLibraryWithSource:options:error:")
+    fn device_new_library(device: mac.Obj, source: mac.Obj, options: Option<mac.Obj>, mut error: u64) -> Option<mac.Obj>;
+    @objc("newRenderPipelineStateWithDescriptor:error:")
+    fn device_new_render_pipeline(device: mac.Obj, desc: mac.Obj, mut error: u64) -> Option<mac.Obj>;
+    @objc("newComputePipelineStateWithFunction:error:")
+    fn device_new_compute_pipeline(device: mac.Obj, function: mac.Obj, mut error: u64) -> Option<mac.Obj>;
+    @objc("newBufferWithLength:options:")
+    fn device_new_buffer(device: mac.Obj, length: u64, options: u64) -> Option<mac.Obj>;
+    @objc("newTextureWithDescriptor:")
+    fn device_new_texture(device: mac.Obj, desc: mac.Obj) -> Option<mac.Obj>;
+    @objc("hasUnifiedMemory")
+    fn device_unified(device: mac.Obj) -> bool;
+    @objc("registryID")
+    fn device_registry_id(device: mac.Obj) -> u64;
+
+    @objc("signaledValue")
+    fn event_value(event: mac.Obj) -> u64;
+    @objc("waitUntilSignaledValue:timeoutMS:")
+    fn event_wait(event: mac.Obj, value: u64, ms: u64) -> bool;
+
+    @objc_class("MTLSamplerDescriptor")
+    fn sampler_desc_cls() -> mac.Cls;
+    @objc("setMinFilter:")
+    fn sampler_set_min(desc: mac.Obj, v: u64);
+    @objc("setMagFilter:")
+    fn sampler_set_mag(desc: mac.Obj, v: u64);
+    @objc("setMipFilter:")
+    fn sampler_set_mip(desc: mac.Obj, v: u64);
+    @objc("setLodMaxClamp:")
+    fn sampler_set_lod_max(desc: mac.Obj, v: f32);
+
+    @objc("newFunctionWithName:")
+    fn library_new_function(library: mac.Obj, name: mac.Obj) -> Option<mac.Obj>;
+    @objc("device")
+    fn library_device(library: mac.Obj) -> mac.Obj;
+
+    @objc_class("MTLRenderPipelineDescriptor")
+    fn pipeline_desc_cls() -> mac.Cls;
+    @objc("setVertexFunction:")
+    fn pipeline_set_vertex(desc: mac.Obj, function: mac.Obj);
+    @objc("setFragmentFunction:")
+    fn pipeline_set_fragment(desc: mac.Obj, function: mac.Obj);
+    @objc("setVertexDescriptor:")
+    fn pipeline_set_layout(desc: mac.Obj, layout: mac.Obj);
+    @objc("colorAttachments")
+    fn pipeline_color_attachments(desc: mac.Obj) -> mac.Obj;
+    @objc("objectAtIndexedSubscript:")
+    fn array_at(attachments: mac.Obj, index: u64) -> mac.Obj;
+    @objc("setPixelFormat:")
+    fn attachment_set_format(attachment: mac.Obj, format: u64);
+    @objc("setBlendingEnabled:")
+    fn attachment_set_blend(attachment: mac.Obj, on: bool);
+    @objc("setSourceRGBBlendFactor:")
+    fn attachment_set_src_rgb(attachment: mac.Obj, factor: u64);
+    @objc("setDestinationRGBBlendFactor:")
+    fn attachment_set_dst_rgb(attachment: mac.Obj, factor: u64);
+    @objc("setSourceAlphaBlendFactor:")
+    fn attachment_set_src_alpha(attachment: mac.Obj, factor: u64);
+    @objc("setDestinationAlphaBlendFactor:")
+    fn attachment_set_dst_alpha(attachment: mac.Obj, factor: u64);
+
+    @objc_class("MTLVertexDescriptor")
+    fn vertex_desc_cls() -> mac.Cls;
+    @objc("vertexDescriptor")
+    fn vertex_desc_new(cls: mac.Cls) -> mac.Obj;
+    @objc("attributes")
+    fn vertex_desc_attributes(desc: mac.Obj) -> mac.Obj;
+    @objc("layouts")
+    fn vertex_desc_layouts(desc: mac.Obj) -> mac.Obj;
+    @objc("setFormat:")
+    fn vertex_attr_set_format(attr: mac.Obj, format: u64);
+    @objc("setOffset:")
+    fn vertex_attr_set_offset(attr: mac.Obj, offset: u64);
+    @objc("setBufferIndex:")
+    fn vertex_attr_set_buffer(attr: mac.Obj, index: u64);
+    @objc("setStride:")
+    fn vertex_layout_set_stride(layout: mac.Obj, stride: u64);
+    @objc("setStepFunction:")
+    fn vertex_layout_set_step(layout: mac.Obj, step: u64);
+
+    @objc("length")
+    fn buffer_length(buffer: mac.Obj) -> u64;
+    @objc("contents")
+    fn buffer_contents(buffer: mac.Obj) -> u64;
+
+    @objc_class("MTLTextureDescriptor")
+    fn texture_desc_cls() -> mac.Cls;
+    @objc("setPixelFormat:")
+    fn texture_desc_set_format(desc: mac.Obj, format: u64);
+    @objc("setWidth:")
+    fn texture_desc_set_width(desc: mac.Obj, v: u64);
+    @objc("setHeight:")
+    fn texture_desc_set_height(desc: mac.Obj, v: u64);
+    @objc("setMipmapLevelCount:")
+    fn texture_desc_set_levels(desc: mac.Obj, v: u64);
+    @objc("setUsage:")
+    fn texture_desc_set_usage(desc: mac.Obj, v: u64);
+    @objc("setStorageMode:")
+    fn texture_desc_set_storage(desc: mac.Obj, v: u64);
+
+    @objc("newTextureViewWithPixelFormat:")
+    fn texture_new_view(texture: mac.Obj, format: u64) -> Option<mac.Obj>;
+    @objc("replaceRegion:mipmapLevel:withBytes:bytesPerRow:")
+    fn texture_replace_region(texture: mac.Obj, move area: mac.MtlRegion, level: u64, bytes: u64, row_bytes: u64);
+
+    @objc("commandBuffer")
+    fn queue_command_buffer(queue: mac.Obj) -> Option<mac.Obj>;
+    @objc("encodeSignalEvent:value:")
+    fn commands_signal(commands: mac.Obj, event: mac.Obj, value: u64);
+    @objc("commit")
+    fn commands_commit(commands: mac.Obj);
+    @objc("waitUntilCompleted")
+    fn commands_wait(commands: mac.Obj);
+    @objc("status")
+    fn commands_status(commands: mac.Obj) -> i64;
+    @objc("error")
+    fn commands_error(commands: mac.Obj) -> Option<mac.Obj>;
+    @objc("GPUEndTime")
+    fn commands_gpu_end(commands: mac.Obj) -> f64;
+    @objc("GPUStartTime")
+    fn commands_gpu_start(commands: mac.Obj) -> f64;
+    @objc("renderCommandEncoderWithDescriptor:")
+    fn commands_render_encoder(commands: mac.Obj, desc: mac.Obj) -> Option<mac.Obj>;
+    @objc("blitCommandEncoder")
+    fn commands_blit_encoder(commands: mac.Obj) -> Option<mac.Obj>;
+    @objc("computeCommandEncoder")
+    fn commands_compute_encoder(commands: mac.Obj) -> Option<mac.Obj>;
+
+    @objc_class("MTLRenderPassDescriptor")
+    fn pass_desc_cls() -> mac.Cls;
+    @objc("renderPassDescriptor")
+    fn pass_desc_new(cls: mac.Cls) -> mac.Obj;
+    @objc("setRenderTargetWidth:")
+    fn pass_desc_set_width(desc: mac.Obj, v: u64);
+    @objc("setRenderTargetHeight:")
+    fn pass_desc_set_height(desc: mac.Obj, v: u64);
+    @objc("colorAttachments")
+    fn pass_desc_color_attachments(desc: mac.Obj) -> mac.Obj;
+    @objc("setTexture:")
+    fn pass_attach_set_texture(attachment: mac.Obj, texture: mac.Obj);
+    @objc("setLevel:")
+    fn pass_attach_set_level(attachment: mac.Obj, level: u64);
+    @objc("setLoadAction:")
+    fn pass_attach_set_load(attachment: mac.Obj, action: u64);
+    @objc("setStoreAction:")
+    fn pass_attach_set_store(attachment: mac.Obj, action: u64);
+    @objc("setClearColor:")
+    fn pass_attach_set_clear(attachment: mac.Obj, move color: mac.MtlClearColor);
+
+    @objc("endEncoding")
+    fn encoder_end(encoder: mac.Obj);
+    @objc("setRenderPipelineState:")
+    fn encoder_set_pipeline(encoder: mac.Obj, pipeline: mac.Obj);
+    @objc("setVertexBuffer:offset:atIndex:")
+    fn encoder_set_vertex_buffer(encoder: mac.Obj, buffer: mac.Obj, offset: u64, index: u64);
+    @objc("setVertexBytes:length:atIndex:")
+    fn encoder_set_vertex_bytes(encoder: mac.Obj, bytes: u64, length: u64, index: u64);
+    @objc("setFragmentBuffer:offset:atIndex:")
+    fn encoder_set_fragment_buffer(encoder: mac.Obj, buffer: mac.Obj, offset: u64, index: u64);
+    @objc("setFragmentBytes:length:atIndex:")
+    fn encoder_set_fragment_bytes(encoder: mac.Obj, bytes: u64, length: u64, index: u64);
+    @objc("setFragmentSamplerState:atIndex:")
+    fn encoder_set_fragment_sampler(encoder: mac.Obj, sampler: mac.Obj, index: u64);
+    @objc("setFragmentTextures:withRange:")
+    fn encoder_set_fragment_textures(encoder: mac.Obj, textures: u64, move range: mac.NsRange);
+    @objc("setFragmentTexture:atIndex:")
+    fn encoder_set_fragment_texture(encoder: mac.Obj, texture: mac.Obj, index: u64);
+    @objc("setViewport:")
+    fn encoder_set_viewport(encoder: mac.Obj, move viewport: mac.MtlViewport);
+    @objc("setScissorRect:")
+    fn encoder_set_scissor(encoder: mac.Obj, move rect: mac.MtlScissorRect);
+    @objc("drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:")
+    fn encoder_draw(encoder: mac.Obj, kind: u64, start: u64, vertex_count: u64, instance_count: u64, base_instance: u64);
+
+    @objc("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:")
+    fn blit_copy(
+        encoder: mac.Obj,
+        from_texture: mac.Obj, source_slice: u64, source_level: u64,
+        move source_origin: mac.MtlOrigin, move source_size: mac.MtlSize,
+        to_texture: mac.Obj, destination_slice: u64, destination_level: u64,
+        move destination_origin: mac.MtlOrigin,
+    );
+
+    @objc("setComputePipelineState:")
+    fn compute_set_pipeline(encoder: mac.Obj, pipeline: mac.Obj);
+    @objc("setTexture:atIndex:")
+    fn compute_set_texture(encoder: mac.Obj, texture: mac.Obj, index: u64);
+    @objc("setBuffer:offset:atIndex:")
+    fn compute_set_buffer(encoder: mac.Obj, buffer: mac.Obj, offset: u64, index: u64);
+    @objc("setBytes:length:atIndex:")
+    fn compute_set_bytes(encoder: mac.Obj, bytes: u64, length: u64, index: u64);
+    @objc("dispatchThreadgroups:threadsPerThreadgroup:")
+    fn compute_dispatch(encoder: mac.Obj, move groups: mac.MtlSize, move threads: mac.MtlSize);
+}
+
+@c_fn("dz_gpu_mark_dealloc")
+pub fn dz_gpu_mark_dealloc(this: std.ffi.Ptr<u8>, cmd: mac.Sel) {
+    provide { std.Unsafe, mac.Runtime, GpuFfi } {
+        let self_obj = mac.obj_from(this.raw())
+        let cls = mac.Runtime.object_class(self_obj) ?? { return }
+        let iv = mac.Runtime.get_instance_variable(cls, std.ffi.cstr_static("_use")) ?? { return }
+        let use_addr = this.raw() + mac.Runtime.ivar_offset(iv).to_u64()
+        let use_raw = std.ffi.Ptr.from_raw<u64>(use_addr).read()
+        if use_raw == 0u64 { return }
+        let use_obj = mac.obj_from(use_raw)
+        let use_cls = mac.Runtime.object_class(use_obj) ?? { return }
+        let views_iv = mac.Runtime.get_instance_variable(use_cls, std.ffi.cstr_static("_views")) ?? { return }
+        let views_addr = use_raw + mac.Runtime.ivar_offset(views_iv).to_u64()
+        let _ = GpuFfi.os_atomic_add(-1, views_addr)
+        mac.release_obj(mac.obj_from(use_raw))
+        GpuFfi.super_dealloc(self_obj, mark_class())
+    }
+}
+
+priv fn use_class() -> mac.Cls needs { mac.Runtime, GpuFfi } {
+    if mac.Runtime.get_class(std.ffi.cstr_static("DzGpuUse")) is .Some(c) { return c }
+    mac.state_lock()
+    defer mac.state_unlock()
+    if mac.Runtime.get_class(std.ffi.cstr_static("DzGpuUse")) is .Some(c) { return c }
+    let sup = GpuFfi.nsobject_cls()
+    let b = mac.Runtime.allocate_pair(sup, std.ffi.cstr_static("DzGpuUse"), 0) ?? { return sup }
+    let _ = mac.Runtime.add_ivar(b, std.ffi.cstr_static("_views"), 8, 3, std.ffi.cstr_static("q"))
+    mac.Runtime.register_pair(b)
+    b
+}
+
+priv fn mark_class() -> mac.Cls needs { mac.Runtime, GpuFfi } {
+    if mac.Runtime.get_class(std.ffi.cstr_static("DzGpuViewMark")) is .Some(c) { return c }
+    mac.state_lock()
+    defer mac.state_unlock()
+    if mac.Runtime.get_class(std.ffi.cstr_static("DzGpuViewMark")) is .Some(c) { return c }
+    let sup = GpuFfi.nsobject_cls()
+    let b = mac.Runtime.allocate_pair(sup, std.ffi.cstr_static("DzGpuViewMark"), 0) ?? { return sup }
+    let _ = mac.Runtime.add_ivar(b, std.ffi.cstr_static("_use"), 8, 3, std.ffi.cstr_static("Q"))
+    let imp = GpuFfi.mark_dealloc_cb().raw()
+    let _ = mac.Runtime.add_method(b, mac.Runtime.sel_register(std.ffi.cstr_static("dealloc")), imp, std.ffi.cstr_static("v@:"))
+    mac.Runtime.register_pair(b)
+    b
+}
+
+priv fn read_u32(addr: u64) -> u32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u32>(addr).read() }
+priv fn read_u64(addr: u64) -> u64 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u64>(addr).read() }
+priv fn read_f32(addr: u64) -> f32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<f32>(addr).read() }
+priv fn write_u32(addr: u64, v: u32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(addr).write(v) }
+priv fn write_f32(addr: u64, v: f32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<f32>(addr).write(v) }
+
+priv fn print_error(prefix: str, error: u64) needs { mac.Runtime, mac.Foundation } {
+    if error == 0u64 { return }
+    let desc = mac.error_description(mac.obj_from(error))
+    mac.eprint("${prefix}${mac.nsstring_to_str(desc)}")
+}
+
+@export("dz_gpu_release")
+pub fn dz_gpu_release(handle: u64) {
+    provide { mac.Runtime } {
+        if handle != 0u64 { mac.release_obj(mac.obj_from(handle)) }
+    }
+}
+
+@export("dz_gpu_retain")
+pub fn dz_gpu_retain(handle: u64) -> u64 {
+    provide { mac.Runtime } {
+        if handle != 0u64 { mac.obj_raw(mac.retain_obj(mac.obj_from(handle))) } else { 0 }
+    }
+}
+
+@export("dz_gpu_device_new")
+pub fn dz_gpu_device_new() -> u64 {
+    provide { GpuFfi } { GpuFfi.mtl_create_default_device() }
+}
+
+@export("dz_gpu_device_unified")
+pub fn dz_gpu_device_unified(device: u64) -> u64 {
+    provide { GpuFfi } { if GpuFfi.device_unified(mac.obj_from(device)) { 1 } else { 0 } }
+}
+
+@export("dz_gpu_queue_new")
+pub fn dz_gpu_queue_new(device: u64) -> u64 {
+    provide { GpuFfi } {
+        let q = GpuFfi.device_new_queue(mac.obj_from(device)) ?? { return 0 }
+        mac.obj_raw(q)
+    }
+}
+
+@export("dz_gpu_event_new")
+pub fn dz_gpu_event_new(device: u64) -> u64 {
+    provide { GpuFfi } {
+        let e = GpuFfi.device_new_event(mac.obj_from(device)) ?? { return 0 }
+        mac.obj_raw(e)
+    }
+}
+
+@export("dz_gpu_event_value")
+pub fn dz_gpu_event_value(event: u64) -> u64 {
+    provide { GpuFfi } { GpuFfi.event_value(mac.obj_from(event)) }
+}
+
+@export("dz_gpu_event_wait")
+pub fn dz_gpu_event_wait(event: u64, value: u64, ms: u64) -> u64 {
+    provide { GpuFfi } { if GpuFfi.event_wait(mac.obj_from(event), value, ms) { 1 } else { 0 } }
+}
+
+@export("dz_gpu_sampler_new")
+pub fn dz_gpu_sampler_new(device: u64) -> u64 {
+    provide { mac.Runtime, GpuFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let info = GpuFfi.new_obj(GpuFfi.sampler_desc_cls())
+        defer mac.release_obj(info)
+        GpuFfi.sampler_set_min(info, 1)
+        GpuFfi.sampler_set_mag(info, 1)
+        GpuFfi.sampler_set_mip(info, 2)
+        GpuFfi.sampler_set_lod_max(info, 1000.0)
+        let made = GpuFfi.device_new_sampler(mac.obj_from(device), info) ?? { return 0 }
+        mac.obj_raw(made)
+    }
+}
+
+priv fn library_of(device: mac.Obj, source: str) -> Option<mac.Obj> needs { mac.Runtime, mac.Foundation, GpuFfi } {
+    let text = mac.nsstring_str(source) ?? { return .None }
+    defer mac.release_obj(text)
+    let error = 0u64
+    let library = GpuFfi.device_new_library(device, text, .None, mut error)
+    if library is .None { print_error("gpu: Metal shader: ", error) }
+    library
+}
+
+priv fn render_pipeline(library: mac.Obj, vertex: mac.Obj, fragment: mac.Obj, format: u64, blend: bool, layout: u64) -> Option<mac.Obj> needs { mac.Runtime, mac.Foundation, GpuFfi } {
+    let info = GpuFfi.new_obj(GpuFfi.pipeline_desc_cls())
+    defer mac.release_obj(info)
+    let vf = GpuFfi.library_new_function(library, vertex) ?? { return .None }
+    defer mac.release_obj(vf)
+    let ff = GpuFfi.library_new_function(library, fragment) ?? { return .None }
+    defer mac.release_obj(ff)
+    GpuFfi.pipeline_set_vertex(info, vf)
+    GpuFfi.pipeline_set_fragment(info, ff)
+    if layout != 0u64 { GpuFfi.pipeline_set_layout(info, mac.obj_from(layout)) }
+    let attachments = GpuFfi.pipeline_color_attachments(info)
+    let color = GpuFfi.array_at(attachments, 0)
+    GpuFfi.attachment_set_format(color, format)
+    GpuFfi.attachment_set_blend(color, blend)
+    if blend {
+        GpuFfi.attachment_set_src_rgb(color, 1)
+        GpuFfi.attachment_set_dst_rgb(color, 5)
+        GpuFfi.attachment_set_src_alpha(color, 1)
+        GpuFfi.attachment_set_dst_alpha(color, 5)
+    }
+    let error = 0u64
+    let device = GpuFfi.library_device(library)
+    let pipeline = GpuFfi.device_new_render_pipeline(device, info, mut error)
+    if pipeline is .None { print_error("gpu: Metal pipeline: ", error) }
+    pipeline
+}
+
+priv fn instance_layout() -> mac.Obj needs { mac.Runtime, GpuFfi } {
+    let layout = GpuFfi.vertex_desc_new(GpuFfi.vertex_desc_cls())
+    let attributes = GpuFfi.vertex_desc_attributes(layout)
+    let formats: [u64; 15] = [31, 31, 31, 31, 31, 9, 9, 31, 3, 13, 31, 31, 31, 31, 31]
+    let offsets: [u64; 15] = [0, 16, 32, 48, 64, 80, 84, 88, 104, 108, 112, 128, 144, 160, 176]
+    for i in 0..15u64 {
+        let attr = GpuFfi.array_at(attributes, i)
+        GpuFfi.vertex_attr_set_format(attr, formats[i])
+        GpuFfi.vertex_attr_set_offset(attr, offsets[i])
+        GpuFfi.vertex_attr_set_buffer(attr, INSTANCE_BUFFER)
+    }
+    let layouts = GpuFfi.vertex_desc_layouts(layout)
+    let slot = GpuFfi.array_at(layouts, INSTANCE_BUFFER)
+    GpuFfi.vertex_layout_set_stride(slot, INSTANCE_BYTES)
+    GpuFfi.vertex_layout_set_step(slot, 2)
+    layout
+}
+
+priv fn pipelines_build(device: mac.Obj, format: u64) -> Option<mac.Obj> needs { mac.Runtime, mac.Foundation, GpuFfi } {
+    let instances = library_of(device, instance_shader_source()) ?? { return .None }
+    defer mac.release_obj(instances)
+    let utility = library_of(device, utility_shader_source()) ?? { return .None }
+    defer mac.release_obj(utility)
+    let download_name = mac.nsstring_str("download") ?? { return .None }
+    defer mac.release_obj(download_name)
+    let download_fn = GpuFfi.library_new_function(utility, download_name) ?? { return .None }
+    defer mac.release_obj(download_fn)
+    let error = 0u64
+    let download = GpuFfi.device_new_compute_pipeline(device, download_fn, mut error)
+    if download is .None {
+        print_error("gpu: Metal download pipeline: ", error)
+        return .None
+    }
+    defer mac.release_obj(download ?? mac.obj_from(0))
+    let layout = instance_layout()
+    let vs = mac.nsstring_str("vs") ?? { return .None }
+    defer mac.release_obj(vs)
+    let fs = mac.nsstring_str("fs") ?? { return .None }
+    defer mac.release_obj(fs)
+    let quad_vs = mac.nsstring_str("quad_vs") ?? { return .None }
+    defer mac.release_obj(quad_vs)
+    let upload_fs = mac.nsstring_str("upload_fs") ?? { return .None }
+    defer mac.release_obj(upload_fs)
+    let present_fs = mac.nsstring_str("present_fs") ?? { return .None }
+    defer mac.release_obj(present_fs)
+    let copy_fs = mac.nsstring_str("copy_fs") ?? { return .None }
+    defer mac.release_obj(copy_fs)
+
+    let array = mac.nsarray_new()
+    let added: u64 = 0
+    let p0 = render_pipeline(instances, vs, fs, format, true, mac.obj_raw(layout))
+    if p0 is .Some(p) { mac.nsarray_add(array, p); mac.release_obj(p); added += 1 }
+    let p1 = render_pipeline(instances, vs, fs, format, false, mac.obj_raw(layout))
+    if p1 is .Some(p) { mac.nsarray_add(array, p); mac.release_obj(p); added += 1 }
+    let p2 = render_pipeline(utility, quad_vs, upload_fs, 10, false, 0)
+    if p2 is .Some(p) { mac.nsarray_add(array, p); mac.release_obj(p); added += 1 }
+    let p3 = render_pipeline(utility, quad_vs, upload_fs, 70, false, 0)
+    if p3 is .Some(p) { mac.nsarray_add(array, p); mac.release_obj(p); added += 1 }
+    let p4 = render_pipeline(utility, quad_vs, present_fs, format, false, 0)
+    if p4 is .Some(p) { mac.nsarray_add(array, p); mac.release_obj(p); added += 1 }
+    let p5 = render_pipeline(utility, quad_vs, copy_fs, format, true, 0)
+    if p5 is .Some(p) { mac.nsarray_add(array, p); mac.release_obj(p); added += 1 }
+    if download is .Some(d) { mac.nsarray_add(array, d); added += 1 }
+    if added != 7u64 {
+        mac.release_obj(array)
+        return .None
+    }
+    .Some(array)
+}
+
+priv fn pipelines_key() -> mac.Sel needs { mac.Runtime } { mac.sel_static(std.ffi.cstr_static("dz.gpu.pipeline.cache")) }
+
+priv fn pipelines_cache() -> mac.Obj needs { mac.Runtime, mac.Foundation } {
+    let raw = mac.state_get(pipelines_key())
+    if raw != 0u64 { return mac.obj_from(raw) }
+    mac.state_lock()
+    defer mac.state_unlock()
+    let again = mac.state_get(pipelines_key())
+    if again != 0u64 { return mac.obj_from(again) }
+    let cache = mac.nsdict_new()
+    mac.state_set(pipelines_key(), mac.obj_raw(cache))
+    cache
+}
+
+@export("dz_gpu_pipelines")
+pub fn dz_gpu_pipelines(device_handle: u64, format: u32, out: u64, count: u64) -> u64 {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, GpuFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let device = mac.obj_from(device_handle)
+        let key = mac.nsstring_str("${GpuFfi.device_registry_id(device)} $format") ?? { return 0 }
+        defer mac.release_obj(key)
+        let cache = pipelines_cache()
+        let _ = mac.Runtime.sync_enter(cache)
+        defer { let _ = mac.Runtime.sync_exit(cache) }
+        let existing = mac.nsdict_get(cache, key)
+        let built = existing is .None
+        let pipelines = match existing {
+            .Some(p) => p,
+            .None => pipelines_build(device, format.to_u64()) ?? { return 0 },
+        }
+        if mac.nsarray_count(pipelines) != count {
+            if built { mac.release_obj(pipelines) }
+            return 0
+        }
+        mac.nsdict_set(cache, pipelines, key)
+        if built { mac.release_obj(pipelines) }
+        let i: u64 = 0
+        while i < count {
+            let one = mac.nsarray_at(pipelines, i)
+            std.ffi.MutPtr.from_raw<u64>(out + i * 8).write(mac.obj_raw(mac.retain_obj(one)))
+            i += 1
+        }
+        1
+    }
+}
+
+@export("dz_gpu_buffer_new")
+pub fn dz_gpu_buffer_new(device: u64, size: u64) -> u64 {
+    provide { GpuFfi } {
+        let length = if size < 16u64 { 16 } else { size }
+        let buf = GpuFfi.device_new_buffer(mac.obj_from(device), length, 0) ?? { return 0 }
+        mac.obj_raw(buf)
+    }
+}
+
+@export("dz_gpu_buffer_size")
+pub fn dz_gpu_buffer_size(buffer: u64) -> u64 {
+    provide { GpuFfi } { GpuFfi.buffer_length(mac.obj_from(buffer)) }
+}
+
+@export("dz_gpu_buffer_write")
+pub fn dz_gpu_buffer_write(buffer: u64, at: u64, data: u64, size: u64) {
+    provide { GpuFfi } {
+        let contents = GpuFfi.buffer_contents(mac.obj_from(buffer))
+        let _ = GpuFfi.memcpy(contents + at, data, size)
+    }
+}
+
+@export("dz_gpu_buffer_write_instances")
+pub fn dz_gpu_buffer_write_instances(buffer: u64, at: u64, data: u64, count: u64) {
+    provide { GpuFfi } {
+        let contents = GpuFfi.buffer_contents(mac.obj_from(buffer))
+        let _ = GpuFfi.memcpy(contents + at, data, count * INSTANCE_BYTES)
+    }
+}
+
+@export("dz_gpu_instances_hash")
+@overflow(wrap)
+pub fn dz_gpu_instances_hash(data: u64, count: u64) -> u64 {
+    provide { std.Unsafe } {
+        let hash: u64 = 0xCBF29CE484222325
+        let words = count * INSTANCE_BYTES / 4u64
+        let i: u64 = 0
+        while i < words {
+            let word = std.ffi.Ptr.from_raw<u32>(data + i * 4).read().to_u64()
+            hash = (hash ^ word) * 0x9E3779B97F4A7C15
+            hash ^= hash >> 32
+            i += 1
+        }
+        hash
+    }
+}
+
+@export("dz_gpu_buffer_write_words")
+pub fn dz_gpu_buffer_write_words(buffer: u64, first: u64, data: u64, count: u64) {
+    provide { GpuFfi } {
+        let contents = GpuFfi.buffer_contents(mac.obj_from(buffer))
+        let _ = GpuFfi.memcpy(contents + first * 4u64, data + first * 4u64, (count - first) * 4u64)
+    }
+}
+
+@export("dz_gpu_buffer_write_floats")
+pub fn dz_gpu_buffer_write_floats(buffer: u64, first: u64, data: u64, count: u64) {
+    provide { GpuFfi } {
+        let contents = GpuFfi.buffer_contents(mac.obj_from(buffer))
+        let _ = GpuFfi.memcpy(contents + first * 16u64, data + first * 16u64, (count - first) * 16u64)
+    }
+}
+
+@export("dz_gpu_buffer_read")
+pub fn dz_gpu_buffer_read(buffer: u64, out: u64, size: u64) {
+    provide { GpuFfi } {
+        let contents = GpuFfi.buffer_contents(mac.obj_from(buffer))
+        let _ = GpuFfi.memcpy(out, contents, size)
+    }
+}
+
+@export("dz_gpu_texture_new")
+pub fn dz_gpu_texture_new(device: u64, format: u32, w: u32, h: u32, levels: u32, shared: u64) -> u64 {
+    provide { mac.Runtime, GpuFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let info = GpuFfi.new_obj(GpuFfi.texture_desc_cls())
+        defer mac.release_obj(info)
+        GpuFfi.texture_desc_set_format(info, format.to_u64())
+        GpuFfi.texture_desc_set_width(info, w.to_u64())
+        GpuFfi.texture_desc_set_height(info, h.to_u64())
+        GpuFfi.texture_desc_set_levels(info, levels.to_u64())
+        GpuFfi.texture_desc_set_usage(info, 5)
+        GpuFfi.texture_desc_set_storage(info, if shared != 0u64 { 0 } else { 2 })
+        let made = GpuFfi.device_new_texture(mac.obj_from(device), info) ?? { return 0 }
+        mac.obj_raw(made)
+    }
+}
+
+@export("dz_gpu_texture_replace")
+pub fn dz_gpu_texture_replace(texture: u64, rect: u64, level: u32, pixels: u64, size: u64) {
+    provide { std.Unsafe, GpuFfi } {
+        let x = read_u32(rect)
+        let y = read_u32(rect + 4)
+        let w = read_u32(rect + 8)
+        let h = read_u32(rect + 12)
+        let area = mac.MtlRegion {
+            origin: mac.MtlOrigin { x: x.to_u64(), y: y.to_u64(), z: 0 },
+            size: mac.MtlSize { width: w.to_u64(), height: h.to_u64(), depth: 1 },
+        }
+        GpuFfi.texture_replace_region(mac.obj_from(texture), area, level.to_u64(), pixels, size / h.to_u64())
+    }
+}
+
+@export("dz_gpu_use_new")
+pub fn dz_gpu_use_new() -> u64 {
+    provide { mac.Runtime, GpuFfi } {
+        let obj = GpuFfi.new_obj(use_class())
+        mac.obj_raw(obj)
+    }
+}
+
+priv fn views_addr(use_raw: u64) -> u64 needs { std.Unsafe, mac.Runtime } {
+    let cls = mac.Runtime.object_class(mac.obj_from(use_raw)) ?? { return 0 }
+    let iv = mac.Runtime.get_instance_variable(cls, std.ffi.cstr_static("_views")) ?? { return 0 }
+    use_raw + mac.Runtime.ivar_offset(iv).to_u64()
+}
+
+@export("dz_gpu_use_views")
+pub fn dz_gpu_use_views(use_of: u64) -> u64 {
+    provide { std.Unsafe, mac.Runtime, GpuFfi } {
+        let addr = views_addr(use_of)
+        if addr == 0u64 { return 0 }
+        GpuFfi.os_atomic_add(0, addr).to_u64()
+    }
+}
+
+@export("dz_gpu_view_new")
+pub fn dz_gpu_view_new(texture: u64, format: u32, use_of: u64) -> u64 {
+    provide { std.Unsafe, mac.Runtime, GpuFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let view = GpuFfi.texture_new_view(mac.obj_from(texture), format.to_u64()) ?? { return 0 }
+        let mark = GpuFfi.new_obj(mark_class())
+        defer mac.release_obj(mark)
+        let mark_cls = mac.Runtime.object_class(mark) ?? { return 0 }
+        let use_iv = mac.Runtime.get_instance_variable(mark_cls, std.ffi.cstr_static("_use")) ?? { return 0 }
+        let use_slot = mac.obj_raw(mark) + mac.Runtime.ivar_offset(use_iv).to_u64()
+        std.ffi.MutPtr.from_raw<u64>(use_slot).write(mac.obj_raw(mac.retain_obj(mac.obj_from(use_of))))
+        let addr = views_addr(use_of)
+        if addr != 0u64 { let _ = GpuFfi.os_atomic_add(1, addr) }
+        let key = mac.sel_static(std.ffi.cstr_static("dz.gpu.viewmark.key"))
+        mac.Runtime.set_assoc(view, mac.sel_raw(key), mac.obj_raw(mark), 769)
+        mac.obj_raw(view)
+    }
+}
+
+@export("dz_gpu_commands_new")
+pub fn dz_gpu_commands_new(queue: u64) -> u64 {
+    provide { mac.Runtime, GpuFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let cmd = GpuFfi.queue_command_buffer(mac.obj_from(queue)) ?? { return 0 }
+        mac.obj_raw(mac.retain_obj(cmd))
+    }
+}
+
+@export("dz_gpu_commit")
+pub fn dz_gpu_commit(commands: u64, event: u64, serial: u64) {
+    provide { mac.Runtime, GpuFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let buffer = mac.obj_from(commands)
+        GpuFfi.commands_signal(buffer, mac.obj_from(event), serial)
+        GpuFfi.commands_commit(buffer)
+    }
+}
+
+@export("dz_gpu_wait")
+pub fn dz_gpu_wait(commands: u64) {
+    provide { mac.Runtime, GpuFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        GpuFfi.commands_wait(mac.obj_from(commands))
+    }
+}
+
+@export("dz_gpu_took")
+pub fn dz_gpu_took(commands: u64) -> f64 {
+    provide { mac.Runtime, mac.Foundation, GpuFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let buffer = mac.obj_from(commands)
+        let status = GpuFfi.commands_status(buffer)
+        if status < 4 { return -1.0 }
+        if status == 5 {
+            if GpuFfi.commands_error(buffer) is .Some(err) {
+                let desc = mac.error_description(err)
+                mac.eprint("gpu: Metal commands failed: ${mac.nsstring_to_str(desc)}")
+            }
+        }
+        let took = GpuFfi.commands_gpu_end(buffer) - GpuFfi.commands_gpu_start(buffer)
+        if took < 0.0 { 0.0 } else { took * 1000.0 }
+    }
+}
+
+@export("dz_gpu_pass_new")
+pub fn dz_gpu_pass_new(commands: u64, texture: u64, level: u32, load: u32, clear: u64, area: u64) -> u64 {
+    provide { std.Unsafe, mac.Runtime, GpuFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let info = GpuFfi.pass_desc_new(GpuFfi.pass_desc_cls())
+        let aw = read_u32(area)
+        let ah = read_u32(area + 4)
+        GpuFfi.pass_desc_set_width(info, aw.to_u64())
+        GpuFfi.pass_desc_set_height(info, ah.to_u64())
+        let attachments = GpuFfi.pass_desc_color_attachments(info)
+        let color = GpuFfi.array_at(attachments, 0)
+        GpuFfi.pass_attach_set_texture(color, mac.obj_from(texture))
+        GpuFfi.pass_attach_set_level(color, level.to_u64())
+        GpuFfi.pass_attach_set_load(color, load.to_u64())
+        GpuFfi.pass_attach_set_store(color, 1)
+        let clear_color = mac.MtlClearColor {
+            red: read_f32(clear).to_f64(),
+            green: read_f32(clear + 4).to_f64(),
+            blue: read_f32(clear + 8).to_f64(),
+            alpha: read_f32(clear + 12).to_f64(),
+        }
+        GpuFfi.pass_attach_set_clear(color, clear_color)
+        let encoder = GpuFfi.commands_render_encoder(mac.obj_from(commands), info) ?? { return 0 }
+        mac.obj_raw(mac.retain_obj(encoder))
+    }
+}
+
+@export("dz_gpu_pass_end")
+pub fn dz_gpu_pass_end(pass: u64) {
+    provide { mac.Runtime, GpuFfi } {
+        let encoder = mac.obj_from(pass)
+        GpuFfi.encoder_end(encoder)
+        mac.release_obj(encoder)
+    }
+}
+
+@export("dz_gpu_pass_pipeline")
+pub fn dz_gpu_pass_pipeline(pass: u64, pipeline: u64) {
+    provide { GpuFfi } { GpuFfi.encoder_set_pipeline(mac.obj_from(pass), mac.obj_from(pipeline)) }
+}
+
+@export("dz_gpu_pass_instances")
+pub fn dz_gpu_pass_instances(pass: u64, buffer: u64, at: u64) {
+    provide { GpuFfi } { GpuFfi.encoder_set_vertex_buffer(mac.obj_from(pass), mac.obj_from(buffer), at, INSTANCE_BUFFER) }
+}
+
+@export("dz_gpu_pass_vertex_view")
+pub fn dz_gpu_pass_vertex_view(pass: u64, view_of: u64) {
+    provide { GpuFfi } { GpuFfi.encoder_set_vertex_bytes(mac.obj_from(pass), view_of, 32, 0) }
+}
+
+@export("dz_gpu_pass_fragment_buffer")
+pub fn dz_gpu_pass_fragment_buffer(pass: u64, buffer: u64, slot: u32) {
+    provide { GpuFfi } { GpuFfi.encoder_set_fragment_buffer(mac.obj_from(pass), mac.obj_from(buffer), 0, slot.to_u64()) }
+}
+
+@export("dz_gpu_pass_fragment_words")
+pub fn dz_gpu_pass_fragment_words(pass: u64, words: u64, slot: u32) {
+    provide { GpuFfi } { GpuFfi.encoder_set_fragment_bytes(mac.obj_from(pass), words, 16, slot.to_u64()) }
+}
+
+@export("dz_gpu_pass_fragment_floats")
+pub fn dz_gpu_pass_fragment_floats(pass: u64, floats: u64, slot: u32) {
+    provide { GpuFfi } { GpuFfi.encoder_set_fragment_bytes(mac.obj_from(pass), floats, 16, slot.to_u64()) }
+}
+
+@export("dz_gpu_pass_upload_region")
+pub fn dz_gpu_pass_upload_region(pass: u64, offset: u32, width: u32, bytes: u32, x: f32, y: f32) {
+    provide { std.Unsafe, GpuFfi } {
+        let buf = GpuFfi.malloc(32)
+        defer GpuFfi.free(buf)
+        write_u32(buf, offset)
+        write_u32(buf + 4, width)
+        write_u32(buf + 8, bytes)
+        write_u32(buf + 12, 0)
+        write_f32(buf + 16, x)
+        write_f32(buf + 20, y)
+        write_f32(buf + 24, 0.0)
+        write_f32(buf + 28, 0.0)
+        GpuFfi.encoder_set_fragment_bytes(mac.obj_from(pass), buf, 32, 0)
+    }
+}
+
+@export("dz_gpu_pass_sampler")
+pub fn dz_gpu_pass_sampler(pass: u64, sampler: u64) {
+    provide { GpuFfi } { GpuFfi.encoder_set_fragment_sampler(mac.obj_from(pass), mac.obj_from(sampler), 0) }
+}
+
+@export("dz_gpu_pass_textures")
+pub fn dz_gpu_pass_textures(pass: u64, textures: u64, count: u64) {
+    provide { GpuFfi } {
+        GpuFfi.encoder_set_fragment_textures(mac.obj_from(pass), textures, mac.NsRange { location: 0, length: count })
+    }
+}
+
+@export("dz_gpu_pass_viewport")
+pub fn dz_gpu_pass_viewport(pass: u64, rect: u64) {
+    provide { std.Unsafe, GpuFfi } {
+        let viewport = mac.MtlViewport {
+            origin_x: read_f32(rect).to_f64(),
+            origin_y: read_f32(rect + 4).to_f64(),
+            width: read_f32(rect + 8).to_f64(),
+            height: read_f32(rect + 12).to_f64(),
+            znear: 0.0,
+            zfar: 1.0,
+        }
+        GpuFfi.encoder_set_viewport(mac.obj_from(pass), viewport)
+    }
+}
+
+@export("dz_gpu_pass_scissor")
+pub fn dz_gpu_pass_scissor(pass: u64, rect: u64) {
+    provide { std.Unsafe, GpuFfi } {
+        let scissor = mac.MtlScissorRect {
+            x: read_u32(rect).to_u64(),
+            y: read_u32(rect + 4).to_u64(),
+            width: read_u32(rect + 8).to_u64(),
+            height: read_u32(rect + 12).to_u64(),
+        }
+        GpuFfi.encoder_set_scissor(mac.obj_from(pass), scissor)
+    }
+}
+
+@export("dz_gpu_pass_draw")
+pub fn dz_gpu_pass_draw(pass: u64, first: u64, count: u64) {
+    provide { GpuFfi } { GpuFfi.encoder_draw(mac.obj_from(pass), 4, 0, 4, count, first) }
+}
+
+@export("dz_gpu_blit")
+pub fn dz_gpu_blit(commands: u64, from_texture: u64, to_texture: u64, copy: u64) {
+    provide { std.Unsafe, mac.Runtime, GpuFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let pass = GpuFfi.commands_blit_encoder(mac.obj_from(commands)) ?? { return }
+        let sx = read_u32(copy).to_u64()
+        let sy = read_u32(copy + 4).to_u64()
+        let dx = read_u32(copy + 8).to_u64()
+        let dy = read_u32(copy + 12).to_u64()
+        let w = read_u32(copy + 16).to_u64()
+        let h = read_u32(copy + 20).to_u64()
+        GpuFfi.blit_copy(
+            pass,
+            mac.obj_from(from_texture), 0, 0,
+            mac.MtlOrigin { x: sx, y: sy, z: 0 },
+            mac.MtlSize { width: w, height: h, depth: 1 },
+            mac.obj_from(to_texture), 0, 0,
+            mac.MtlOrigin { x: dx, y: dy, z: 0 },
+        )
+        GpuFfi.encoder_end(pass)
+    }
+}
+
+@export("dz_gpu_download")
+pub fn dz_gpu_download(commands: u64, pipeline: u64, texture: u64, buffer: u64, rect: u64) {
+    provide { std.Unsafe, mac.Runtime, GpuFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let pass = GpuFfi.commands_compute_encoder(mac.obj_from(commands)) ?? { return }
+        GpuFfi.compute_set_pipeline(pass, mac.obj_from(pipeline))
+        GpuFfi.compute_set_texture(pass, mac.obj_from(texture), 0)
+        GpuFfi.compute_set_buffer(pass, mac.obj_from(buffer), 0, 0)
+        GpuFfi.compute_set_bytes(pass, rect, 16, 1)
+        let w = read_u32(rect + 8).to_u64()
+        let h = read_u32(rect + 12).to_u64()
+        GpuFfi.compute_dispatch(
+            pass,
+            mac.MtlSize { width: (w + 15u64) / 16u64, height: (h + 15u64) / 16u64, depth: 1 },
+            mac.MtlSize { width: 16, height: 16, depth: 1 },
+        )
+        GpuFfi.encoder_end(pass)
+    }
+}

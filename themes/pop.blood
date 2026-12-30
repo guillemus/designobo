@@ -1,0 +1,285 @@
+namespace themes
+
+// The popover that edits a value of the theme: beside the panel in the theme's tab, under its control in the editor.
+
+@derive(Copy, Eq)
+pub enum PopKind { Corners, Shadows, Spacing, Tracking, Text }
+
+struct Pop {
+    kind: PopKind
+    /// The value it edits. The shadows are all edited at once.
+    name: str
+    anchor: ui.Rect
+}
+
+const POP_W: f32 = 300.0
+const POP_MARGIN: f32 = 16.0
+const POP_GAP: f32 = 8.0
+const POP_PAD: f32 = 16.0
+const POP_ROWS_GAP: f32 = 12.0
+const POP_TITLE_H: f32 = 20.0
+const META_H: f32 = 16.0
+const NUMBER_W: f32 = 92.0
+const TRACK_W: f32 = POP_W - POP_PAD * 2.0 - POP_ROWS_GAP - NUMBER_W
+
+@derive(Copy, Eq)
+pub enum Slider { Radius, Softness, Strength, Spacing, Tracking }
+
+@derive(Copy)
+struct Range { low: f64, high: f64, step: f64 }
+
+const TRACKING_LOW: f64 = -0.05
+const TRACKING_HIGH: f64 = 0.2
+
+fn range_of(slider: Slider) -> Range {
+    match slider {
+        .Radius => Range { low: 0.0, high: 32.0, step: 1.0 }
+        .Softness => Range { low: 0.0, high: 100.0, step: 1.0 }
+        .Strength => Range { low: 0.0, high: 200.0, step: 1.0 }
+        .Spacing => Range { low: 0.1, high: 0.5, step: 0.005 }
+        .Tracking => Range { low: TRACKING_LOW, high: TRACKING_HIGH, step: 0.005 }
+    }
+}
+
+priv fn unit_of(slider: Slider) -> str { match slider { .Radius => "px", .Softness | .Strength => "%", .Spacing => "rem", .Tracking => "em" } }
+
+fn snapped(value: f64, r: Range) -> f64 { (value / r.step).round() * r.step }
+
+fn slider_now(s: State, a: core.App, slider: Slider) -> f64 {
+    match slider {
+        .Radius => px_of(s, a, if s.pop is .Some(pop) { pop.name.clone() } else { "radius" }, 10.0)
+        .Softness => percent_value(s, a, "shadow-softness", 50.0)
+        .Strength => percent_value(s, a, "shadow-strength", 100.0)
+        .Spacing => px_of(s, a, "spacing", 4.0) / ROOT_FONT_SIZE
+        .Tracking => px_of(s, a, "tracking-normal", 0.0) / ROOT_FONT_SIZE
+    }
+}
+
+fn slider_set(mut s: State, mut a: core.App, slider: Slider, value: f64) {
+    match slider {
+        .Radius => {
+            let name = if s.pop is .Some(pop) { pop.name.clone() } else { return }
+            value_set(mut s, mut a, name, "${trim_num(value)}px")
+        }
+        .Spacing => value_set(mut s, mut a, "spacing", "${trim_num(value)}rem")
+        .Tracking => value_set(mut s, mut a, "tracking-normal", "${trim_num(value)}em")
+        .Softness => {
+            let strength = slider_now(s, a, .Strength)
+            let color = shadow_color(s, a)
+            shadows_set(mut s, mut a, value, strength, color)
+        }
+        .Strength => {
+            let softness = slider_now(s, a, .Softness)
+            let color = shadow_color(s, a)
+            shadows_set(mut s, mut a, softness, value, color)
+        }
+    }
+}
+
+fn slider_typed(mut s: State, mut a: core.App, slider: Slider, typed: str) {
+    let r = range_of(slider)
+    let text = typed.trim()
+    let unit = unit_of(slider)
+    let number: str = if text.ends_with(unit) { text[0..text.len() - unit.len()].trim().clone() } else { text.clone() }
+    let value = pickers.number_of(number, slider_now(s, a, slider)) ?? { return }
+    slider_set(mut s, mut a, slider, std.f64.clamp(snapped(value, r), r.low, r.high))
+}
+
+/// Up to three decimals, without zeros at the end.
+fn trim_num(value: f64) -> str {
+    let mills = (std.f64.abs(value) * 1000.0).round().to_u64()
+    if mills == 0 { return "0" }
+    let sign = if value < 0.0 { "-" } else { "" }
+    let rest = "${1000 + mills % 1000}"
+    let end = rest.len()
+    while end > 1 && rest.byte(end - 1) == '0' { end -= 1 }
+    if end == 1 { "$sign${mills / 1000}" } else { "$sign${mills / 1000}.${rest[1..end]}" }
+}
+
+fn pop_is(s: State, kind: PopKind) -> bool { s.pop is .Some(pop) && pop.kind == kind }
+
+fn pop_toggle(mut s: State, mut a: core.App, kind: PopKind, name: str, anchor: ui.Rect) {
+    let same = s.pop is .Some(pop) && pop.kind == kind && pop.name == name
+    s.pop = .None
+    s.sliding = .None
+    if same { return }
+    s.pop_fresh = true
+    s.pop = .Some(Pop { kind, name: name.clone(), anchor })
+    core.ask(mut a, .ClosePickers)
+}
+
+/// A press outside closes it, but the tab's stays open for presses in the inspector.
+fn pop_tick(mut s: State, a: core.App, pressed: Option<ui.canvas.Pt>) {
+    let .Some(at) = pressed else { return }
+    let .Some(pop) = s.pop else { return }
+    if s.pop_fresh || a.over.picking || s.sliding.is_some() { return }
+    let panel = core.inspector_rect(a)
+    let in_panel = at.x >= panel.x && at.x < panel.x + panel.w && at.y >= panel.y && at.y < panel.y + panel.h
+    if !s.editor.open && in_panel { return }
+    if !pop_rect(s, a, pop).contains(at.x, at.y) { s.pop = .None }
+}
+
+/// The rows it has are of fixed heights.
+fn pop_height(kind: PopKind) -> f32 {
+    let base = POP_PAD * 2.0 + POP_TITLE_H + POP_ROWS_GAP
+    let slider = META_H + POP_ROWS_GAP + pickers.ROW_H
+    match kind {
+        .Corners | .Tracking => base + slider
+        .Spacing => base + slider + POP_ROWS_GAP + META_H
+        .Text => base + pickers.ROW_H
+        .Shadows => base + (slider + POP_ROWS_GAP) * 2.0 + slider
+    }
+}
+
+fn pop_rect(s: State, a: core.App, pop: Pop) -> ui.Rect {
+    let h = pop_height(pop.kind)
+    if !s.editor.open {
+        let x = core.inspector_rect(a).x - core.INSET - POP_W
+        return ui.Rect.new(x, pop.anchor.y.min((a.window.h - h - core.INSET).max(core.TITLE_H)).max(core.TITLE_H), POP_W, h)
+    }
+    pop_under(pop.anchor, h, ui.Size { w: a.window.w, h: a.window.h })
+}
+
+/// Under its control, or over it when there's no room.
+fn pop_under(anchor: ui.Rect, h: f32, window: ui.Size) -> ui.Rect {
+    let x = (anchor.x + anchor.w / 2.0 - POP_W / 2.0).min(window.w - POP_W - POP_MARGIN).max(POP_MARGIN)
+    let y = anchor.y + anchor.h + POP_GAP
+    ui.Rect.new(x, if y + h > window.h - POP_MARGIN { (anchor.y - h - POP_GAP).max(POP_MARGIN) } else { y }, POP_W, h)
+}
+
+fn pop_draw<M: Host + pickers.Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, p: pickers.State, k: kit.State, mut v: ui.View<M>) {
+    let .Some(pop) = s.pop else { return }
+    let rect = pop_rect(s, a, pop)
+    let style = v.style(ui.Style {
+        radius: theme.RADIUS_XL
+        bg: .Some(kit.ink(theme.SURFACE))
+        border: .Some(kit.ink(theme.LINE))
+        border_w: 1.0 / a.window.density.max(1.0)
+        shadow_dy: 12.0
+        shadow_blur: 32.0
+        shadow_alpha: ink_on(if s.editor.open { theme_tone(s.editor.draft, "background", s.editor.dark) } else { theme.CANVAS }, kit.alpha(theme.BLACK, 90)).a
+    })
+    let title = match pop.kind {
+        .Shadows => "Shadows"
+        _ => if !s.editor.open { pop.name.clone() } else {
+            match pop.kind { .Corners => "Corners", .Spacing => "Spacing", .Tracking => "Letter spacing", _ => "" }
+        }
+    }
+    kit.layer(mut v, "theme-pop", rect, ui.Box { w: .Fixed { pt: rect.w }, h: .Fixed { pt: rect.h }, style }) { mut v =>
+        v.col("in", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(POP_PAD), gap: POP_ROWS_GAP }) { mut v =>
+            v.row("title", ui.Box { w: .Fill, h: .Fixed { pt: POP_TITLE_H }, align: .Center }) { mut v =>
+                kit.label(mut v, title, kit.Text { variant: .Label, weight: .Semibold, width: .Fill })
+                kit.icon_button(mut v, "close", .Close, kit.IconButton { tip: "Close", size: POP_TITLE_H }, Host.from_themes<M>(.PopClose))
+            }
+            match pop.kind {
+                .Corners => slider_row(mut v, s, a, k, .Radius, "Radius")
+                .Tracking => slider_row(mut v, s, a, k, .Tracking, "Space between letters")
+                .Spacing => {
+                    slider_row(mut v, s, a, k, .Spacing, "Base unit")
+                    kit.label(mut v, "Gaps and padding are multiples of this.", kit.Text { variant: .Meta, tone: .Muted })
+                }
+                .Text => value_field(mut v, s, a, k, pop.name)
+                .Shadows => {
+                    slider_row(mut v, s, a, k, .Softness, "Softness")
+                    slider_row(mut v, s, a, k, .Strength, "Strength")
+                    kit.label(mut v, "Colour", SLIDER_NAME)
+                    shadow_color_bar(mut v, s, a, p, rect.x)
+                }
+            }
+        }
+        // What's pressed in it stays in it. The layer is as large as the window, so it can't be the one to take it.
+        v.on_input { move e => if e.kind is .Down { .. } { .Take } else { .Pass } }
+    }
+}
+
+priv const SLIDER_NAME: kit.Text = kit.Text { variant: .Meta, weight: .Medium, tone: .Secondary }
+
+priv fn value_field<M: Host + kit.Host + std.Clone>(mut v: ui.View<M>, s: State, a: core.App, k: kit.State, name: str) {
+    let value = value_of(s, a, name)
+    let f = kit.Field { style: .Input, label: "Value of $name", text: kit.Text { variant: .Compact }, height: pickers.ROW_H, revision: pickers.revision_of(value) }
+    kit.field(mut v, k, "value-$name", value, f) { move typed => Host.from_themes<M>(.ValueTyped { name: name.clone(), typed: move typed }) }
+}
+
+priv fn shadow_color_bar<M: pickers.Host + std.Clone>(mut v: ui.View<M>, s: State, a: core.App, p: pickers.State, pop_x: f32) {
+    let color = shadow_color(s, a)
+    let target = pickers.Target.ThemeVar("shadow-color")
+    let on = pickers.color_open(p, target)
+    let style = v.style(ui.Style {
+        radius: theme.RADIUS_MD
+        bg: .Some(kit.ink(theme.SURFACE_RAISED))
+        border_w: 1.0
+        border: .Some(kit.ink(if on { theme.ACCENT } else { theme.LINE }))
+        hover_border: .Some(kit.ink(if on { theme.ACCENT } else { theme.MUTED }))
+    })
+    v.row("color", ui.Box { w: .Fill, h: .Fixed { pt: pickers.ROW_H }, gap: 8.0, align: .Center, pad: ui.Insets { left: 6.0, right: 8.0 }, style }) { mut v =>
+        pickers.swatch(mut v, "swatch", color, 16.0)
+        kit.label(mut v, pickers.color_text(color), kit.Text { variant: .Compact, width: .Fill })
+        kit.icon(mut v, .ChevronDown, 12.0, theme.MUTED)
+    }
+    v.describe(0, "Pick shadow colour")
+    pickers.on_press(mut v) { at =>
+        let anchor = ui.Rect.new(pop_x, at.y, POP_W, at.h)
+        pickers.Host.from_pickers<M>(.OpenColor(pickers.ColorAsk { target: .ThemeVar("shadow-color"), title: "Shadow colour", color, anchor }))
+    }
+}
+
+/// A name, a track to drag along, and the number to type.
+priv fn slider_row<M: Host + kit.Host + std.Clone>(mut v: ui.View<M>, s: State, a: core.App, k: kit.State, slider: Slider, name: str) {
+    let r = range_of(slider)
+    let value = snapped(slider_now(s, a, slider), r)
+    let held = s.sliding == .Some(slider)
+    kit.label(mut v, name, SLIDER_NAME)
+    v.row(name, ui.Box { w: .Fill, h: .Fixed { pt: pickers.ROW_H }, gap: POP_ROWS_GAP, align: .Center }) { mut v =>
+        slider_track(mut v, std.f64.clamp((value - r.low) / (r.high - r.low), 0.0, 1.0).to_f32())
+        v.describe(0, "$name ${trim_num(value)}")
+        v.on_input { move e => match e.kind {
+            .Down { button, .. } => if button is .Left { .Send(Host.from_themes<M>(.Slide { slider, value: value_at(e.x, r) })) } else { .Pass }
+            .Move => {
+                if !held { return .Pass }
+                let to = value_at(e.x, r)
+                if (to - value).abs() > r.step / 2.0 { .Send(Host.from_themes<M>(.Slide { slider, value: to })) } else { .Take }
+            }
+            .Up { .. } | .Cancel => if held { .Send(Host.from_themes<M>(.SlideEnd)) } else { .Pass }
+            _ => .Pass
+        } }
+        let text = trim_num(value)
+        let f = kit.Field {
+            style: .Input
+            prefix: unit_of(slider)
+            label: name.clone()
+            text: kit.Text { variant: .Compact }
+            width: .Fixed { pt: NUMBER_W }
+            height: pickers.ROW_H
+            revision: pickers.revision_of(text)
+        }
+        kit.field(mut v, k, "number", text, f) { move typed => Host.from_themes<M>(.SlideTyped { slider, typed: move typed }) }
+    }
+}
+
+fn value_at(x: f32, r: Range) -> f64 {
+    let share = std.f64.clamp((x / TRACK_W).to_f64(), 0.0, 1.0)
+    std.f64.clamp(snapped(r.low + share * (r.high - r.low), r), r.low, r.high)
+}
+
+priv const HANDLE: f32 = 16.0
+
+priv fn slider_track<M>(mut v: ui.View<M>, share: f32) {
+    let h: ui.Sizing = .Fixed { pt: 4.0 }
+    let track = v.style(ui.Style { radius: 2.0, bg: .Some(ink_on(theme.SURFACE, theme.FILL_STRONG)) })
+    let fill = v.style(ui.Style { radius: 2.0, bg: .Some(kit.ink(theme.ACCENT)) })
+    let handle = v.style(ui.Style {
+        radius: HANDLE / 2.0
+        bg: .Some(kit.ink(theme.WHITE))
+        shadow_dy: 1.0
+        shadow_blur: 3.0
+        shadow_alpha: ink_on(theme.SURFACE, kit.alpha(theme.BLACK, 128)).a
+    })
+    v.stack("track", ui.Box { w: .Fixed { pt: TRACK_W }, h: .Fixed { pt: 20.0 } }) { mut v =>
+        v.col("line", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v => v.rect("in", ui.Box { w: .Fill, h, style: track }) }
+        v.col("done", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v => v.rect("in", ui.Box { w: .Fixed { pt: TRACK_W * share }, h, style: fill }) }
+        // The handle goes past the ends by half of it.
+        let x = TRACK_W * share - HANDLE / 2.0
+        let moved = v.style(ui.Style { pad: ui.Insets { left: x, top: 2.0 } })
+        v.stack("handle", ui.Box { w: .Fill, h: .Fill, style: moved }) { mut v => v.rect("in", ui.Box { w: .Fixed { pt: HANDLE }, h: .Fixed { pt: HANDLE }, style: handle }) }
+    }
+}

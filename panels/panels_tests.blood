@@ -1,0 +1,181 @@
+namespace panels
+
+// What the panels work out, on a database of its own. How they look is checked against pictures.
+
+priv const SHOP: str = "<div data-name=\"Bar\"><p>One</p><p>Two</p></div><p>Hello</p>"
+
+/// An app on a project of two frames, on its first page.
+priv fn open_app() -> core.App needs { core.Host } fails { db.Error, db.SchemaError, design.Error } {
+    let conn = db.open_at(":memory:")?
+    let env = design.Env.new()
+    let made = db.project_create(mut conn, "Shop")?
+    let designs = library.load_designs(mut conn, env, made.0)
+    for name in ["Home", "Cart"] {
+        let x: f64 = if name == "Home" { 0.0 } else { 600.0 }
+        let at = library.new_design(mut designs, mut conn, made.1, name, x, 0.0, library.NewDesign { styles: [("width", "400px"), ("height", "300px")].to_vec() })?
+        let root = designs.doc(at).root.base.id.clone()
+        let written = design.insert_html(designs.env, designs.library, designs.doc(at), .Into(root, .None), SHOP)?
+        designs.frames[at].put_doc(written.doc.clone())
+        library.save_designs(mut designs, mut conn, [at])?
+    }
+    let painter = render.painter_new(gfx.offscreen_init() ?? gfx.Renderer {}, 2.0)
+    let a = core.app_new(config.Config {}, move conn, render.canvas_new(move painter, 1440.0, 900.0), move env, library.FontFiles {})
+    core.clock_tick(mut a, 1.0)
+    core.prefs_load(mut a)
+    core.open_project(mut a, made.0)
+    for _ in 0..30 {
+        core.clock_tick(mut a, a.clock.time + 0.016)
+        core.load_frames(mut a)
+    }
+    // As the canvas does with those in view.
+    for id in a.frames.clone() { core.draw_in_full(mut a, id, false) }
+    a
+}
+
+priv fn names(l: Layers, a: core.App) -> str {
+    let out = ""
+    for at in layer_rows(l, a) {
+        let row = layer_row_of(l, a, at) ?? { continue }
+        out = "$out${if out == "" { "" } else { " " }}${row.depth}${row.name}"
+    }
+    out
+}
+
+priv fn page_names(a: core.App) -> str {
+    let out = ""
+    for page in a.pages { out = "$out${if out == "" { "" } else { "," }}${page.row.name}" }
+    out
+}
+
+test "the row at a height, and none in the gap between two" {
+    assert row_at(-1.0, 3) == .None
+    assert row_at(0.0, 3) == .Some(0)
+    assert row_at(core.ROW_H + 1.0, 3) == .None
+    assert row_at(LAYER_STEP * 2.0 + 5.0, 3) == .Some(2)
+    assert row_at(LAYER_STEP * 3.0, 3) == .None
+}
+
+test "layers unfold, the top one first, and selecting one unfolds what it's in" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app()?
+        let l = Layers {}
+        let k = kit.State {}
+        layers_tick(mut l, mut a, k)
+        assert names(l, a) == "0Cart 0Home"
+        assert !rows_stale(l, a)
+
+        let home = core.frame_key(a.frames[0])
+        set_expanded(mut l, home, true)
+        assert rows_stale(l, a)
+        assert names(l, a) == "0Cart 0Home 1Hello 1Bar"
+
+        set_expanded(mut l, home, false)
+        let slot = a.c.frame_slot(home) ?? 0
+        let two = ""
+        for node in a.c.frames[slot].nodes { if node.name == "Two" { two = node.id.clone() } }
+        core.select_only(mut a, [two])
+        layers_tick(mut l, mut a, k)
+        assert names(l, a) == "0Cart 0Home 1Hello 1Bar 2Two 2One"
+        assert l.rows.len() == 6
+    }
+}
+
+test "a frame that another places shows as a component as soon as it's known" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app()?
+        let l = Layers {}
+        layers_tick(mut l, mut a, kit.State {})
+        assert (layer_row_of(l, a, l.rows[1]) ?? LayerRow { id: "", name: "", icon: .None }).icon == .Frame
+        let at = core.design_at(a, a.frames[1]) ?? 0
+        a.designs.frames[at].uses = [a.frames[0]]
+        layers_tick(mut l, mut a, kit.State {})
+        assert (layer_row_of(l, a, l.rows[1]) ?? LayerRow { id: "", name: "", icon: .None }).icon == .Component
+    }
+}
+
+test "pages are added, renamed, moved and deleted" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app()?
+        let first = a.page
+        ask_delete_page(mut a, first)
+        assert a.toast == "A project keeps at least one page"
+
+        new_page(mut a)
+        let second = a.page
+        assert second != first && a.frames.len() == 0
+        rename_page(mut a, second, "  Ideas ")
+        rename_page(mut a, first, "   ")
+        assert page_names(a) == "${a.pages[0].row.name},Ideas"
+        move_page(mut a, 1, 0)
+        assert a.pages[0].row.id == second
+        assert (db.page_list(mut a.db, a.project.id)?)[0].row.id == second
+
+        delete_page(mut a, first)
+        assert page_names(a) == "Ideas"
+        assert a.designs.frames.len() == 0
+    }
+}
+
+test "projects are renamed and copied" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app()?
+        let first = a.project.id
+        rename_project(mut a, " ")
+        assert a.project.name == "Shop"
+        rename_project(mut a, " Store ")
+        assert a.project.name == "Store"
+        duplicate_project(mut a, first)
+        let all = db.project_list(mut a.db)?
+        assert all.len() == 2
+        for project in all { assert project.row.name.starts_with("Store") }
+    }
+}
+
+test "what the export card and the empty page say" {
+    assert export_text(core.ExportSummary { selected: false, count: 1 }) == "Page · 1 frame"
+    assert export_text(core.ExportSummary { selected: true, layers: true, count: 3 }) == "Selection · 3 layers"
+    assert agent_prompt("designobo", 6, 9, false).ends_with("Then design in Designobo project 6, page 9. Design this: ")
+    assert agent_prompt("designobo", 6, 9, true).starts_with("Use the designobo skill to design in Designobo project 6, page 9.")
+}
+
+test "the license pill's look follows the license, and its plate the light" {
+    assert pill_look(.Active, .Some(3)) == .None
+    assert pill_look(.Personal, .Some(3)) == .Some(PILL_TRIAL)
+    assert pill_look(.Personal, .Some(0)) == .Some(PILL_TRIAL_OVER)
+    assert pill_look(.Personal, .None) == .Some(PILL_OFFLINE)
+    assert pill_look(.Ended, .Some(3)) == .Some(PILL_ENDED)
+
+    let light = PlateLight { size: [120, 36], mouse: [20.0, 18.0], unit: 1.0, hover: 1.0, press: 0.0, finish: .Aluminium }
+    let pixels = plate_pixels(metal_new(light.size, light.unit, light.finish), light)
+    assert pixels[3] == 0u8
+    assert pixels[(18 * 120 + 60) * 4 + 3] == 255u8
+    // Brighter under the pointer than away from it.
+    assert pixels[(18 * 120 + 20) * 4].to_u64() > pixels[(18 * 120 + 100) * 4].to_u64() + 20
+}
+
+test "the plate is only made again for a light that looks different" {
+    let light = PlateLight { size: [120, 36], mouse: [20.0, 18.0], unit: 1.0, hover: 0.0, press: 0.0, finish: .Aluminium }
+    let glow = plate_glow(light)
+    for other in [
+        PlateLight { mouse: [21.0, 18.0], ..light }
+        PlateLight { mouse: [20.0, 19.0], ..light }
+        PlateLight { hover: 0.1, ..light }
+        PlateLight { press: 0.1, ..light }
+        PlateLight { finish: .Rusted, ..light }
+        PlateLight { size: [121, 36], ..light }
+        PlateLight { unit: 2.0, ..light }
+        // Closer, though both are past the plate.
+        PlateLight { mouse: [-80.0, 200.0], ..light }
+    ] { assert plate_glow(other) != glow }
+    assert plate_glow(PlateLight { mouse: [-80.0, 200.0], ..light }) != plate_glow(PlateLight { mouse: [-80.0, 300.0], ..light })
+
+    // Across the dashboard, from far under it, few moves of a point make another.
+    let made: u64 = 0
+    let last = plate_glow(PlateLight { mouse: [-900.0, 500.0], ..light })
+    for x in 0..600u64 {
+        let next = plate_glow(PlateLight { mouse: [x.to_f32() - 899.0, 500.0], ..light })
+        if next != last { made += 1 }
+        last = next
+    }
+    assert made < 10
+}

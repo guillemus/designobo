@@ -1,0 +1,176 @@
+namespace desktop
+
+// What the renderer asks for while it lays out and draws: fonts and images. Images are decoded and fonts downloaded on
+// other threads.
+
+const BUNDLED_FONTS: u64 = 4
+const FONT_WORKERS: u64 = 3
+const FONT_RETRY_S: f64 = 30.0
+
+/// A font file to download.
+pub struct FontJob { key: str, family: str, url: str, fake: str = "" }
+
+pub struct FontDone { key: str, family: str, bytes: Option<Vec<u8>> }
+
+/// What the threads and the window share.
+pub struct Threads {
+    fonts: std.sync.Channel<FontJob>
+    fonts_done: std.sync.Channel<FontDone>
+    saves: std.sync.Channel<SaveJob>
+    saved: std.sync.Channel<bool>
+    notified: std.sync.Channel<()>
+    jobs: std.sync.Channel<Job>
+    jobs_done: std.sync.Channel<Done>
+    stopping: std.sync.Atomic<bool>
+}
+
+/// The font files the renderer knows by number: the bundled ones, then others by their keys.
+struct Fonts {
+    bundled: Vec<std.bytes.Bytes> = []
+    keys: Vec<str> = []
+    /// Downloads on their way, and when others failed.
+    queued: Map<str, bool> = Map.new()
+    failed: Map<str, f64> = Map.new()
+}
+
+fn threads_new() -> Threads {
+    Threads {
+        fonts: std.sync.Channel.unbounded<FontJob>(),
+        fonts_done: std.sync.Channel.unbounded<FontDone>(),
+        saves: std.sync.Channel.unbounded<SaveJob>(),
+        saved: std.sync.Channel.unbounded<bool>(),
+        notified: std.sync.Channel.unbounded<()>(),
+        jobs: std.sync.Channel.unbounded<Job>(),
+        jobs_done: std.sync.Channel.unbounded<Done>(),
+        stopping: std.sync.Atomic.new(false),
+    }
+}
+
+fn threads_free(move t: Threads) {
+    let Threads { fonts, fonts_done, saves, saved, notified, jobs, jobs_done, stopping: _ } = move t
+    std.sync.Channel.release(move fonts)
+    std.sync.Channel.release(move fonts_done)
+    std.sync.Channel.release(move saves)
+    std.sync.Channel.release(move saved)
+    std.sync.Channel.release(move notified)
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move jobs_done)
+}
+
+/// Downloads fonts until the channel closes.
+fn font_worker(t: Threads) needs { prof.Prof, library.Native, shell.Waker, embed.Assets } {
+    prof.thread_label("fonts")
+    let http = library.http_open() ?? { return }
+    while true {
+        let job = t.fonts.recv() ?? { break }
+        let bytes = if library.fonts_are_fake(job.fake) {
+            library.font_fake(job.fake)
+        } else {
+            library.fetch_google_face(http, job.url)
+        }
+        let _ = t.fonts_done.send(FontDone { key: job.key.clone(), family: job.family.clone(), bytes: move bytes })
+        shell.Waker.wake()
+    }
+    library.http_close(move http)
+}
+
+/// Reads images for the threads that decode them, each on a connection of its own.
+fn image_worker(decoder: std.sync.Shared<media.Decoder>, file: str) needs { prof.Prof, db.Sql, media.ImageIo, media.Svg, shell.Waker } {
+    prof.thread_label("decode")
+    let reader = db.open_reader(file) ?? { return }
+    media.decode_work(decoder, { url => image_bytes(mut reader, url) }, { => shell.Waker.wake() })
+    db.close(move reader) ?? {}
+}
+
+priv fn image_bytes(mut reader: db.Conn, url: str) -> Option<std.bytes.Bytes> needs { db.Sql } {
+    if url.starts_with("data:") { return .Some(std.bytes.Bytes.from_vec(library.data_url_bytes(url)?)) }
+    let bytes = if url.starts_with(db.VIDEO_PREFIX) { db.video_still(mut reader, url[db.VIDEO_PREFIX.len()..url.len()].clone()) ?? { return .None } } else { db.image_bytes(mut reader, url) ?? { return .None } }
+    .Some(std.bytes.Bytes.from_vec(move bytes))
+}
+
+/// Answers what the renderer asked for since the last frame; whether anything came.
+fn resources_poll(mut a: core.App, mut f: Fonts, t: Threads, decoder: std.sync.Shared<media.Decoder>) -> bool needs { core.Host } {
+    let arrived = fonts_poll(mut a, mut f, t)
+    for job in std.mem.take(mut a.c.p.images.cache.loads) {
+        media.decode_submit(decoder, media.DecodeJob { image: job.image, ticket: job.ticket, src: job.src.clone(), max_px: job.max_px })
+    }
+    if render.images_poll(mut a.c, decoder) { arrived = true }
+    if arrived { render.scene_moved(mut a.c) }
+    arrived
+}
+
+priv fn fonts_poll(mut a: core.App, mut f: Fonts, t: Threads) -> bool needs { core.Host } {
+    let arrived = false
+    while a.c.p.text.fonts.style_requests.len() > 0 || a.c.p.text.fonts.file_requests.len() > 0 {
+        arrived = true
+        for request in std.mem.take(mut a.c.p.text.fonts.style_requests) {
+            let source: Option<text.FamilyFile> = if text.family_has_source(request.family) { .Some(family_file(mut a, mut f, t, request)) } else { .None }
+            let words = text.families_resolve(request, source) ?? { continue }
+            text.on_font_style(mut a.c.p.text.fonts, request.style, words)
+        }
+        for file in std.mem.take(mut a.c.p.text.fonts.file_requests) {
+            let bytes = font_bytes(mut a, f, file)
+            let _ = text.on_font_file(mut a.c.p.text.fonts, file, bytes.view_of())
+        }
+    }
+    if arrived { render.layout_dirty_frames(mut a.c) }
+    arrived
+}
+
+priv fn font_bytes(mut a: core.App, f: Fonts, file: u64) -> std.bytes.Bytes needs { core.Host } {
+    if file < BUNDLED_FONTS { return f.bundled[file].clone() }
+    std.bytes.Bytes.from_vec(library.font_file(mut a.db, f.keys[file - BUNDLED_FONTS]) ?? [])
+}
+
+/// The file of a family that isn't bundled; one to download is asked for.
+priv fn family_file(mut a: core.App, mut f: Fonts, t: Threads, request: text.FontRequest) -> text.FamilyFile needs { core.Host } {
+    match library.font_source(mut a.files, a.env, mut a.db, request.family, request.weight.to_i64(), request.italic) {
+        .None => .Unknown
+        .File { key, synth } => .File { id: font_file_id(mut f, key), synth_italic: synth }
+        .Fetch { key, family, url } => {
+            if a.config.fonts_offline || !font_ask(mut f, t, key, family, url, a.clock.time, a.config.fake_fonts) { .Unknown } else { .Loading }
+        }
+    }
+}
+
+priv fn font_file_id(mut f: Fonts, key: str) -> u32 {
+    let known = f.keys.find_index({ kept => kept == key })
+    let at = known ?? f.keys.len()
+    if known.is_none() { f.keys.push(key.clone()) }
+    (BUNDLED_FONTS + at).to_u32()
+}
+
+/// Has a font downloaded; false while a failed one waits to be tried again.
+priv fn font_ask(mut f: Fonts, t: Threads, key: str, family: str, url: str, now: f64, fake: str) -> bool {
+    if f.queued.contains(key) { return true }
+    if library.fonts_are_fake(fake) && fake == "stuck" { return false }
+    if f.failed.lookup(key) is .Some(at) { if now - at < FONT_RETRY_S { return false } }
+    let _ = t.fonts.send(FontJob { key: key.clone(), family: family.clone(), url: url.clone(), fake: fake.clone() })
+    f.queued.insert(key.clone(), true)
+    true
+}
+
+/// Keeps the fonts that were downloaded; whether any came.
+fn fonts_take(mut a: core.App, mut f: Fonts, t: Threads) -> bool needs { core.Host } {
+    let came = false
+    while true {
+        let done = match t.fonts_done.try_recv() {
+            .Ok(done) => move done
+            .Err(_) => break
+        }
+        came = true
+        let _ = f.queued.shift_remove(done.key)
+        let kept = false
+        if done.bytes is .Some(bytes) {
+            match try db.font_put(mut a.db, done.key, bytes) {
+                .Ok(_) => kept = true
+                .Err(e) => core.toast_failed(mut a, e, "Can't save fonts")
+            }
+        }
+        if kept { text.font_family_arrived(mut a.c.p.text.fonts, done.family) } else {
+            text.font_family_failed(mut a.c.p.text.fonts, done.family)
+            f.failed.insert(done.key.clone(), a.clock.time)
+        }
+    }
+    came
+}

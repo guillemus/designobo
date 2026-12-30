@@ -1,0 +1,684 @@
+namespace shell
+
+// Every test but the first opens the hidden window and drives it as `script_*` do, all through AppKit's queue.
+
+priv struct TestApp {
+    canvas: ui.ImageId = ui.ImageId.none()
+    extra: Vec<ui.ImageId> = []
+    size: [f32; 2] = [0.0; 2]
+    text: str = ""
+    presses: u64 = 0
+    bar_presses: u64 = 0
+    field: bool = false
+}
+
+priv enum TestIn { Press, Bar, Text { text: str } }
+
+priv const W: f32 = 800.0
+priv const H: f32 = 600.0
+
+/// The canvas fills the window; over it, a title bar with a button and a panel with another.
+priv fn test_draw(a: TestApp, mut v: ui.View<TestIn>) {
+    let solid = v.style(ui.Style { bg: .Some(ui.Color.srgb(32, 64, 96, 1.0)), pad: ui.Insets.all(10.0) })
+    let below = v.style(ui.Style { pad: ui.Insets { left: 20.0, top: 80.0, right: 0.0, bottom: 0.0, specified: true } })
+    v.stack("root", ui.Box { h: .Fill }) { mut v =>
+        v.image("canvas", ui.Size { w: a.size[0], h: a.size[1] }, a.canvas)
+        v.row("bar", ui.Box { h: .Fixed(40.0), pad: ui.Insets { left: 300.0, top: 0.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+            v.button_box("bar_button", "Bar", .Fixed(60.0), .Fixed(30.0), ui.StyleId.none(), .Bar)
+        }
+        v.col("side", ui.Box { style: below }) { mut v =>
+            v.col("panel", ui.Box { w: .Fixed(200.0), h: .Fixed(200.0), style: solid }) { mut v =>
+                v.button_box("press", "Press", .Fixed(100.0), .Fixed(30.0), ui.StyleId.none(), .Press)
+                if a.field { v.field("field", "Field", a.text, ui.FieldSpec {}, { move text => .Text { text } }) }
+            }
+        }
+        if a.extra.len() > 0 {
+            v.row("extra", ui.Box { pad: ui.Insets { left: 300.0, top: 100.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+                for i in 0..a.extra.len() { v.row_ix(i, ui.Box { w: .Fixed(20.0) }) { mut v => v.image("image", ui.Size { w: 20.0, h: 20.0 }, a.extra[i]) } }
+            }
+        }
+    }
+}
+
+priv fn test_on(mut a: TestApp, move msg: TestIn, move cmds: ui.Cmds<TestIn>) -> ui.Cmds<TestIn> {
+    match move msg {
+        .Press => a.presses += 1
+        .Bar => a.bar_presses += 1
+        .Text { text } => a.text = move text
+    }
+    move cmds
+}
+
+priv struct Rig {
+    sh: Shell
+    scene: ui.Scene<TestIn>
+    app: TestApp
+    seen: Vec<Event> = []
+}
+
+priv fn rig() -> Rig needs { ui.WindowHost, ui.MacUnsafeHost, Native } fails { std.NotFound } {
+    let .Some(sh) = Shell.open(Options { title: "shell test", w: W, h: H, hidden: true }) else { fail std.NotFound {} }
+    sh.script_start(1_000_000_000)
+    let scene = sh.scene<TestIn>()
+    let r = Rig { sh: move sh, scene: move scene, app: TestApp { size: [W, H] } }
+    r.sh.canvas = ui.Id.root().child("root").child("canvas")
+    r.settle()
+    r.seen.clear()
+    move r
+}
+
+/// One turn, 1/60 s later.
+priv fn Rig.frame(mut r: Rig) needs { ui.WindowHost, ui.MacUnsafeHost, Native } {
+    r.sh.script_advance(1.0 / 60.0)
+    r.sh.turn(mut r.scene, mut r.app, test_draw, test_on) { mut _, mut _, move _ => false }
+    for event in r.sh.events { r.seen.push(event.clone()) }
+    r.scene.invalidate()
+    r.sh.show(mut r.scene, r.app, test_draw, false)
+}
+
+priv fn Rig.settle(mut r: Rig) needs { ui.WindowHost, ui.MacUnsafeHost, Native } {
+    for _ in 0..4 { r.frame() }
+}
+
+/// The events since the last call, moves aside.
+priv fn Rig.take(mut r: Rig) -> Vec<Event> needs { ui.WindowHost, ui.MacUnsafeHost, Native } {
+    r.settle()
+    let out: Vec<Event> = []
+    for event in r.seen {
+        if !(event is .Move { x: _, y: _, mods: _, over: _ }) { out.push(event.clone()) }
+    }
+    r.seen.clear()
+    out
+}
+
+priv fn Rig.done(move r: Rig) needs { ui.WindowHost, Native } {
+    let sh = r.sh
+    sh.script_end()
+    sh.close()
+}
+
+priv const NO_MODS: ui.Mods = ui.Mods {}
+
+priv fn mods_said(m: ui.Mods) -> str {
+    let out = ""
+    if m.cmd { out = "${out}cmd " }
+    if m.shift { out = "${out}shift " }
+    if m.opt { out = "${out}opt " }
+    if m.ctrl { out = "${out}ctrl " }
+    out
+}
+
+priv fn at(over: bool) -> str { if over { " canvas" } else { "" } }
+
+/// An event in a few words, moves and all.
+priv fn brief(event: Event) -> str {
+    match event {
+        .Down { x, y, button, clicks, mods, over, first_mouse: _ } => "${mods_said(mods)}down $button $x,$y x$clicks${at(over)}"
+        .Up { x, y, button, clicks, mods, over, cancelled } => "${mods_said(mods)}up $button $x,$y x$clicks${at(over)}${if cancelled { " cancelled" } else { "" }}"
+        .Move { x, y, mods, over } => "${mods_said(mods)}move $x,$y${at(over)}"
+        .Wheel { x, y, dx, dy, precise, momentum, phase, mods, over } => "${mods_said(mods)}wheel $x,$y by $dx,$dy $phase${if precise { " precise" } else { "" }}${if momentum { " momentum" } else { "" }}${at(over)}"
+        .Pinch { x, y, amount, phase, mods, over } => "${mods_said(mods)}pinch $x,$y by $amount $phase${at(over)}"
+        .KeyDown { key, code, mods, repeat, taken } => "${mods_said(mods)}key $key $code${if repeat { " repeat" } else { "" }}${if taken { " taken" } else { "" }}"
+        .KeyUp { key, code, mods } => "${mods_said(mods)}keyup $key $code"
+        .Mods { mods } => "mods ${mods_said(mods)}"
+        .Text { text, composed } => "text '$text'${if composed { " composed" } else { "" }}"
+        .Marked { text, from_byte, to_byte } => "marked '$text' $from_byte-$to_byte"
+        .DragOver { x, y, kind, mods: _, over } => "over $x,$y $kind${at(over)}"
+        .DropFiles { x, y, paths, mods: _, over } => "files $x,$y $paths${at(over)}"
+        .DropText { x, y, text, mods: _, over } => "dropped $x,$y '$text'${at(over)}"
+        _ => "$event"
+    }
+}
+
+priv fn briefs(events: [Event]) -> str {
+    let out = ""
+    for event in events { out = if out == "" { brief(event) } else { "$out; ${brief(event)}" } }
+    out
+}
+
+test "showing the pointer on something else is ui's alone, and anything more isn't" {
+    let app = TestApp {}
+    let w = ui.Scene.new<TestIn>(W, H)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    // The left buttons of the bar and of the panel.
+    let points: [[f32; 2]; 3] = [[320.0, 15.0], [50.0, 100.0], [700.0, 500.0]]
+    let _ = w.step_with(app, mut sh, text, test_draw)
+    let last = drawn_now(w)
+    assert !draw_due(w, last)
+    let lit: u64 = 0
+    for at in points {
+        w.input_with(mut app, .Move { x: at[0], y: at[1] }, test_draw, test_on)
+        assert w.hovered() != last.hover && w.wants_frame_now() && !draw_due(w, last)
+        let _ = w.step_with(app, mut sh, text, test_draw)
+        last = drawn_now(w)
+        if !last.hover.is_none() { lit += 1 }
+        assert !draw_due(w, last)
+    }
+    assert lit == 2
+
+    w.input_with(mut app, .Move { x: 50.0, y: 100.0 }, test_draw, test_on)
+    let _ = w.step_with(app, mut sh, text, test_draw)
+    last = drawn_now(w)
+    w.input_with(mut app, .Down { x: 50.0, y: 100.0 }, test_draw, test_on)
+    assert draw_due(w, last)
+    let _ = w.step_with(app, mut sh, text, test_draw)
+    last = drawn_now(w)
+    w.input_with(mut app, .Up { x: 50.0, y: 100.0 }, test_draw, test_on)
+    assert app.presses == 1 && draw_due(w, last)
+    let _ = w.step_with(app, mut sh, text, test_draw)
+    last = drawn_now(w)
+    // Moving doesn't hide what else asked for a frame.
+    w.invalidate()
+    w.input_with(mut app, .Move { x: 320.0, y: 15.0 }, test_draw, test_on)
+    assert draw_due(w, last)
+}
+
+test "clicks say where, what and whether they're on the canvas" {
+    provide { ui.WindowHost, ui.MacUnsafeHost, Native } {
+        let r = rig()?
+        script_click(500.0, 400.0, .Left, NO_MODS)
+        assert briefs(r.take()) == "down Button.Left 500.0,400.0 x1 canvas; up Button.Left 500.0,400.0 x1 canvas"
+
+        // A widget gets its click, and the canvas can tell.
+        script_click(60.0, 100.0, .Left, NO_MODS)
+        assert briefs(r.take()) == "down Button.Left 60.0,100.0 x1; up Button.Left 60.0,100.0 x1"
+        assert r.app.presses == 1
+        script_click(200.0, 250.0, .Left, NO_MODS)
+        assert briefs(r.take()) == "down Button.Left 200.0,250.0 x1; up Button.Left 200.0,250.0 x1"
+
+        script_down(500.0, 400.0, .Left, ui.Mods { shift: true }, 2)
+        script_up(500.0, 400.0, .Left, ui.Mods { shift: true }, 2)
+        assert briefs(r.take()) == "shift down Button.Left 500.0,400.0 x2 canvas; shift up Button.Left 500.0,400.0 x2 canvas"
+        assert r.app.presses == 1
+        r.done()
+    }
+}
+
+test "the other buttons, and control for the right one" {
+    provide { ui.WindowHost, ui.MacUnsafeHost, Native } {
+        let r = rig()?
+        script_click(500.0, 400.0, .Right, ui.Mods { cmd: true })
+        assert briefs(r.take()) == "cmd down Button.Right 500.0,400.0 x1 canvas; cmd up Button.Right 500.0,400.0 x1 canvas"
+        script_click(500.0, 400.0, .Middle, NO_MODS)
+        assert briefs(r.take()) == "down Button.Middle 500.0,400.0 x1 canvas; up Button.Middle 500.0,400.0 x1 canvas"
+        script_click(500.0, 400.0, .Back, NO_MODS)
+        assert briefs(r.take()) == "down Button.Back 500.0,400.0 x1 canvas; up Button.Back 500.0,400.0 x1 canvas"
+        script_click(500.0, 400.0, .Left, ui.Mods { ctrl: true })
+        assert briefs(r.take()) == "down Button.Right 500.0,400.0 x1 canvas; up Button.Right 500.0,400.0 x1 canvas"
+        script_click(60.0, 100.0, .Right, NO_MODS)
+        assert briefs(r.take()) == "down Button.Right 60.0,100.0 x1; up Button.Right 60.0,100.0 x1"
+        assert r.app.presses == 0
+        r.done()
+    }
+}
+
+test "a drag stays with what was pressed" {
+    provide { ui.WindowHost, ui.MacUnsafeHost, Native } {
+        let r = rig()?
+        script_down(500.0, 400.0, .Middle, NO_MODS, 1)
+        script_drag(100.0, 200.0, .Middle, NO_MODS)
+        script_up(100.0, 200.0, .Middle, NO_MODS, 1)
+        r.settle()
+        assert briefs(r.seen) == "down Button.Middle 500.0,400.0 x1 canvas; move 100.0,200.0 canvas; up Button.Middle 100.0,200.0 x1 canvas"
+        r.seen.clear()
+
+        script_down(100.0, 250.0, .Left, NO_MODS, 1)
+        script_drag(500.0, 400.0, .Left, NO_MODS)
+        script_up(500.0, 400.0, .Left, NO_MODS, 1)
+        r.settle()
+        assert briefs(r.seen) == "down Button.Left 100.0,250.0 x1; move 500.0,400.0; up Button.Left 500.0,400.0 x1"
+        r.seen.clear()
+        script_move(500.0, 401.0, NO_MODS)
+        r.settle()
+        assert briefs(r.seen) == "move 500.0,401.0 canvas"
+        r.done()
+    }
+}
+
+test "wheels and pinches" {
+    provide { ui.WindowHost, ui.MacUnsafeHost, Native } {
+        let r = rig()?
+        script_wheel(500.0, 400.0, 0.0, -3.0, false, .None, false, ui.Mods { cmd: true })
+        script_wheel(500.0, 400.0, 5.0, 12.0, true, .Began, false, NO_MODS)
+        script_wheel(500.0, 400.0, 0.0, 7.0, true, .Changed, true, NO_MODS)
+        script_wheel(100.0, 250.0, 0.0, 7.0, true, .Ended, false, NO_MODS)
+        assert briefs(r.take()) == "cmd wheel 500.0,400.0 by 0.0,-3.0 Phase.None canvas; wheel 500.0,400.0 by 5.0,12.0 Phase.Began precise canvas; wheel 500.0,400.0 by 0.0,7.0 Phase.Changed precise momentum canvas; wheel 100.0,250.0 by 0.0,7.0 Phase.Ended precise"
+        script_pinch(500.0, 400.0, 0.0, .Began)
+        script_pinch(500.0, 400.0, 0.25, .Changed)
+        script_pinch(500.0, 400.0, 0.0, .Ended)
+        assert briefs(r.take()) == "pinch 500.0,400.0 by 0.0 Phase.Began canvas; pinch 500.0,400.0 by 0.25 Phase.Changed canvas; pinch 500.0,400.0 by 0.0 Phase.Ended canvas"
+        r.done()
+    }
+}
+
+test "keys, with what a widget took" {
+    provide { ui.WindowHost, ui.MacUnsafeHost, Native } {
+        let r = rig()?
+        script_key(.Char { ch: 'a' }, NO_MODS)
+        script_key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true })
+        script_key(.Space, NO_MODS)
+        script_key_down(.Left, NO_MODS, true)
+        script_key(.Char { ch: '.' }, ui.Mods { cmd: true })
+        assert briefs(r.take()) == "key KeyIn.Char { ch: 97 } 0; keyup KeyIn.Char { ch: 97 } 0; cmd shift key KeyIn.Char { ch: 122 } 6; cmd shift keyup KeyIn.Char { ch: 122 } 6; key KeyIn.Space 49; keyup KeyIn.Space 49; key KeyIn.Left 123 repeat; key KeyIn.Escape 53; keyup KeyIn.Escape 53"
+        script_mods(ui.Mods { opt: true })
+        script_mods(NO_MODS)
+        assert briefs(r.take()) == "mods opt ; mods "
+        r.done()
+    }
+}
+
+test "typing goes to ui's field, or to the canvas when it has a caret" {
+    provide { ui.WindowHost, ui.MacUnsafeHost, Native } {
+        let r = rig()?
+        r.app.field = true
+        r.settle()
+        script_click(100.0, 140.0, .Left, NO_MODS)
+        r.settle()
+        assert typing(r.scene)
+        assert r.sh.cursor_shown == .Text
+        r.seen.clear()
+        script_type("aB")
+        assert briefs(r.take()) == "keyup KeyIn.Char { ch: 97 } 0; shift keyup KeyIn.Char { ch: 98 } 11"
+        assert r.app.text == "aB"
+        script_compose("´", 0, 1)
+        r.settle()
+        script_commit("é")
+        assert briefs(r.take()) == ""
+        assert r.app.text == "aBé"
+
+        r.sh.caret = .Some(Caret { rect: ui.Rect { x: 500.0, y: 400.0, w: 1.0, h: 20.0 } })
+        r.settle()
+        r.seen.clear()
+        script_type("aB ")
+        r.settle()
+        script_compose("´", 0, 1)
+        r.settle()
+        script_commit("é")
+        script_key(.Backspace, NO_MODS)
+        assert briefs(r.take()) == "text 'a'; keyup KeyIn.Char { ch: 97 } 0; text 'B'; shift keyup KeyIn.Char { ch: 98 } 11; key KeyIn.Space 49; text ' '; keyup KeyIn.Space 49; marked '´' 0-2; marked '' 0-0; text 'é' composed; key KeyIn.Backspace 51; keyup KeyIn.Backspace 51"
+        assert r.app.text == "aBé"
+
+        r.sh.caret = .None
+        r.settle()
+        script_type("c")
+        r.settle()
+        assert r.app.text == "aBéc"
+        r.done()
+    }
+}
+
+test "keys for the canvas alone" {
+    provide { ui.WindowHost, ui.MacUnsafeHost, Native } {
+        let r = rig()?
+        script_key(.Tab, NO_MODS)
+        assert briefs(r.take()) == "key KeyIn.Tab 48 taken; keyup KeyIn.Tab 48"
+        assert !r.scene.focused().is_none()
+        script_key(.Enter, NO_MODS)
+        assert briefs(r.take()) == "key KeyIn.Enter 36 taken; keyup KeyIn.Enter 36"
+        assert r.app.bar_presses == 1
+        r.sh.canvas_keys = true
+        r.settle()
+        script_key(.Enter, NO_MODS)
+        assert briefs(r.take()) == "key KeyIn.Enter 36; keyup KeyIn.Enter 36"
+        assert r.app.bar_presses == 1
+        r.done()
+    }
+}
+
+test "menus" {
+    provide { ui.WindowHost, ui.MacUnsafeHost, Native } {
+        let r = rig()?
+        assert script_menu("Settings…") == .Disabled
+        r.sh.menus(Menus { help: ["Keyboard Shortcuts", "Report a Bug"], handled: [.Settings, .Find], closes_tab: true, edit: .Some(EditMenu { undo: true }) })
+        assert script_menu("Settings…") == .Picked
+        assert script_menu("Report a Bug") == .Picked
+        assert script_menu("Find…") == .Picked
+        assert script_menu("Print…") == .Disabled
+        assert script_menu("Undo") == .Picked
+        assert script_menu("Redo") == .Disabled
+        assert script_menu("Close Tab") == .Missing
+        assert script_menu("Close") == .Picked
+        assert script_menu("Nothing") == .Missing
+        assert briefs(r.take()) == "Event.Menu { command: Command.Settings }; Event.Help { index: 1 }; Event.Menu { command: Command.Find }; cmd key KeyIn.Char { ch: 122 } 6; cmd key KeyIn.Char { ch: 119 } 13"
+        r.done()
+    }
+}
+
+test "the clipboard" {
+    provide { ui.WindowHost, ui.MacUnsafeHost, Native } {
+        let r = rig()?
+        let before = clipboard_count()
+        assert clipboard_write_text("héllo", "<b>héllo</b>")
+        assert clipboard_count() > before
+        assert clipboard_text() == "héllo"
+        let html = clipboard_read(TYPE_HTML) ?? []
+        assert std.text.from_utf8_lossy(html) == "<b>héllo</b>"
+        assert clipboard_read("com.designobo.test") is .None
+        let data: Vec<u8> = [0, 1, 2, 255]
+        assert clipboard_write([ClipItem { kind: "com.designobo.test", bytes: data.clone() }, ClipItem { kind: TYPE_HTML, bytes: bytes_of("<p>one</p>") }])
+        assert clipboard_read("com.designobo.test") == .Some(data)
+        assert clipboard_text().trim() == "one"
+        assert clipboard_image() is .None
+        assert clipboard_write_files(["/tmp/a b.png", "/tmp/c.png"])
+        assert clipboard_files() == ["/tmp/a b.png", "/tmp/c.png"]
+        r.done()
+    }
+}
+
+test "drags in and out of the window" {
+    provide { ui.WindowHost, ui.MacUnsafeHost, Native } {
+        let r = rig()?
+        assert !script_drag_over(500.0, 400.0, ["/tmp/a.png"], "")
+        r.sh.script_advance(0.01)
+        r.sh.turn(mut r.scene, mut r.app, test_draw, test_on) { mut _, mut _, move _ => false }
+        assert briefs(r.sh.events) == "over 500.0,400.0 DragKind.Files canvas"
+        r.sh.drop = .Copy
+        r.sh.show(mut r.scene, r.app, test_draw, false)
+        assert script_drag_over(100.0, 200.0, [], "")
+        assert script_drop(500.0, 400.0, [], "")
+        assert briefs(r.take()) == "over 100.0,200.0 DragKind.Files; files 500.0,400.0 [/tmp/a.png] canvas"
+        let _ = script_drag_over(500.0, 400.0, [], "words")
+        script_drag_leave()
+        assert briefs(r.take()) == "over 500.0,400.0 DragKind.Text canvas; Event.DragLeft"
+        assert !drag_out(DragOut {})
+        assert drag_out(DragOut { files: ["/tmp/a.png", "/tmp/b.png"] })
+        assert script_dragged_out() == ["/tmp/a.png", "/tmp/b.png"]
+        assert drag_out(DragOut { text: "words" })
+        assert script_dragged_out() == ["words"]
+        r.done()
+    }
+}
+
+test "links, files and sizes" {
+    provide { ui.WindowHost, ui.MacUnsafeHost, Native } {
+        let r = rig()?
+        script_open("designobo://open?node=7:28:412")
+        script_open("/tmp/a b.html")
+        script_resize(640.0, 480.0)
+        assert briefs(r.take()) == "Event.OpenUrl { url: designobo://open?node=7:28:412 }; Event.OpenFile { path: /tmp/a b.html }; Event.Resized { w: 640.0, h: 480.0 }"
+        assert r.sh.info.w == 640.0 && r.sh.info.h == 480.0
+        assert r.scene.rect_of(ui.Id.root().child("root")) == .Some(ui.Rect { x: 0.0, y: 0.0, w: 640.0, h: 480.0 })
+        assert !open_url("https://example.com")
+        script_pick_files(["/tmp/a.png"])
+        assert panel_show(Panel { title: "Pick" })
+        script_pick_files([])
+        assert panel_show(Panel { kind: .Save })
+        assert briefs(r.take()) == "Event.PanelClosed { paths: [/tmp/a.png] }; Event.PanelClosed { paths: [] }"
+        script_close()
+        script_quit()
+        assert briefs(r.take()) == "Event.Close; Event.Quit"
+        r.done()
+    }
+}
+
+priv fn native_count(which: u64) -> f32 needs { Native } {
+    let raw: [f32; 12] = [0.0; 12]
+    Native.info(mut raw)
+    raw[which]
+}
+
+test "the title bar moves the window, but for its controls" {
+    provide { ui.WindowHost, ui.MacUnsafeHost, Native } {
+        let r = rig()?
+        assert r.sh.info.titlebar[0] > 50.0 && r.sh.info.titlebar[1] > 20.0
+        r.sh.titlebar(r.scene, [ui.Id.root().child("root").child("bar")])
+        let drags = native_count(10)
+        let actions = native_count(11)
+        script_click(200.0, 20.0, .Left, NO_MODS)
+        assert briefs(r.take()) == ""
+        assert native_count(10) == drags + 1.0 && r.sh.cursor_shown == .Default
+        script_down(200.0, 20.0, .Left, NO_MODS, 2)
+        script_up(200.0, 20.0, .Left, NO_MODS, 2)
+        r.settle()
+        assert native_count(11) == actions + 1.0
+        script_click(320.0, 15.0, .Left, NO_MODS)
+        r.settle()
+        assert r.app.bar_presses == 1 && native_count(10) == drags + 1.0
+        r.done()
+    }
+}
+
+/// A window of its own clock: real time, as the user has it.
+priv fn live_rig() -> Rig needs { ui.WindowHost, ui.MacUnsafeHost, Native } fails { std.NotFound } {
+    let r = rig()?
+    r.sh.script_end()
+    move r
+}
+
+/// Turns of the loop with nothing scripted, until this long has gone by.
+priv fn Rig.run(mut r: Rig, seconds: f64, moving: bool) -> u64 needs { ui.WindowHost, ui.MacUnsafeHost, Native } {
+    let end = Native.now() + (seconds * 1e9).to_u64()
+    let turns: u64 = 0
+    while Native.now() < end {
+        r.sh.wake_in((end.saturating_sub(Native.now())).to_f64() / 1e9)
+        r.sh.turn(mut r.scene, mut r.app, test_draw, test_on) { mut _, mut _, move _ => false }
+        r.sh.show(mut r.scene, r.app, test_draw, moving)
+        turns += 1
+    }
+    turns
+}
+
+test "an idle window sleeps" {
+    provide { ui.WindowHost, ui.MacUnsafeHost, Native } {
+        let r = live_rig()?
+        let _ = r.run(0.3, false)
+        let cpu = cpu_ns()
+        let turns = r.run(1.5, false)
+        let used = (cpu_ns() - cpu) / 1_000_000
+        assert turns <= 4 && used < 15
+        r.done()
+    }
+}
+
+test "another thread ends the wait" {
+    provide { ui.WindowHost, ui.MacUnsafeHost, Native, Waker, std.tasks.PoolTasks } {
+        let r = live_rig()?
+        let _ = r.run(0.2, false)
+        let start = Native.now()
+        scope {
+            let waker = fork {
+                let asleep = Waker.test_asleep()
+                Waker.wake()
+                asleep
+            }
+            r.sh.wake_in(5.0)
+            r.sh.turn(mut r.scene, mut r.app, test_draw, test_on) { mut _, mut _, move _ => false }
+            assert waker.join_ok()
+        }
+        assert (Native.now() - start) / 1_000_000 < 1000
+        r.done()
+    }
+}
+
+test "frames go on while AppKit runs a loop of its own" {
+    provide { ui.WindowHost, ui.MacUnsafeHost, Native } {
+        let r = live_rig()?
+        let _ = r.run(0.2, false)
+        let yields = native_count(9)
+        Native.test_modal(500)
+        let _ = r.run(0.5, true)
+        assert native_count(9) - yields >= 20.0
+        // Nothing moves, so it's left alone.
+        let _ = r.run(0.3, false)
+        yields = native_count(9)
+        Native.test_modal(300)
+        let _ = r.run(0.5, false)
+        assert native_count(9) - yields <= 3.0
+        r.done()
+    }
+}
+
+/// A picture of four colors in quarters: red, green, blue and white.
+priv struct Quarters {
+    r: gfx.Renderer
+    target: u32 = 0
+    surface: gfx.Surface = gfx.Surface {}
+}
+
+priv fn quarters_draw(mut q: Quarters, size: u64) needs { gfx.Metal } {
+    if q.target == 0 { q.target = gfx.target_create(mut q.r, size, size) }
+    let half = size.to_f32() / 2.0
+    gfx.offscreen_frame(mut q.r)
+    let batch = gfx.Batch {}
+    gfx.batch_begin(mut batch)
+    let quarters: [([f32; 2], [u8; 4]); 4] = [
+        ([0.0, 0.0], [255, 0, 0, 255]), ([half, 0.0], [0, 255, 0, 255]), ([0.0, half], [0, 0, 255, 255]), ([half, half], [255, 255, 255, 255])
+    ]
+    for quarter in quarters {
+        gfx.batch_push(mut batch, gfx.Instance {
+            rect: [quarter.0[0], quarter.0[1], half, half], clip: gfx.NO_CLIP, color0: quarter.1, params: [1.0, 0.0, 0.0, 1.0]
+            meta: [gfx.InstanceKind.Rect.code(), gfx.InstanceFill.Solid.code(), 0, 0]
+        })
+    }
+    gfx.draw_batch(mut q.r, mut batch, q.target, .{ clear: .Some([0, 0, 0, 255]) })
+    let _ = gfx.offscreen_present(mut q.r, mut q.surface, q.target)
+}
+
+priv fn near(got: [u8; 4], want: [u8; 4]) -> bool {
+    for i in 0..3u64 {
+        let d = got[i].to_i32() - want[i].to_i32()
+        if d > 6 || d < -6 { return false }
+    }
+    true
+}
+
+test "pictures show whole and in parts" {
+    provide { ui.WindowHost, ui.MacUnsafeHost, Native, gfx.Metal } {
+        let r = rig()?
+        let q = Quarters { r: gfx.offscreen_init() ?? { fail std.NotFound {} } }
+        quarters_draw(mut q, 256)
+        let texture = gfx.surface_texture(q.r, mut q.surface, 1000)
+        assert texture != 0
+        for _ in 0..3 {
+            r.sh.script_advance(1.0 / 60.0)
+            r.sh.turn(mut r.scene, mut r.app, test_draw, test_on) { mut _, mut _, move _ => false }
+            r.app.canvas = r.sh.picture(1, texture, q.surface.frame)
+            r.app.extra.clear()
+            let sheet = r.sh.picture(2, texture, q.surface.frame)
+            for i in 0..12u64 {
+                let u = (i % 2).to_f32() * 0.5
+                let v = ((i / 2) % 2).to_f32() * 0.5
+                r.app.extra.push(r.sh.part(sheet, [u, v, u + 0.5, v + 0.5]))
+            }
+            r.scene.invalidate()
+            r.sh.show(mut r.scene, r.app, test_draw, false)
+        }
+        assert r.sh.pictures.room() == 62
+        let shot = r.sh.pixels() ?? Pixels { w: 0, h: 0, rgba: [] }
+        assert shot.w == 1600 && shot.h == 1200
+        let colors: [[u8; 4]; 4] = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 255, 255]]
+        assert near(shot.at(700, 500), colors[0]) && near(shot.at(1500, 100), colors[1])
+        assert near(shot.at(100, 1100), colors[2]) && near(shot.at(1500, 1100), colors[3])
+        for i in 0..12u64 {
+            assert near(shot.at(620 + i * 40, 220), colors[i % 4])
+        }
+
+        // One not asked for gives its slot back.
+        r.frame()
+        assert r.sh.pictures.room() == 64
+        r.app.canvas = ui.ImageId.none()
+        r.app.extra.clear()
+        r.sh.turn(mut r.scene, mut r.app, test_draw, test_on) { mut _, mut _, move _ => false }
+        for key in 0..64u64 { assert !r.sh.picture(key, texture, 1).is_none() }
+        assert r.sh.picture(64, texture, 1).is_none()
+        r.sh.show(mut r.scene, r.app, test_draw, false)
+        gfx.surface_destroy(mut q.surface)
+        gfx.offscreen_destroy(move q.r)
+        r.done()
+    }
+}
+
+priv fn faces_draw(_s: u32, mut v: ui.View<u32>) {
+    v.stack("root", ui.Box { h: .Fill }) { mut v =>
+        v.col("lines", ui.Box {}) { mut v =>
+            for i in 0..4u64 {
+                let style = v.style(ui.Style { font: ui.Font { face: (16 + i).to_u8(), size_pt: 40.0 } })
+                v.row_ix(i, ui.Box { w: .Hug }) { mut v => v.text("text", "Hamburgefonstiv", style) }
+            }
+            let plain = v.style(ui.Style { font: ui.Font { face: 0, size_pt: 40.0 } })
+            v.row_ix(4, ui.Box { w: .Hug }) { mut v => v.text("text", "Hamburgefonstiv", plain) }
+        }
+    }
+}
+
+priv fn faces_on(mut _s: u32, move _msg: u32, move cmds: ui.Cmds<u32>) -> ui.Cmds<u32> { move cmds }
+
+test "a variable font has all its weights" {
+    provide { ui.WindowHost, ui.MacUnsafeHost, Native, std.sys.Host } {
+        assert font_load([1, 2, 3]) is .None
+        let bytes = std.sys.Fs.read_regular_bounded("assets/fonts/FunnelDisplay-Variable.ttf", 1 << 26)?
+        let .Some(sh) = Shell.open(Options { w: W, h: H, hidden: true }) else { fail std.NotFound {} }
+        let font = font_load(bytes.view_of()) ?? FontId { index: 0 }
+        assert font.index > 0
+        assert sh.font_face(16, font, 300.0) && sh.font_face(17, font, 400.0) && sh.font_face(18, font, 650.0) && sh.font_face(19, font, 800.0)
+        let scene = sh.scene<u32>()
+        let state: u32 = 0
+        sh.script_start(1_000_000_000)
+        for _ in 0..3 {
+            sh.script_advance(0.016)
+            sh.turn(mut scene, mut state, faces_draw, faces_on) { mut _, mut _, move _ => false }
+            sh.show(mut scene, state, faces_draw, false)
+        }
+        let widths: Vec<f32> = []
+        for i in 0..5u64 {
+            let r = scene.rect_of(ui.Id.root().child("root").child("lines").index(i).child("text")) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+            widths.push(r.w)
+        }
+        assert widths[0] > 100.0 && widths[1] > widths[0] + 1.0 && widths[2] > widths[1] + 1.0 && widths[3] > widths[2] + 1.0
+        assert (widths[4] - widths[1]).abs() > 3.0
+        sh.script_end()
+        sh.close()
+    }
+}
+
+test "a moving picture shows its last frame" {
+    provide { ui.WindowHost, ui.MacUnsafeHost, Native, gfx.Metal } {
+        let r = rig()?
+        let q = Quarters { r: gfx.offscreen_init() ?? { fail std.NotFound {} } }
+        q.target = gfx.target_create(mut q.r, 64, 64)
+        for i in 0..12u64 {
+            let shade = (20 * i + 10).to_u8()
+            gfx.offscreen_frame(mut q.r)
+            let batch = gfx.Batch {}
+            gfx.batch_begin(mut batch)
+            gfx.batch_push(mut batch, gfx.Instance {
+                rect: [0.0, 0.0, 64.0, 64.0], clip: gfx.NO_CLIP, color0: [shade, 0, 0, 255], params: [1.0, 0.0, 0.0, 1.0]
+                meta: [gfx.InstanceKind.Rect.code(), gfx.InstanceFill.Solid.code(), 0, 0]
+            })
+            gfx.draw_batch(mut q.r, mut batch, q.target, .{ clear: .Some([0, 0, 0, 255]) })
+            let _ = gfx.offscreen_present(mut q.r, mut q.surface, q.target)
+            r.sh.script_advance(1.0 / 60.0)
+            r.sh.turn(mut r.scene, mut r.app, test_draw, test_on) { mut _, mut _, move _ => false }
+            let texture = gfx.surface_texture(q.r, mut q.surface, 1000)
+            let canvas = r.sh.picture(1, texture, q.surface.frame)
+            if r.app.canvas != canvas { r.app.canvas = canvas; r.scene.invalidate() }
+            r.sh.show(mut r.scene, r.app, test_draw, true)
+            let shot = r.sh.pixels() ?? { fail std.NotFound {} }
+            let got = shot.at(1000, 800)
+            assert got[0] == shade
+        }
+        // No longer asked for, though the scene still shows it: the window goes on without it.
+        r.sh.script_advance(1.0 / 60.0)
+        r.sh.turn(mut r.scene, mut r.app, test_draw, test_on) { mut _, mut _, move _ => false }
+        r.sh.show(mut r.scene, r.app, test_draw, true)
+        let bare = r.sh.pixels() ?? { fail std.NotFound {} }
+        assert bare.at(1000, 800)[0] != 230
+        gfx.surface_destroy(mut q.surface)
+        gfx.offscreen_destroy(move q.r)
+        r.done()
+    }
+}
+
+test "visible-window AppKit selectors respond" {
+    provide { ui.WindowHost, ui.MacUnsafeHost, Native, std.Unsafe, mac.Runtime, ShellCommon, ShellEvents } {
+        let r = rig()?
+        let g = load_g(globals())
+        assert g.window != 0u64
+        let app = ns_app()
+        assert app != 0u64
+        let _ = ShellEvents.app_active(mac.obj_from(app))
+        assert !ShellEvents.window_miniaturized(mac.obj_from(g.window))
+        r.done()
+    }
+}

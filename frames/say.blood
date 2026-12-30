@@ -1,0 +1,213 @@
+namespace frames
+
+/// Lays a page out as the app would and says everything the layout worked out.
+pub fn say_page(mut out: std.text.Builder, mut t: text.Text, host: Host, env: design.Env, html: str) needs { text.TextLib } {
+    try { say_frame(mut out, page_frame(mut t, host, env, html)?) } catch { design.Error { message } => { out.push_str("error: $message\n") } }
+}
+
+pub fn page_frame(mut t: text.Text, host: Host, env: design.Env, html: str) -> render.Frame needs { text.TextLib } fails { design.Error } {
+    let refs = render.FrameRefs {}
+    let frame = render.frame_from_document(mut refs, pages.page_drawn(env, html)?)
+    render.frame_refs_set(mut frame, render.RefIds {
+        fonts: text.font_refs_intern(mut t.fonts, refs.fonts),
+        images: [i.to_u32() for i in 0..refs.images.len()],
+        svgs: [i.to_u32() for i in 0..refs.svgs.len()],
+    })
+    render.layout_frame(mut frame, mut t)
+    while host_poll(mut t.fonts, host) { render.layout_frame(mut frame, mut t) }
+    frame
+}
+
+pub fn say_i(mut out: std.text.Builder, name: str, value: u64) { out.push_str(" $name=$value") }
+pub fn say_int(mut out: std.text.Builder, name: str, value: i64) { out.push_str(" $name=$value") }
+pub fn say_b(mut out: std.text.Builder, name: str, value: bool) { out.push_str(if value { " $name=1" } else { " $name=0" }) }
+
+pub fn say_f(mut out: std.text.Builder, name: str, value: f32) {
+    out.push_str(" $name=")
+    if value != value {
+        out.push_str("nan")
+    } else if value.abs() > 1e9 {
+        out.push_str(if value > 0.0 { "max" } else { "-max" })
+    } else {
+        let whole = (value.to_f64() * 1000.0).round().to_i64()
+        out.push_str("$whole")
+    }
+}
+
+pub fn say_floats(mut out: std.text.Builder, name: str, values: [f32]) { for value in values { say_f(mut out, name, value) } }
+
+priv fn variant(value: str) -> str {
+    let parts = design.trim_lower(value).split(".")
+    parts[parts.len() - 1].clone()
+}
+
+/// An enum's variant, without its underscores or the words content and box.
+pub fn say_e(mut out: std.text.Builder, name: str, value: str) {
+    let word = variant(value)
+    for part in ["_", "content", "box"] { word = word.replace(part, "") }
+    out.push_str(" $name=$word")
+}
+
+pub fn say_c(mut out: std.text.Builder, name: str, c: design.Color) { out.push_str(" $name=${c.r},${c.g},${c.b},${c.a}") }
+
+pub fn say_flags(mut out: std.text.Builder, flags: [bool]) {
+    out.push_str(" flags=")
+    for flag in flags { out.push_str(if flag { "1" } else { "0" }) }
+}
+
+pub fn has_bits(flags: [bool]) -> u64 {
+    let bits: u64 = 0
+    let bit: u64 = 1
+    for flag in flags {
+        if flag { bits += bit }
+        bit *= 2
+    }
+    bits
+}
+
+priv fn say_len(mut out: std.text.Builder, length: render.Len) { say_f(mut out, if length.percent { "pct" } else { "px" }, length.value) }
+
+pub fn say_frame(mut out: std.text.Builder, f: render.Frame) {
+    for i in 0..f.nodes.len() {
+        let node = f.nodes[i]
+        out.push_str("$i ${node.id}")
+        say_node(mut out, f, node, i)
+        if node.align_self is .Some(align) { say_e(mut out, "self", "$align") } else { say_e(mut out, "self", "none") }
+        if node.justify_self is .Some(align) { say_e(mut out, "jself", "$align") } else { say_e(mut out, "jself", "none") }
+        if node.align_content is .Some(justify) { say_e(mut out, "content", "$justify") }
+        if node.transform_count > 0 { say_floats(mut out, "origin", [node.origin[0].value, node.origin[1].value]) }
+        if node.perspective > 0.0 { say_floats(mut out, "eye", [node.perspective_origin[0].value, node.perspective_origin[1].value]) }
+        out.push_str("\n")
+        for shadow in f.shadows[node.shadow_first..node.shadow_first + node.shadow_count] {
+            out.push_str("  shadow")
+            say_floats(mut out, "", [shadow.x, shadow.y, shadow.blur, shadow.spread])
+            say_c(mut out, "color", shadow.color)
+            say_b(mut out, "inset", shadow.inset)
+            out.push_str("\n")
+        }
+        if node.text is .Some(at) { say_text(mut out, f, node, f.texts[at]) }
+        if node.grid is .Some(at) {
+            let info = f.grids[at]
+            out.push_str("  grid cell=[${info.cell[0]}, ${info.cell[1]}, ${info.cell[2]}, ${info.cell[3]}] tracks=${info.grid_columns},${info.grid_rows} repeats=${info.repeats[0]},${info.repeats[1]} dropped=${info.dropped_columns.len()},${info.dropped_rows.len()}")
+            say_f(mut out, "gap", info.row_gap)
+            out.push_str("\n")
+        }
+    }
+    out.push_str("sizes")
+    say_floats(mut out, "", f.grid)
+    out.push_str("\n")
+    for fill in f.fills { say_fill(mut out, fill) }
+    for effect in f.effects { say_effect(mut out, effect) }
+    for t in f.transforms {
+        out.push_str("transform")
+        say_e(mut out, "kind", "${t.kind}")
+        say_b(mut out, "pct", t.percent[0])
+        say_b(mut out, "pct", t.percent[1])
+        say_floats(mut out, "v", t.values)
+        out.push_str("\n")
+    }
+    for warp in f.warps {
+        let above = if warp.above is .Some(w) { w + 1 } else { 0 }
+        out.push_str("warp")
+        say_b(mut out, "hidden", warp.hidden)
+        out.push_str(" above=$above")
+        say_floats(mut out, "m", warp.plane.m)
+        say_floats(mut out, "m", warp.projection.m)
+        say_floats(mut out, "flat", [warp.flat_bounds.x, warp.flat_bounds.y, warp.flat_bounds.w, warp.flat_bounds.h])
+        out.push_str("\n")
+    }
+}
+
+priv fn say_text(mut out: std.text.Builder, f: render.Frame, node: render.Node, block: render.TextBlock) {
+    let laid = block.laid
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    let ids: u32 = 0
+    for glyph in f.laid.glyphs[laid.glyph_first.to_u64()..(laid.glyph_first + laid.glyph_count).to_u64()] {
+        x += glyph.x
+        y += glyph.y
+        ids += glyph.id
+    }
+    out.push_str("  text ${laid.glyph_count} glyphs")
+    say_floats(mut out, "sum", [x, y])
+    let boxes = if block.info.boxes.is_empty() { 0 } else { block.box_first }
+    let first = variant("${node.text_trim[0]}")
+    let last = variant("${node.text_trim[1]}")
+    out.push_str(" ids=$ids trim=$first,$last boxes=$boxes shadows=${block.info.shadows.len()}\n")
+    for box in block.info.boxes {
+        out.push_str("  box parent=${box.parent}")
+        say_floats(mut out, "", [box.size, box.shift, box.margin_right, box.margin_left])
+        say_floats(mut out, "p", box.padding)
+        if box.align is .Some(align) { say_e(mut out, "align", "$align") } else { say_e(mut out, "align", "none") }
+        out.push_str("\n")
+    }
+    for line in f.laid.lines[laid.line_first.to_u64()..(laid.line_first + laid.line_count).to_u64()] {
+        out.push_str("  line")
+        say_floats(mut out, "", [line.x, line.y, line.w, line.h, line.baseline])
+        out.push_str(" ${line.start}-${line.end}\n")
+    }
+    for rect in f.laid.decorations[laid.decoration_first.to_u64()..(laid.decoration_first + laid.decoration_count).to_u64()] {
+        out.push_str("  rect")
+        say_floats(mut out, "", [rect.x, rect.y, rect.w, rect.h])
+        out.push_str("\n")
+    }
+}
+
+priv fn say_bools(mut out: std.text.Builder, values: [bool]) { for value in values { say_b(mut out, "b", value) } }
+
+priv fn say_fill(mut out: std.text.Builder, fill: render.FillLayer) {
+    out.push_str("fill")
+    say_e(mut out, "kind", "${fill.kind}")
+    say_c(mut out, "color", fill.color)
+    say_b(mut out, "image", fill.image.is_some())
+    say_e(mut out, "fit", "${fill.fit}")
+    say_e(mut out, "clip", "${fill.clip}")
+    say_e(mut out, "origin", "${fill.origin}")
+    say_floats(mut out, "v", [fill.image_pos[0], fill.image_pos[1], fill.image_px[0], fill.image_px[1], fill.tile.size[0], fill.tile.size[1]])
+    say_bools(mut out, [fill.tile.percent[0], fill.tile.percent[1], fill.tile.repeat[0], fill.tile.repeat[1], fill.tile.sized])
+    if fill.kind == .Gradient {
+        let g = fill.gradient
+        say_e(mut out, "g", "${g.kind}")
+        say_bools(mut out, [g.repeating, g.circle, g.radius[0].percent, g.radius[1].percent, g.at[0].percent, g.at[1].percent, g.tile_pos[0].percent, g.tile_pos[1].percent])
+        say_e(mut out, "space", "${g.space}")
+        say_e(mut out, "extent", "${g.extent}")
+        say_int(mut out, "corner", g.corner[0].to_i64())
+        say_int(mut out, "corner", g.corner[1].to_i64())
+        say_floats(mut out, "v", [g.angle, g.radius[0].value, g.radius[1].value, g.at[0].value, g.at[1].value, g.tile_pos[0].value, g.tile_pos[1].value, g.tile_px[0], g.tile_px[1]])
+        for stop in g.stops {
+            say_f(mut out, "stop", stop.pos ?? 0.0)
+            say_c(mut out, "", stop.color)
+            say_bools(mut out, [stop.pos.is_some(), stop.px, stop.hint])
+        }
+    }
+    out.push_str("\n")
+}
+
+priv fn say_effect(mut out: std.text.Builder, effect: render.Effect) {
+    out.push_str("effect")
+    for filter in effect.filters { say_filter(mut out, "filter", filter) }
+    for filter in effect.backdrop { say_filter(mut out, "backdrop", filter) }
+    say_e(mut out, "blend", "${effect.blend}")
+    say_b(mut out, "text", effect.text_clip)
+    say_i(mut out, "mask", if effect.mask is .Some(at) { at + 1 } else { 0 })
+    if effect.clip is .Some(clip) {
+        say_e(mut out, "clip", "${clip.kind}")
+        say_b(mut out, "evenodd", clip.evenodd)
+        for extent in clip.extent { say_e(mut out, "x", "$extent") }
+        for length in clip.inset { say_len(mut out, length) }
+        say_floats(mut out, "round", clip.round)
+        for length in clip.radius { say_len(mut out, length) }
+        for length in clip.at { say_len(mut out, length) }
+        for point in clip.points {
+            say_len(mut out, point[0])
+            say_len(mut out, point[1])
+        }
+    }
+    out.push_str("\n")
+}
+
+priv fn say_filter(mut out: std.text.Builder, name: str, filter: render.Filter) {
+    say_e(mut out, name, "${filter.kind}")
+    say_floats(mut out, "v", [filter.amount, filter.x, filter.y, filter.blur])
+    say_c(mut out, "color", filter.color)
+}

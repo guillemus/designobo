@@ -1,0 +1,77 @@
+namespace db.dsql
+
+@derive(Copy) @repr(transparent)
+pub struct Database { priv raw: u64 }
+
+@derive(Copy) @repr(transparent)
+pub struct Statement { priv raw: u64 }
+
+@derive(Copy) @repr(transparent)
+pub struct Blob { priv raw: u64 }
+
+/// SQLite as db/c builds it. A program provides it once, in `main`. Blood traps when a
+/// handle struct such as `Statement` crosses as NULL, so C writes handles to `mut u64`s and a NULL
+/// one isn't passed.
+pub shareable extern service Sqlite {
+    fn open(path: std.ffi.CStr, mut db: u64, flags: i32, vfs: Option<std.ffi.CStr>) -> i32 = "sqlite3_open_v2"
+    fn extended_result_codes(db: Database, on: i32) -> i32 = "sqlite3_extended_result_codes"
+    fn close(db: Database) -> i32 = "sqlite3_close"
+    fn close_v2(db: Database) -> i32 = "sqlite3_close_v2"
+    fn busy_timeout(db: Database, ms: i32) -> i32 = "sqlite3_busy_timeout"
+    fn errmsg(db: Database) -> std.ffi.CStr = "sqlite3_errmsg"
+    fn exec(db: Database, sql: std.ffi.CStr, callback: Option<std.ffi.Ptr<u8>>, arg: Option<std.ffi.Ptr<u8>>, errmsg: Option<std.ffi.Ptr<u8>>) -> i32 = "sqlite3_exec"
+    fn last_insert_rowid(db: Database) -> i64 = "sqlite3_last_insert_rowid"
+    fn get_autocommit(db: Database) -> i32 = "sqlite3_get_autocommit"
+    fn threadsafe() -> i32 = "sqlite3_threadsafe"
+
+    fn blob_open(db: Database, schema: std.ffi.CStr, table: std.ffi.CStr, column: std.ffi.CStr, row: i64, flags: i32, mut blob: u64) -> i32 = "sqlite3_blob_open"
+    fn blob_bytes(blob: Blob) -> i32 = "sqlite3_blob_bytes"
+    fn blob_read(blob: Blob, @ptr mut out: [u8], count: i32, offset: i32) -> i32 = "sqlite3_blob_read"
+    fn blob_close(blob: Blob) -> i32 = "sqlite3_blob_close"
+
+    fn prepare(db: Database, sql: std.ffi.CStr, length: i32, flags: i32, mut statement: u64, mut tail: u64) -> i32 = "sqlite3_prepare_v3"
+    fn step(statement: Statement) -> i32 = "sqlite3_step"
+    fn reset(statement: Statement) -> i32 = "sqlite3_reset"
+    fn finalize(statement: Statement) -> i32 = "sqlite3_finalize"
+    fn stmt_status(statement: Statement, counter: i32, reset: i32) -> i32 = "sqlite3_stmt_status"
+    fn clear_bindings(statement: Statement) -> i32 = "sqlite3_clear_bindings"
+
+    fn bind_parameter_count(statement: Statement) -> i32 = "sqlite3_bind_parameter_count"
+    fn bind_null(statement: Statement, index: i32) -> i32 = "sqlite3_bind_null"
+    fn bind_int64(statement: Statement, index: i32, value: i64) -> i32 = "sqlite3_bind_int64"
+    fn bind_double(statement: Statement, index: i32, value: f64) -> i32 = "sqlite3_bind_double"
+    fn bind_text(statement: Statement, index: i32, @ptr text: [u8], length: i32, destructor: i64) -> i32 = "sqlite3_bind_text"
+    fn bind_blob(statement: Statement, index: i32, @ptr bytes: [u8], length: i32, destructor: i64) -> i32 = "sqlite3_bind_blob"
+
+    fn column_count(statement: Statement) -> i32 = "sqlite3_column_count"
+    fn column_name(statement: Statement, column: i32) -> std.ffi.CStr = "sqlite3_column_name"
+    fn column_type(statement: Statement, column: i32) -> i32 = "sqlite3_column_type"
+    fn column_int64(statement: Statement, column: i32) -> i64 = "sqlite3_column_int64"
+    fn column_double(statement: Statement, column: i32) -> f64 = "sqlite3_column_double"
+    fn column_bytes(statement: Statement, column: i32) -> i32 = "sqlite3_column_bytes"
+    fn column_blob(statement: Statement, column: i32) -> Option<std.ffi.Ptr<u8>> = "sqlite3_column_blob"
+    fn memcpy(@ptr mut out: [u8], source: std.ffi.Ptr<u8>, length: std.ffi.CSize) = "memcpy"
+}
+
+pub const OK: i32 = 0
+pub const ROW: i32 = 100
+pub const DONE: i32 = 101
+
+/// SQLITE_STMTSTATUS_REPREPARE
+priv const STATUS_REPREPARE: i32 = 5
+
+priv const INTEGER: i32 = 1
+priv const REAL: i32 = 2
+priv const TEXT: i32 = 3
+priv const BLOB: i32 = 4
+priv const NULL: i32 = 5
+
+priv const OPEN_READONLY: i32 = 0x1
+priv const OPEN_READWRITE_CREATE: i32 = 0x6
+priv const OPEN_URI: i32 = 0x40
+
+/// SQLITE_PREPARE_PERSISTENT
+priv const PREPARE_PERSISTENT: i32 = 0x01
+
+/// SQLITE_TRANSIENT
+priv const TRANSIENT: i64 = -1

@@ -1,0 +1,269 @@
+namespace core
+
+// The canvas driven by the pointer and the keys, as the window drives it.
+
+priv const LEFT: Buttons = Buttons { left: true }
+
+/// A frame of the app with the pointer somewhere in the world.
+priv fn point(mut a: App, x: f64, y: f64, move input: CanvasInput) needs { Host } {
+    clock_tick(mut a, a.clock.time + 0.016)
+    let all = move input
+    all.mouse = screen_of(a, x, y)
+    all.inside = true
+    all.focused = true
+    canvas_input(mut a, all)
+    render.layout_dirty_frames(mut a.c)
+}
+
+priv fn press(mut a: App, x: f64, y: f64, mods: Mods = NO_MODS, clicks: u64 = 1) needs { Host } { point(mut a, x, y, CanvasInput { pressed: LEFT, held: LEFT, mods, clicks }) }
+priv fn drag(mut a: App, x: f64, y: f64, mods: Mods = NO_MODS) needs { Host } { point(mut a, x, y, CanvasInput { held: LEFT, mods }) }
+priv fn release(mut a: App, x: f64, y: f64, mods: Mods = NO_MODS) needs { Host } { point(mut a, x, y, CanvasInput { released: LEFT, mods }) }
+
+priv fn click(mut a: App, x: f64, y: f64, mods: Mods = NO_MODS) needs { Host } {
+    press(mut a, x, y, mods)
+    release(mut a, x, y, mods)
+}
+
+priv fn hit(mut a: App, mods: Mods, key: Key) needs { Host } { point(mut a, -90.0, -90.0, CanvasInput { mods, keys: [shortcut_of(mods, key)] }) }
+
+priv fn settled() -> App needs { Host } fails { db.Error, db.SchemaError, design.Error } {
+    let a = open_app(":memory:")?
+    for _ in 0..30 { step(mut a) }
+    a
+}
+
+priv fn doc_of(mut a: App, id: i64) -> design.Document needs { Host } {
+    if design_at(a, id) is .Some(at) { let _ = library.read_design(mut a.designs, mut a.db, at) }
+    a.designs.frames[design_at(a, id) ?? 0].doc_cloned()
+}
+
+test "clicks select and a drag moves frames, once undone" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = settled()?
+        let home = a.frames[0]
+        let cart = a.frames[1]
+        click(mut a, 200.0, 150.0)
+        assert a.selection == [frame_key(home)]
+        click(mut a, 700.0, 150.0, SHIFT)
+        assert a.selection.len() == 2
+
+        // Of several selected, a click narrows to one.
+        click(mut a, 700.0, 150.0)
+        assert a.selection == [frame_key(cart)]
+
+        press(mut a, 700.0, 150.0)
+        drag(mut a, 760.0, 200.0, CMD)
+        drag(mut a, 760.0, 200.0, CMD)
+        assert a.gesture.kind == .Frames
+        release(mut a, 760.0, 200.0, CMD)
+        assert (frame_x(a, cart) - 660.0).abs() <= 1.0
+        assert a.undo.len() == 1
+        undo(mut a)
+        assert frame_x(a, cart) == 600.0
+        click(mut a, 500.0, 900.0)
+        assert a.selection.len() == 0
+    }
+}
+
+test "marquees, keys and tools" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = settled()?
+        let home = a.frames[0]
+        press(mut a, -40.0, -60.0)
+        drag(mut a, 1040.0, 340.0)
+        release(mut a, 1040.0, 340.0)
+        assert a.selection.len() == 2
+        assert a.gesture.kind == .None
+
+        select_only(mut a, [frame_key(home)])
+        hit(mut a, SHIFT, .Right)
+        assert frame_x(a, home) == 10.0
+        hit(mut a, CMD, .Z)
+        assert frame_x(a, home) == 0.0
+        select_only(mut a, [frame_key(home)])
+        hit(mut a, NO_MODS, .H)
+        assert a.tool == .Hand
+        hit(mut a, NO_MODS, .Escape)
+        assert a.tool == .Move && a.selection.len() == 1
+        hit(mut a, NO_MODS, .Escape)
+        assert a.selection.len() == 0
+        hit(mut a, CMD, .A)
+        assert a.selection.len() == 2
+        hit(mut a, NO_MODS, .Delete)
+        assert a.frames.len() == 0
+        hit(mut a, CMD, .Z)
+        assert a.frames.len() == 2
+        hit(mut a, NO_MODS, .F)
+        assert a.focus
+        hit(mut a, CMD, .B)
+        assert !a.focus && sidebar_shown(a)
+    }
+}
+
+test "a corner resizes a frame" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = settled()?
+        let home = a.frames[0]
+        click(mut a, 200.0, 150.0)
+        press(mut a, 400.0, 300.0)
+        assert a.gesture.kind == .Resize
+        drag(mut a, 350.0, 320.0)
+        release(mut a, 350.0, 320.0)
+        let size = design.frame_size(doc_of(mut a, home))
+        assert (size.w - 350.0).abs() <= 8.0 && (size.h - 320.0).abs() <= 8.0
+        undo(mut a)
+        assert design.frame_size(doc_of(mut a, home)).w == 400.0
+    }
+}
+
+test "copies paste as new frames, and a page's reference as text" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = settled()?
+        let home = a.frames[0]
+        hit(mut a, CMD, .C)
+        let page = "designobo:${a.project.id}:${a.page}"
+        assert copied_text(mut a) == page
+
+        select_only(mut a, [frame_key(home)])
+        hit(mut a, CMD, .C)
+        let copied = "$page:$home"
+        assert copied_text(mut a) == copied
+        a.pointer = [0.0, 0.0]
+        paste(mut a, PasteIn { text: copied.clone() })
+        assert a.frames.len() == 3
+        let pasted = key_frame(a.selection[0])
+        assert frame_x(a, pasted) == 440.0
+        assert html_of(mut a, pasted).contains("$pasted-0")
+
+        // The same from another run of the app, which has only the text.
+        a.clip = Clip {}
+        paste(mut a, PasteIn { text: copied.clone() })
+        assert a.frames.len() == 4
+        undo(mut a)
+        assert a.frames.len() == 3
+        paste(mut a, PasteIn { text: "$page:99999" })
+        assert a.toast == "The copied frame no longer exists"
+    }
+}
+
+test "pasted text is a note, and its shape changes" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = settled()?
+        paste(mut a, PasteIn { text: "Buy milk\r\n\u{7}and eggs\n\n" })
+        assert a.frames.len() == 3
+        let note = key_frame(a.selection[0])
+        assert a.designs.frames[design_at(a, note) ?? 0].name == "Buy milk"
+        assert library.note_text(doc_of(mut a, note)) == "Buy milk\nand eggs"
+        note_shape_set(mut a, note, 0.0, 800.0, 40.0, 300.0)
+        assert library.note_size(doc_of(mut a, note)) == 40.0
+        assert design.frame_size(doc_of(mut a, note)).w == 300.0
+    }
+}
+
+test "shortcuts change, clash and come back" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = settled()?
+        let cmd_e = Shortcut { mods: CMD, key: .E }
+        assert shortcut_text(a, .ZoomFit) == "⇧1"
+        assert shortcut_problem(a, .Duplicate, Shortcut { mods: CMD, key: .Q }) == .System
+        assert shortcut_problem(a, .Duplicate, Shortcut { mods: CMD, key: .K }) == .Taken("Search projects, pages and notes")
+        assert shortcut_problem(a, .Search, Shortcut { key: .J }) == .NeedsModifier
+        shortcut_set(mut a, .Duplicate, [cmd_e, Shortcut {}])
+        assert (db.pref_get(mut a.db, "shortcuts")?) == "Duplicate=cmd+e\n"
+        shortcut_set(mut a, .Search, [cmd_e, Shortcut {}])
+        assert shortcut_keys(a, .Duplicate)[0].key == .None
+        assert (db.pref_get(mut a.db, "shortcuts")?) == "Search=cmd+e\nDuplicate=\n"
+
+        // Shortcuts of other versions stay, and the user's own win over defaults.
+        db.pref_set(mut a.db, "shortcuts", "Zoom_Fit=shift+left_bracket cmd+n0\nFuture=cmd+j\nSearch=cmd+b\n")?
+        assert shortcuts_load(mut a)
+        assert shortcut_text(a, .ZoomFit) == "⇧["
+        assert shortcut_command(a, Shortcut { mods: CMD, key: .B }) == .Search
+        shortcut_reset(mut a, .ZoomFit)
+        assert (db.pref_get(mut a.db, "shortcuts")?) == "Future=cmd+j\nSearch=cmd+b\nSidebar=\n"
+        shortcuts_reset_all(mut a)
+        assert !shortcuts_any_changed(a)
+        assert shortcut_matches("cmd d", "Duplicate", [Shortcut { mods: CMD, key: .D }])
+        assert !shortcut_matches("cmd q", "Duplicate", [Shortcut { mods: CMD, key: .D }])
+    }
+}
+
+/// The text the canvas last asked to copy.
+priv fn copied_text(mut a: App) -> str {
+    for asked in asks_take(mut a) { if asked is .Copy(text) { return text.clone() } }
+    ""
+}
+
+test "typing into a layer is saved when it ends, as one step" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = settled()?
+        paste(mut a, PasteIn { text: "Buy milk" })
+        let note = key_frame(a.selection[0])
+        for _ in 0..5 { step(mut a) }
+        let steps = a.undo.len()
+        hit(mut a, NO_MODS, .Enter)
+        assert a.c.text_edit.active
+        a.caret_steady = true
+        hit(mut a, CMD, .Right)
+        let end = a.c.text_edit.caret
+        assert end == 8
+        point(mut a, -90.0, -90.0, CanvasInput { typed: [Typed.Insert { text: " and eggs", from: end, to: end }] })
+        hit(mut a, ALT, .Backspace)
+        assert a.c.text_edit.text == "Buy milk and "
+        hit(mut a, CMD, .Z)
+        assert a.c.text_edit.text == "Buy milk and eggs"
+        hit(mut a, NO_MODS, .Escape)
+        assert !a.c.text_edit.active
+        assert library.note_text(doc_of(mut a, note)) == "Buy milk and eggs"
+        assert a.undo.len() == steps + 1
+        undo(mut a)
+        assert library.note_text(doc_of(mut a, note)) == "Buy milk"
+    }
+}
+
+test "an export draws each frame at its scale" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let dir = "${std.sys.temp_dir()}/designobo-export-${std.sys.Process.pid()}"
+        let a = settled()?
+        a.config.home = dir.clone()
+        rename_node(mut a, frame_key(a.frames[1]), "home")
+        let summary = export_summary(mut a)
+        assert summary.count == 2 && !summary.selected
+        export_start(mut a, export_items(mut a), 2.0)
+        let saved: Vec<str> = []
+        let turns: u64 = 0
+        while export_running(a) && turns < 2000 {
+            turns += 1
+            clock_tick(mut a, a.clock.time + 0.016)
+            export_step(mut a)
+            if export_file(mut a) is .Some(file) {
+                assert file.1.w == 800 && file.1.h == 600
+                assert file.1.bytes.len() == 800 * 600 * 4
+                saved.push(file.0.clone())
+                export_saved(mut a, true)
+            }
+        }
+        // The disk doesn't tell Home from home.
+        assert saved.len() == 2
+        assert saved[0].ends_with("/Home.png") && saved[1].ends_with("/home 2.png")
+        assert a.toast == "Exported 2 frames to Downloads/Designobo"
+        std.sys.Fs.remove_tree(dir) ?? {}
+    }
+}
+
+test "arrows follow their frames, and go and come back with them" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = settled()?
+        let home = a.frames[0]
+        let cart = a.frames[1]
+        let made = db.arrow_insert(mut a.db, db.ArrowRow { page: a.page, from_frame: home, to_frame: cart })?
+        reload_page(mut a)
+        assert a.arrows.len() == 1
+        select_only(mut a, [frame_key(cart)])
+        delete_selection(mut a)
+        assert a.arrows.len() == 0 && (db.arrow_list(mut a.db, a.page)?).len() == 0
+        undo(mut a)
+        assert a.arrows.len() == 1 && a.arrows[0].id == made
+        assert (db.arrow_list(mut a.db, a.page)?).len() == 1
+    }
+}

@@ -1,0 +1,40 @@
+/// Designobo itself: the window with everything in it, and the command line when it's given a command.
+Package {
+    name: "desktop"
+    entry: "desktop.main"
+    caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Scheduler, .Net]
+    test_caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Scheduler, .Net]
+    deps: [
+        Dep { name: "applog", source: .Path { path: "../applog" }, caps: [.Env, .Fs, .Stdio, .Clock, .Net] },
+        Dep { name: "cli", source: .Path { path: "../cli" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net] },
+        Dep { name: "config", source: .Path { path: "../config" }, caps: [.Env, .Net] },
+        Dep { name: "core", source: .Path { path: "../core" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net] },
+        Dep { name: "db", source: .Path { path: "../db" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Net] },
+        Dep { name: "design", source: .Path { path: "../design" } },
+        Dep { name: "drive", source: .Path { path: "../drive" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net] },
+        Dep { name: "embed", source: .Path { path: "../embed" }, allow_ffi: true },
+        Dep { name: "gfx", source: .Path { path: "../gpu" }, allow_ffi: true },
+        Dep { name: "home", source: .Path { path: "../home" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net] },
+        Dep { name: "inspector", source: .Path { path: "../inspector" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net] },
+        Dep { name: "kit", source: .Path { path: "../kit" }, allow_ffi: true },
+        Dep { name: "library", source: .Path { path: "../library" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net] },
+        Dep { name: "look", source: .Path { path: "../look" }, allow_ffi: true },
+        Dep { name: "mac", source: .Path { path: "../mac" }, allow_ffi: true },
+        Dep { name: "media", source: .Path { path: "../media" }, allow_ffi: true },
+        Dep { name: "movie", source: .Path { path: "../movie" }, allow_ffi: true, caps: [.Fs, .Net] },
+        Dep { name: "pagemap", source: .Path { path: "../pagemap" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net] },
+        Dep { name: "panels", source: .Path { path: "../panels" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net] },
+        Dep { name: "perf", source: .Path { path: "../perf" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net] },
+        Dep { name: "pickers", source: .Path { path: "../pickers" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net] },
+        Dep { name: "player", source: .Path { path: "../player" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net] },
+        Dep { name: "prof", source: .Path { path: "../prof" }, allow_ffi: true },
+        Dep { name: "render", source: .Path { path: "../render" }, allow_ffi: true },
+        Dep { name: "settings", source: .Path { path: "../settings" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net] },
+        Dep { name: "shell", source: .Path { path: "../shell" }, allow_ffi: true },
+        Dep { name: "text", source: .Path { path: "../text" }, allow_ffi: true },
+        Dep { name: "theme", source: .Path { path: "../theme" } },
+        Dep { name: "themes", source: .Path { path: "../themes" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net] },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.tokens", source: .Blood },
+    ]
+}

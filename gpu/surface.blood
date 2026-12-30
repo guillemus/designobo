@@ -1,0 +1,172 @@
+namespace gfx
+
+// What a window shows of the renderer. `ui` draws from a command queue of its own, and Metal doesn't
+// order one queue's work after another's, so it only ever gets images the GPU has finished, and one
+// is drawn into again only when nothing holds a view of it: neither `ui` nor its frames on the GPU.
+// Nobody waits: a frame that isn't ready shows on the next.
+
+// The one shown, those of ui's 3 frames in flight, and ours in flight.
+priv const SURFACE_IMAGES: u64 = 6
+
+@derive(Copy)
+pub struct SurfaceImage {
+    pub texture: u64 = 0
+    /// Counts the views of it still held.
+    pub use_of: u64 = 0
+    pub w: u32 = 0
+    pub h: u32 = 0
+    /// The command buffer that last drew into it.
+    pub serial: u64 = 0
+}
+
+/// Fill it with `offscreen_present`, show it with `surface_texture`. `Surface {}` is an empty one.
+pub struct Surface {
+    pub images: Vec<SurfaceImage> = []
+    /// The serial of the image `view` shows, 0 for none.
+    pub shown: u64 = 0
+    pub view_of: u64 = 0
+    /// Counts the changes of `surface_texture`'s result: bind it again when this changes, as a new
+    /// view may have an old one's address.
+    pub frame: u64 = 0
+}
+
+/// Ends the frame: gives what a target holds to the surface and sends everything to the GPU, without
+/// waiting for it. False when every image is still in use, and the surface keeps the frame it had.
+///
+/// Nothing is copied: the target's texture becomes an image of the surface, and the target gets the
+/// texture of the image it replaces, which the GPU and `ui` are done with. So once this answers true
+/// the target holds some older frame: clear it before drawing the next, or use
+/// `offscreen_present_kept`.
+pub fn offscreen_present(mut r: Renderer, mut surface: Surface, texture: u32) -> bool needs { Metal } {
+    present_target(mut r, mut surface, texture, false)
+}
+
+/// `offscreen_present` for a target something still reads, such as a recording: it keeps what it
+/// holds, for the price of drawing the whole of it once more.
+pub fn offscreen_present_kept(mut r: Renderer, mut surface: Surface, texture: u32) -> bool needs { Metal } {
+    present_target(mut r, mut surface, texture, true)
+}
+
+priv fn present_target(mut r: Renderer, mut surface: Surface, texture: u32, keep: bool) -> bool needs { Metal } {
+    assert r.pass == 0 && !r.parked
+    if !ensure_commands(mut r) { return false }
+
+    flush_uploads(mut r)
+    let shows = false
+    if texture_at(r, texture) is .Some(source) {
+        let at = surface_image(r, mut surface, source.w, source.h)
+        if at is .Some(i) {
+            let slot = texture.to_u64()
+            r.textures[slot].bound_serial = r.serial
+            surface.images[i].serial = r.serial
+            // Only a target's texture is made as an image's is.
+            if keep || source.format != .Target { shows = present(r, source.texture, surface.images[i]) } else {
+                r.textures[slot].texture = surface.images[i].texture
+                surface.images[i].texture = source.texture
+                shows = true
+            }
+        }
+    }
+    commit(mut r)
+    release_doomed(mut r)
+    shows
+}
+
+priv fn present(r: Renderer, source: u64, image: SurfaceImage) -> bool needs { Metal } {
+    let pass = begin_pass(r, image.texture, 0, LOAD_ANY, [0.0; 4], [0, 0])
+    if pass == 0 { return false }
+
+    Metal.pass_pipeline(pass, r.pipelines.present)
+    Metal.pass_textures(pass, [source])
+    Metal.pass_draw(pass, 0, 1)
+    Metal.pass_end(pass)
+    true
+}
+
+/// An image of w x h that nobody reads, the oldest first, dropping free ones of other sizes.
+priv fn surface_image(r: Renderer, mut surface: Surface, w: u32, h: u32) -> Option<u64> needs { Metal } {
+    let done = Metal.event_value(r.event)
+    let newest = surface_newest(surface, done)
+    let best: Option<u64> = .None
+    let i: u64 = 0
+    while i < surface.images.len() {
+        let image = surface.images[i]
+        let free = image.serial <= done && image.serial != surface.shown && image.serial != newest
+            && Metal.use_views(image.use_of) == 0
+        if free && (image.w != w || image.h != h) {
+            image_release(image)
+            let _ = surface.images.try_remove(i)
+            continue
+        }
+        if free && (best is .None || image.serial < surface.images[best ?? 0].serial) { best = .Some(i) }
+        i += 1
+    }
+    if best is .Some(_) || surface.images.len() >= SURFACE_IMAGES { return best }
+
+    let texture = Metal.texture_new(r.device, FORMAT_RGBA8, w, h, 1, 0)
+    if texture == 0 { return .None }
+    surface.images.push(SurfaceImage { texture, use_of: Metal.use_new(), w, h })
+    .Some(surface.images.len() - 1)
+}
+
+/// Gives back the images nobody reads, for when nothing moves: each takes as much as the window. The next frame makes one.
+pub fn surface_trim(r: Renderer, mut surface: Surface) needs { Metal } {
+    let done = Metal.event_value(r.event)
+    let i: u64 = 0
+    while i < surface.images.len() {
+        let image = surface.images[i]
+        if image.serial > done || image.serial == surface.shown || Metal.use_views(image.use_of) > 0 {
+            i += 1
+            continue
+        }
+        image_release(image)
+        let _ = surface.images.try_remove(i)
+    }
+}
+
+priv fn image_release(image: SurfaceImage) needs { Metal } {
+    Metal.release(image.texture)
+    Metal.release(image.use_of)
+}
+
+/// The serial of the last image drawn by the time the GPU reached `done`, 0 for none.
+priv fn surface_newest(surface: Surface, done: u64) -> u64 {
+    let newest: u64 = 0
+    for image in surface.images {
+        if image.serial <= done { newest = std.num.max(newest, image.serial) }
+    }
+    newest
+}
+
+/// Whether a frame newer than the one shown is on its way or ready.
+pub fn surface_pending(surface: Surface) -> bool { surface_newest(surface, u64.MAX) > surface.shown }
+
+/// The id<MTLTexture> of the last frame the GPU finished, for `ui`'s `Window.bind_external` as
+/// premultiplied, or 0 before the first. It's of RGBA8Unorm_sRGB, as our colors are sRGB and `ui`
+/// blends linear ones. The surface owns it until the next call; `ui` keeps a reference of its own.
+/// wait_ms: how long to wait for the last frame sent, such as the first one or a resize's.
+pub fn surface_texture(r: Renderer, mut surface: Surface, wait_ms: u64) -> u64 needs { Metal } {
+    let last = surface_newest(surface, u64.MAX)
+    if wait_ms > 0 && last > surface.shown { let _ = Metal.event_wait(r.event, last, wait_ms) }
+
+    let newest = surface_newest(surface, Metal.event_value(r.event))
+    if newest <= surface.shown { return surface.view_of }
+    for image in surface.images {
+        if image.serial != newest { continue }
+        let view = Metal.view_new(image.texture, FORMAT_RGBA8_SRGB, image.use_of)
+        if view == 0 { break }
+        Metal.release(surface.view_of)
+        surface.view_of = view
+        surface.shown = newest
+        surface.frame += 1
+        break
+    }
+    surface.view_of
+}
+
+/// Gives back the images. What `ui` still shows stays until it lets go.
+pub fn surface_destroy(mut surface: Surface) needs { Metal } {
+    Metal.release(surface.view_of)
+    for image in surface.images { image_release(image) }
+    surface = Surface {}
+}

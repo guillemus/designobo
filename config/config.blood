@@ -1,0 +1,232 @@
+namespace config
+
+/// Build metadata stamped into Designobo.app/Contents/Info.plist (defaults when unbundled).
+@derive(Eq)
+pub struct BuildInfo {
+    /// A version ("0.0.11"), "nightly", or "dev" for a build that isn't a release.
+    pub version: str = "dev"
+    pub build: i64 = 0
+    pub commit: str = ""
+    pub channel: str = "nightly"
+    /// Only released builds update themselves.
+    pub released: bool = false
+}
+
+/// Which build it is, for the version and the credits.
+pub fn BuildInfo.text(b: BuildInfo) -> str {
+    if b.build == 0 { "unstamped build" } else { "build ${b.build} · ${b.commit} · ${b.channel}" }
+}
+
+/// Invalid or unknown global CLI flag.
+@derive(Eq)
+pub struct ParseError {
+    pub message: str
+}
+
+/// Runtime options parsed once at startup from global CLI flags (plus HOME/PATH/SHELL and DESIGNOBO_DB fallback).
+@derive(Eq)
+pub struct Config {
+    /// True in the dev/test entrypoint (`desktop.dev.main`), false in shipped (`desktop.main`).
+    pub dev: bool = false
+    /// --db PATH (or $DESIGNOBO_DB fallback); empty uses the default database path.
+    pub db: str = ""
+    /// Build metadata from Info.plist, or unstamped defaults.
+    pub build: BuildInfo = BuildInfo {}
+    /// --size WxH: a fixed window size; zero opens maximized.
+    pub width: i32 = 0
+    pub height: i32 = 0
+    /// --hz N: the frame rate; zero follows the display.
+    pub hz: f64 = 0.0
+    /// --do STEPS: script steps for dev builds, ; apart (or @file).
+    pub steps: str = ""
+    /// --show: shows the window of a scripted run.
+    pub show: bool = false
+    /// --virtual-clock: the app's clock skips its waits, in dev builds.
+    pub virtual_clock: bool = false
+    /// --null-gpu: draws nothing and leaves the GPU alone, in dev builds.
+    pub null_gpu: bool = false
+    /// --sync-off: never waits for the disk, in dev builds. Only a power cut could lose data.
+    pub sync_off: bool = false
+    /// --gpu-slots DIR: a folder of locks capping concurrent drawing test processes.
+    pub gpu_slots: str = ""
+    /// --timeout S: the seconds a CLI command may take, in dev builds.
+    pub timeout: i64 = 0
+    /// --notify PORT: the first port open apps are told of writes on; zero is the usual one.
+    pub notify: i64 = 0
+    /// --control PORT: 1 or a port, lets `designobo ctl` drive a dev build.
+    pub control: str = ""
+    /// --trace FILE: the file to write the per-frame/step trace to, in dev builds.
+    pub trace: str = ""
+    /// --offline-fonts: no font downloads.
+    pub fonts_offline: bool = false
+    /// --fake-polar VAL: a fake license server answer, in dev builds.
+    pub fake_polar: str = ""
+    /// --fake-update VAL, --fake-fonts VAL: how those downloads go, in dev builds.
+    pub fake_update: str = ""
+    pub fake_fonts: str = ""
+    /// --sandbox: use Polar's sandbox URLs, in dev builds.
+    pub sandbox: bool = false
+    /// --dev-runner: passed by tools/dev.nu, which reopens the app on ⌘R.
+    pub dev_runner: bool = false
+    pub home: str = ""
+    pub path: str = ""
+    pub shell: str = ""
+}
+
+/// Parses global CLI flags before the subcommand, returning the Config and remaining words.
+/// `DESIGNOBO_DB` is kept as a fallback when `--db` is not passed.
+pub fn parse_args(words: Vec<str>, dev: bool) -> (Config, Vec<str>) needs { std.sys.Env } fails { ParseError } {
+    let cfg = Config {
+        dev
+        db: var("DESIGNOBO_DB")
+        home: var("HOME")
+        path: var("PATH")
+        shell: var("SHELL")
+    }
+    let i: u64 = 0
+    while i < words.len() {
+        let word = words[i]
+        if word == "--" {
+            i += 1
+            break
+        }
+        if !word.starts_with("--") || word == "--help" || word == "--version" { break }
+        let (flag, inline) = split_flag(word)
+        let consumed = false
+        match flag {
+            "--db" => {
+                let (val, next) = need_value(flag, inline, words, i)?
+                cfg.db = val
+                i = next
+                consumed = true
+            }
+            "--offline-fonts" => {
+                no_value(flag, inline)?
+                cfg.fonts_offline = true
+                i += 1
+                consumed = true
+            }
+            _ => {}
+        }
+        if consumed { continue }
+        if !dev { fail ParseError { message: "unknown flag $flag" } }
+        match flag {
+            "--size" => {
+                let (val, next) = need_value(flag, inline, words, i)?
+                let size = size_parse(val)
+                if size.0 <= 0 || size.1 <= 0 { fail ParseError { message: "invalid --size $val (expected WxH)" } }
+                cfg.width = size.0
+                cfg.height = size.1
+                i = next
+            }
+            "--hz" => {
+                let (val, next) = need_value(flag, inline, words, i)?
+                cfg.hz = std.num.parse_f64(val) ?? { fail ParseError { message: "invalid --hz $val" } }
+                i = next
+            }
+            "--do" => {
+                let (val, next) = need_value(flag, inline, words, i)?
+                cfg.steps = val
+                i = next
+            }
+            "--control" => {
+                let (val, next) = need_value(flag, inline, words, i)?
+                cfg.control = val
+                i = next
+            }
+            "--gpu-slots" => {
+                let (val, next) = need_value(flag, inline, words, i)?
+                cfg.gpu_slots = val
+                i = next
+            }
+            "--timeout" => {
+                let (val, next) = need_value(flag, inline, words, i)?
+                cfg.timeout = std.num.parse_i64(val) ?? { fail ParseError { message: "invalid --timeout $val" } }
+                i = next
+            }
+            "--notify" => {
+                let (val, next) = need_value(flag, inline, words, i)?
+                cfg.notify = std.num.parse_i64(val) ?? { fail ParseError { message: "invalid --notify $val" } }
+                i = next
+            }
+            "--trace" => {
+                let (val, next) = need_value(flag, inline, words, i)?
+                cfg.trace = val
+                i = next
+            }
+            "--fake-polar" => {
+                let (val, next) = need_value(flag, inline, words, i)?
+                cfg.fake_polar = val
+                i = next
+            }
+            "--fake-update" => {
+                let (val, next) = need_value(flag, inline, words, i)?
+                cfg.fake_update = val
+                i = next
+            }
+            "--fake-fonts" => {
+                let (val, next) = need_value(flag, inline, words, i)?
+                cfg.fake_fonts = val
+                i = next
+            }
+            "--show" => {
+                no_value(flag, inline)?
+                cfg.show = true
+                i += 1
+            }
+            "--virtual-clock" => {
+                no_value(flag, inline)?
+                cfg.virtual_clock = true
+                i += 1
+            }
+            "--null-gpu" => {
+                no_value(flag, inline)?
+                cfg.null_gpu = true
+                i += 1
+            }
+            "--sync-off" => {
+                no_value(flag, inline)?
+                cfg.sync_off = true
+                i += 1
+            }
+            "--sandbox" => {
+                no_value(flag, inline)?
+                cfg.sandbox = true
+                i += 1
+            }
+            "--dev-runner" => {
+                no_value(flag, inline)?
+                cfg.dev_runner = true
+                i += 1
+            }
+            _ => { fail ParseError { message: "unknown flag $flag" } }
+        }
+    }
+    (cfg, words[i..words.len()].to_vec())
+}
+
+priv fn var(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
+
+priv fn split_flag(word: str) -> (str, Option<str>) {
+    match try word.find("=") {
+        .Ok(at) => (word[0..at].clone(), .Some(word[at + 1..word.len()].clone()))
+        .Err(_) => (word.clone(), .None)
+    }
+}
+
+priv fn need_value(flag: str, inline: Option<str>, words: Vec<str>, i: u64) -> (str, u64) fails { ParseError } {
+    if inline is .Some(v) { return (v.clone(), i + 1) }
+    if i + 1 >= words.len() { fail ParseError { message: "$flag requires a value" } }
+    (words[i + 1].clone(), i + 2)
+}
+
+priv fn no_value(flag: str, inline: Option<str>) fails { ParseError } {
+    if inline.is_some() { fail ParseError { message: "$flag does not take a value" } }
+}
+
+/// Both sides of WxH, or zeros without an x.
+priv fn size_parse(size: str) -> (i32, i32) {
+    let parts = size.split("x")
+    if parts.len() != 2 { return (0, 0) }
+    (std.num.parse_i32(parts[0]) ?? 0, std.num.parse_i32(parts[1]) ?? 0)
+}

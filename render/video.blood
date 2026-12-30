@@ -1,0 +1,151 @@
+namespace render
+
+// Records what the window shows: each frame is scaled into a small texture and read back from the GPU, up to three at
+// once, for the app to encode.
+//
+//     let size = render.video_start(mut c, [target_w, target_h], 1280)
+//     // after drawing each frame
+//     render.video_blit(mut c, target, [target_w, target_h])
+//     // then, to take every frame:                     or 30 a second, never waiting for the GPU:
+//     let _ = render.video_frame(mut c)                 let again_in = render.video_tick(mut c)
+//     for frame in move render.video_take(mut c) { /* encode it */ }
+
+priv const VIDEO_PERIOD_NS: u64 = 1_000_000_000 / 30
+priv const VIDEO_READS: u64 = 3
+
+/// A frame of the recording: rows of RGBA.
+pub struct VideoFrame {
+    pub pixels: Vec<u8>
+    /// When it was drawn (std.perf.now_ns).
+    pub at: u64
+    /// Video.mouse then.
+    pub mouse: [f32; 3]
+}
+
+/// A frame being read back from the GPU.
+@derive(Copy)
+priv struct VideoRead {
+    id: u64
+    at: u64
+    mouse: [f32; 3]
+}
+
+pub struct Video {
+    pub on: bool = false
+    pub size: [u32; 2] = [0, 0]
+    pub scale: f32 = 0.0
+    /// Where the pointer is and 1 while it's pressed, kept with each frame.
+    pub mouse: [f32; 3] = [0.0, 0.0, 0.0]
+    priv texture: u32 = 0
+    /// A frame was drawn since the last one taken, then and there.
+    priv dirty: bool = false
+    priv drawn_at: u64 = 0
+    priv drawn_mouse: [f32; 3] = [0.0, 0.0, 0.0]
+    priv last: u64 = 0
+    priv reads: Vec<VideoRead> = []
+    priv done: Vec<VideoFrame> = []
+    priv batch: gfx.Batch = gfx.Batch {}
+}
+
+/// Starts recording a target of `frame` px, at most max_w wide, and gives the video's size.
+pub fn video_start(mut c: Canvas, frame: [u32; 2], max_w: u32) -> [u32; 2] needs { gfx.Metal } {
+    let frame_w = std.num.max(frame[0], 1).to_f32()
+    let frame_h = std.num.max(frame[1], 1).to_f32()
+    let scale = (1.0 / c.p.pixel_ratio.max(1.0)).min(max_w.to_f32() / frame_w)
+    let size: [u32; 2] = [video_side(frame_w * scale), video_side(frame_h * scale)]
+    let texture = gfx.target_create(mut c.p.gpu, size[0].to_u64(), size[1].to_u64())
+    c.video = Video { on: true, size, scale, mouse: c.video.mouse, texture }
+    size
+}
+
+/// Encoders want even sides.
+priv fn video_side(px: f32) -> u32 { std.num.max(px.to_u32() / 2 * 2, 2) }
+
+/// Stops, once the frames on their way came: video_take has the last ones.
+pub fn video_stop(mut c: Canvas) needs { gfx.Metal } {
+    if !c.video.on { return }
+
+    reads_arrived(mut c, true)
+    gfx.texture_destroy(mut c.p.gpu, c.video.texture)
+    c.video = Video { mouse: c.video.mouse, done: std.mem.take(mut c.video.done) }
+}
+
+/// Scales the frame just drawn, the top left `frame` px of source, into the video's texture.
+pub fn video_blit(mut c: Canvas, source: u32, frame: [u32; 2]) needs { gfx.Metal } {
+    if !c.video.on || source == 0 { return }
+
+    let scale = c.video.scale
+    let to: [f32; 2] = [0.0, 0.0]
+    let uv: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    let size = gfx.texture_size(c.p.gpu, source)
+    for i in 0..2u64 {
+        let side = std.num.min(c.video.size[i], (frame[i].to_f32() * scale).to_u32())
+        if side == 0 || size[i] == 0 { return }
+        let from = std.num.min(frame[i], (side.to_f32() / scale + 0.5).to_u32())
+        to[i] = side.to_f32()
+        uv[i + 2] = from.to_f32() / size[i].to_f32()
+    }
+
+    gfx.batch_begin(mut c.video.batch)
+    let slot = gfx.batch_slot(mut c.video.batch, source)
+    gfx.batch_push(mut c.video.batch, gfx.Instance {
+        rect: [0.0, 0.0, to[0], to[1]]
+        clip: gfx.NO_CLIP
+        uv
+        params: [1.0, 0.0, 0.0, 1.0]
+        meta: [gfx.InstanceKind.Rect.code(), FILL_IMAGE, slot, 0]
+    })
+    gfx.draw_batch(mut c.p.gpu, mut c.video.batch, c.video.texture, .{ clear: .Some([0, 0, 0, 255]) })
+
+    c.video.dirty = true
+    c.video.drawn_at = std.perf.now_ns()
+    c.video.drawn_mouse = c.video.mouse
+}
+
+/// Takes a finished read; false when it isn't the video's.
+priv fn video_arrived(mut video: Video, mut read: gfx.TextureRead) -> bool {
+    let id = read.id
+    let i = video.reads.find_index({ one => one.id == id }) ?? { return false }
+    let from = video.reads.remove(i) ?? { return false }
+    if !read.pixels.is_empty() { video.done.push(VideoFrame { pixels: std.mem.take(mut read.pixels), at: from.at, mouse: from.mouse }) }
+    true
+}
+
+/// Asks the GPU for the last frame drawn; false when all reads are on their way.
+priv fn video_download(mut c: Canvas) -> bool needs { gfx.Metal } {
+    if c.video.reads.len() >= VIDEO_READS { return false }
+
+    let id = gfx.texture_read_later(mut c.p.gpu, c.video.texture, [0, 0, 0, 0]) ?? { return false }
+    c.video.reads.push(VideoRead { id, at: c.video.drawn_at, mouse: c.video.drawn_mouse })
+    c.video.dirty = false
+    true
+}
+
+/// Records the frame just drawn, waiting for the GPU when all reads are on their way. False when none was drawn since
+/// the last one.
+pub fn video_frame(mut c: Canvas) -> bool needs { gfx.Metal } {
+    if !c.video.on || !c.video.dirty { return false }
+
+    reads_arrived(mut c, false)
+    if video_download(mut c) { return true }
+
+    reads_arrived(mut c, true)
+    video_download(mut c)
+}
+
+/// Records the frame just drawn if it's time for one, never waiting for the GPU. Gives in how many seconds to call it
+/// again, or none until something is drawn.
+pub fn video_tick(mut c: Canvas) -> Option<f64> needs { gfx.Metal } {
+    if !c.video.on { return .None }
+
+    reads_arrived(mut c, false)
+    let now = std.perf.now_ns()
+    let since = std.num.min(now - c.video.last, VIDEO_PERIOD_NS)
+    if c.video.dirty && since == VIDEO_PERIOD_NS && video_download(mut c) { c.video.last = now }
+
+    if c.video.reads.len() > 0 { return .Some(0.002) }
+    if c.video.dirty { .Some((VIDEO_PERIOD_NS - since).to_f64() / 1e9 + 0.001) } else { .None }
+}
+
+/// The frames that came since the last call, in order.
+pub fn video_take(mut c: Canvas) -> Vec<VideoFrame> { std.mem.take(mut c.video.done) }

@@ -1,0 +1,106 @@
+namespace drive
+
+@repr(C)
+@derive(Copy)
+priv struct IntOpt {
+    value: i32
+}
+
+@repr(C)
+@derive(Copy)
+priv struct Timeval {
+    sec: i64
+    usec: i32
+    pad: i32 = 0
+}
+
+/// The C calls drive needs: libc for slots, the control port, stdin and encoders, and CoreFoundation,
+/// Core Graphics and ImageIO for straight pixels.
+pub shareable extern service Native {
+    fn alarm(seconds: u32) -> u32 = "alarm"
+    fn signal(sig: i32, handler: u64) -> u64 = "signal"
+    fn exit_now(code: i32) = "_exit"
+    @c_symbol("dz_drive_timed_out") fn timed_out_fn() -> std.ffi.CFn<fn(i32) -> ()>;
+
+    fn open_path(@ptr path: [u8], flags: i32, ...mode: u32) -> i32 fails { std.os.Errno } = "open"
+    fn flock(fd: i32, operation: i32) -> i32 fails { std.os.Errno } = "flock"
+
+    fn tmpfile() -> u64 = "tmpfile"
+    fn fwrite(@ptr bytes: [u8], size: u64, count: u64, file: u64) -> u64 = "fwrite"
+    fn fflush(file: u64) -> i32 = "fflush"
+    fn rewind(file: u64) = "rewind"
+    fn fileno(file: u64) -> i32 = "fileno"
+    fn dup2(old: i32, new: i32) -> i32 = "dup2"
+    fn fclose(file: u64) -> i32 = "fclose"
+
+    fn socket(domain: i32, kind: i32, proto: i32) -> i32 fails { std.os.Errno } = "socket"
+    fn setsockopt_int(fd: i32, level: i32, name: i32, value: IntOpt, len: u32) -> i32 fails { std.os.Errno } = "setsockopt"
+    fn setsockopt_time(fd: i32, level: i32, name: i32, value: Timeval, len: u32) -> i32 fails { std.os.Errno } = "setsockopt"
+    fn fcntl(fd: i32, cmd: i32, ...arg: i32) -> i32 fails { std.os.Errno } = "fcntl"
+    fn bind(fd: i32, addr: std.os.SockAddrIn, len: u32) -> i32 fails { std.os.Errno } = "bind"
+    fn listen(fd: i32, backlog: i32) -> i32 fails { std.os.Errno } = "listen"
+    fn accept(fd: i32, addr: u64, len: u64) -> i32 fails { std.os.Errno } = "accept"
+    fn connect(fd: i32, addr: std.os.SockAddrIn, len: u32) -> i32 fails { std.os.Errno } = "connect"
+    fn recv(fd: i32, mut out: [u8], flags: i32) -> i64 fails { std.os.Errno } = "recv"
+    fn send_bytes(fd: i32, bytes: [u8], flags: i32) -> i64 fails { std.os.Errno } = "send"
+    fn close_fd(fd: i32) -> i32 fails { std.os.Errno } = "close"
+    fn write(fd: i32, bytes: [u8]) -> i64 fails { std.os.Errno } = "write"
+
+    fn memcpy(@ptr mut dst: [u8], src: u64, len: u64) -> u64 = "memcpy"
+    fn cf_data_create_no_copy(alloc: u64, @ptr bytes: [u8], len: i64, dealloc: u64) -> u64 = "CFDataCreateWithBytesNoCopy"
+    fn cg_image_source_with_data(data: u64, options: u64) -> u64 = "CGImageSourceCreateWithData"
+    fn cg_image_source_image(source: u64, index: u64, options: u64) -> u64 = "CGImageSourceCreateImageAtIndex"
+    fn cg_image_bits_per_component(image: u64) -> u64 = "CGImageGetBitsPerComponent"
+    fn cg_image_bits_per_pixel(image: u64) -> u64 = "CGImageGetBitsPerPixel"
+    fn cg_image_alpha_info(image: u64) -> u32 = "CGImageGetAlphaInfo"
+    fn cg_image_width(image: u64) -> u64 = "CGImageGetWidth"
+    fn cg_image_height(image: u64) -> u64 = "CGImageGetHeight"
+    fn cg_image_bytes_per_row(image: u64) -> u64 = "CGImageGetBytesPerRow"
+    fn cg_image_data_provider(image: u64) -> u64 = "CGImageGetDataProvider"
+    fn cg_data_provider_copy_data(provider: u64) -> u64 = "CGDataProviderCopyData"
+    fn cf_data_get_length(data: u64) -> i64 = "CFDataGetLength"
+    fn cf_data_get_byte_ptr(data: u64) -> u64 = "CFDataGetBytePtr"
+    fn cf_release(handle: u64) = "CFRelease"
+    fn cg_image_release(image: u64) = "CGImageRelease"
+    @c_symbol("kCFAllocatorNull") fn alloc_null_ptr() -> std.ffi.Ptr<u64>;
+    fn null_allocator() -> u64 = "dz_drive_null_allocator";
+}
+
+@c_fn("dz_drive_timed_out", signal_safe: true)
+fn timed_out(_signal: i32) needs { Native } { Native.exit_now(TIMED_OUT) }
+
+@export("dz_drive_null_allocator")
+fn null_allocator_export() -> u64 { provide { Native, std.Unsafe } { Native.alloc_null_ptr().read() } }
+
+/// What timeout(1) exits with when it ran out.
+const TIMED_OUT: i32 = 124
+
+const O_CREAT: i32 = 0x0200
+const O_CLOEXEC: i32 = 0x01000000
+
+/// What one of the calls above, which give minus the error, failed with.
+fn error_text(e: std.os.Errno) -> str { e.message() }
+
+fn interrupted(e: std.os.Errno) -> bool { e.name() == "EINTR" }
+
+fn would_block(e: std.os.Errno) -> bool {
+    let name = e.name()
+    name == "EAGAIN" || name == "EWOULDBLOCK"
+}
+
+/// A text as C has them.
+fn c_text(text: str) -> Vec<u8> {
+    let out: Vec<u8> = std.bytes.of_str(text)
+    out.push_byte(0)
+    out
+}
+
+fn print(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str(text)) ?? () }
+
+fn fixed(x: f64, decimals: u64) -> str { std.text.fmt_f64_fixed_ties_even(x, decimals) }
+
+/// What's before the first `at` and what's after it.
+fn cut(text: str, at: str) -> (str, str) {
+    let i = std.text.find(text, at) ?? { return (text.clone(), "") }
+    (text[0..i].clone(), text[i + at.len()..text.len()].clone())
+}

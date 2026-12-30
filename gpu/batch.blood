@@ -1,0 +1,281 @@
+namespace gfx
+
+/// Textures one draw can sample besides the gradient ramp. More distinct textures split the batch.
+pub const TEX_SLOTS: u64 = 15
+
+@derive(Copy, Eq, Show)
+pub enum InstanceKind { Rect, Shadow, Glyph, Vector, Color, ColorCell, Layer }
+
+/// The kind as gfx.metal reads it, in `Instance.meta[0]`.
+pub fn InstanceKind.code(kind: InstanceKind) -> u8 {
+    match kind { .Rect => 0, .Shadow => 1, .Glyph => 2, .Vector => 3, .Color => 4, .ColorCell => 5, .Layer => 6 }
+}
+
+/// `Paint` is a paint record in the bands storage (gfx.metal's css_paint), its offset in color0's
+/// bytes.
+@derive(Copy, Eq, Show)
+pub enum InstanceFill { None, Solid, Gradient, Image, Paint }
+
+/// The fill as gfx.metal reads it, in `Instance.meta[1]`.
+pub fn InstanceFill.code(fill: InstanceFill) -> u8 {
+    match fill { .None => 0, .Solid => 1, .Gradient => 2, .Image => 3, .Paint => 4 }
+}
+
+@derive(Copy, Eq, Show)
+pub enum StrokeAlign { Inside, Center, Outside, Sides }
+
+/// The alignment as gfx.metal reads it, in `Instance.meta[3]`.
+pub fn StrokeAlign.code(align: StrokeAlign) -> u8 {
+    match align { .Inside => 0, .Center => 1, .Outside => 2, .Sides => 3 }
+}
+
+/// What both axes of the point between two contours of an effect record's polygon are (gfx.metal's
+/// layer_effects). Each contour closes on its own first point.
+pub const CONTOUR_BREAK: f32 = 1e9
+
+pub const NO_CLIP: [f32; 4] = [-1e9, -1e9, 2e9, 2e9]
+pub const MAT2_IDENTITY: [f32; 4] = [1.0, 0.0, 0.0, 1.0]
+
+/// One quad, laid out as gfx.metal reads it. Rects are x, y, w, h; colors straight RGBA.
+@repr(C)
+@derive(Copy, Eq)
+pub struct Instance {
+    pub rect: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub radii: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub clip: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub clip_radii: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub uv: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub color0: [u8; 4] = [0, 0, 0, 0]
+    pub color1: [u8; 4] = [0, 0, 0, 0]
+    pub params: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub meta: [u8; 4] = [0, 0, 0, 0]
+    pub extra: [u16; 2] = [0, 0]
+    pub xform: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub clip_xform: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub outer: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    /// Vertical corner radii for elliptical corners; 0 takes the radius from radii.
+    pub radii_y: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub clip_radii_y: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+}
+
+/// What an instance takes of the buffers it goes through.
+pub const INSTANCE_SIZE: u64 = 192
+
+/// How instances map to device px: device = xform * (pos + shift), where pos is what instances
+/// hold. clip_xform takes device px to the space clip rects are in, plus shift; outer is a clip in
+/// device px.
+@derive(Copy, Eq)
+pub struct Space {
+    pub xform: [f32; 4] = MAT2_IDENTITY
+    pub clip_xform: [f32; 4] = MAT2_IDENTITY
+    pub outer: [f32; 4] = NO_CLIP
+    pub shift: [f32; 2] = [0.0, 0.0]
+}
+
+pub const DEVICE_SPACE: Space = Space {}
+
+@derive(Copy, Eq)
+pub struct DrawCommand {
+    pub first: u64 = 0
+    pub count: u64 = 0
+    pub textures: [u32; 15] = [0; 15]
+    pub used: u64 = 0
+    /// A layer opens (its depth + 1) or closes (-1).
+    pub layer: i32 = 0
+    pub layer_rect: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    /// A layer drawn at this scale of its instances' space; 0 is 1.
+    pub layer_scale: f32 = 0.0
+    /// The layer is drawn into this texture of the caller's, not its depth's.
+    pub target: u32 = 0
+    /// How far around a px the passes reading the layer look: a scissored draw fills that too.
+    pub reach: f32 = 0.0
+    /// A layer's depth + 1: copies the target's pixels under layer_rect into that layer's texture
+    /// from its origin, for blend modes and backdrop filters to read.
+    pub backdrop: i32 = 0
+    /// A texture to draw 1:1 at layer_rect's origin, within copy_clip, times copy_opacity, through
+    /// a plain copy shader instead of the instance shader.
+    pub copy: u32 = 0
+    pub copy_clip: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub copy_opacity: f32 = 0.0
+}
+
+pub struct Batch {
+    pub instances: Vec<Instance> = []
+    pub commands: Vec<DrawCommand> = []
+    pub current: DrawCommand = DrawCommand {}
+    pub space: Space = DEVICE_SPACE
+    /// `DrawCommand.reach` of the layers opened from now on.
+    pub reach: f32 = 0.0
+}
+
+/// Empties the batch, keeping its memory.
+pub fn batch_begin(mut batch: Batch) {
+    batch.instances.clear()
+    batch.commands.clear()
+    batch.current = DrawCommand {}
+    batch.space = DEVICE_SPACE
+    batch.reach = 0.0
+}
+
+/// The slot the next instances sample `texture` from, for `Instance.meta[2]`.
+pub fn batch_slot(mut batch: Batch, texture: u32) -> u8 {
+    for slot in 0..batch.current.used {
+        if batch.current.textures[slot] == texture { return slot.to_u8() }
+    }
+
+    if batch.current.used == TEX_SLOTS { batch_close(mut batch) }
+    let slot = batch.current.used
+    batch.current.textures[slot] = texture
+    batch.current.used += 1
+    slot.to_u8()
+}
+
+/// Adds an instance in the batch's space.
+pub fn batch_push(mut batch: Batch, instance: Instance) {
+    let pushed = instance
+    let shift = batch.space.shift
+    if shift[0] != 0.0 || shift[1] != 0.0 {
+        pushed.rect[0] += shift[0]
+        pushed.rect[1] += shift[1]
+        if pushed.clip[2] < 1e8 {
+            pushed.clip[0] += shift[0]
+            pushed.clip[1] += shift[1]
+        }
+        // A shadow's uv is the box its inside leaves bare.
+        if pushed.meta[0] == InstanceKind.Shadow.code() && pushed.uv[0] > -1e5 {
+            pushed.uv[0] += shift[0]
+            pushed.uv[1] += shift[1]
+        }
+    }
+    pushed.xform = batch.space.xform
+    pushed.clip_xform = batch.space.clip_xform
+    pushed.outer = batch.space.outer
+    batch.instances.push(pushed)
+}
+
+/// Ends the draw command being filled: what's pushed next goes in another.
+pub fn batch_close(mut batch: Batch) {
+    let total = batch.instances.len()
+    batch.current.count = total - batch.current.first
+    if batch.current.count > 0 { batch.commands.push(batch.current) }
+    batch.current = DrawCommand { first: total }
+}
+
+/// Edges (x0, y0, x1, y1) that hold everything, and those that hold nothing.
+pub const EDGES_ALL: [f32; 4] = [-1e9, -1e9, 1e9, 1e9]
+pub const EDGES_NONE: [f32; 4] = [1e9, 1e9, -1e9, -1e9]
+
+/// The edges of all the quads a closed batch draws, before any camera: gfx.metal's `vs` draws nothing outside them,
+/// whatever shadows, strokes and transforms the instances have. What it draws into layers counts as if drawn directly.
+pub fn batch_edges(batch: Batch) -> [f32; 4] {
+    // Copies ignore the camera, and a texture of the caller's is read later.
+    for command in batch.commands { if command.copy != 0 || command.target != 0 { return EDGES_ALL } }
+
+    let out = EDGES_NONE
+    for i in batch.instances {
+        let pad = i.params[0]
+        let x0 = i.rect[0] - pad
+        let y0 = i.rect[1] - pad
+        let x1 = i.rect[0] + i.rect[2] + pad
+        let y1 = i.rect[1] + i.rect[3] + pad
+        let quad = [x0, y0, x1, y1]
+        let plain = i.xform == MAT2_IDENTITY
+        if plain && i.clip_xform == MAT2_IDENTITY {
+            let right = i.clip[0] + i.clip[2]
+            let bottom = i.clip[1] + i.clip[3]
+            if !edges_finite(quad) || !edges_finite([i.clip[0], i.clip[1], right, bottom]) { return EDGES_ALL }
+            quad = [x0.max(i.clip[0]), y0.max(i.clip[1]), x1.min(right), y1.min(bottom)]
+            // Clipped away: the shader's quad has no area.
+            if quad[2] <= quad[0] || quad[3] <= quad[1] { continue }
+        } else if !plain {
+            let m = i.xform
+            let xs = [m[0] * x0, m[0] * x1, m[2] * y0, m[2] * y1]
+            let ys = [m[1] * x0, m[1] * x1, m[3] * y0, m[3] * y1]
+            quad = [
+                xs[0].min(xs[1]) + xs[2].min(xs[3])
+                ys[0].min(ys[1]) + ys[2].min(ys[3])
+                xs[0].max(xs[1]) + xs[2].max(xs[3])
+                ys[0].max(ys[1]) + ys[2].max(ys[3])
+            ]
+        }
+        if !edges_finite(quad) { return EDGES_ALL }
+        out = [
+            out[0].min(quad[0].min(quad[2]))
+            out[1].min(quad[1].min(quad[3]))
+            out[2].max(quad[0].max(quad[2]))
+            out[3].max(quad[1].max(quad[3]))
+        ]
+    }
+    out
+}
+
+@inline
+priv fn edges_finite(edges: [f32; 4]) -> bool {
+    let sum = edges[0] + edges[1] + edges[2] + edges[3]
+    sum - sum == 0.0
+}
+
+/// More than rasterizing and the difference between the GPU's floats and ours can reach past an edge, in px.
+priv const EDGES_SLACK: f32 = 2.0
+
+/// Whether what's inside `edges` can draw, through a camera, on a pixel of `area` (x, y, w, h in the target's pixels).
+pub fn edges_reach(edges: [f32; 4], camera: Camera, area: [f32; 4]) -> bool {
+    if edges[0] > edges[2] || edges[1] > edges[3] { return false }
+    let s = camera.scale
+    let x = camera.offset[0]
+    let y = camera.offset[1]
+    edges[0] * s + x - EDGES_SLACK < area[0] + area[2]
+        && edges[1] * s + y - EDGES_SLACK < area[1] + area[3]
+        && edges[2] * s + x + EDGES_SLACK > area[0]
+        && edges[3] * s + y + EDGES_SLACK > area[1]
+}
+
+/// Rotated content: the bitmap atlases are axis-aligned, so text draws from glyph curves.
+pub fn batch_rotated(batch: Batch) -> bool { batch.space.xform != MAT2_IDENTITY }
+
+@derive(Copy)
+pub struct LayerOptions {
+    pub rect: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    /// Draws the layer smaller than rect: its texels start at rect's origin, at scale of a px.
+    pub scale: f32 = 1.0
+    /// Draws it into a texture of the caller's (`target_create`) instead of its depth's.
+    pub target: u32 = 0
+}
+
+/// Marks where a layer opens (depth + 1, its device rect) or closes (-1) between draws.
+pub fn batch_layer(mut batch: Batch, layer: i32, options: LayerOptions) {
+    batch_close(mut batch)
+    batch.commands.push(DrawCommand {
+        first: batch.instances.len()
+        layer
+        layer_rect: options.rect
+        layer_scale: options.scale
+        target: options.target
+        reach: batch.reach
+    })
+}
+
+/// Copies what's drawn so far under rect into the layer texture of `depth`.
+pub fn batch_backdrop(mut batch: Batch, depth: u64, rect: [f32; 4]) {
+    batch_close(mut batch)
+    batch.commands.push(DrawCommand {
+        first: batch.instances.len()
+        backdrop: depth.to_i32() + 1
+        layer_rect: rect
+    })
+}
+
+/// Draws `texture` 1:1 at rect's origin, within clip, times opacity.
+pub fn batch_copy(mut batch: Batch, texture: u32, rect: [f32; 4], clip: [f32; 4], opacity: f32) {
+    batch_close(mut batch)
+    batch.commands.push(DrawCommand {
+        first: batch.instances.len()
+        layer_rect: rect
+        copy: texture
+        copy_clip: clip
+        copy_opacity: opacity
+    })
+}
+
+/// A hash of what instances draw.
+pub fn instances_hash(instances: [Instance]) -> u64 needs { Metal } { if instances.len() == 0 { 0 } else { Metal.instances_hash(instances) } }

@@ -1,0 +1,7 @@
+/// The app's colours, sizes and type.
+Package {
+    name: "theme"
+    caps: []
+    test_caps: [.Fs]
+    deps: [Dep { name: "design", source: .Path { path: "../design" } }]
+}

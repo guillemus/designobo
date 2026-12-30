@@ -1,0 +1,131 @@
+namespace design
+
+// Finding nodes in a document. A place is a path of child indexes from the root, so it holds
+// only while the document doesn't change.
+
+/// Where a node is. Its ancestors are the nodes at the first 0, 1, 2… steps of `path`.
+pub struct Located {
+    pub path: Vec<u64> = []
+    /// How many steps down its parent box is; none for the root and an instance's slot box.
+    pub parent: Option<u64> = .None
+    /// Its place among its parent's children.
+    pub index: u64 = 0
+    /// How many steps down each box around it is, root first; instances and texts don't count.
+    pub boxes: Vec<u64> = []
+    /// The instance whose slot box this is.
+    pub holder: Option<u64> = .None
+    /// The text that holds an atomic inline; parent and index are then the text's.
+    pub text: Option<u64> = .None
+}
+
+pub fn Located.is_root(located: Located) -> bool { located.parent.is_none() && located.holder.is_none() }
+
+/// Where the node at a path is among its ancestors.
+pub fn locate_path(root: Node, move path: Vec<u64>) -> Located {
+    let out = Located {}
+    let node: view Node = root
+    for depth in 0..path.len() {
+        match node.kind {
+            .Instance(_) => {
+                out.parent = .None
+                out.holder = .Some(depth)
+                out.text = .None
+                out.index = path[depth]
+            },
+            .Text(_) => { out.text = .Some(depth) },
+            _ => {
+                out.parent = .Some(depth)
+                out.holder = .None
+                out.text = .None
+                out.index = path[depth]
+                out.boxes.push(depth)
+            },
+        }
+        node = node.children[path[depth]]
+    }
+    out.path = move path
+    out
+}
+
+/// Where the ancestor `depth` steps down is.
+pub fn located_ancestor(root: Node, located: Located, depth: u64) -> Located { locate_path(root, located.path[0..depth].to_vec()) }
+
+pub fn located_node(root: view Node, located: Located) -> view Node from { root } { node_at(root, located.path) }
+
+/// The ancestor `depth` steps down.
+pub fn ancestor(root: view Node, located: Located, depth: u64) -> view Node from { root } { node_at(root, located.path[0..depth]) }
+
+pub fn tree_find(doc: Document, id: str) -> Located fails { Error } {
+    let file = file_id_of(id)?
+    let own = doc_file_id(doc)
+    if file != own { fail Error { message: "$ERR_UNKNOWN_NODE: $id belongs to frame $file, not to frame $own" } }
+    let .Some(path) = find_path(doc.root, id) else {
+        fail Error { message: "$ERR_UNKNOWN_NODE: $id is not in frame $file; call get_tree to see its current nodes" }
+    }
+    locate_path(doc.root, path.clone())
+}
+
+pub fn tree_box(doc: Document, id: str) -> Located fails { Error } {
+    let found = tree_find(doc, id)?
+    let node = located_node(doc.root, found)
+    if node.kind is .Box(_) { return found }
+    fail Error { message: "$ERR_NOT_BOX: $id is a ${type_of(node)} and cannot have children; use a box" }
+}
+
+/// The layer whose element stands for a node in the source: its own, or for a text alone in an
+/// element, that element's.
+pub fn element_of(doc: Document, located: Located) -> Located fails { Error } {
+    let node = located_node(doc.root, located)
+    let none = SourceSpan {}
+    if node.base.at != none { return locate_path(doc.root, located.path.clone()) }
+    if node.kind is .Text(_) {
+        if located.parent is .Some(parent) {
+            if ancestor(doc.root, located, parent).base.at != none { return located_ancestor(doc.root, located, parent) }
+        }
+    }
+    fail Error { message: "$ERR_INVALID_MOVE: ${node.base.id} has no element of its own in the frame's HTML; change the element it is in" }
+}
+
+pub fn frame_size(doc: Document) -> Dimensions { Dimensions { w: doc.root.base.w.px, h: doc.root.base.h.px } }
+
+/// What the root of a frame resolves against.
+pub fn root_parent_context(env: Env, doc: Document) -> ParentContext {
+    ParentContext { inherit: root_inherited(env, doc.dark), layout: .None, viewport: frame_size(doc) }
+}
+
+/// What a node resolves against: the boxes around it.
+pub fn parent_context(env: Env, doc: Document, located: Located) -> ParentContext {
+    let context = root_parent_context(env, doc)
+    for depth in located.boxes { context = step_context(ancestor(doc.root, located, depth), context) }
+    context
+}
+
+/// What the children of a box resolve against.
+pub fn child_context(env: Env, doc: Document, located: Located) -> ParentContext {
+    step_context(located_node(doc.root, located), parent_context(env, doc, located))
+}
+
+priv fn step_context(node: Node, outer: ParentContext) -> ParentContext {
+    let .Box(box) = node.kind else { return outer.clone() }
+    box_context(node.base, box, outer)
+}
+
+/// Changes the node at a place.
+pub fn located_edit(mut doc: Document, located: Located, edit: |mut Node| -> ()) { edit_at(mut doc.root, located.path, edit) }
+
+/// Lists a node and its descendants depth first.
+pub fn all_nodes(node: view Node) -> Vec<view Node> from { node } {
+    let out: Vec<view Node> = []
+    let top: view Node = node
+    add_nodes(mut out, move top)
+    move out
+}
+
+priv fn add_nodes(mut out: Vec<view Node>, move node: view Node) {
+    let own: view Node = node
+    out.push(move own)
+    for i in 0..node.children.len() {
+        let child: view Node = node.children[i]
+        add_nodes(mut out, move child)
+    }
+}

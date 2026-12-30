@@ -1,0 +1,68 @@
+put 1 tests/bench/designs/article.html 0 0
+settle
+camera -50 -50 1
+edit @1.t3 rich
+frame
+lines
+spans
+go 9 0
+type _hello
+frame
+lines
+go 4 1
+copy
+bold
+spans
+frame
+italic
+undo
+undo
+redo
+press 0.3 0.4 1 0
+press 0.8 0.6 0 1
+frame
+press 0.3 0.4 2 0
+press 0.3 0.4 3 0
+compose héy 1 2
+frame
+compose wörld 5 5
+unmark
+range 3 9
+link 3 9 https://a.b
+spans
+linked
+at 0.5 0.5
+blink 1
+frame
+blink 0
+frame
+delete 0
+delete 2
+delete 4
+enter 0
+enter 1
+type a\nb
+frame
+lines
+save
+frame
+lines
+endedit
+frame
+edit @1.t5 note
+all
+list 0
+level 2
+frame
+lines
+spans
+go 9 0
+type -_x
+type _
+enter 0
+type item
+frame
+lines
+save
+spans
+endedit

@@ -1,0 +1,18 @@
+namespace embed
+
+test "all embedded assets load with non-empty content" {
+    provide { Assets } {
+        let texts: [Asset; 12] = [
+            .Schema, .Skill,
+            .ThemeNeutral, .ThemeSorbet, .ThemeTerminal, .ThemeEditorial,
+            .TourSection, .TourWelcome, .TourTitle, .TourColor, .TourAgent, .TourProject,
+        ]
+        for asset in texts { assert text(asset).len() > 0 }
+        assert text(.Schema).contains("CREATE TABLE")
+        assert text(.Skill).contains("designobo")
+        assert text(.TourWelcome).contains("<")
+
+        let fonts: [Asset; 4] = [.FontUpright, .FontItalic, .FontEmoji, .FontFunnel]
+        for font in fonts { assert bytes(font).len() > 1000 }
+    }
+}

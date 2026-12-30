@@ -1,0 +1,702 @@
+namespace kit
+
+// `ui`'s own fields are one line, and its document editor has its own look. So a text area is an
+// unseen one line field, which has the focus, the keyboard's languages, the clipboard and undo, and
+// the kit breaks, draws and points at the lines itself. In that field these stand for a newline and
+// a tab, which it would turn into plain spaces.
+const NEWLINE: str = "\u{2001}"
+const TAB: str = "\u{2000}"
+const TAB_SPACES: str = "    "
+const AREA_MARK: str = "\u{206f}"
+/// A key no keyboard has, that asks the area to say its new text.
+const SAY: ui.KeyIn = ui.KeyIn.F { n: 255 }
+
+const BLINK: u64 = 530 * MS
+const CLICK_TIME: u64 = 400 * MS
+
+/// Where the caret is asked to go. Only drawing can measure text, so it answers.
+@derive(Copy)
+enum AimKind {
+    Point { x: f32, y: f32 }
+    Lines(i64)
+    Start
+    End
+}
+
+@derive(Copy)
+struct Aim {
+    kind: AimKind
+    extend: bool = false
+    /// What's on the way goes away.
+    cut: bool = false
+}
+
+struct AreaEdit {
+    aim: Option<Aim> = .None
+    /// Goes up with every change, so an answer for an older text is told apart.
+    seq: u64 = 0
+    /// Where moving up and down wants to be.
+    goal: Option<f32> = .None
+    /// The text the app knows.
+    said: str
+    /// Being typed with a dead key or an input method.
+    marked: str = ""
+    marked_caret: u64 = 0
+    held: bool = false
+    /// 1 letters, 2 words, 3 paragraphs.
+    grain: u64 = 1
+    first: Option<(u64, u64)> = .None
+    pasted: bool = false
+    /// Changed by the kit, and the window will know it when it's drawn.
+    ahead: bool = true
+    reveal: bool = true
+    blink_at: u64 = 0
+}
+
+/// An area as last laid out.
+@derive(Copy)
+struct AreaBox {
+    id: ui.Id
+    rect: ui.Rect
+    width: f32
+}
+
+@derive(Copy)
+struct Line {
+    from: u64
+    to: u64
+    /// Where the next line starts.
+    next: u64
+    /// Broken for lack of room.
+    soft: bool = false
+}
+
+fn plain(text: str) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    let from: u64 = 0
+    while at < text.len() {
+        let n = stand_in(text, at)
+        if n == 0 {
+            at = at + 1
+            continue
+        }
+        out.push(text[from..at])
+        out.push(if n == 1 { "\n" } else { "\t" })
+        at = at + 3
+        from = at
+    }
+    out.push(text[from..text.len()])
+    out
+}
+
+fn stood_in(text: str) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    let from: u64 = 0
+    while at < text.len() {
+        let c = text.byte(at)
+        let two = c == '\r' && at + 1 < text.len() && text.byte(at + 1) == '\n'
+        let own = stand_in(text, at)
+        let with = if c == '\n' || c == '\r' { NEWLINE } else if c == '\t' { TAB } else if own == 1 { "\u{2003}" } else if own == 2 { "\u{2002}" } else { "" }
+        if with.len() == 0 {
+            at = at + 1
+            continue
+        }
+        out.push(text[from..at])
+        out.push(with)
+        at = at + (if two { 2 } else if own > 0 { 3 } else { 1 })
+        from = at
+    }
+    out.push(text[from..text.len()])
+    out
+}
+
+/// 1 for a newline's stand-in at `at`, 2 for a tab's, 0 for others.
+fn stand_in(text: str, at: u64) -> u64 {
+    if text.byte(at) != 0xe2 || at + 2 >= text.len() || text.byte(at + 1) != 0x80 { return 0 }
+    if text.byte(at + 2) == 0x81 { 1 } else if text.byte(at + 2) == 0x80 { 2 } else { 0 }
+}
+
+/// How long the newline at `at` is, 0 when there's none.
+fn newline_at(text: str, at: u64) -> u64 {
+    if text.byte(at) == '\n' { 1 } else if stand_in(text, at) == 1 { 3 } else { 0 }
+}
+
+/// The text as it's drawn, tabs as spaces.
+fn drawn(text: str) -> str { std.text.replace(text, TAB, TAB_SPACES) }
+
+fn width_of<Msg: std.Clone>(mut v: ui.View<Msg>, text: str, font: ui.Font) -> f32 { v.measure_text(drawn(text), font) }
+
+/// Breaks `text` in lines of `width`. Words are measured one by one, which `ui` remembers between
+/// frames, and a line only when it could go either way.
+fn break_ranges<Msg: std.Clone>(mut v: ui.View<Msg>, text: str, width: f32, font: ui.Font) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let n = text.len()
+    let space = v.measure_text(" ", font)
+    let from: u64 = 0
+    let to: u64 = 0
+    let at: u64 = 0
+    let x: f32 = 0.0
+    while at < n {
+        let newline = newline_at(text, at)
+        if newline > 0 {
+            out.push(Line { from, to: at, next: at + newline })
+            at = at + newline
+            from = at
+            to = at
+            x = 0.0
+            continue
+        }
+        if text.byte(at) == ' ' {
+            x = x + space
+            at = at + 1
+            continue
+        }
+        if stand_in(text, at) == 2 {
+            x = x + space * 4.0
+            at = at + 3
+            continue
+        }
+        let end = word_end(text, at)
+        let w = v.measure_text(text[at..end], font)
+        if (x + w - width).abs() < 2.0 && at > from { x = width_of(mut v, text[from..end], font) - w }
+        if x + w <= width + 0.01 {
+            x = x + w
+            at = end
+            to = end
+            continue
+        }
+        if to > from {
+            out.push(Line { from, to, next: at, soft: true })
+        } else {
+            // A word longer than a line breaks anywhere.
+            let fits = at
+            while fits < end {
+                let next = after_char(text, fits)
+                if fits > from && width_of(mut v, text[from..next], font) > width + 0.01 { break }
+                fits = next
+            }
+            if fits == end {
+                x = x + w
+                at = end
+                to = end
+                continue
+            }
+            out.push(Line { from, to: fits, next: fits, soft: true })
+            at = fits
+        }
+        from = at
+        to = at
+        x = 0.0
+    }
+    out.push(Line { from, to: n, next: n })
+    out
+}
+
+fn after_char(text: str, at: u64) -> u64 {
+    let next = at + 1
+    while next < text.len() && (text.byte(next) & 0xc0) == 0x80 { next = next + 1 }
+    next
+}
+
+fn word_end(text: str, at: u64) -> u64 {
+    let end = at
+    while end < text.len() {
+        let c = text.byte(end)
+        if c == ' ' || c == '\n' || stand_in(text, end) > 0 { break }
+        end = end + 1
+        if c == '-' && end > at + 1 { break }
+    }
+    end
+}
+
+/// The line the caret is in when it's at `at`.
+fn line_at(lines: Vec<Line>, at: u64) -> u64 {
+    let ix: u64 = 0
+    for i in 0..lines.len() { if lines[i].from <= at { ix = i } }
+    ix
+}
+
+/// The place in a line nearest to `x`.
+fn place_at<Msg: std.Clone>(mut v: ui.View<Msg>, text: str, line: Line, x: f32, font: ui.Font) -> u64 {
+    let at = line.from
+    let before: f32 = 0.0
+    while at < line.to {
+        let next = text.next_grapheme(at)
+        let after = width_of(mut v, text[line.from..next], font)
+        if x < (before + after) / 2.0 { return at }
+        before = after
+        at = next
+    }
+    line.to
+}
+
+/// A field of several lines, `rows` at least and up to `max_rows` as the text grows; past that it
+/// scrolls. `changed` gets the text at every change. Enter starts a line, so there's nothing to commit.
+@inline
+pub fn text_area<Msg: Host + std.Clone>(mut v: ui.View<Msg>, k: State, key: str, value: str, f: Field, changed: |move str| -> Msg) {
+    let id = field_id(v, key)
+    let g = area_open(mut v, k, key, value, f, id)
+    v.text_field("text", field_name(f), area_state(k, id, value), area_spec(mut v, f)) { move change =>
+        Host.from_kit<Msg>(.Edit { field: id, value: value.clone(), revision: f.revision, change: move change })
+    }
+    v.on_input { move e =>
+        if e.kind is .Key { key, .. } && key == SAY { .Send(changed(area_text(k, id, value))) } else { .Pass }
+    }
+    field_close(mut v, f, move g)
+}
+
+fn area_text(k: State, id: ui.Id, value: str) -> str { if k.edit is .Some(e) && e.id == id { plain(e.f.value) } else { value.clone() } }
+
+fn area_state(k: State, id: ui.Id, value: str) -> ui.TextField {
+    if k.edit is .Some(e) && e.id == id { return e.f.clone() }
+    let f = ui.TextField {}
+    f.set(stood_in(value))
+    f
+}
+
+/// Next to unseen: a field that is entirely so can't have the focus.
+fn area_spec<Msg: std.Clone>(mut v: ui.View<Msg>, f: Field) -> ui.FieldSpec {
+    let none: Option<ui.Color> = .Some(ui.Color.clear())
+    let style = v.style(ui.Style { pad: ui.Insets.zero(), font: text_font(f.text), color: none, caret_ink: none, bg: none, hover_bg: none, pressed_bg: none, border: none, opacity: 0.001 })
+    ui.FieldSpec { w: .Fill, h: .Fixed { pt: text_line(f.text) }, style }
+}
+
+fn area_name(id: ui.Id) -> str { "area ${id.bits}" }
+
+fn State.area_box(s: State, id: ui.Id) -> Option<AreaBox> {
+    for a in s.areas { if a.id == id { return .Some(a) } }
+    .None
+}
+
+/// What the area shows, and where in it the selection and the caret are.
+struct Shown {
+    text: str
+    lo: u64
+    hi: u64
+    caret: u64
+    /// What's still being composed.
+    marked: Option<(u64, u64)> = .None
+}
+
+fn shown_of(k: State, id: ui.Id, value: str) -> Shown {
+    if k.edit is .Some(e) && e.id == id && e.area is .Some(a) {
+        let lo = e.f.selection.start()
+        let hi = e.f.selection.end()
+        if a.marked.len() == 0 { return Shown { text: e.f.value.clone(), lo, hi, caret: e.f.selection.caret } }
+        let caret = lo + std.num.min(a.marked_caret, a.marked.len())
+        return Shown { text: ui.field_splice(e.f.value, lo, hi, a.marked), lo: caret, hi: caret, caret, marked: .Some((lo, lo + a.marked.len())) }
+    }
+    Shown { text: stood_in(value), lo: 0, hi: 0, caret: 0 }
+}
+
+fn area_open<Msg: std.Clone>(mut v: ui.View<Msg>, k: State, key: str, value: str, f: Field, id: ui.Id) -> FieldGroups {
+    let look = field_look(f)
+    let editing = k.edit is .Some(e) && e.id == id
+    let font = text_font(f.text)
+    let h = text_line(f.text)
+    let shown = shown_of(k, id, value)
+    let known = k.area_box(id)
+    let width = match known {
+        .Some(a) => a.width
+        .None => match f.width { .Fixed { pt } => pt - f.pad * 2.0, _ => 100000.0 }
+    }
+    let lines = break_ranges(mut v, shown.text, width.max(1.0), font)
+    let rows = std.num.max(f.rows, 1)
+    let seen = std.num.max(rows, std.num.min(lines.len(), f.max_rows))
+    let room = seen.to_f32() * h
+    let all = f.pad_y * 2.0 + lines.len().to_f32() * h
+    let on = line_at(lines, shown.caret)
+    let caret_x = width_of(mut v, shown.text[lines[on].from..std.num.min(shown.caret, lines[on].to)], font)
+    let caret_y = on.to_f32() * h
+    let name = area_name(id)
+    let y0 = k.scroll_y(name)
+
+    let outer = v.open_stack(key, ui.Box { w: f.width, h: .Fixed { pt: room + f.pad_y * 2.0 } })
+    note(mut v, FIELD_MARK, "${if f.autofocus { "a" } else { "-" }}${if look.glow { "g" } else { "-" }}m${f.revision}:${f.scope} $value")
+    let answer = if editing { area_answer(mut v, k, shown.text, lines, on, caret_x, f, y0) } else { "0 0 0" }
+    note(mut v, AREA_MARK, "${id.bits} ${f.pad} ${caret_y} ${h + f.pad_y * 2.0} $answer")
+    let box = v.open_stack("box", ui.Box { w: .Fill, h: .Fill, style: v.style(field_box(look, editing)) })
+    let g = open_area(mut v, name, ui.Box { w: .Fill, h: .Fill }, .Some(f.pad_y))
+    {
+        v.stack("text", ui.Box { w: .Fill, h: .Fixed { pt: all } }) { mut v =>
+            if editing && shown.hi > shown.lo {
+                area_back(mut v, shown, lines, f, selection_over(field_box(look, true).bg))
+            }
+            v.col("lines", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: f.pad_y, left: f.pad, right: f.pad } }) { mut v =>
+                let empty = shown.text.len() == 0
+                let style = v.style(ui.Style { font, text_align: .Some(f.text.align), color: .Some(ink(if empty { theme.MUTED } else { text_color(f.text) })) })
+                if empty { area_hint(mut v, f, width, h) }
+                else {
+                    let first = std.num.min(((y0 - f.pad_y) / h).max(0.0).to_u64(), lines.len())
+                    let end = std.num.min(first + seen + 2, lines.len())
+                    if first > 0 { v.spacer("above", .Fill, .Fixed { pt: first.to_f32() * h }) }
+                    for i in first..end {
+                        v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: h } }) { mut v => v.text_box("text", drawn(shown.text[lines[i].from..lines[i].to].clone()), .Hug, .Fixed { pt: h }, style) }
+                    }
+                }
+            }
+            if shown.marked is .Some((from, to)) { area_line_under(mut v, shown.text, lines, from, to, f) }
+            if editing && shown.hi == shown.lo && k.blink_on() {
+                let style = v.style(ui.Style { bg: .Some(ink(text_color(f.text))) })
+                v.col("caret", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: f.pad_y + caret_y + 2.0, left: (f.pad + caret_x - 0.75).max(0.0) } }) { mut v =>
+                    v.rect("caret", ui.Box { w: .Fixed { pt: 1.5 }, h: .Fixed { pt: h - 4.0 }, style })
+                }
+            }
+        }
+    }
+    close_area(mut v, k, name, move g)
+    // The real field goes where the caret is, for the windows that languages show next to it.
+    let line = v.open_col("line", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: (f.pad_y + caret_y - y0).min(room).max(0.0), left: f.pad, right: f.pad } })
+    FieldGroups { outer: move outer, box: move box, line: move line }
+}
+
+fn area_hint<Msg: std.Clone>(mut v: ui.View<Msg>, f: Field, width: f32, h: f32) {
+    let t = Text { color: theme.MUTED, ..f.text }
+    text(mut v, f.placeholder, width, t)
+}
+
+fn area_back<Msg: std.Clone>(mut v: ui.View<Msg>, shown: Shown, lines: Vec<Line>, f: Field, fill: ui.Color) {
+    let font = text_font(f.text)
+    let h = text_line(f.text)
+    let style = v.style(ui.Style { bg: .Some(fill) })
+    v.col("selection", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: f.pad_y } }) { mut v =>
+        for i in 0..lines.len() {
+            let line = lines[i]
+            let from = std.num.max(shown.lo, line.from)
+            // The space a line was broken at is still in it.
+            let to = std.num.min(shown.hi, if line.soft { line.next } else { line.to })
+            let below = shown.hi > line.to && i + 1 < lines.len()
+            let some = from < to || (from == to && below && shown.lo <= line.to)
+            let x = if some { width_of(mut v, shown.text[line.from..from], font) } else { 0.0 }
+            let end = if some { width_of(mut v, shown.text[line.from..to], font) } else { 0.0 }
+            // A little past the end where the newline is selected too.
+            let more = if some && below && !line.soft { font.effective_pt() * 0.35 } else { 0.0 }
+            v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: h }, pad: ui.Insets { left: f.pad + x } }) { mut v =>
+                if some { v.rect("part", ui.Box { w: .Fixed { pt: end - x + more }, h: .Fixed { pt: h }, style }) }
+            }
+        }
+    }
+}
+
+fn area_line_under<Msg: std.Clone>(mut v: ui.View<Msg>, text: str, lines: Vec<Line>, from: u64, to: u64, f: Field) {
+    let font = text_font(f.text)
+    let h = text_line(f.text)
+    let on = line_at(lines, from)
+    let x = width_of(mut v, text[lines[on].from..from], font)
+    let end = width_of(mut v, text[lines[on].from..std.num.max(from, std.num.min(to, lines[on].to))], font)
+    let style = v.style(ui.Style { bg: .Some(ink(text_color(f.text))) })
+    v.col("under", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: f.pad_y + (on + 1).to_f32() * h - 3.0, left: f.pad + x } }) { mut v =>
+        v.rect("under", ui.Box { w: .Fixed { pt: end - x }, h: .Fixed { pt: 1.5 }, style })
+    }
+}
+
+/// The change this is drawn from, where the aim falls in the text, and the x to keep.
+fn area_answer<Msg: std.Clone>(mut v: ui.View<Msg>, k: State, text: str, lines: Vec<Line>, on: u64, caret_x: f32, f: Field, y0: f32) -> str {
+    let .Some(e) = k.edit else { return "0 0 0" }
+    let .Some(a) = e.area else { return "0 0 0" }
+    let font = text_font(f.text)
+    let goal = a.goal ?? caret_x
+    let last = lines.len() - 1
+    let to = match a.aim {
+        .None => 0
+        .Some(aim) => match aim.kind {
+            .Start => lines[on].from
+            .End => lines[on].to
+            .Point { x, y } => {
+                let row = ((y + y0 - f.pad_y) / text_line(f.text)).max(0.0).to_u64()
+                place_at(mut v, text, lines[std.num.min(row, last)], x - f.pad, font)
+            }
+            .Lines(by) => {
+                let row = on.to_i64() + by
+                if row < 0 { 0 } else if row > last.to_i64() { text.len() } else { place_at(mut v, text, lines[row.to_u64()], goal, font) }
+            }
+        }
+    }
+    "${a.seq} $to $goal"
+}
+
+fn State.blink_on(s: State) -> bool {
+    match s.area_edit() { .Some(a) => ((s.now - std.num.min(a.blink_at, s.now)) / BLINK) % 2 == 0, .None => false }
+}
+
+/// When the caret comes or goes next.
+fn State.blink_next(s: State) -> Option<u64> {
+    match s.area_edit() { .Some(a) => .Some(s.now + BLINK - (s.now - std.num.min(a.blink_at, s.now)) % BLINK), .None => .None }
+}
+
+fn State.area_edit(s: State) -> Option<AreaEdit> {
+    match s.edit { .Some(e) => match e.area { .Some(a) => .Some(a.clone()), .None => .None }, .None => .None }
+}
+
+/// Changes the area being edited.
+@inline
+fn State.with_area(mut s: State, change: |mut ui.TextField, mut AreaEdit| -> ()) {
+    let e = s.edit.take() ?? return
+    let a = e.area.take()
+    if a is .Some(_) {
+        let x = move a ?? return
+        change(mut e.f, mut x)
+        x.seq = x.seq + 1
+        x.blink_at = s.now
+        x.reveal = true
+        x.ahead = true
+        e.area = .Some(move x)
+    }
+    s.edit = .Some(move e)
+    s.dirty = true
+}
+
+/// The keys an area takes by itself. What types, pastes or undoes goes on to the real field.
+fn State.area_key<Msg>(mut s: State, mut w: ui.Scene<Msg>, key: ui.KeyIn, mods: ui.Mods) -> bool {
+    let .Some(a) = s.area_edit() else { return false }
+    if key == SAY || a.marked.len() > 0 { return false }
+    if a.ahead {
+        s.queue.push(.Key { key, mods })
+        return true
+    }
+    if key is .Enter && !mods.cmd && !mods.shift {
+        s.with_area() { mut f, mut a =>
+            let _ = f.paste(NEWLINE)
+            a.goal = .None
+        }
+        return true
+    }
+    if key is .Up || key is .Down {
+        if mods.ctrl { return false }
+        let down = key is .Down
+        s.with_area() { mut f, mut a =>
+            if mods.cmd {
+                let to = if down { f.value.len() } else { 0 }
+                f.select(if mods.shift { f.selection.anchor } else { to }, to)
+            } else { a.aim = .Some(Aim { kind: .Lines(if down { 1 } else { -1 }), extend: mods.shift }) }
+        }
+        return true
+    }
+    if key is .PageUp || key is .PageDown {
+        let .Some(e) = s.edit else { return false }
+        let name = area_name(e.id)
+        let page = match s.scroll_rect(name) { .Some(r) => (r.h - 40.0).max(20.0), .None => 0.0 }
+        s.scroll_to(name, s.scroll_y(name) + (if key is .PageDown { page } else { -page }))
+        return true
+    }
+    match ui.edit_key(key, mods) {
+        .Move { unit, right, extend } => {
+            s.with_area() { mut f, mut a => area_step(mut f, mut a, unit, right, extend) }
+            true
+        }
+        .Delete { unit, right } => {
+            if !(unit is .Line) || !f_empty(s) { return false }
+            s.with_area() { mut _, mut a => a.aim = .Some(Aim { kind: if right { .End } else { .Start }, extend: true, cut: true }) }
+            true
+        }
+        .SelectAll => {
+            s.with_area() { mut f, mut _ => f.select_all() }
+            true
+        }
+        .Copy | .Cut => {
+            let .Some(e) = s.edit else { return false }
+            let text = plain(e.f.selected())
+            if text.len() == 0 { return true }
+            w.clipboard = move text
+            w.clipboard_dirty = true
+            if ui.edit_key(key, mods) is .Cut { s.with_area() { mut f, mut _ => let _ = f.cut() } }
+            s.dirty = true
+            true
+        }
+        _ => false
+    }
+}
+
+fn f_empty(s: State) -> bool { match s.edit { .Some(e) => e.f.selection.is_empty(), .None => true } }
+
+fn area_step(mut f: ui.TextField, mut a: AreaEdit, unit: ui.CaretUnit, right: bool, extend: bool) {
+    a.goal = .None
+    if unit is .Line {
+        a.aim = .Some(Aim { kind: if right { .End } else { .Start }, extend })
+        return
+    }
+    let sel = f.selection
+    let to = if !extend && !sel.is_empty() && unit is .Grapheme { if right { sel.end() } else { sel.start() } }
+        else { ui.edit_step(std.bytes.of_str(f.value), 0, f.value.len(), sel.caret, right, unit) }
+    f.select(if extend { sel.anchor } else { to }, to)
+}
+
+fn State.area_under<Msg>(s: State, w: ui.Scene<Msg>) -> Option<AreaBox> {
+    let d = w.slab.v.decl
+    for a in s.areas {
+        let node = d.find(a.id) ?? continue
+        if inside(a.rect, s.x, s.y) && holds_press(w, d.parent[d.parent[node.to_u64()].to_u64()].to_u64(), s.x, s.y) { return .Some(a) }
+    }
+    .None
+}
+
+fn State.area_press<Msg>(mut s: State, w: ui.Scene<Msg>, shift: bool) -> bool {
+    let .Some(a) = s.area_under(w) else { return false }
+    let near = s.now < s.press_at + CLICK_TIME && (s.x - s.press_x).abs() < 4.0 && (s.y - s.press_y).abs() < 4.0
+    s.presses = if near { s.presses % 3 + 1 } else { 1 }
+    s.press_at = s.now
+    s.press_x = s.x
+    s.press_y = s.y
+    let aim = Aim { kind: .Point { x: s.x - a.rect.x, y: s.y - a.rect.y }, extend: shift }
+    let grain = s.presses
+    if s.edit is .Some(e) && e.id == a.id {
+        s.with_area() { mut _, mut x =>
+            x.aim = .Some(aim)
+            x.held = true
+            x.grain = grain
+            x.first = .None
+            x.goal = .None
+        }
+    } else {
+        s.area_aim = .Some(aim)
+        s.queue.push(.Focus { id: a.id })
+        s.dirty = true
+    }
+    true
+}
+
+fn State.area_move(mut s: State) -> bool {
+    let .Some(a) = s.area_edit() else { return s.area_aim is .Some(_) }
+    if !a.held { return false }
+    let .Some(e) = s.edit else { return false }
+    let .Some(box) = s.area_box(e.id) else { return false }
+    let aim = Aim { kind: .Point { x: s.x - box.rect.x, y: s.y - box.rect.y }, extend: true }
+    s.with_area() { mut _, mut x => x.aim = .Some(aim) }
+    true
+}
+
+fn State.area_release(mut s: State) -> bool {
+    let .Some(a) = s.area_edit() else { return false }
+    if !a.held { return false }
+    s.with_area() { mut _, mut x => x.held = false }
+    true
+}
+
+/// What the caret takes with it: letters, words or paragraphs.
+fn grain_at(text: str, at: u64, grain: u64) -> (u64, u64) {
+    if grain == 1 { return (at, at) }
+    if grain == 2 { return ui.edit_run(std.bytes.of_str(text), 0, text.len(), at) }
+    let from: u64 = 0
+    let to = text.len()
+    for i in 0..text.len() {
+        if stand_in(text, i) != 1 { continue }
+        if i < at { from = i + 3 } else {
+            to = i
+            break
+        }
+    }
+    (from, to)
+}
+
+fn land(mut f: ui.TextField, mut a: AreaEdit, aim: Aim, to: u64, goal: f32) {
+    if aim.kind is .Point { .. } {
+        let (lo, hi) = grain_at(f.value, to, a.grain)
+        if aim.extend && a.first is .Some((from, end)) {
+            if to < from { f.select(end, lo) } else { f.select(from, std.num.max(end, hi)) }
+        } else if aim.extend { f.select(f.selection.anchor, to) }
+        else {
+            a.first = .Some((lo, hi))
+            f.select(lo, hi)
+        }
+        return
+    }
+    f.select(if aim.extend { f.selection.anchor } else { to }, to)
+    if aim.cut { let _ = f.cut() }
+    a.goal = if aim.kind is .Lines(_) { .Some(goal) } else { .None }
+}
+
+/// Learns where the areas are, and what drawing answered.
+fn State.read_areas<Msg>(mut s: State, mut w: ui.Scene<Msg>) {
+    let boxes: Vec<AreaBox> = []
+    for m in marked(w, AREA_MARK) {
+        let d = w.slab.v.decl
+        let (bits, r1) = cut_number(m.text)
+        let (pad, r2) = cut_float(r1)
+        let (caret_y, r3) = cut_float(r2)
+        let (reach, r4) = cut_float(r3)
+        let (seq, r5) = cut_number(r4)
+        let (to, r6) = cut_number(r5)
+        let (goal, _) = cut_float(r6)
+        let id = ui.Id { bits }
+        let rect = w.slab.shown.presented[d.parent[m.node].to_u64()]
+        let box = AreaBox { id, rect, width: rect.w - pad * 2.0 }
+        if s.area_box(id) is .Some(was) && was.width == box.width {} else { s.dirty = true }
+        boxes.push(box)
+        let .Some(e) = s.edit else { continue }
+        if e.id != id { continue }
+        let .Some(a) = e.area else { continue }
+        if a.seq != seq { continue }
+        if a.aim is .Some(aim) {
+            s.with_area() { mut f, mut x =>
+                x.aim = .None
+                land(mut f, mut x, aim, to, goal)
+            }
+        } else {
+            if a.reveal { s.reveal(area_name(id), caret_y, reach) }
+            s.area_drawn()
+        }
+    }
+    s.areas = move boxes
+    s.area_paste(w)
+    s.area_marks(w)
+    s.area_say()
+}
+
+fn State.area_drawn(mut s: State) {
+    let e = s.edit.take() ?? return
+    let a = e.area.take()
+    if a is .Some(_) {
+        let x = move a ?? return
+        x.reveal = false
+        x.ahead = false
+        e.area = .Some(move x)
+    }
+    s.edit = .Some(move e)
+}
+
+/// The real field pastes one line, so the kit does it with what's on the clipboard.
+fn State.area_paste<Msg>(mut s: State, w: ui.Scene<Msg>) {
+    let .Some(a) = s.area_edit() else { return }
+    if !a.pasted { return }
+    let text = stood_in(w.clipboard)
+    s.with_area() { mut f, mut x =>
+        x.pasted = false
+        x.goal = .None
+        let _ = f.paste(text)
+    }
+}
+
+fn State.area_marks<Msg>(mut s: State, w: ui.Scene<Msg>) {
+    let .Some(a) = s.area_edit() else { return }
+    let .Some(e) = s.edit else { return }
+    let none: (str, u64) = ("", 0)
+    let (text, caret) = match w.eph.preedit {
+        .Some(p) => if p.field == e.id { (std.text.from_utf8_lossy(w.eph.preedit_bytes.view_of()), p.cursor_end.to_u64()) } else { none }
+        .None => none
+    }
+    if text == a.marked && caret == a.marked_caret { return }
+    s.with_area() { mut _, mut x =>
+        x.marked = text.clone()
+        x.marked_caret = caret
+    }
+}
+
+/// Has the area tell the app its text when that's news.
+fn State.area_say(mut s: State) {
+    let .Some(a) = s.area_edit() else { return }
+    let .Some(e) = s.edit else { return }
+    let text = plain(e.f.value)
+    if text == a.said { return }
+    s.with_area() { mut _, mut x => x.said = text.clone() }
+    s.queue.push(.Key { key: SAY })
+}
+
+/// Keys and text wait until the window knows where the caret went.
+fn State.area_waits(mut s: State, text: str) -> bool {
+    let .Some(a) = s.area_edit() else { return false }
+    if !a.ahead { return false }
+    s.queue.push(.Commit { text: text.clone() })
+    true
+}

@@ -1,0 +1,122 @@
+namespace render
+
+// What makes the scene be recorded again, and what doesn't.
+
+priv const PAN_STEP_MS: f64 = 16.0
+
+priv fn redraw_canvas() -> Canvas needs { text.TextLib } { canvas_new(painter_new(gfx.Renderer {}, 2.0), 1200.0, 900.0) }
+
+/// Puts an empty frame on the canvas, laid out.
+priv fn redraw_frame(mut c: Canvas, id: str, x: f64) needs { text.TextLib } fails { design.Error } {
+    let file: i64 = if id == "1-0" { 1 } else { 2 }
+    let doc = design.new_document(design.Env.new(), design.Library {}, file, "Frame", [("width", "100px"), ("height", "100px")])?.doc
+    let slot = put_frame(mut c, doc, FrameRoot { id: id.clone(), x })
+    layout_one(mut c, slot)
+}
+
+/// Has the canvas take the scene for recorded where the camera is, with a margin.
+priv fn redraw_recorded(mut c: Canvas) {
+    let device = c.device()
+    c.cache.view_of = Rect { x: -device.w, y: -device.h, w: device.w * 3.0, h: device.h * 3.0 }
+    c.cache.camera = c.camera
+    c.cache.size = scene_size(c)
+    c.cache.options = c.options
+    c.cache.solo = c.solo.clone()
+    c.cache.scene_gen = c.scene_gen
+    c.cache.resource_gen = c.p.resource_gen
+    c.cache.valid = true
+    c.cache.last = true
+}
+
+/// A frame with the camera at x. Whether the recording is drawn again.
+priv fn redraw_step(mut c: Canvas, now: f64, x: f64) -> bool needs { gfx.Metal, media.Svg, text.TextLib } {
+    clock_set(mut c, now)
+    c.camera.x = x
+    canvas_begin(mut c)
+    scene_reuse(mut c)
+}
+
+test "a pan's recording stays between its steps, and goes once it settles" {
+    provide { text.TextLib, gfx.Metal, media.Svg } {
+        let c = redraw_canvas()
+        c.pan_settle_ms = 100.0
+        let _ = redraw_step(mut c, 1000.0, 0.0)
+        redraw_recorded(mut c)
+
+        assert redraw_step(mut c, 1000.0 + PAN_STEP_MS, 10.0)
+        assert c.moving && c.cache.drifted && c.cache.reuse == [1.0, -20.0, 0.0]
+        assert redraw_step(mut c, 1000.0 + PAN_STEP_MS * 2.0, 10.0)
+        assert !c.moving && c.cache.drifted && !c.p.more_frames
+        assert redraw_step(mut c, 1000.0 + PAN_STEP_MS * 3.0, 15.0)
+        assert !redraw_step(mut c, 1000.0 + PAN_STEP_MS * 3.0 + 100.0, 15.0)
+
+        // Back where it was recorded, nothing is owed.
+        assert redraw_step(mut c, 1300.0, 0.0) && !c.cache.drifted
+        text.text_free(mut c.p.text)
+    }
+}
+
+test "a pan is recorded again at once without a time to settle, or a clock that goes on" {
+    provide { text.TextLib, gfx.Metal, media.Svg } {
+        for settle in [0.0f64, 100.0] {
+            let c = redraw_canvas()
+            c.pan_settle_ms = settle
+            let _ = redraw_step(mut c, 1000.0, 0.0)
+            redraw_recorded(mut c)
+            assert redraw_step(mut c, 1016.0, 10.0)
+            assert c.p.more_frames == (settle == 0.0)
+            assert !redraw_step(mut c, if settle == 0.0 { 1032.0 } else { 1016.0 }, 10.0)
+            text.text_free(mut c.p.text)
+        }
+    }
+}
+
+test "what stays where it was doesn't change the scene" {
+    provide { text.TextLib } {
+        let c = redraw_canvas()
+        redraw_frame(mut c, "1-0", 0.0)?
+        redraw_frame(mut c, "2-0", 300.0)?
+        layout_dirty_frames(mut c)
+
+        assert move_frame(mut c, "1-0", 0.0, 40.0)
+        let gen = c.scene_gen
+        assert move_frame(mut c, "1-0", 0.0, 40.0) && !move_frame(mut c, "3-0", 0.0, 40.0)
+        assert c.scene_gen == gen
+        assert move_frame(mut c, "1-0", 1.0, 40.0)
+        assert c.scene_gen == gen + 1
+
+        marquee_set(mut c, 10.0, 10.0, 20.0, 20.0)
+        gen = c.scene_gen
+        marquee_set(mut c, 20.0, 20.0, 10.0, 10.0)
+        assert c.scene_gen == gen
+        marquee_set(mut c, 20.0, 20.0, 10.0, 11.0)
+        assert c.scene_gen == gen + 1
+        text.text_free(mut c.p.text)
+    }
+}
+
+test "a drag's guides change the scene when they do" {
+    provide { text.TextLib } {
+        let c = redraw_canvas()
+        redraw_frame(mut c, "1-0", 0.0)?
+        redraw_frame(mut c, "2-0", 300.0)?
+        layout_dirty_frames(mut c)
+        let moved = SnapEdges { moved: true }
+
+        let gen = c.scene_gen
+        assert snap_drag(mut c, "1-0", [40.0, 40.0, 100.0, 100.0], moved, 4.0) == [40.0, 40.0, 100.0, 100.0]
+        assert c.editor.guides.len() == 0 && c.scene_gen == gen
+
+        assert snap_drag(mut c, "1-0", [40.0, 2.0, 100.0, 100.0], moved, 4.0) == [40.0, 0.0, 100.0, 100.0]
+        assert c.editor.guides.len() > 0 && c.scene_gen == gen + 1
+        let _ = snap_drag(mut c, "1-0", [40.0, 3.0, 100.0, 100.0], moved, 4.0)
+        assert c.scene_gen == gen + 1
+
+        let guides = c.editor.guides.clone()
+        let _ = snap_rect(mut c, "1-0", [40.0, 3.0, 100.0, 100.0], moved, 4.0)
+        assert c.editor.guides == guides && c.scene_gen == gen + 2
+        let _ = snap_drag(mut c, "1-0", [0.0; 4], SnapEdges {}, 0.0)
+        assert c.editor.guides.len() == 0 && c.scene_gen == gen + 3
+        text.text_free(mut c.p.text)
+    }
+}

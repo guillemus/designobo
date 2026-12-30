@@ -1,0 +1,15 @@
+/// Compares how whole pages are laid out with the golden fixtures.
+Package {
+    name: "frames"
+    entry: "frames.main"
+    caps: [.Fs, .Env, .Stdio]
+    test_caps: [.Fs, .Scheduler]
+    deps: [
+        Dep { name: "design", source: .Path { path: "../design" } },
+        Dep { name: "gfx", source: .Path { path: "../gpu" }, allow_ffi: true },
+        Dep { name: "media", source: .Path { path: "../media" }, allow_ffi: true },
+        Dep { name: "pages", source: .Path { path: "../pages" }, caps: [.Fs, .Env, .Stdio] },
+        Dep { name: "render", source: .Path { path: "../render" } },
+        Dep { name: "text", source: .Path { path: "../text" }, allow_ffi: true },
+    ]
+}

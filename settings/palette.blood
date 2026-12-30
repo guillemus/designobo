@@ -1,0 +1,480 @@
+namespace settings
+
+// ⌘K, from anywhere: one box to jump to any project or page of the database by typing a few letters of it, and to run
+// the main commands. Results come in a section per kind. Frames aren't here: there are thousands, mostly named by
+// agents, and they bury the rest. Notes come up once something is typed, by their name or their words, a few of them
+// after the rest. ⌘F is the same box for the open page's frames alone; the one picked is selected and zoomed to.
+// Writing a note, it picks what a link in it goes to, any frame of the database.
+
+@derive(Copy, Eq, Show)
+enum PaletteMode { Everywhere, Frames, Link }
+
+@derive(Copy, Eq, Show)
+enum PaletteKind {
+    Project, Page, Frame, Note, Action
+    /// Only when picking what a note links to.
+    Address, NewNote, Unlink
+}
+
+@derive(Copy, Eq, Show)
+enum PaletteAction { None, NewProject, Dashboard, SearchFrames, Onboarding, Settings, Shortcuts, About }
+
+struct PaletteItem {
+    kind: PaletteKind
+    label: str = ""
+    /// Also searched: a page's project, a lone page's name, a frame's section, a command's other names.
+    detail: str = ""
+    /// Whose shortcut an action shows.
+    command: core.Command = .None
+    project: i64 = 0
+    page: i64 = 0
+    frame: i64 = 0
+    /// In its project.
+    pages: i64 = 0
+    /// A page the user has opened.
+    opened: bool = false
+    action: PaletteAction = .None
+    /// A note's words, lowercase.
+    text: str = ""
+    /// The ones that matched, when nothing else did.
+    found: str = ""
+    score: i64 = 0
+}
+
+struct Palette {
+    open: bool = false
+    mode: PaletteMode = .Everywhere
+    opened_at: f64 = 0.0
+    /// Everything there is.
+    items: Vec<PaletteItem> = []
+    /// What matches, a section after another, the best first in each.
+    shown: Vec<u64> = []
+    selected: u64 = 0
+    query: str = ""
+    /// The field takes the query again when this changes.
+    revision: u64 = 0
+    mouse: [f32; 2] = [0.0, 0.0]
+    reveal: bool = false
+    link: core.LinkPick = core.LinkPick {}
+    notes_read: bool = false
+    notes_retry_at: f64 = 0.0
+    /// Of `items`, without the ones made for the query.
+    item_count: u64 = 0
+    /// The project and page that are open, 0 on the dashboard.
+    project: i64 = 0
+    page: i64 = 0
+}
+
+const PALETTE_MAX: u64 = 60
+const PALETTE_RECENT_PAGES: u64 = 4
+const PALETTE_RECENT_PROJECTS: u64 = 3
+/// Frames of the open page, when picking a link.
+const PALETTE_RECENT_FRAMES: u64 = 8
+/// Notes found, so they don't bury projects and pages.
+const PALETTE_NOTES_MAX: u64 = 8
+
+/// A word in a note's text counts for less than one in a name.
+const TEXT_SCORE: i64 = 200
+const FOUND_BEFORE: u64 = 24
+const FOUND_AFTER: u64 = 40
+
+fn palette_start(mut s: State, mut a: core.App, mode: PaletteMode, link: core.LinkPick) needs { core.Host } {
+    if s.palette.open && s.palette.mode == mode { return }
+
+    // Going from one scope to the other doesn't fade in again.
+    let opened_at = if s.palette.open { s.palette.opened_at } else { a.clock.time }
+    let editor = a.screen == .Editor
+    s.palette = Palette {
+        open: true
+        mode
+        opened_at
+        mouse: a.pointer
+        revision: s.palette.revision + 1
+        link
+        project: if editor { a.project.id } else { 0 }
+        page: if editor { a.page } else { 0 }
+    }
+    if mode != .Link { core.end_text_edit(mut a) }
+
+    let loaded = try {
+        match mode {
+            .Everywhere => s.palette.items = palette_load(mut a)?
+            .Frames => s.palette.items = palette_page_frames(a)
+            .Link => s.palette.items = palette_linkable(mut a)?
+        }
+    }
+    if loaded is .Err(e) {
+        core.toast_failed(mut a, e, "Can't load search results")
+        palette_close(mut s)
+        return
+    }
+    a.over.palette = true
+    s.palette.item_count = s.palette.items.len()
+    palette_filter(mut s.palette, "")
+}
+
+fn palette_load(mut a: core.App) -> Vec<PaletteItem> needs { core.Host } fails { db.Error } {
+    let pages = db.page_find(mut a.db)?
+    let projects = db.project_list(mut a.db)?
+    let items: Vec<PaletteItem> = []
+    for project in projects {
+        let item = PaletteItem {
+            kind: .Project
+            label: if project.row.name == "" { "Untitled project" } else { project.row.name.clone() }
+            project: project.row.id
+        }
+        for page in pages {
+            if page.project != project.row.id { continue }
+            item.pages = page.pages
+            if page.pages == 1 { item.detail = page.name.clone() }
+            break
+        }
+        items.push(move item)
+    }
+    for page in pages {
+        items.push(PaletteItem {
+            kind: .Page
+            label: page.name.clone()
+            detail: page.project_name.clone()
+            project: page.project
+            page: page.page
+            pages: page.pages
+            opened: page.opened
+        })
+    }
+    for item in move palette_actions(a.screen == .Editor) { items.push(move item) }
+    items
+}
+
+fn palette_actions(editor: bool) -> Vec<PaletteItem> {
+    let all: Vec<PaletteItem> = [
+        PaletteItem { kind: .Action, label: "New project", action: .NewProject },
+        PaletteItem { kind: .Action, label: "All projects", detail: "dashboard", action: .Dashboard },
+        PaletteItem { kind: .Action, label: "Search frames", detail: "find", command: .SearchFrames, action: .SearchFrames },
+        PaletteItem { kind: .Action, label: "Settings", detail: "license", command: .Settings, action: .Settings },
+        PaletteItem { kind: .Action, label: "Keyboard shortcuts", detail: "hotkeys keybindings", command: .Shortcuts, action: .Shortcuts },
+        PaletteItem { kind: .Action, label: "Welcome and setup", action: .Onboarding },
+        PaletteItem { kind: .Action, label: "About Designobo", action: .About },
+    ]
+    if !editor { all.retain({ item => item.action != .Dashboard && item.action != .SearchFrames }) }
+    all
+}
+
+/// The open page's frames, the last changed first. Notes and sections aren't frames to look for, but a section's name
+/// finds the frames in it.
+fn palette_page_frames(a: core.App) -> Vec<PaletteItem> {
+    let order: Vec<(i64, u64, i64)> = []
+    for i in 0..a.frames.len() {
+        let at = core.design_at(a, a.frames[i]) ?? continue
+        if library.is_design(a.designs.frames[at]) { order.push((-a.designs.frames[at].rev, i, a.frames[i])) }
+    }
+    order.sort_by({ x, y => if x.0 != y.0 { x.0.cmp(y.0) } else { x.1.cmp(y.1) } })
+
+    let items: Vec<PaletteItem> = []
+    for one in order {
+        let frame = a.designs.frames[core.design_at(a, one.2) ?? continue]
+        let item = PaletteItem { kind: .Frame, label: frame.name.clone(), project: a.project.id, page: a.page, frame: frame.id }
+        if core.design_at(a, frame.parent) is .Some(at) && library.is_section(a.designs.frames[at]) { item.detail = a.designs.frames[at].name.clone() }
+        items.push(move item)
+    }
+    items
+}
+
+/// What a note can link to: every frame and note but itself.
+fn palette_linkable(mut a: core.App) -> Vec<PaletteItem> needs { core.Host } fails { db.Error } {
+    let linking = core.frame_of_node(a, a.c.text_edit.id)
+    let frames = db.frame_find(mut a.db)?
+    [frame_item(found, .Frame) for found in frames if found.frame != linking]
+}
+
+fn frame_item(found: db.FrameFind, kind: PaletteKind) -> PaletteItem {
+    PaletteItem {
+        kind
+        label: found.name.clone()
+        detail: if found.pages > 1 { "${found.project_name} · ${found.page_name}" } else { found.project_name.clone() }
+        project: found.project
+        page: found.page
+        frame: found.frame
+    }
+}
+
+/// How well a lowercase query matches: every word of it in the label, or else in where it is, the label's letters in
+/// order at worst. -1 for no match. Also the words of the note that matched, when nothing else did.
+fn palette_score(item: PaletteItem, query: str) -> (i64, str) {
+    let found = ""
+    let label = item.label.lower()
+    let detail = item.detail.lower()
+    let total: i64 = 0
+    for word in query.split_whitespace() {
+        let score: i64 = -1
+        if (try label.find(word)) is .Ok(at) {
+            score = 1000 - std.num.min(at, 100).to_i64()
+            if at == 0 {
+                score += 500
+            } else {
+                let before = label.byte(at - 1)
+                if before == ' ' || before == '-' { score += 300 }
+            }
+            if word.len() == label.len() { score += 400 }
+        } else if detail.contains(word) {
+            score = 400
+        } else {
+            score = subsequence(label, word)
+            if score < TEXT_SCORE {
+                if (try item.text.find(word)) is .Ok(at) {
+                    score = TEXT_SCORE
+                    if found == "" { found = found_words(item.text, at, word.len()) }
+                }
+            }
+        }
+        if score < 0 { return (-1, "") }
+        total += score
+    }
+    (total, found)
+}
+
+/// Puts a note under the projects, pages and commands with the words in their name or place, but over those that only
+/// have the letters.
+fn note_score(score: i64) -> i64 { 200 + score / 10 }
+
+/// The text around a match, to show why it's there.
+fn found_words(text: str, at: u64, length: u64) -> str {
+    let from = at.saturating_sub(FOUND_BEFORE)
+    if from > 0 {
+        while text.byte(from) & 0xc0 == 0x80 { from += 1 }
+        from = if (try text[from..at].find(" ")) is .Ok(space) { from + space + 1 } else { at }
+    }
+    let to = std.num.min(at + length + FOUND_AFTER, text.len())
+    while to < text.len() && text.byte(to) & 0xc0 == 0x80 { to += 1 }
+    "${if from > 0 { "…" } else { "" }}${text[from..to]}${if to < text.len() { "…" } else { "" }}"
+}
+
+/// Points for word's letters found in order in text, more when they run together or start words.
+fn subsequence(text: str, word: str) -> i64 {
+    let score: i64 = 0
+    let from: u64 = 0
+    // One past the last one found.
+    let after: Option<u64> = .None
+    for i in 0..word.len() {
+        let at = from
+        while at < text.len() && text.byte(at) != word.byte(i) { at += 1 }
+        if at >= text.len() { return -1 }
+        score += 10
+        if after is .Some(next) && next == at { score += 15 }
+        if at == 0 || text.byte(at - 1) == ' ' { score += 20 }
+        after = .Some(at + 1)
+        from = at + 1
+    }
+    score
+}
+
+/// Gives the notes their words, the first time something is looked for. In ⌘K it also adds them.
+fn palette_read_notes(mut p: Palette, mut a: core.App) needs { core.Host } {
+    if p.notes_read || p.mode == .Frames || a.clock.time < p.notes_retry_at { return }
+    if (try palette_load_notes(mut p, mut a)) is .Err(e) {
+        core.toast_failed(mut a, e, "Can't search notes")
+        p.notes_retry_at = a.clock.time + 1.0
+    }
+}
+
+fn palette_load_notes(mut p: Palette, mut a: core.App) needs { core.Host } fails { db.Error } {
+    let texts = db.note_list_text(mut a.db)?
+    if p.mode == .Everywhere {
+        let frames = db.frame_find(mut a.db)?
+        p.items.truncate(p.item_count)
+        for found in frames { if found.kind == "note" { p.items.push(frame_item(found, .Note)) } }
+        p.item_count = p.items.len()
+    }
+    p.notes_read = true
+    for i in 0..p.items.len() {
+        if p.items[i].frame == 0 { continue }
+        if texts.lookup(p.items[i].frame) is .Some(text) { p.items[i].text = text.clone() }
+    }
+}
+
+/// Finds what matches what's typed. The notes were read if it isn't blank.
+fn palette_filter(mut p: Palette, typed: str) {
+    p.shown.clear()
+    p.selected = 0
+    p.reveal = true
+    p.items.truncate(p.item_count)
+    let trimmed = typed.trim().clone()
+    let query = trimmed.lower()
+
+    if query == "" {
+        match p.mode {
+            .Everywhere => palette_show_recent(mut p)
+            .Frames => for i in 0..std.num.min(p.items.len(), PALETTE_MAX) { p.shown.push(i) }
+            .Link => {
+                palette_show_page_frames(mut p)
+                palette_link_items(mut p, "")
+            }
+        }
+        return
+    }
+
+    let matches: Vec<u64> = []
+    for i in 0..p.items.len() {
+        // A project's only page is the project itself.
+        if p.items[i].kind == .Page && p.items[i].pages < 2 { continue }
+        let (score, found) = palette_score(p.items[i], query)
+        p.items[i].found = found.clone()
+        if score < 0 { continue }
+
+        // Projects first among equals, then what's in the open project.
+        if p.items[i].kind == .Project { score += 50 }
+        if p.project != 0 && p.items[i].project == p.project { score += 30 }
+        if p.items[i].kind == .Note { score = note_score(score) }
+        p.items[i].score = score
+        matches.push(i)
+    }
+
+    // The database's own order, last opened, edited or changed first, breaks ties.
+    matches.sort_by({ x, y =>
+        let (sx, sy) = (p.items[x].score, p.items[y].score)
+        if sx != sy { sy.cmp(sx) } else { x.cmp(y) }
+    })
+    let notes: u64 = 0
+    let best: Vec<u64> = []
+    for i in matches {
+        if p.items[i].kind == .Note {
+            notes += 1
+            if notes > PALETTE_NOTES_MAX { continue }
+        }
+        if best.len() < PALETTE_MAX { best.push(i) }
+    }
+
+    // The section with the best match goes first, so Enter opens that match.
+    let placed: Vec<PaletteKind> = []
+    for first in best {
+        let kind = p.items[first].kind
+        if placed.contains(kind) { continue }
+        placed.push(kind)
+        for i in best { if p.items[i].kind == kind { p.shown.push(i) } }
+    }
+    palette_link_items(mut p, trimmed)
+}
+
+/// Nothing typed yet for a link: the first frames of the open page.
+fn palette_show_page_frames(mut p: Palette) {
+    for i in 0..p.items.len() {
+        if p.items[i].page != p.page { continue }
+        p.shown.push(i)
+        if p.shown.len() == PALETTE_RECENT_FRAMES { break }
+    }
+}
+
+/// Adds what else can be picked for a link: the address typed, first, a new note called like the query, last, and
+/// taking the link away.
+fn palette_link_items(mut p: Palette, query: str) {
+    if p.mode != .Link { return }
+    if library.link_target_of(query) is .Some(address) {
+        p.items.push(PaletteItem { kind: .Address, label: address.clone(), detail: "Link to this address" })
+        p.shown.insert(0, p.items.len() - 1) ?? {}
+    } else if query != "" {
+        p.items.push(PaletteItem { kind: .NewNote, label: query.clone(), detail: "New note" })
+        p.shown.push(p.items.len() - 1)
+    }
+    if p.link.linked && query == "" {
+        p.items.push(PaletteItem { kind: .Unlink, label: "Remove link" })
+        p.shown.insert(0, p.items.len() - 1) ?? {}
+    }
+}
+
+/// Nothing typed: the pages and projects the user would go back to, and the commands.
+fn palette_show_recent(mut p: Palette) {
+    let pages: u64 = 0
+    let projects: u64 = 0
+    for i in 0..p.items.len() {
+        if pages == PALETTE_RECENT_PAGES { break }
+        if p.items[i].kind != .Page || !p.items[i].opened || p.items[i].page == p.page { continue }
+        p.shown.push(i)
+        pages += 1
+    }
+    for i in 0..p.items.len() {
+        if projects == PALETTE_RECENT_PROJECTS { break }
+        if p.items[i].kind != .Project || p.items[i].project == p.project { continue }
+        p.shown.push(i)
+        projects += 1
+    }
+    for i in 0..p.items.len() { if p.items[i].kind == .Action { p.shown.push(i) } }
+}
+
+/// Whether a row is the first of its section, under the section's heading. Frames alone need none.
+fn starts_section(p: Palette, row: u64) -> bool {
+    if p.mode != .Everywhere { return false }
+    row == 0 || p.items[p.shown[row]].kind != p.items[p.shown[row - 1]].kind
+}
+
+/// Does what the row says.
+fn palette_go(mut s: State, mut a: core.App, row: u64) needs { core.Host } {
+    if row >= s.palette.shown.len() { return }
+    let item = s.palette.items[s.palette.shown[row]].clone()
+    let mode = s.palette.mode
+    let pick = s.palette.link
+    palette_shut(mut s, mut a)
+    if mode == .Link {
+        palette_link(mut a, pick, item)
+        return
+    }
+
+    let here = a.screen == .Editor && a.project.id == item.project
+    match item.kind {
+        .Address | .NewNote | .Unlink => {}
+        .Action => match item.action {
+            .NewProject => new_project(mut a)
+            .Dashboard => core.open_dashboard(mut a)
+            .SearchFrames => palette_open(mut s, mut a, .Frames)
+            .Onboarding => core.ask(mut a, .Onboarding)
+            .Settings => open(mut s, mut a, .License)
+            .Shortcuts => open(mut s, mut a, .Shortcuts)
+            .About => open(mut s, mut a, .About)
+            .None => {}
+        }
+        .Project => if !here { core.open_project(mut a, item.project) }
+        .Page => if here { if a.page != item.page { core.open_page(mut a, item.page) } } else { core.open_project(mut a, item.project, item.page) }
+        .Frame => {
+            // It may have been deleted from outside since the list was made.
+            if core.design_at(a, item.frame) is .None { return }
+            core.nav_leave(mut a)
+            core.select_only(mut a, [core.frame_key(item.frame)])
+            core.jump_to_frames(mut a, [item.frame])
+        }
+        .Note => {
+            core.nav_leave(mut a)
+            if here { if a.page != item.page { core.open_page(mut a, item.page) } } else { core.open_project(mut a, item.project, item.page) }
+            core.select_only(mut a, [core.frame_key(item.frame)])
+            core.jump_to_frames(mut a, [item.frame])
+        }
+    }
+}
+
+/// Makes the link picked.
+fn palette_link(mut a: core.App, pick: core.LinkPick, item: PaletteItem) needs { core.Host } {
+    match item.kind {
+        .Frame => core.link_put(mut a, pick, item.label, library.frame_link(item.project, item.page, item.frame))
+        .Address => {
+            let label = item.label.clone()
+            let frame = library.link_frame(item.label)
+            if frame != 0 { if (try db.frame_stored(mut a.db, frame)) is .Ok(stored) { label = stored.name.clone() } }
+            core.link_put(mut a, pick, label, item.label)
+        }
+        .NewNote => {
+            let link = core.note_new_beside(mut a, item.label)
+            if link != "" { core.link_put(mut a, pick, item.label, link) }
+        }
+        .Unlink => core.link_put(mut a, pick, "", "")
+        _ => {}
+    }
+}
+
+/// Makes a project and opens it.
+priv fn new_project(mut a: core.App) needs { core.Host } {
+    match try db.project_create(mut a.db, "Untitled project") {
+        .Ok(made) => {
+            a.projects = db.project_list(mut a.db, a.sort) ?? []
+            core.open_project(mut a, made.0)
+        }
+        .Err(e) => core.toast_failed(mut a, e, "Can't create the project")
+    }
+}

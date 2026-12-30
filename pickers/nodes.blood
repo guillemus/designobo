@@ -1,0 +1,66 @@
+namespace pickers
+
+// What the panels of values ask about the layers they show.
+
+/// Whether the inspector shows the layer: it's the one selected, or the text of a note that is.
+pub fn inspector_shows(mut a: core.App, id: str) -> bool needs { core.Host } {
+    if a.selection.len() != 1 { return false }
+    if a.selection[0] == id { return true }
+    let frame = core.frame_of_node(a, id)
+    core.frame_of_node(a, a.selection[0]) == frame && note_only_text(mut a, frame).is_some()
+}
+
+/// The text of a note that has nothing else.
+pub fn note_only_text(mut a: core.App, frame: i64) -> Option<str> needs { core.Host } {
+    if !core.frame_is_note(a, frame) { return .None }
+    let at = core.design_at(a, frame)?
+    if !library.read_design(mut a.designs, mut a.db, at) || a.designs.doc(at).root.children.len() != 1 { return .None }
+    let node = a.designs.doc(at).root.children[0]
+    if node.kind is .Text(_) { .Some(node.base.id.clone()) } else { .None }
+}
+
+/// The canvas's colour: only shown, or kept too.
+pub fn canvas_color_set(mut a: core.App, color: design.Color, save: bool) needs { core.Host } {
+    let opaque = design.Color { a: 255, ..color }
+    a.c.p.background = opaque
+    a.c.dirty = true
+    if !save { return }
+    let hex = opaque.r.to_u32() << 16 | opaque.g.to_u32() << 8 | opaque.b.to_u32()
+    let value = if hex == core.DEFAULT_CANVAS { "" } else { std.text.lower(hex_text(opaque)) }
+    if (try db.pref_set(mut a.db, "canvas_color", value)) is .Err(e) { core.toast_failed(mut a, e, "Can't save the canvas color") }
+}
+
+/// The theme's colour a layer's `prop` is set to, "primary" for one, or "".
+pub fn current_token(a: core.App, id: str, prop: str) -> str {
+    let at = core.design_at(a, core.frame_of_node(a, id)) ?? { return "" }
+    if a.designs.env.theme.is_none() { return "" }
+    let props: Vec<str> = match prop {
+        "background" => ["background", "background-color"]
+        "border-color" => ["border", "border-color"]
+        _ => ["color"]
+    }
+    design.style_token(a.designs.doc(at), id, props)
+}
+
+/// The colour of a layer's "background", "border-color" or "color", when it has one that's solid.
+pub fn current_color(a: core.App, id: str, prop: str) -> Option<design.Color> {
+    let node = node_here(a, id)?
+    match (prop, node.kind) {
+        ("color", .Text(text)) => .Some(text.typography.color)
+        ("background", .Box(box)) => if box.paint.fill is .Solid(color) { .Some(color) } else { .None }
+        ("border-color", .Box(box)) => if box.paint.stroke is .Some(stroke) { .Some(stroke.color) } else { .None }
+        _ => .None
+    }
+}
+
+pub fn node_has_stroke(a: core.App, id: str) -> bool {
+    let node = node_here(a, id) ?? { return false }
+    match node.kind {
+        .Box(box) => box.paint.stroke.is_some()
+        .Rect(rect) => rect.paint.stroke.is_some()
+        .Image(image) => image.paint.stroke.is_some()
+        _ => false
+    }
+}
+
+fn node_here(a: core.App, id: str) -> Option<design.Node> { core.node_of(a, core.design_at(a, core.frame_of_node(a, id))?, id) }

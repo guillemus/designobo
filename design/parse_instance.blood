@@ -1,0 +1,148 @@
+namespace design
+
+// Reading instance elements.
+
+/// An instance element's attributes that are not props.
+priv fn is_instance_attr(key: str) -> bool {
+    match key {
+        "id" | "data-name" | "style" | "of" | "slot" | "class" | "hidden" | "data-prop" | "aria-label" | "data-to" => true,
+        _ => key.starts_with("data-") || key.starts_with("aria-"),
+    }
+}
+
+/// Turns an instance element into an instance of its component.
+pub fn parse_instance(mut p: DocumentParser, el: u64, parent: ParentContext, depth: u64, mut scope: Scope) -> Node fails { Error } {
+    let tag = p.attr(el, INSTANCE_TAG_ATTR) ?? ""
+    let of = p.attr(el, "of") ?? ""
+    let outer = std.mem.replace(mut scope.element, "<$tag>")
+
+    // Without its component there is nothing to read its props and slots against: they stay as
+    // written.
+    let dangling = false
+    let component = try { resolve_component(p.lib, tag, of)?.to_owned() } catch {
+        Error { message } => {
+            let file = component_file(of) ?? 0
+            if !p.stored || file == 0 { fail Error { message } }
+            dangling = true
+            Component { file, name: tag.clone(), doc: Document { root: Node { base: Base { id: root_id(file) } } } }
+        },
+    }
+    if !dangling {
+        if uses_file(p.lib, component.file, p.file_id) {
+            fail Error { message: "$ERR_CYCLE: <$tag> can't go in ${root_id(p.file_id)}, which it is or places itself" }
+        }
+        if !p.stored && nesting_depth(p.lib, component.file, 1) > MAX_INSTANCE_DEPTH {
+            fail Error { message: "$ERR_INSTANCE_DEPTH: <$tag> places instances more than $MAX_INSTANCE_DEPTH deep" }
+        }
+    }
+
+    let signature = signature_of(component.doc)
+    let base = parser_base(mut p, el, component.name, mut scope)?
+    let instance = InstanceNode { component: component.file, tag: tag.clone() }
+    for i in 0..p.tree.nodes[el].attrs.len() {
+        let attr = p.tree.nodes[el].attrs[i].clone()
+        if !attr.namespace.is_empty() || is_instance_attr(attr.key) { continue }
+        let .Some(param) = signature_param(signature, attr.key) else {
+            if !p.stored { fail Error { message: unknown_param(component.name, signature, attr.key) } }
+            instance.props.insert(attr.key.clone(), attr.value.clone())
+            continue
+        }
+        let .Some(value) = param_value(param, attr.value) else {
+            fail Error { message: "$ERR_UNKNOWN_PROP: ${param.name}=${quoted(attr.value)} of <$tag> ${param_expects(param)}" }
+        }
+        let word = trim_lower(value)
+        if param.kind == .Text && word is "true" | "false" {
+            warn(
+                mut scope,
+                attr.key,
+                value,
+                "${param.name} is a text, so the instance shows the word $word",
+                "pass the text to show; hide its layer with a show/hide prop of the component",
+            )
+        }
+        instance.props.insert(param.name.clone(), move value)
+    }
+
+    let style = computed(p, el, parent, mut scope)
+    apply_base(style, mut base, parent, mut scope)
+    let sized = instance_sized(style, parent)
+    instance.sized_w = sized.0
+    instance.sized_h = sized.1
+    if style.display == "none" { base.hidden = true }
+    instance.placed = .Some(Box.new(Placement {
+        parent: parent.clone(),
+        containing: p.containing.clone(),
+        decls: p.decls[el].clone(),
+        margin: base.margin,
+    }))
+    for decl in p.decls[el] { if styles_root(decl.prop, decl.value) { merge_css(mut instance.css, decl.prop, decl.value) } }
+
+    let children = slot_content(mut p, el, base.id, component, signature, parent, depth, mut scope)?
+    let _ = std.mem.replace(mut scope.element, move outer)
+    Node { base: move base, children: move children, kind: .Instance(move instance) }
+}
+
+/// Sets a property in what an instance's tag styles, over what it replaces.
+pub fn merge_css(mut css: Map<str, str>, prop: str, value: str) {
+    let name = normalize_prop(prop)
+    for longhand in removed_by(name) { if longhand != name { let _ = css.shift_remove(longhand) } }
+    css.insert(move name, value.clone())
+}
+
+/// Puts an instance element's children in boxes by the slot they fill: the default one, or the one
+/// named by their slot attribute.
+priv fn slot_content(
+    mut p: DocumentParser,
+    el: u64,
+    id: str,
+    component: Component,
+    signature: Signature,
+    parent: ParentContext,
+    depth: u64,
+    mut scope: Scope,
+) -> Vec<Node> fails { Error } {
+    let groups: Vec<(str, Vec<u64>)> = []
+    for child in html_children(p.tree, el) {
+        let kind = p.tree.nodes[child].type
+        if kind == .Text { if trim_text(p.tree.nodes[child].data).is_empty() { continue } } else if kind != .Element { continue }
+        let name: str = if kind == .Element { trim_text(p.attr(child, "slot") ?? "").to_owned() } else { "" }
+        if groups.find_index({ group => group.0 == name }) is .Some(at) { groups[at].1.push(child) } else { groups.push((move name, [child])) }
+    }
+
+    let holders: Vec<Node> = []
+    for group in groups {
+        let name = group.0.clone()
+        let slot = BoxNode {}
+        if signature.slots.find_index({ known => known.0 == name }) is .Some(at) {
+            let layer = signature.slots[at].1.clone()
+            if find_path(component.doc.root, layer) is .Some(path) {
+                if node_at(component.doc.root, path).kind is .Box(box) { slot = box.clone() }
+            }
+        } else if !p.stored {
+            fail Error { message: unknown_slot(component.name, signature, name) }
+        }
+
+        let part: str = if name.is_empty() { "slot" } else if valid_name(name) { "slot-$name" } else { "slot${holders.len()}" }
+        let base = Base { id: inner_id(mut p, id, part)?, name: slot_name(name), w: SIZE_HUG, h: SIZE_HUG }
+        let holder = BoxNode {
+            slot: .Some(move name),
+            layout: slot.layout,
+            align: slot.align,
+            justify: slot.justify,
+            wrap: slot.wrap,
+            gap: slot.gap,
+            padding: slot.padding,
+            grid: slot.grid.clone(),
+            text_style: slot.text_style.clone(),
+        }
+        let inside = box_context(base, holder, parent)
+        inside.inherit = inherited_with(parent.inherit, holder.text_style)
+        inside.positioned = true
+
+        let outer = scope_enter(mut scope, ScopePlace { element: "<${component_tag(component.name)}>" })
+        let children = held_content(mut p, base.id, group.1, inside, depth + 1, mut scope)?
+        let _ = scope_enter(mut scope, move outer)
+        holders.push(Node { base: move base, children: move children, kind: .Box(move holder) })
+    }
+    holders
+}

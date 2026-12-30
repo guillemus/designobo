@@ -1,0 +1,162 @@
+namespace text
+
+// Makes the texts of documents and compares all a text gives the renderer with the golden fixtures.
+
+priv fn say_font(mut out: std.text.Builder, fonts: FontStore, id: u16) {
+    let style = fonts.styles[id.to_u64()]
+    out.push_str("\t${style.family} ${style.weight} ${if style.italic { "1" } else { "0" }}")
+}
+
+priv fn say_features(mut out: std.text.Builder, fonts: FontStore, id: u16) {
+    out.push_str("\t")
+    fonts.feature_ids.for_each { text, known => if known == id { out.push_str(text) } }
+}
+
+priv fn say_decoration(mut out: std.text.Builder, decoration: TextDecoration) {
+    say_int(mut out, decoration.lines.bits.to_u64())
+    say_int(mut out, LINE_STYLES.find_index({ style => style == decoration.style }) ?? 9)
+    say_bool(mut out, decoration.color.is_some())
+    say_color(mut out, decoration.color ?? design.Color { r: 0, g: 0, b: 0, a: 0 })
+    say_f32(mut out, decoration.thickness)
+    say_bool(mut out, decoration.underline_offset.is_some())
+    say_f32(mut out, decoration.underline_offset ?? 0.0)
+    say_bool(mut out, decoration.no_skip)
+}
+
+priv fn say_align(mut out: std.text.Builder, align: Option<design.InlineAlign>) {
+    let at = INLINE_ALIGNS.find_index({ known => align == .Some(known) })
+    say_int(mut out, if at is .Some(i) { i + 1 } else { 0 })
+}
+
+priv fn info_say(mut out: std.text.Builder, info: TextInfo) {
+    out.push_str("info")
+    say_f32(mut out, info.font_size)
+    say_f32(mut out, info.line_height)
+    say_bool(mut out, info.line_height_px)
+    for value in [info.letter_spacing, info.word_spacing, info.indent_px, info.indent_pct] { say_f32(mut out, value) }
+    say_int(mut out, ALIGNS.find_index({ align => align == info.align }) ?? 9)
+    say_int(mut out, LAST_ALIGNS.find_index({ align => align == info.align_last }) ?? 9)
+    say_color(mut out, info.color)
+    say_decoration(mut out, info.decoration)
+    say_f32(mut out, info.stroke_width)
+    say_color(mut out, info.stroke)
+    say_int(mut out, WORD_BREAKS.find_index({ value => value == info.wrap.word_break }) ?? 9)
+    say_int(mut out, OVERFLOW_WRAPS.find_index({ value => value == info.wrap.overflow_wrap }) ?? 9)
+    say_int(mut out, WRAP_STYLES.find_index({ value => value == info.wrap.style }) ?? 9)
+    say_bool(mut out, info.lists)
+    say_int(mut out, info.max_lines.to_u64())
+    say_bool(mut out, info.nowrap)
+    say_bool(mut out, info.size_probe)
+    say_bool(mut out, info.round_up)
+    out.push_str("\n")
+}
+
+priv fn span_say(mut out: std.text.Builder, span: Span) {
+    out.push_str("span")
+    say_int(mut out, span.start.to_u64())
+    say_int(mut out, span.end.to_u64())
+    say_int(mut out, 0)
+    say_decoration(mut out, span.decoration)
+    say_color(mut out, span.color)
+    say_int(mut out, 0)
+    for value in [span.size, span.letter, span.word, span.line_height] { say_f32(mut out, value) }
+    say_bool(mut out, span.line_height_px)
+    say_bool(mut out, span.line_height_own)
+    say_f32(mut out, span.shift)
+    say_align(mut out, span.align)
+    say_int(mut out, span.box.to_u64())
+    say_f32(mut out, span.stroke_width)
+    say_color(mut out, span.stroke)
+    out.push_str("\n")
+}
+
+priv fn box_say(mut out: std.text.Builder, box: InlineBox) {
+    out.push_str("box")
+    say_int(mut out, box.parent.to_u64())
+    for value in [box.padding[0], box.padding[1], box.padding[2], box.padding[3], box.margin_left, box.margin_right, box.size] {
+        say_f32(mut out, value)
+    }
+    say_align(mut out, box.align)
+    say_f32(mut out, box.shift)
+    out.push_str("\n")
+}
+
+priv fn design_text_say(mut out: std.text.Builder, fonts: FontStore, info: TextInfo) {
+    out.push_str("fonts")
+    say_font(mut out, fonts, info.font)
+    for span in info.spans { say_font(mut out, fonts, span.font) }
+    for box in info.boxes { say_font(mut out, fonts, box.font) }
+    out.push_str("\nfeatures")
+    say_features(mut out, fonts, info.features)
+    for span in info.spans { say_features(mut out, fonts, span.features) }
+    out.push_str("\n")
+
+    info_say(mut out, info)
+    for span in info.spans { span_say(mut out, span) }
+    for shadow in info.shadows {
+        out.push_str("shadow")
+        for value in [shadow.x, shadow.y, shadow.blur] { say_f32(mut out, value) }
+        say_color(mut out, shadow.color)
+        say_int(mut out, shadow.span.to_u64())
+        out.push_str("\n")
+    }
+    for box in info.boxes { box_say(mut out, box) }
+}
+
+priv struct MadeText { id: str, info: TextInfo }
+
+/// The texts in a node, those of a form control's parts too.
+priv fn design_texts_add(node: design.Node, mut refs: FontRefs, mut texts: Vec<MadeText>) {
+    if node.kind is .Text(text) { texts.push(MadeText { id: node.base.id.clone(), info: text_from_design(mut refs, text) }) }
+    if design.control_parts(node) is .Some(parts) {
+        for part in parts { design_texts_add(part, mut refs, mut texts) }
+        return
+    }
+    for child in node.children { design_texts_add(child, mut refs, mut texts) }
+}
+
+/// The texts of a document, with the store's fonts.
+priv fn design_texts(mut fonts: FontStore, html: str, next_id: i64) -> Vec<MadeText> needs { TextLib } fails { design.Error } {
+    let stored = design.StoredFrame { html: html.clone(), next_id }
+    let doc = design.load_stored(design.Env.new(), design.Library.new(), stored)?
+    let refs = FontRefs {}
+    let texts: Vec<MadeText> = []
+    design_texts_add(doc.root, mut refs, mut texts)
+
+    let ids = font_refs_intern(mut fonts, refs)
+    for made in mut texts { text_fonts_set(mut made.info, ids) }
+    texts
+}
+
+test "texts of documents match the golden fixtures" {
+    provide { std.sys.Host, TextLib } {
+        let fonts = FontStore {}
+        let number: u64 = 0
+        let written = std.sys.Fs.read_text("text/testdata/designs.txt")?
+        for document in written.split("\ndesign\t") {
+            if document.starts_with("style\t") { continue }
+            let texts = document.split("\ntext\t")
+            let fields = texts[0].split("\t")
+            let made = design_texts(mut fonts, unescaped(fields[2]), std.num.parse_i64(fields[1])?)?
+            let ids: Vec<str> = [fields[0].clone()]
+            for text in made { ids.push(text.id.clone()) }
+            let wanted_ids = texts.map { text => text.split("\t")[0].clone() }
+            std.test.assert_eq_str("${fields[0]}: texts", std.text.join(ids, " "), std.text.join(wanted_ids, " "))
+
+            for i in 0..made.len() {
+                let text = made[i]
+                number += 1
+                let out = std.text.Builder.new()
+                design_text_say(mut out, fonts, text.info)
+
+                let answer = texts[i + 1].split_once("\nfonts\t")?
+                let shown = answer.before.split_once("\nsource\t")?
+                std.test.assert_eq_str("${fields[0]} ${text.id}: text", "${text.id}\t${text.info.text}", unescaped(shown.before))
+                std.test.assert_eq_str("${fields[0]} ${text.id}: source", text.info.source, unescaped(shown.after))
+                std.test.assert_eq_str("${fields[0]} ${text.id}: ${text.info.text}", out.finish().trim(), "fonts\t${answer.after}".trim())
+            }
+        }
+        assert number > 1000
+        fonts_free(mut fonts)
+    }
+}

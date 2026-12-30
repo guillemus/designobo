@@ -1,0 +1,301 @@
+namespace render
+
+// What the canvas draws over the scene: outlines of what's hovered and selected, who works where, changes on
+// their way and the ones that just came.
+
+pub const HOVER_COLOR: design.Color = design.Color { r: 13, g: 153, b: 255, a: 255 }
+pub const SELECT_COLOR: design.Color = design.Color { r: 13, g: 153, b: 255, a: 255 }
+pub const PRESENCE_COLOR: design.Color = design.Color { r: 168, g: 85, b: 247, a: 255 }
+
+priv const FLASH_MS: f64 = 200.0
+/// Past this many changed nodes the frame itself flashes instead, as when it is rewritten whole.
+priv const FLASH_MAX_NODES: u64 = 200
+priv const SAVING_PERIOD_MS: f64 = 1600.0
+
+/// An agent working on a frame.
+@derive(Eq)
+pub struct Presence {
+    pub id: str
+    pub color: design.Color = PRESENCE_COLOR
+}
+
+priv struct Flash {
+    id: str
+    start: f64
+}
+
+/// Nodes by id, told by the app.
+pub struct Marks {
+    pub hover: Vec<str> = []
+    pub selection: Vec<str> = []
+    priv selected: Map<str, ()> = Map.new()
+    /// Outlined like a hover: what holds the selection.
+    pub around: Vec<str> = []
+    /// Those with a change the server hasn't answered.
+    pub saving: Vec<str> = []
+    pub presence: Vec<Presence> = []
+    /// The next frame put is someone else's change: its changed nodes glow for a moment. The user's own
+    /// edits never flash.
+    pub flash_armed: bool = false
+    priv flashes: Vec<Flash> = []
+}
+
+pub fn set_hover(mut c: Canvas, move ids: Vec<str>) {
+    c.marks.hover = move ids
+    c.dirty = true
+}
+
+pub fn set_selection(mut c: Canvas, move ids: Vec<str>) {
+    c.marks.selected.clear()
+    for id in ids { c.marks.selected.insert(id.clone(), ()) }
+    c.marks.selection = move ids
+    c.dirty = true
+}
+
+pub fn set_around(mut c: Canvas, move ids: Vec<str>) {
+    c.marks.around = move ids
+    c.dirty = true
+}
+
+pub fn set_saving(mut c: Canvas, move ids: Vec<str>) {
+    c.marks.saving = move ids
+    c.dirty = true
+}
+
+pub fn set_presence(mut c: Canvas, move presence: Vec<Presence>) {
+    c.marks.presence = move presence
+    scene_moved(mut c)
+}
+
+priv fn presence_color(marks: Marks, id: str) -> Option<design.Color> {
+    for one in marks.presence { if one.id == id { return .Some(one.color) } }
+    .None
+}
+
+// Drawing them
+
+/// A node where it paints, with a space rotated with it.
+@derive(Copy)
+priv struct Overlay {
+    rect: [f32; 4]
+    radii: [f32; 4]
+    scale: f32
+}
+
+/// Sets the batch's space to draw over a node where it paints. Reset it to DEVICE_SPACE after.
+priv fn node_overlay(mut c: Canvas, ref: NodeRef) -> Overlay {
+    let node = c.frames[ref.frame].nodes[ref.node]
+    let (transform, rotation) = xform_split(xform_mul(c.xform(ref.frame), node.xform), false)
+    let rect = rect_array(node_rect(transform, node.kind, node.box, c.p.density()))
+    let radii = scaled(node.radius, transform.scale)
+    c.p.batch.space = gfx.Space { xform: rotation, ..gfx.DEVICE_SPACE }
+    Overlay { rect, radii, scale: transform.scale }
+}
+
+/// A ring of a width around or on a rect's edge.
+priv fn ring(rect: [f32; 4], radii: [f32; 4], width: f32, color: design.Color, align: design.StrokeAlign) -> gfx.Instance {
+    gfx.Instance {
+        rect
+        radii
+        clip: gfx.NO_CLIP
+        color1: rgba(color)
+        params: [width + 1.0, width, 0.0, 1.0]
+        meta: [gfx.InstanceKind.Rect.code(), FILL_NONE, 0, stroke_align_code(align)]
+    }
+}
+
+priv fn draw_highlights(mut c: Canvas) needs { gfx.Metal, media.Svg, text.TextLib } {
+    draw_flashes(mut c)
+    draw_saving(mut c)
+    draw_presence(mut c)
+
+    outline_nodes(mut c, c.marks.around.clone(), HOVER_COLOR)
+    if !c.editor.measure || c.marks.selection.is_empty() { outline_nodes(mut c, c.marks.hover.clone(), HOVER_COLOR) }
+    outline_nodes(mut c, c.marks.selection.clone(), SELECT_COLOR)
+
+    draw_broken_runs(mut c)
+    draw_text_edit(mut c)
+    draw_editor(mut c)
+}
+
+priv fn outline_nodes(mut c: Canvas, ids: [str], color: design.Color) {
+    let width = c.p.pixel_ratio
+    let device = c.device()
+    for id in ids {
+        let ref = c.node_ref(id) ?? { continue }
+        let over = node_overlay(mut c, ref)
+        let pad = width + 1.0
+        let rect = array_rect(over.rect)
+        let outside = rect.x - pad > device.w || rect.y - pad > device.h || rect.x + rect.w + pad < 0.0 || rect.y + rect.h + pad < 0.0
+        if gfx.batch_rotated(c.p.batch) || !outside { gfx.batch_push(mut c.p.batch, ring(over.rect, over.radii, width, color, .Outside)) }
+        c.p.batch.space = gfx.DEVICE_SPACE
+    }
+}
+
+/// A ring a few px outside the frame with a soft halo, distinct from the hover and selection outlines that
+/// sit on the edge.
+priv fn draw_presence(mut c: Canvas) {
+    let ratio = c.p.pixel_ratio
+    for i in 0..c.marks.presence.len() {
+        let color = c.marks.presence[i].color
+        let ref = c.node_ref(c.marks.presence[i].id) ?? { continue }
+        let transform = c.xform(ref.frame)
+        let box = xform_rect(transform, paint_box(c.frames[ref.frame], ref.node))
+        let rect = rect_array(rect_expand(box, 4.0 * ratio))
+        let radii = scaled(c.frames[ref.frame].nodes[ref.node].radius, transform.scale)
+        for corner in 0..4 { radii[corner] += 4.0 * ratio }
+        gfx.batch_push(mut c.p.batch, ring(rect, radii, 6.0 * ratio, with_alpha(color, 0.22), .Outside))
+        gfx.batch_push(mut c.p.batch, ring(rect, radii, 2.0 * ratio, color, .Center))
+    }
+}
+
+/// A veil of the canvas background that breathes over each node being saved, which reads as the node fading
+/// while the server works.
+priv fn draw_saving(mut c: Canvas) {
+    if c.marks.saving.is_empty() { return }
+
+    let phase = std.f64.sin(c.now / SAVING_PERIOD_MS * 2.0 * std.f64.PI).to_f32()
+    let veil = rgba(with_alpha(c.p.background, 0.32 + 0.14 * phase))
+    for id in c.marks.saving.clone() {
+        let ref = c.node_ref(id) ?? { continue }
+        let over = node_overlay(mut c, ref)
+        gfx.batch_push(mut c.p.batch, gfx.Instance {
+            rect: over.rect
+            radii: over.radii
+            clip: gfx.NO_CLIP
+            color0: veil
+            params: [1.0, 0.0, 0.0, 1.0]
+            meta: [gfx.InstanceKind.Rect.code(), FILL_SOLID, 0, 0]
+        })
+        c.p.batch.space = gfx.DEVICE_SPACE
+    }
+    c.p.more_frames = true
+}
+
+/// A fading tint and ring on each changed node; asks for frames until they are gone.
+priv fn draw_flashes(mut c: Canvas) {
+    if c.marks.flashes.is_empty() { return }
+
+    let ratio = c.p.pixel_ratio
+    let kept: Vec<Flash> = []
+    for flash in move std.mem.take(mut c.marks.flashes) {
+        let progress = (c.now - flash.start) / FLASH_MS
+        if progress >= 1.0 { continue }
+
+        if c.node_ref(flash.id) is .Some(ref) {
+            let over = node_overlay(mut c, ref)
+            let fade = (1.0 - progress * progress).to_f32()
+            gfx.batch_push(mut c.p.batch, gfx.Instance {
+                color0: rgba(with_alpha(PRESENCE_COLOR, 0.14 * fade))
+                meta: [gfx.InstanceKind.Rect.code(), FILL_SOLID, 0, stroke_align_code(.Center)]
+                ..ring(over.rect, over.radii, 2.0 * ratio, with_alpha(PRESENCE_COLOR, fade), .Center)
+            })
+        }
+        kept.push(move flash)
+    }
+    c.p.batch.space = gfx.DEVICE_SPACE
+    c.marks.flashes = move kept
+    c.p.more_frames = true
+}
+
+// Which nodes changed
+
+/// Flashes the nodes of next, about to replace the frame in slot, that are new or differ from it.
+priv fn flash_changed(mut c: Canvas, slot: u64, next: Frame) {
+    let before: Map<str, u64> = Map.new()
+    for i in 0..c.frames[slot].nodes.len() { before.insert(c.frames[slot].nodes[i].id.clone(), i) }
+
+    let changed: Vec<str> = []
+    for i in 1..next.nodes.len() {
+        let id = next.nodes[i].id
+        let same = if before.lookup(id) is .Some(was) { node_same(c.frames[slot], was, next, i) } else { false }
+        if !same { changed.push(id.clone()) }
+    }
+    if changed.is_empty() { return }
+
+    if changed.len() > FLASH_MAX_NODES { changed = [next.id().to_owned()] }
+    for id in changed { c.marks.flashes.push(Flash { id: id.clone(), start: c.now }) }
+}
+
+/// Whether two nodes draw the same by themselves: not their children, ids, places in the frame or what layout
+/// works out, which differ between two parses of the same content.
+priv fn node_same(a: Frame, i: u64, b: Frame, j: u64) -> bool {
+    let m = a.nodes[i]
+    let n = b.nodes[j]
+    node_own(m) == node_own(n)
+        && gradient_same(a, m, b, n)
+        && layers_same(a, m, b, n)
+        && a.shadows[m.shadow_first..m.shadow_first + m.shadow_count] == b.shadows[n.shadow_first..n.shadow_first + n.shadow_count]
+        && a.transforms[m.transform_first..m.transform_first + m.transform_count] == b.transforms[n.transform_first..n.transform_first + n.transform_count]
+        && text_same(a, m, b, n)
+        && grid_same(a, m, b, n)
+}
+
+priv fn node_own(node: Node) -> Node {
+    Node {
+        id: ""
+        name: ""
+        end: 0
+        parent: 0
+        gradient: 0
+        layer_first: 0
+        shadow_first: 0
+        transform_first: 0
+        text: .None
+        grid: .None
+        percents: .None
+        effect: .None
+        anchor: 0
+        frozen: false
+        late_stroke: false
+        cut: false
+        box: Rect {}
+        bounds: Rect {}
+        line_x: 0.0
+        line_y: 0.0
+        xform: Xform {}
+        warp: .None
+        projection: .None
+        paint_span: 0
+        content_w: 0.0
+        min_content: 0.0
+        content_h: 0.0
+        ..node.clone()
+    }
+}
+
+priv fn gradient_same(a: Frame, m: Node, b: Frame, n: Node) -> bool { m.fill_kind != .Gradient || a.fills[m.gradient] == b.fills[n.gradient] }
+
+priv fn layers_same(a: Frame, m: Node, b: Frame, n: Node) -> bool {
+    for k in 0..m.layer_count { if a.fills[m.layer_first + k] != b.fills[n.layer_first + k] { return false } }
+    true
+}
+
+priv fn text_same(a: Frame, m: Node, b: Frame, n: Node) -> bool {
+    let x = m.text ?? { return n.text.is_none() }
+    let y = n.text ?? { return false }
+    a.texts[x].info == b.texts[y].info
+}
+
+priv fn grid_same(a: Frame, m: Node, b: Frame, n: Node) -> bool {
+    let x = m.grid ?? { return n.grid.is_none() }
+    let y = n.grid ?? { return false }
+    let g = a.grids[x]
+    let h = b.grids[y]
+    let alike = g.sub_columns == h.sub_columns
+        && g.sub_rows == h.sub_rows
+        && g.flow_column == h.flow_column
+        && g.dense == h.dense
+        && g.row_gap == h.row_gap
+        && g.column_place == h.column_place
+        && g.row_place == h.row_place
+    alike
+        && tracks_same(a, g.columns, b, h.columns)
+        && tracks_same(a, g.rows, b, h.rows)
+        && tracks_same(a, g.auto_rows, b, h.auto_rows)
+        && tracks_same(a, g.auto_columns, b, h.auto_columns)
+}
+
+priv fn tracks_same(a: Frame, x: TrackRange, b: Frame, y: TrackRange) -> bool {
+    a.tracks[x.first..x.first + x.count] == b.tracks[y.first..y.first + y.count]
+}

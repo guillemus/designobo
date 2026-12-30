@@ -1,0 +1,20 @@
+namespace settings
+
+// Whose work the app is made with, for Settings, About.
+
+/// Names and licences: libraries, then fonts.
+const CREDITS: [(str, str); 13] = [
+    ("FreeType", "FTL"),
+    ("HarfBuzz", "MIT"),
+    ("SheenBidi", "Apache-2.0"),
+    ("libunibreak", "Zlib"),
+    ("resvg and its Rust crates", "MIT / Apache-2.0"),
+    ("tiny-skia", "BSD-3-Clause"),
+    ("SQLite", "Public domain"),
+    ("curl", "curl"),
+    ("Blood", "MIT"),
+    ("Lucide icons", "ISC"),
+    ("Inter", "OFL-1.1"),
+    ("Funnel Display", "OFL-1.1"),
+    ("Noto Color Emoji", "OFL-1.1"),
+]

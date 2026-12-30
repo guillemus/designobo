@@ -1,0 +1,156 @@
+namespace media
+
+priv const IMAGES: str = "media/testdata/images"
+
+/// False when the test was cancelled meanwhile.
+priv fn sleep_ms(ms: i64) -> bool needs { std.tasks.Tasks } { (try std.tasks.sleep(std.time.millis(ms))) is .Ok(_) }
+
+/// Waits for `count` decodes to be done, 10 seconds at most.
+priv fn wait_done(decoder: std.sync.Shared<Decoder>, count: u64) needs { std.tasks.Tasks } {
+    for _ in 0..5000 {
+        if decode_done_count(decoder) >= count { return }
+        if !sleep_ms(2) { return }
+    }
+}
+
+/// An svg of 20 x 10 for "red", nothing for the rest.
+priv fn test_source(src: str) -> Option<std.bytes.Bytes> {
+    if src != "red" { return .None }
+    .Some(std.bytes.Bytes.from_vec(std.bytes.of_str("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'><rect width='20' height='10' fill='red'/></svg>")))
+}
+
+/// Runs the workers on test_source until the decoder is stopped or the scope cancelled.
+priv fn test_workers(decoder: std.sync.Shared<Decoder>) needs { std.tasks.Tasks, ImageIo, Svg } {
+    std.tasks.parallel_for(DECODE_THREADS, { _ => decode_work(decoder, { src => test_source(src) }, { => () }) })
+}
+
+test "workers decode from bytes and from their source, and wake the app" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ImageIo, Svg } {
+        let names: Vec<str> = []
+        for entry in std.sys.Fs.list(IMAGES)? { names.push("$IMAGES/${entry.name}") }
+        let alone: Vec<str> = []
+        for name in names { alone.push(decode_line(read_bytes(name)?, 128, true)) }
+        assert names.len() > 40
+
+        let decoder = decoder_new()
+        let wakes = std.sync.Atomic.new(0u64)
+        scope {
+            let workers = fork {
+                std.tasks.parallel_for(DECODE_THREADS, { _ =>
+                    decode_work(decoder, { src => .Some(read_bytes(src) ?? std.bytes.Bytes.new()) }, { => let _ = wakes.fetch_add(1, .Relaxed) })
+                })
+            }
+            for i in 0..names.len() {
+                let bytes: Option<std.bytes.Bytes> = if i % 2 == 0 { .Some(read_bytes(names[i]) ?? std.bytes.Bytes.new()) } else { .None }
+                decode_submit(decoder, DecodeJob { image: i.to_i32(), ticket: i.to_u32() + 100, src: names[i].clone(), bytes: move bytes, max_px: 128 })
+            }
+
+            let taken: Set<i32> = Set.new()
+            while taken.len() < names.len() {
+                wait_done(decoder, 1)
+                let d = decode_take_one(decoder) ?? { break }
+                let got = "${d.w} ${d.h} ${d.size[0]} ${d.size[1]} ${d.levels} ${d.pixels.len()} ${hex(hash_of(d.pixels))}"
+                if d.pixels.is_empty() { got = "no" }
+                std.test.assert_eq(names[d.image.to_u64()], got, alone[d.image.to_u64()])
+                assert d.ticket == d.image.to_u32() + 100
+                assert taken.insert(d.image)
+            }
+            assert taken.len() == names.len()
+            assert decode_pending(decoder) == 0
+            decode_stop(decoder)
+            std.tasks.Task.join_ok(move workers)
+        }
+        assert wakes.load(.Relaxed) == names.len()
+        decoder_free(move decoder)
+    }
+}
+
+test "workers wait when nobody takes what they made" {
+    provide { std.tasks.PoolTasks, ImageIo, Svg } {
+        let decoder = decoder_new()
+        assert decode_next_weight(decoder) == 1
+        scope {
+            let workers = fork { test_workers(decoder) }
+            for i in 0..20i32 { decode_submit(decoder, DecodeJob { image: i, src: if i == 3 { "gone" } else { "red" }, max_px: 512 }) }
+            wait_done(decoder, DECODE_MAX_DONE)
+            assert sleep_ms(30)
+            assert decode_done_count(decoder) == DECODE_MAX_DONE
+            assert decode_pending(decoder) == 20
+
+            let failed: u64 = 0
+            for left in 0..20u64 {
+                wait_done(decoder, 1)
+                let weight = decode_next_weight(decoder)
+                let decoded = decode_take_one(decoder) ?? { break }
+                assert weight == decoded_weight(decoded)
+                if decoded.pixels.is_empty() {
+                    failed += 1
+                    assert decoded.image == 3 && weight == 1
+                } else {
+                    // 512 x 256 and its levels.
+                    assert decoded.size == [20, 10] && decoded.w == 512 && weight == 11
+                }
+                assert decode_pending(decoder) == 19 - left
+            }
+            assert failed == 1 && decode_take_one(decoder).is_none()
+            decode_stop(decoder)
+            std.tasks.Task.join_ok(move workers)
+        }
+        decoder_free(move decoder)
+    }
+}
+
+test "stopping ends the workers, whatever they wait for" {
+    provide { std.tasks.PoolTasks, ImageIo, Svg } {
+        // With no jobs, with some running, and with all of them waiting for room.
+        for jobs in [0u64, 5, 40] {
+            let decoder = decoder_new()
+            let owner = decoder.share()
+            scope {
+                let workers = fork { test_workers(decoder) }
+                for _ in 0..jobs { decode_submit(owner, DecodeJob { src: "red", max_px: 256 }) }
+                if jobs == 40 { wait_done(owner, DECODE_MAX_DONE) }
+                decode_stop(owner)
+                assert decode_pending(owner) == 0 && decode_done_count(owner) == 0
+                decode_submit(owner, DecodeJob { src: "red" })
+                assert decode_pending(owner) == 0
+                std.tasks.Task.join_ok(move workers)
+            }
+            assert decode_done_count(decoder) == 0
+            decoder_free(move decoder)
+            decoder_free(move owner)
+        }
+    }
+}
+
+@derive(Copy)
+priv struct AppFailed {}
+
+priv fn failing_app(decoder: std.sync.Shared<Decoder>) needs { std.tasks.Tasks, ImageIo, Svg } fails { AppFailed } {
+    scope {
+        let workers = fork { test_workers(decoder) }
+        errdefer std.tasks.Task.cancel(move workers)
+        for _ in 0..20 { decode_submit(decoder, DecodeJob { src: "red", max_px: 64 }) }
+        wait_done(decoder, DECODE_MAX_DONE)
+        fail AppFailed {}
+    }
+}
+
+test "an app that fails doesn't leave its workers waiting" {
+    provide { std.tasks.PoolTasks, ImageIo, Svg } {
+        let decoder = decoder_new()
+        let failed = try { failing_app(decoder)?; false } catch { AppFailed {} => true }
+        assert failed
+        decoder_free(move decoder)
+    }
+}
+
+test "an svg's size isn't read from hex or underscored numbers" {
+    provide { ImageIo } {
+        // Hex and underscored numbers read as 16 and 1000 elsewhere.
+        for width in ["0x10", "1_000"] {
+            let probe = image_probe("<svg width=\"$width\" height=\"50\">") ?? ImageProbe {}
+            assert probe.size == [100, 50]
+        }
+    }
+}

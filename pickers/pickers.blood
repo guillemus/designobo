@@ -1,0 +1,197 @@
+namespace pickers
+
+// The colour and font pickers. A control opens one beside itself; styles and the canvas's colour go straight to the
+// project, and what's of a theme comes out of `changes_take`.
+
+/// What the colour picker is for.
+@derive(Eq)
+pub enum Target {
+    /// The canvas behind the frames.
+    Page
+    /// A style of a layer: "background", "border-color" or "color".
+    Style { id: str, prop: str }
+    /// A colour of the theme: the draft of the theme tab, or the theme editor's.
+    ThemeVar(str)
+}
+
+/// What the font picker is for.
+@derive(Eq)
+pub enum FontTarget {
+    /// The font and weight of a layer.
+    Layer(str)
+    /// A font of the theme: "font-sans", "font-serif" or "font-mono".
+    ThemeVar(str)
+}
+
+pub struct ColorAsk {
+    pub target: Target
+    pub title: str
+    pub color: design.Color
+    /// The control it opens beside.
+    pub anchor: ui.Rect
+}
+
+pub struct FontAsk {
+    pub target: FontTarget
+    pub family: str
+    pub weight: i64 = 400
+    pub anchor: ui.Rect
+}
+
+pub enum Msg {
+    OpenColor(ColorAsk)
+    OpenFont(FontAsk)
+    Close
+    /// From the pickers themselves.
+    Color(ColorMsg)
+    Font(FontMsg)
+}
+
+/// The app's message, which holds these screens'.
+pub trait Host { fn from_pickers(move m: Msg) -> Self }
+
+/// What was picked for a theme, or asked of another screen.
+pub enum Change {
+    /// A colour of the theme, also while it's dragged. "shadow-color" is the shadows'.
+    ThemeColor { name: str, color: design.Color }
+    ThemeFont { slot: str, family: str }
+    /// "Edit theme" was pressed: show the theme tab.
+    ThemeTab
+}
+
+/// What of the themes is on screen, which the pickers can't see. `desktop` gives it before `tick`.
+@derive(Copy)
+pub struct ThemeShown {
+    /// The theme tab is showing.
+    pub tab: bool = true
+    /// The popover of the shadows is open.
+    pub shadows: bool = true
+    /// The mode being edited.
+    pub dark: bool = false
+}
+
+pub struct State {
+    pub theme: ThemeShown = ThemeShown {}
+    color: Option<ColorPicker> = .None
+    turn: u64 = 1
+    /// The turn a picker opened in: the press that opened it isn't one outside.
+    opened: u64 = 0
+    /// Some button was held in the last turn, and where the last press began.
+    held: bool = false
+    press: [f32; 2] = [0.0, 0.0]
+    press_turn: u64 = 0
+    /// The canvas was pressed there with the eyedropper on: the next turn takes the colour.
+    pick: bool = false
+    font: Option<FontPicker> = .None
+    changes: Vec<Change> = []
+    faces: Faces = Faces {}
+    jobs: Vec<Job> = []
+    /// The computer's fonts were looked for in this run. `desktop` says so.
+    pub scanned: bool = false
+}
+
+/// Works out what the drawing needs. Call it once a turn, before the canvas is snapped for drawing.
+pub fn tick(mut s: State, mut a: core.App, mut k: kit.State) needs { core.Host } {
+    let pressed = a.over.pressed && !s.held
+    s.held = a.over.pressed
+    if pressed {
+        s.press = a.pointer
+        s.press_turn = s.turn
+    }
+    color_tick(mut s, mut a, pressed)
+    font_tick(mut s, mut a, mut k, pressed)
+    a.over.picking = is_open(s)
+    s.turn += 1
+}
+
+/// A key nothing took: whether it's one of these screens'.
+pub fn key(mut s: State, mut a: core.App, mut k: kit.State, pressed: core.Shortcut) -> bool needs { core.Host } {
+    if pressed.key != .Escape { return false }
+    if std.mem.take(mut s.font) is .Some(open) {
+        let p = move open
+        if p.removing != "" {
+            p.removing = ""
+            font_refresh(mut p, a)
+            s.font = .Some(move p)
+        }
+        return true
+    }
+    let p = std.mem.take(mut s.color) ?? { return false }
+    if in_editor(p, a) {
+        s.color = .Some(move p)
+        return false
+    }
+    // A picker that isn't valid any more doesn't take Escape: the canvas does.
+    if !color_valid(s, mut a, p) { return false }
+    if p.eyedropping {
+        p.eyedropping = false
+        s.color = .Some(move p)
+    }
+    true
+}
+
+/// Menus, popovers and dialogs, over every screen.
+pub fn draw_over<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    color_draw(s, a, k, mut v)
+    font_draw(s, a, k, mut v)
+}
+
+pub fn on(mut s: State, mut a: core.App, mut k: kit.State, move m: Msg) needs { core.Host } {
+    match move m {
+        .OpenColor(ask) => color_toggle(mut s, mut a, move ask)
+        .OpenFont(ask) => font_toggle(mut s, mut a, move ask)
+        .Close => shut(mut s)
+        .Color(m) => color_on(mut s, mut a, move m)
+        .Font(m) => font_on(mut s, mut a, mut k, move m)
+    }
+}
+
+/// Opens the colour picker, or closes it when it's open on the same thing.
+pub fn color_toggle(mut s: State, mut a: core.App, move ask: ColorAsk) needs { core.Host } {
+    let same = color_open(s, ask.target)
+    shut(mut s)
+    if same { return }
+    s.color = .Some(color_picker_new(mut a, move ask))
+    s.opened = s.turn
+}
+
+/// Opens the font picker, or closes it when it's open on the same thing.
+pub fn font_toggle(mut s: State, mut a: core.App, move ask: FontAsk) needs { core.Host } {
+    let same = font_open(s, ask.target)
+    shut(mut s)
+    if same { return }
+    s.font = .Some(font_picker_new(mut a, move ask))
+    s.opened = s.turn
+}
+
+/// Whether one is open, which then has the keyboard before the canvas.
+pub fn is_open(s: State) -> bool { s.color.is_some() || s.font.is_some() }
+
+/// Whether the font picker is open, which keeps every key from the canvas, and takes the files dropped.
+pub fn font_shown(s: State) -> bool { s.font.is_some() }
+
+/// Whether the colour picker is open on `target`, for its control to look on.
+pub fn color_open(s: State, target: Target) -> bool { s.color is .Some(open) && open.ask.target == target }
+
+pub fn font_open(s: State, target: FontTarget) -> bool { s.font is .Some(open) && open.ask.target == target }
+
+/// The canvas was pressed: closes them, or picks the colour there when the eyedropper is on.
+pub fn close(mut s: State) {
+    if s.color is .Some(p) && p.eyedropping { s.pick = true } else { shut(mut s) }
+}
+
+fn shut(mut s: State) {
+    s.color = .None
+    s.font = .None
+}
+
+/// Takes what was picked for the theme since. `desktop` gives it to `themes`.
+pub fn changes_take(mut s: State) -> Vec<Change> { std.mem.take(mut s.changes) }
+
+/// Font files picked in the file panel.
+pub fn files_picked(mut s: State, mut a: core.App, paths: [str]) needs { core.Host } {
+    let p = std.mem.take(mut s.font) ?? { return }
+    font_add(mut s, mut a, mut p, paths)
+    font_refresh(mut p, a)
+    s.font = .Some(move p)
+}

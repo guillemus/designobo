@@ -1,0 +1,568 @@
+namespace design
+
+// Property names and shorthands.
+
+/// Turns camelCase (React style) names into CSS names.
+pub fn normalize_prop(key: str) -> str {
+    let name = ""
+    let first = true
+    for c in key.trim_view().chars() {
+        if c >= 'A' && c <= 'Z' {
+            if !first { name.push("-") }
+            name.push(lower(std.text.from_scalar(c)))
+        } else {
+            name.push_char(c)
+        }
+        first = false
+    }
+    if name == key.trim_view() { return move name }
+    for vendor in ["webkit-", "moz-", "ms-"] { if name.starts_with(vendor) { return "-$name" } }
+    move name
+}
+
+/// What a property sets, so removing a shorthand removes all of it.
+pub fn longhands_of(prop: str) -> Vec<str> {
+    match prop {
+        "padding" => ["padding-top", "padding-right", "padding-bottom", "padding-left"],
+        "padding-inline" => ["padding-left", "padding-right"],
+        "padding-block" => ["padding-top", "padding-bottom"],
+        "padding-inline-start" => ["padding-left"],
+        "padding-inline-end" => ["padding-right"],
+        "padding-block-start" => ["padding-top"],
+        "padding-block-end" => ["padding-bottom"],
+        "margin" => ["margin-top", "margin-right", "margin-bottom", "margin-left"],
+        "margin-inline" => ["margin-left", "margin-right"],
+        "margin-block" => ["margin-top", "margin-bottom"],
+        "margin-inline-start" => ["margin-left"],
+        "margin-inline-end" => ["margin-right"],
+        "margin-block-start" => ["margin-top"],
+        "margin-block-end" => ["margin-bottom"],
+        "inset" => ["top", "right", "bottom", "left"],
+        "inset-inline" => ["left", "right"],
+        "inset-block" => ["top", "bottom"],
+        "inset-inline-start" => ["left"],
+        "inset-inline-end" => ["right"],
+        "inset-block-start" => ["top"],
+        "inset-block-end" => ["bottom"],
+        "inline-size" => ["width"],
+        "block-size" => ["height"],
+        "min-inline-size" => ["min-width"],
+        "min-block-size" => ["min-height"],
+        "max-inline-size" => ["max-width"],
+        "max-block-size" => ["max-height"],
+        "border-inline" => ["border-left-width", "border-left-style", "border-left-color", "border-right-width", "border-right-style", "border-right-color"],
+        "border-block" => ["border-top-width", "border-top-style", "border-top-color", "border-bottom-width", "border-bottom-style", "border-bottom-color"],
+        "border-inline-start" | "border-left" => ["border-left-width", "border-left-style", "border-left-color"],
+        "border-inline-end" | "border-right" => ["border-right-width", "border-right-style", "border-right-color"],
+        "border-block-start" | "border-top" => ["border-top-width", "border-top-style", "border-top-color"],
+        "border-block-end" | "border-bottom" => ["border-bottom-width", "border-bottom-style", "border-bottom-color"],
+        "border" => [
+            "border-top-width",
+            "border-top-style",
+            "border-top-color",
+            "border-right-width",
+            "border-right-style",
+            "border-right-color",
+            "border-bottom-width",
+            "border-bottom-style",
+            "border-bottom-color",
+            "border-left-width",
+            "border-left-style",
+            "border-left-color",
+        ],
+        "border-width" => ["border-top-width", "border-right-width", "border-bottom-width", "border-left-width"],
+        "border-style" => ["border-top-style", "border-right-style", "border-bottom-style", "border-left-style"],
+        "border-color" => ["border-top-color", "border-right-color", "border-bottom-color", "border-left-color"],
+        "border-start-start-radius" => ["border-top-left-radius"],
+        "border-start-end-radius" => ["border-top-right-radius"],
+        "border-end-end-radius" => ["border-bottom-right-radius"],
+        "border-end-start-radius" => ["border-bottom-left-radius"],
+        "border-radius" => ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"],
+        "background" => [
+            "background-color",
+            "background-image",
+            "background-size",
+            "background-position",
+            "background-repeat",
+            "background-origin",
+            "background-clip",
+        ],
+        "font" => ["font-style", "font-weight", "font-size", "line-height", "font-family"],
+        "flex" => ["flex-grow", "flex-shrink", "flex-basis"],
+        "flex-flow" => ["flex-direction", "flex-wrap"],
+        "gap" | "grid-gap" => ["row-gap", "column-gap"],
+        "grid-row-gap" => ["row-gap"],
+        "grid-column-gap" => ["column-gap"],
+        "overflow" => ["overflow-x", "overflow-y"],
+        "text-decoration" => ["text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"],
+        "-webkit-text-stroke" => ["-webkit-text-stroke-width", "-webkit-text-stroke-color"],
+        "font-variant" => ["font-variant-numeric"],
+        "text-box" => ["text-box-trim", "text-box-edge"],
+        "outline" => ["outline-width", "outline-style", "outline-color"],
+        "place-items" => ["align-items", "justify-items"],
+        "place-content" => ["align-content", "justify-content"],
+        "place-self" => ["align-self", "justify-self"],
+        "grid-column" => ["grid-column-start", "grid-column-end"],
+        "grid-row" => ["grid-row-start", "grid-row-end"],
+        "grid-area" => ["grid-row-start", "grid-column-start", "grid-row-end", "grid-column-end"],
+        "grid-template" => ["grid-template-rows", "grid-template-columns", "grid-template-areas"],
+        "grid" => [
+            "grid-template-rows",
+            "grid-template-columns",
+            "grid-template-areas",
+            "grid-auto-rows",
+            "grid-auto-columns",
+            "grid-auto-flow",
+        ],
+        "-webkit-line-clamp" => ["line-clamp"],
+        "list-style" => ["list-style-type", "list-style-position", "list-style-image"],
+        _ => [prop.clone()],
+    }
+}
+
+/// Turns shorthands into the longhands compute_style reads. Order is kept, so a later longhand
+/// overrides an earlier shorthand as in CSS.
+pub fn expand(move decls: Vec<Decl>, mut scope: Scope) -> Vec<Decl> {
+    let out: Vec<Decl> = Vec.with_capacity(decls.len() + 8)
+    for decl in move decls { if expand_one(mut out, decl, mut scope) { out.push(move decl) } }
+    move out
+}
+
+priv fn set_decls(mut out: Vec<Decl>, shorthand: str, values: [str]) {
+    let i: u64 = 0
+    for prop in longhands_of(shorthand) {
+        out.push(Decl { prop: prop.clone(), value: values[i % values.len()].clone() })
+        i += 1
+    }
+}
+
+/// One or two values, the one repeated.
+priv fn pair(value: str) -> Option<[str; 2]> {
+    let parts = split_top(value, ' ')
+    if parts.len() == 0 || parts.len() > 2 { return .None }
+    .Some([parts[0].to_owned(), parts[parts.len() - 1].to_owned()])
+}
+
+/// One to four values, spread over the sides like CSS.
+priv fn box_values(value: str) -> Option<[str; 4]> {
+    let parts = split_top(value, ' ')
+    let at = boxes(parts.len()) ?? { return .None }
+    .Some([parts[at[0]].to_owned(), parts[at[1]].to_owned(), parts[at[2]].to_owned(), parts[at[3]].to_owned()])
+}
+
+priv fn warn_invalid(mut scope: Scope, decl: Decl, suggestion: str) {
+    warn(mut scope, decl.prop, decl.value, "invalid value, ignored", suggestion)
+}
+
+/// Appends what `decl` sets to `out`, or reports that it's kept as it is.
+pub fn expand_one(mut out: Vec<Decl>, decl: Decl, mut scope: Scope) -> bool {
+    let value: view str = decl.value
+    match decl.prop {
+        "padding" | "margin" | "border-width" | "border-style" | "border-color" | "inset" => {
+            if box_values(value) is .Some(values) { set_decls(mut out, decl.prop, values) } else { warn_invalid(mut scope, decl, "use 1 to 4 values") }
+        },
+
+        "padding-inline" | "padding-block" | "margin-inline" | "margin-block" | "inset-inline" | "inset-block" => {
+            if pair(value) is .Some(values) { set_decls(mut out, decl.prop, values) } else { warn_invalid(mut scope, decl, "use 1 or 2 values") }
+        },
+
+        "border-start-start-radius" | "border-start-end-radius" | "border-end-end-radius" | "border-end-start-radius" | "padding-inline-start"
+            | "padding-inline-end" | "padding-block-start" | "padding-block-end" | "margin-inline-start" | "margin-inline-end"
+            | "margin-block-start" | "margin-block-end" | "inset-inline-start" | "inset-inline-end" | "inset-block-start"
+            | "inset-block-end" | "inline-size" | "block-size" | "min-inline-size" | "min-block-size" | "max-inline-size"
+            | "max-block-size" | "grid-row-gap" | "grid-column-gap" | "-webkit-line-clamp" => set_decls(mut out, decl.prop, [value.to_owned()]),
+
+        "border" | "border-top" | "border-right" | "border-bottom" | "border-left" | "border-inline" | "border-block"
+            | "border-inline-start" | "border-inline-end" | "border-block-start" | "border-block-end" => {
+            if border_parts(value) is .Some(parts) {
+                set_decls(mut out, decl.prop, parts)
+            } else {
+                warn_invalid(mut scope, decl, "write it as width style colour, such as 1px solid #e5e7eb")
+            }
+        },
+
+        "outline" => {
+            if border_parts(value) is .Some(parts) { set_decls(mut out, decl.prop, parts) } else { warn_invalid(mut scope, decl, "write it as width style colour") }
+        },
+
+        "border-radius" => {
+            let sides = cut_top(value, '/')
+            let across = (sides ?? (value, "")).0
+            let .Some(values) = box_values(across) else {
+                warn_invalid(mut scope, decl, "use 1 to 4 values")
+                return false
+            }
+            if sides is .Some(both) {
+                let .Some(down) = box_values(both.1) else {
+                    warn_invalid(mut scope, decl, "use 1 to 4 values on each side of /")
+                    return false
+                }
+                for i in 0..4 { values[i] = "${values[i]} ${down[i]}" }
+            }
+            set_decls(mut out, decl.prop, values)
+        },
+
+        "-webkit-text-stroke" => {
+            if border_parts(value) is .Some(parts) {
+                set_decls(mut out, decl.prop, [parts[0].clone(), parts[2].clone()])
+            } else {
+                warn_invalid(mut scope, decl, "write it as width colour, such as 1px red")
+            }
+        },
+
+        "font-variant" => {
+            let numeric = lower(value)
+            if numeric == "none" { numeric = "normal" }
+            if numeric != "normal" {
+                for word in fields(numeric) {
+                    if numeric_tag(word).is_some() { continue }
+                    warn_invalid(mut scope, decl, "use normal or numeric values, such as tabular-nums")
+                    return false
+                }
+            }
+            set_decls(mut out, decl.prop, [move numeric])
+        },
+
+        "text-box" => {
+            let lowered = lower(value)
+            let trim = "none"
+            let edges: Vec<view str> = []
+            if lowered != "normal" {
+                trim = "trim-both"
+                for word in fields(lowered) {
+                    if word == "none" || word.starts_with("trim-") { trim = word.to_owned() } else { edges.push(move word) }
+                }
+            }
+            set_decls(mut out, decl.prop, [move trim, if edges.len() > 0 { join(edges) } else { "auto" }])
+        },
+
+        "background" => out.append_move(expand_background(decl, mut scope)),
+        "font" => out.append_move(expand_font(decl, mut scope)),
+
+        "flex" => {
+            if flex_parts(value) is .Some(parts) { set_decls(mut out, decl.prop, parts) } else { warn_invalid(mut scope, decl, "use flex: 1 to fill the free space") }
+        },
+
+        "flex-flow" => {
+            for part in split_top(value, ' ') {
+                out.push(Decl { prop: if part.contains("wrap") { "flex-wrap" } else { "flex-direction" }, value: part.to_owned() })
+            }
+        },
+
+        "gap" | "grid-gap" => {
+            if pair(value) is .Some(values) { set_decls(mut out, decl.prop, values) } else { warn_invalid(mut scope, decl, "use 1 or 2 lengths") }
+        },
+
+        "overflow" => {
+            if pair(value) is .Some(values) { set_decls(mut out, decl.prop, values) } else { warn_invalid(mut scope, decl, "use hidden") }
+        },
+
+        "text-decoration" => set_decls(mut out, decl.prop, decoration_parts(value)),
+
+        "place-items" | "place-content" | "place-self" => {
+            if pair(value) is .Some(values) { set_decls(mut out, decl.prop, values) } else { warn_invalid(mut scope, decl, "use 1 or 2 values, such as center") }
+        },
+
+        "grid" | "grid-template" => {
+            if expand_grid(decl.prop, value) is .Some(made) {
+                for one in made { out.push(one.clone()) }
+            } else {
+                warn_invalid(mut scope, decl, "write it as rows / columns, such as auto / 1fr 2fr")
+            }
+        },
+        "grid-column" | "grid-row" => out.append_move(expand_grid_place(decl.prop, value)),
+        "grid-area" => out.append_move(expand_grid_area(decl, mut scope)),
+        "list-style" => set_decls(mut out, decl.prop, list_style_parts(value)),
+        _ => { return true },
+    }
+    false
+}
+
+/// The line, style, colour and thickness of text-decoration; the shorthand resets what it leaves
+/// out.
+priv fn decoration_parts(value: str) -> [str; 4] {
+    let lines: Vec<str> = []
+    let style = "solid"
+    let color = "currentcolor"
+    let thickness = "auto"
+    for part in split_top(value, ' ') {
+        let word = lower(part)
+        let is_line = word == "none"
+        for line in DECORATION_LINES { if line.1 == word { is_line = true } }
+        let is_style = false
+        for known in DECORATION_STYLES { if known.1 == word { is_style = true } }
+        if is_line {
+            lines.push(move word)
+        } else if is_style {
+            style = move word
+        } else if word == "auto" || word == "from-font" || is_length(word) {
+            thickness = part.to_owned()
+        } else {
+            color = part.to_owned()
+        }
+    }
+    [if lines.len() == 0 { "none" } else { std.text.join(lines, " ") }, move style, move color, move thickness]
+}
+
+/// The type, position and image of list-style, which take their initial values when left out. A
+/// none is the image when a type is also given, and else both.
+priv fn list_style_parts(value: str) -> [str; 3] {
+    let kind = ""
+    let position = "outside"
+    let image = "none"
+    let nones = false
+    for part in split_top(value, ' ') {
+        let word = lower(part)
+        if word == "none" {
+            nones = true
+        } else if word == "inside" || word == "outside" {
+            position = part.to_owned()
+        } else if word.starts_with("url(") || word.contains("gradient(") {
+            image = part.to_owned()
+        } else {
+            kind = part.to_owned()
+        }
+    }
+    if kind.is_empty() { kind = if nones { "none" } else { "disc" } }
+    [move kind, move position, move image]
+}
+
+/// The width, style and colour of a border.
+pub fn border_parts(value: str) -> Option<[str; 3]> {
+    let width = "medium"
+    let style = "none"
+    let color = "currentcolor"
+    for part in split_top(value, ' ') {
+        let word = lower(part)
+        if is_border_style(word) {
+            style = move word
+        } else if word is "0" | "thin" | "medium" | "thick" || is_length(word) {
+            width = move word
+        } else if word == "currentcolor" || word.starts_with("var(") || parse_color(word).is_some() {
+            // A var() is taken as the colour, its usual place.
+            color = part.to_owned()
+        } else {
+            return .None
+        }
+    }
+    .Some([move width, move style, move color])
+}
+
+pub fn is_border_style(value: str) -> bool {
+    value is "none" | "hidden" | "solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset"
+}
+
+pub fn is_length(value: str) -> bool {
+    lengths_px(Lengths { font_size: 16.0, viewport: Dimensions { w: 100.0, h: 100.0 }, percent: .Some(100.0) }, value).is_some()
+}
+
+/// The grow, shrink and basis of flex.
+pub fn flex_parts(value: str) -> Option<[str; 3]> {
+    let lowered = lower(value)
+    let parts = split_top(lowered, ' ')
+    if parts.len() == 0 || parts.len() > 3 { return .None }
+    if parts.len() == 1 {
+        match parts[0] {
+            "none" => { return .Some(["0", "0", "auto"]) },
+            "auto" => { return .Some(["1", "1", "auto"]) },
+            "initial" => { return .Some(["0", "1", "auto"]) },
+            _ => {},
+        }
+    }
+    let out: [str; 3] = ["1", "1", "0%"]
+    let numbers: u64 = 0
+    for part in parts {
+        let is_number = css_number(part).is_some()
+        if is_number && numbers < 2 {
+            out[numbers] = part.to_owned()
+            numbers += 1
+            continue
+        }
+        if is_number && part != "0" { return .None }
+        out[2] = part.to_owned()
+    }
+    .Some(move out)
+}
+
+/// Reads the layers of the background shorthand, or of mask, which takes the same.
+pub fn expand_background(decl: Decl, mut scope: Scope) -> Vec<Decl> {
+    let layers = split_top(decl.value, ',')
+    if layers.len() == 0 { return [] }
+    let color = "transparent"
+    let images: Vec<str> = []
+    let sizes: Vec<str> = []
+    let positions: Vec<str> = []
+    let repeats: Vec<str> = []
+    let origins: Vec<str> = []
+    let clips: Vec<str> = []
+
+    for i in 0..layers.len() {
+        let image = "none"
+        let size = "auto"
+        let repeats_as = "repeat"
+        let origin = "padding-box"
+        let clip = "border-box"
+        let has_box = false
+
+        let split = cut_top(layers[i], '/')
+        let words = split_top((split ?? (layers[i], "")).0, ' ')
+        if split is .Some(sides) {
+            let size_words: Vec<view str> = []
+            for word in split_top(sides.1, ' ') {
+                let lowered = lower(word)
+                let sized = size_words.len() < 2 && (is_length(lowered) || lowered == "auto")
+                let covers = size_words.len() == 0 && (lowered == "cover" || lowered == "contain")
+                if sized || covers { size_words.push(move word) } else { words.push(move word) }
+            }
+            size = join(size_words)
+        }
+
+        let position = ""
+        for part in words {
+            let word = lower(part)
+            if word.starts_with("url(") || word.contains("gradient(") {
+                image = part.to_owned()
+            } else if word is "none" | "scroll" | "local" {
+            } else if word.contains("repeat") || word == "space" || word == "round" {
+                repeats_as = move word
+            } else if word.ends_with("-box") {
+                if !has_box { origin = word.clone() }
+                clip = move word
+                has_box = true
+            } else if word == "text" {
+                clip = move word
+            } else if word is "center" | "left" | "right" | "top" | "bottom" || is_length(word) {
+                if !position.is_empty() { position.push(" ") }
+                position.push(word)
+            } else if word == "currentcolor" || word.starts_with("var(") || parse_color(word).is_some() {
+                if i + 1 == layers.len() { color = part.to_owned() }
+            } else {
+                warn(mut scope, decl.prop, decl.value, "${quoted(part)} is not supported in background", "")
+            }
+        }
+
+        images.push(move image)
+        sizes.push(move size)
+        positions.push(if position.is_empty() { "0% 0%" } else { move position })
+        repeats.push(move repeats_as)
+        origins.push(move origin)
+        clips.push(move clip)
+    }
+
+    [
+        Decl { prop: "background-color", value: move color },
+        Decl { prop: "background-image", value: std.text.join(images, ", ") },
+        Decl { prop: "background-size", value: std.text.join(sizes, ", ") },
+        Decl { prop: "background-position", value: std.text.join(positions, ", ") },
+        Decl { prop: "background-repeat", value: std.text.join(repeats, ", ") },
+        Decl { prop: "background-origin", value: std.text.join(origins, ", ") },
+        Decl { prop: "background-clip", value: std.text.join(clips, ", ") },
+    ]
+}
+
+pub fn expand_font(decl: Decl, mut scope: Scope) -> Vec<Decl> {
+    let parts = split_top(decl.value, ' ')
+    let style = "normal"
+    let weight = "normal"
+    let small_caps = false
+    for i in 0..parts.len() {
+        let word = lower(parts[i])
+        if word == "italic" || word == "oblique" {
+            style = move word
+        } else if word == "small-caps" {
+            small_caps = true
+        } else if word == "normal" || word.ends_with("condensed") || word.ends_with("expanded") {
+        } else if word is "bold" | "bolder" | "lighter" || is_weight(word) {
+            weight = move word
+        } else {
+            if i + 1 == parts.len() { break }
+            let size = cut(parts[i], "/") ?? (parts[i], "normal")
+            let out: Vec<Decl> = [
+                Decl { prop: "font-style", value: move style },
+                Decl { prop: "font-weight", value: move weight },
+                Decl { prop: "font-size", value: size.0.to_owned() },
+                Decl { prop: "line-height", value: size.1.to_owned() },
+                Decl { prop: "font-family", value: join(parts[i + 1..parts.len()]) },
+            ]
+            if small_caps { out.push(Decl { prop: "font-variant", value: "small-caps" }) }
+            return move out
+        }
+    }
+    warn(mut scope, decl.prop, decl.value, "font needs a size and a family", "such as 600 16px/1.5 Inter")
+    []
+}
+
+pub fn is_weight(value: str) -> bool {
+    let weight = css_int(value) ?? 0
+    weight >= 1 && weight <= 1000
+}
+
+/// The Google Font that stands in for a CSS generic or system family; empty for one with emoji,
+/// which the renderer always has.
+pub fn generic_font(family: str) -> Option<str> {
+    match family {
+        "sans-serif" | "system-ui" | "-apple-system" | "blinkmacsystemfont" | "ui-sans-serif" | "segoe ui" | "helvetica" | "helvetica neue"
+            | "arial" | "sf pro" | "sf pro display" | "sf pro text" | "verdana" | "tahoma" | "trebuchet ms" | "lucida grande"
+            | "fantasy" => .Some("Inter"),
+        "serif" | "ui-serif" | "georgia" | "times" | "times new roman" => .Some("Noto Serif"),
+        "monospace" | "ui-monospace" | "sfmono-regular" | "menlo" | "monaco" | "consolas" | "courier" | "courier new" => .Some("Roboto Mono"),
+        "cursive" => .Some("Caveat"),
+        "apple color emoji" | "segoe ui emoji" | "segoe ui symbol" | "noto color emoji" => .Some(""),
+        _ => .None,
+    }
+}
+
+priv fn is_generic_keyword(family: str) -> bool {
+    family is "sans-serif" | "serif" | "monospace" | "system-ui" | "cursive" | "fantasy" | "ui-sans-serif" | "ui-serif" | "ui-monospace"
+        | "ui-rounded"
+}
+
+/// Chooses the first family of a font-family list that is a Google Font, as the renderer loads
+/// fonts from Google Fonts only.
+pub fn pick_family(fonts: Fonts, value: str, mut scope: Scope) -> Option<str> {
+    let fallback = ""
+    let missing: Vec<str> = []
+    for part in split_top(value, ',') {
+        let family = trim_quotes(part).to_owned()
+        if family.is_empty() || family.starts_with("var(") { continue }
+
+        if lookup_font(fonts, family) is .Some(font) {
+            if missing.len() > 0 {
+                warn(mut scope, "font-family", value, "${std.text.join(missing, ", ")} is not a Google Font", "using ${font.family}")
+            }
+            return .Some(font.family.clone())
+        }
+        let lowered = lower(family)
+        if generic_font(lowered) is .Some(generic) {
+            if !is_generic_keyword(lowered) && fallback.is_empty() && missing.len() == 0 { missing.push(move family) }
+            if fallback.is_empty() { fallback = generic.clone() }
+            continue
+        }
+        missing.push(move family)
+    }
+
+    if fallback.is_empty() {
+        if missing.len() == 0 { return .None }
+        fallback = "Inter"
+    }
+    if missing.len() > 0 && !scope.discard {
+        let suggestion = "using $fallback; pick a family from Google Fonts"
+        let nearest = nearest_fonts(fonts, missing[0], 3)
+        if nearest.len() > 0 { suggestion.push(", such as ${std.text.join(nearest, ", ")}") }
+        warn(mut scope, "font-family", value, "${std.text.join(missing, ", ")} is not a Google Font", suggestion)
+    }
+    .Some(move fallback)
+}
+
+/// Reports a weight or italic the family doesn't ship.
+pub fn check_font_face(fonts: Fonts, typography: Typography, mut scope: Scope) {
+    let .Some(font) = lookup_font(fonts, typography.font_family) else { return }
+    let weight = typography.font_weight
+    if font.wght.len() == 2 { if weight >= font.wght[0].to_i64() && weight <= font.wght[1].to_i64() { return } }
+    let available: [i64] = if typography.italic { font.italics } else { font.weights }
+    for own in available { if own == weight { return } }
+
+    let face = if typography.italic { "italic weight $weight" } else { "weight $weight" }
+    let names = std.text.join(["$own" for own in available], ", ")
+    warn(mut scope, "font-weight", "$weight", "${font.family} has no $face", "available: $names")
+}

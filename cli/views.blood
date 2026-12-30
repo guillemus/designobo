@@ -1,0 +1,246 @@
+namespace cli
+
+// Views: frames that show another frame, or a part of it. Also pointers at layers, and fitting a design
+// to its content.
+
+priv struct ViewCrop {
+    crop: Option<pagemap.Area> = .None
+    scale: f64 = 1.0
+}
+
+priv fn cli_crop(args: CliArgs) -> ViewCrop fails { design.Error } {
+    let view = ViewCrop {}
+    let scale = cli_num(args, "scale")? ?? 0.0
+    if scale > 0.0 { view.scale = scale }
+
+    let given = args.flags.lookup("crop") ?? { return view }
+    let parts = design.split_on(given, ',')
+    if parts.len() != 4 { fail bad("-crop takes X,Y,W,H in the frame's px") }
+    let numbers: Vec<f64> = []
+    for part in parts {
+        numbers.push(parse_finite(design.trim_text(part).to_owned()) ?? { fail bad("-crop ${design.quoted(given)}: X,Y,W,H in the frame's px") })
+    }
+    if numbers[2] <= 0.0 || numbers[3] <= 0.0 { fail bad("-crop's width and height must be more than 0") }
+    view.crop = .Some(pagemap.Area { x: numbers[0], y: numbers[1], w: numbers[2], h: numbers[3] })
+    view
+}
+
+/// Adds a frame that shows `source`.
+priv fn make_view(mut s: Session, mut board: Board, source: i64, view: ViewCrop, name: str) -> i64 needs { App } fails { design.Error } {
+    let at = board.at(source)
+    let size = board.size.lookup(source) ?? { 
+        let fixed = design.frame_size(board.designs.doc(at))
+        [fixed.w, fixed.h]
+    }
+    if size[0] <= 0.0 || size[1] <= 0.0 { fail bad("frame $source has no fixed size to show; give it a width and height") }
+
+    let crop = view.crop ?? pagemap.Area { w: size[0], h: size[1] }
+    let width = (crop.w * view.scale).round()
+    let height = (crop.h * view.scale).round()
+    let id = new_board_frame(mut s, mut board, unique_name(board, name), "design")?
+
+    let source_name = board.frame(source).name.clone()
+    let left = design.css_format_float(-crop.x * view.scale)
+    let top = design.css_format_float(-crop.y * view.scale)
+    let scaled = if view.scale == 1.0 { "" } else { "; transform: scale(${design.css_format_float(view.scale)}); transform-origin: 0 0" }
+    let html = "<${design.component_tag(source_name)} of=\"${design.root_id(source)}\" style=\"position: absolute; left: ${left}px; top: ${top}px$scaled\"/>"
+    let styles = [("overflow", "hidden"), ("position", "relative"), ("width", px_text(width)), ("height", px_text(height))].to_vec()
+    fill_html(mut s, mut board, id, html, styles)?
+    board.size.insert(id, [width, height])
+    id
+}
+
+/// A name no component has yet, made from `name`.
+priv fn unique_name(board: Board, name: str) -> str {
+    let candidate = name.clone()
+    let i: u64 = 1
+    while name_taken(board, candidate) {
+        candidate = if i == 1 { "$name · view" } else { "$name · view $i" }
+        i += 1
+    }
+    candidate
+}
+
+priv fn name_taken(board: Board, name: str) -> bool {
+    let key = design.component_key(name)
+    board.designs.frames.any({ frame => library.is_design(frame) && design.component_key(frame.name) == key })
+}
+
+priv fn view_source(mut s: Session, mut board: Board, text: str) -> i64 needs { App } fails { design.Error } {
+    let id = library.parse_id(text) ?? { fail bad("${design.quoted(text)} is not a frame id") }
+    let at = board.find(id) ?? { fail bad("frame $id isn't a design in this project") }
+    if !library.is_design(board.designs.frames[at]) || !library.read_design(mut board.designs, mut s.c, at) { fail bad("frame $id isn't a design in this project") }
+    id
+}
+
+priv fn cli_new_view(mut s: Session, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    let page = cli_need_id(args, 2, "new-view")?
+    let board = board_open(mut s, page)?
+    let sources: Vec<i64> = []
+    for text in design.split_on(args.positional[1], ',') { if !text.is_empty() { sources.push(view_source(mut s, mut board, text.to_owned())?) } }
+    if sources.is_empty() { fail bad("name what to show: frame ids split by commas") }
+
+    let names: Vec<str> = if args.flag("name").is_empty() {
+        [board.frame(source).name.clone() for source in sources]
+    } else {
+        [design.trim_text(name).to_owned() for name in design.split_on(args.flag("name"), '|')]
+    }
+    if names.len() != sources.len() { fail bad("-name has ${names.len()} names for ${sources.len()} views: one each, split by |") }
+    let view = cli_crop(args)?
+    let placement = cli_placement(args)?
+    placement_check(board.designs, page, placement)?
+
+    let made: Vec<i64> = []
+    for i in 0..sources.len() {
+        let id = make_view(mut s, mut board, sources[i], view, names[i])?
+        if i > 0 {
+            place(mut s, mut board, id, Placement { anchor: made[i - 1], side: "right-of" })?
+        } else if placement.given() {
+            place(mut s, mut board, id, placement)?
+        }
+        made.push(id)
+    }
+    board_save(mut s, mut board)?
+
+    if args.flag("caption") != "" {
+        let last = board.area(made[made.len() - 1])
+        let width = last.x + last.w - board.area(made[0]).x
+        let _ = set_caption(mut s, mut board, made[0], args.flag("caption"), width)?
+    }
+    for id in made {
+        let area = board.area(id)
+        say("frame $id ${design.quoted(board.frame(id).name)}, ${area.w.to_i64()}x${area.h.to_i64()} at ${xy_text(area.x, area.y)}")
+    }
+}
+
+/// The layer as the canvas has it: one of the frame a view shows is written with the view's instance.
+priv fn view_layer(frame: library.Design, node: str) -> str {
+    let doc = frame.doc_view() ?? { return node.clone() }
+    if node == "" || node.contains("/") || design.find_path(doc.root, node).is_some() { return node.clone() }
+    let local = node[(node.find("-") ?? { return node.clone() }) + 1..node.len()].clone()
+    for child in doc.root.children {
+        if child.kind is .Instance(instance) { return "${child.base.id}/${instance.component}-$local" }
+    }
+    node.clone()
+}
+
+priv fn layer_missing(frame: library.Design, node: str) -> bool {
+    if node == "" || node.contains("/") { return false }
+    if frame.doc_view() is .Some(doc) { design.find_path(doc.root, node).is_none() } else { true }
+}
+
+// Pointers
+
+priv const POINTER_GAP: f64 = 160.0
+priv const POINTER_W: f64 = 720.0
+priv const POINTER_CLEARANCE: f64 = 40.0
+priv const POINTER_MAX_TRIES: u64 = 200
+
+/// Writes a note beside a frame with an arrow to one of its layers.
+priv fn cli_point(mut s: Session, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    cli_need(args, 2, "point")?
+    let (target, layer) = cli_end(args.positional[0])?
+    if layer == "" { fail bad("point at a layer: FRAME-LAYER, as tree prints it") }
+    let text = cli_text_arg(args, 1)?
+    let side = if args.flag("side").is_empty() { "right" } else { args.flag("side") }
+    if side != "right" && side != "left" { fail bad("-side ${design.quoted(side)}: right or left") }
+    let width = cli_num(args, "w")? ?? POINTER_W
+
+    let page = frame_page(mut s, target, "frame")?
+    let board = board_open(mut s, page)?
+    if !(board.find(target).is_some() && library.is_design(board.frame(target))) { fail bad("frame $target isn't a design") }
+    let node = view_layer(board.frame(target), layer)
+    if layer_missing(board.frame(target), node) { fail bad("frame $target has no layer $node (tree $target lists them)") }
+
+    let pointer = new_board_frame(mut s, mut board, "Pointer", "pointer", target)?
+    fill_note(mut s, mut board, pointer, text, width)?
+    board_save(mut s, mut board)?
+    let _ = db.arrow_insert(mut s.c, db.ArrowRow {
+        page,
+        from_frame: pointer,
+        from_side: if side == "right" { "left" } else { "right" },
+        to_frame: target,
+        to_node: node.clone(),
+        to_side: side.clone(),
+        color: "ink",
+        heads: "dot",
+    })?
+
+    board.want_nodes.push(node.clone())
+    board_measure(mut s, mut board)
+    let shown = board.nodes.lookup(node) ?? { fail bad("frame $target has no layer $node on show (tree $target lists them)") }
+    pointer_place(mut board, pointer, target, side, shown)
+    if board.section(target) is .Some(home) { fit_section(mut s, mut board, home)? }
+    board_save(mut s, mut board)?
+    say("pointer $pointer on $node at ${xy_text(board.frame(pointer).x, board.frame(pointer).y)}")
+}
+
+/// Puts a pointer beside its frame, at the height of the layer. On the right, the frames there make room;
+/// other notes push it down.
+priv fn pointer_place(mut board: Board, pointer: i64, target: i64, side: str, layer: pagemap.Area) {
+    let around = board.area(target)
+    let own = board.area(pointer)
+    own.x = if side == "right" { around.x + around.w + POINTER_GAP } else { around.x - POINTER_GAP - own.w }
+    own.y = layer.y + layer.h / 2.0 - own.h / 2.0
+
+    let home = board.section(target)
+    for _ in 0..POINTER_MAX_TRIES {
+        let hit = pointer_hit(board, pointer, target, home, own) ?? { break }
+        let owner = hit
+        if board.is_note(hit) && board.find(board.frame(hit).parent).is_some() && !board.is_section(board.frame(hit).parent) { owner = board.frame(hit).parent }
+        if side == "right" && owner != target && !board.is_section(owner) {
+            let group = board.group(owner)
+            if group.x >= around.x + around.w {
+                let before = board.area(owner)
+                let y = board.frame(owner).y
+                move_to(mut board, owner, before.x + (own.x + own.w + 240.0 - group.x), y)
+                make_room(mut board, owner, before)
+                continue
+            }
+        }
+        let area = board.area(hit)
+        own.y = area.y + area.h + POINTER_CLEARANCE
+    }
+    move_to(mut board, pointer, own.x, own.y)
+}
+
+priv fn pointer_hit(board: Board, pointer: i64, target: i64, home: Option<i64>, own: pagemap.Area) -> Option<i64> {
+    for other in board.frames() {
+        if other == pointer || other == target || home == .Some(other) { continue }
+        let area = board.area(other)
+        if board.is_section(other) && areas_hit(board.area(target), area) { continue }
+        if areas_hit(own, area, POINTER_CLEARANCE) { return .Some(other) }
+    }
+    .None
+}
+
+// Fitting
+
+/// Makes designs as tall as their content.
+priv fn cli_fit(mut s: Session, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    cli_need(args, 1, "fit")?
+    let ids = cli_ids(args.positional[0])?
+    let page = frame_page(mut s, ids[0], "frame")?
+    let board = board_open(mut s, page)?
+    board_items(board, ids)?
+    for id in ids {
+        if !library.is_design(board.frame(id)) { fail bad("frame $id isn't a design; notes and sections fit by themselves") }
+        let at = board.at(id)
+        if !library.read_design(mut board.designs, mut s.c, at) { fail bad("frame $id can't be read as a design: ${board.designs.frames[at].err}") }
+        style_root(mut board, id, [("height", "fit-content")].to_vec())?
+    }
+    board_save_measured(mut s, mut board)?
+
+    for id in ids {
+        let height = board.area(id).h.round()
+        if height <= 0.0 { fail bad("frame $id measured empty") }
+        style_root(mut board, id, [("height", px_text(height))].to_vec())?
+        say("frame $id ${design.quoted(board.frame(id).name)} is ${height.to_i64()}px tall")
+    }
+    for id in ids {
+        let section = board.section(id) ?? { continue }
+        board_save_measured(mut s, mut board)?
+        fit_section(mut s, mut board, section)?
+    }
+    board_save(mut s, mut board)?
+}

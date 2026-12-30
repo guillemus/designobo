@@ -1,0 +1,100 @@
+namespace library
+
+// A reference is the text "Copy reference" copies: designobo:PROJECT:PAGE:FRAME, where any part can
+// be left out. FRAME is a frame (412) or a layer (412-5), or several split by commas.
+
+pub const REFERENCE_PREFIX: str = "designobo:"
+
+pub struct Reference { pub project: i64 = 0, pub page: i64 = 0, pub items: Vec<str> = [] }
+
+pub fn reference_text(reference: Reference) -> str {
+    let items = std.text.join(reference.items, ",")
+    "$REFERENCE_PREFIX${reference.project}:${reference.page}${if items == "" { "" } else { ":$items" }}"
+}
+
+pub fn reference_parse(text: str) -> Option<Reference> {
+    let trimmed = design.trim_text(text).to_owned()
+    if !trimmed.starts_with(REFERENCE_PREFIX) { return .None }
+
+    let rest = trimmed[REFERENCE_PREFIX.len()..trimmed.len()].clone()
+    let parts = design.split_on(rest, ':')
+    if parts.len() > 3 { return .None }
+
+    let reference = Reference {}
+    for i in 0..parts.len() {
+        if parts[i] == "" { continue }
+        if i == 2 {
+            for item in design.split_on(parts[i], ',') {
+                if reference_item_frame(item).is_none() { return .None }
+                reference.items.push(item.to_owned())
+            }
+            continue
+        }
+
+        let id = parse_id(parts[i])?
+        if i == 0 { reference.project = id } else { reference.page = id }
+    }
+    if reference.project == 0 && reference.page == 0 && reference.items.len() == 0 { return .None }
+    .Some(reference)
+}
+
+/// The frame a reference's item is, or is a layer of.
+pub fn reference_item_frame(item: str) -> Option<i64> {
+    let b: [u8] = item
+    for i in 0..b.len() { if !std.text.is_ascii_digit(b[i]) && b[i] != '-' && b[i] != '/' { return .None } }
+    parse_id(item[0..item.find("-") ?? item.len()])
+}
+
+pub fn reference_is_layer(item: str) -> bool { item.contains("-") }
+
+/// Fills in the project and page a reference leaves out, and fails if it isn't in the project it
+/// names, as when it was copied from another database. A frame's page is the one it's on now: it may
+/// have moved since the reference was copied.
+pub fn reference_resolve(mut reference: Reference, mut c: db.Conn) needs { Data } fails { design.Error } {
+    for i in 0..reference.items.len() {
+        let frame = reference_item_frame(reference.items[i]) ?? 0
+        let place = try { db.frame_place(mut c, frame)? } catch { e => { fail lookup_error(c, e, "no frame $frame (ls PROJECT lists them)") } }
+        reference_in_project(mut reference, "frame $frame", place.0)?
+        if i == 0 { reference.page = place.1 }
+    }
+    if reference.items.len() > 0 || reference.page == 0 { return }
+
+    let project = page_project(mut c, reference.page)?
+    reference_in_project(mut reference, "page ${reference.page}", project)?
+}
+
+priv fn reference_in_project(mut reference: Reference, what: str, project: i64) fails { design.Error } {
+    if reference.project == 0 { reference.project = project }
+    if project == reference.project { return }
+    fail failure("$what is in project $project, not ${reference.project}: the reference may be from another database")
+}
+
+pub fn page_project(mut c: db.Conn, page: i64) -> i64 needs { Data } fails { design.Error } {
+    try { db.page_get(mut c, page)?.project } catch { e => { fail lookup_error(c, e, "no page $page (pages PROJECT lists them)") } }
+}
+
+priv const LINK_SCHEMES: [str; 3] = ["https://", "http://", "mailto:"]
+
+/// `text` as a link's address, when it's one Designobo opens: a web page, or a reference.
+pub fn link_target_of(text: str) -> Option<str> {
+    let target = design.trim_text(text).to_owned()
+    if target == "" || target.len() > design.MAX_LINK_BYTES { return .None }
+    let b: [u8] = target
+    for i in 0..b.len() { if b[i] == ' ' || b[i] == '\t' || b[i] == '\r' || b[i] == '\n' { return .None } }
+    if reference_parse(target).is_some() { return .Some(target) }
+
+    let lower = design.lower(target)
+    for scheme in LINK_SCHEMES { if lower.starts_with(scheme) && target.len() > scheme.len() { return .Some(target) } }
+    .None
+}
+
+/// The frame a link goes to, 0 when it's to something else.
+pub fn link_frame(link: str) -> i64 {
+    let reference = reference_parse(link) ?? { return 0 }
+    if reference.items.len() == 0 { return 0 }
+    reference_item_frame(reference.items[0]) ?? 0
+}
+
+pub fn frame_link(project: i64, page: i64, frame: i64) -> str {
+    reference_text(Reference { project, page, items: ["$frame"].to_vec() })
+}

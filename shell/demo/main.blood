@@ -1,0 +1,181 @@
+namespace shell_demo
+
+const CANVAS: u64 = 1
+const REGULAR: u8 = 16
+const SEMIBOLD: u8 = 17
+
+@derive(Copy, Eq) pub enum Msg { Pause, Reset }
+
+pub struct State {
+    pub canvas: ui.ImageId = ui.ImageId.none()
+    pub canvas_id: ui.Id = ui.Id.none()
+    pub titlebar: [f32; 2] = [0.0; 2]
+    pub size: [f32; 2] = [0.0; 2]
+    pub paused: bool = false
+    pub pan: [f32; 2] = [0.0; 2]
+    pub zoom: f32 = 1.0
+    pub grabbed: bool = false
+    pub at: [f32; 2] = [0.0; 2]
+    pub quit: bool = false
+    pub last: str = ""
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let panel = v.style(ui.Style {
+        bg: .Some(t.surface), pad: ui.Insets.all(12.0), radius: 10.0, color: .Some(t.text)
+        font: ui.Font { face: REGULAR, size_pt: 13.0 }
+    })
+    let title = v.style(ui.Style { font: ui.Font { face: SEMIBOLD, size_pt: 14.0 }, color: .Some(t.text) })
+    let small = v.style(ui.Style { font: ui.Font { face: REGULAR, size_pt: 12.0 }, color: .Some(t.text) })
+    v.stack("root", ui.Box { h: .Fill }) { mut v =>
+        v.image("canvas", ui.Size { w: s.size[0], h: s.size[1] }, s.canvas)
+        let inset = v.style(ui.Style { pad: ui.Insets { left: s.titlebar[0] + 12.0, top: 14.0, right: 12.0, bottom: 0.0, specified: true } })
+        v.row("bar", ui.Box { h: .Fixed(52.0), style: inset }) { mut v =>
+            v.label_styled("Shell demo", title)
+        }
+        let below = v.style(ui.Style { pad: ui.Insets { left: 16.0, top: 64.0, right: 0.0, bottom: 0.0, specified: true } })
+        v.col("side", ui.Box { style: below }) { mut v =>
+            v.col("panel", ui.Box { w: .Fixed(260.0), gap: 8.0, style: panel }) { mut v =>
+                v.label_styled("The canvas is a texture 😀", small)
+                v.button_styled("pause", if s.paused { "Play" } else { "Pause" }, small, .Pause)
+                v.button_styled("reset", "Reset view", small, .Reset)
+                v.label_styled(s.last, small)
+            }
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Pause => s.paused = !s.paused
+        .Reset => { s.pan = [0.0; 2]; s.zoom = 1.0 }
+    }
+    move cmds
+}
+
+fn box_of(rect: [f32; 4], color: [u8; 4], radius: f32) -> gfx.Instance {
+    gfx.Instance {
+        rect, radii: [radius; 4], clip: gfx.NO_CLIP, color0: color, params: [1.0, 0.0, 0.0, 1.0]
+        meta: [gfx.InstanceKind.Rect.code(), gfx.InstanceFill.Solid.code(), 0, 0]
+    }
+}
+
+pub struct Canvas {
+    pub target: u32 = 0
+    pub size: [u64; 2] = [0; 2]
+    pub surface: gfx.Surface = gfx.Surface {}
+}
+
+/// Squares that go round, where the view is.
+fn canvas_draw(mut r: gfx.Renderer, mut c: Canvas, s: State, density: f32, seconds: f64) needs { gfx.Metal } {
+    let size: [u64; 2] = [(s.size[0] * density).to_u64(), (s.size[1] * density).to_u64()]
+    if size[0] == 0 || size[1] == 0 { return }
+    if size != c.size {
+        if c.target != 0 { gfx.texture_destroy(mut r, c.target) }
+        c.target = gfx.target_create(mut r, size[0], size[1])
+        c.size = size
+    }
+    gfx.offscreen_frame(mut r)
+    let batch = gfx.Batch {}
+    gfx.batch_begin(mut batch)
+    for i in 0..24u64 {
+        let turn = seconds * 0.8 + i.to_f64() * 0.2618
+        let x = 700.0 + 320.0 * std.f64.cos(turn).to_f32()
+        let y = 430.0 + 320.0 * std.f64.sin(turn).to_f32()
+        let shade = (80 + i * 7).to_u8()
+        gfx.batch_push(mut batch, box_of([x - 24.0, y - 24.0, 48.0, 48.0], [shade, 120, 240, 255], 10.0))
+    }
+    let camera = gfx.Camera { scale: s.zoom * density, offset: [s.pan[0] * density, s.pan[1] * density] }
+    gfx.draw_batch(mut r, mut batch, c.target, .{ camera, clear: .Some([24, 24, 27, 255]) })
+    let _ = gfx.offscreen_present(mut r, mut c.surface, c.target)
+}
+
+/// Inter and Noto stand behind Funnel Display.
+pub fn fonts_set(mut sh: shell.Shell) -> bool needs { embed.Assets, shell.Native, ui.WindowHost } {
+    let funnel = shell.font_load(embed.bytes(.FontFunnel)) ?? { return false }
+    let inter = shell.font_load(embed.bytes(.FontUpright)) ?? { return false }
+    let emoji = shell.font_load(embed.bytes(.FontEmoji)) ?? { return false }
+    shell.font_fallbacks([inter, emoji])
+    sh.font_face(REGULAR, funnel, 400.0) && sh.font_face(SEMIBOLD, funnel, 600.0)
+}
+
+/// What the canvas does with an event.
+fn canvas_event(mut s: State, event: shell.Event) {
+    match event {
+        .Down { x, y, button: _, clicks: _, mods: _, over: true, first_mouse: _ } => { s.grabbed = true; s.at = [x, y] }
+        .Up { x: _, y: _, button: _, clicks: _, mods: _, over: _, cancelled: _ } => s.grabbed = false
+        .Move { x, y, mods: _, over: _ } => {
+            if s.grabbed { s.pan = [s.pan[0] + x - s.at[0], s.pan[1] + y - s.at[1]] }
+            s.at = [x, y]
+        }
+        .Wheel { x: _, y: _, dx, dy, precise, momentum: _, phase: _, mods: _, over: true } => {
+            let step: f32 = if precise { 1.0 } else { 40.0 }
+            s.pan = [s.pan[0] + dx * step, s.pan[1] + dy * step]
+        }
+        .Pinch { x, y, amount, phase: _, mods: _, over: true } => {
+            let by = 1.0 + amount
+            s.pan = [x - (x - s.pan[0]) * by, y - (y - s.pan[1]) * by]
+            s.zoom *= by
+        }
+        .Quit | .Close => s.quit = true
+        _ => {}
+    }
+}
+
+/// `shell_demo` shows the window; `shell_demo OUT.png [FRAMES]` draws it hidden and saves the last frame.
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    let shot = std.sys.Env.arg(0) ?? ""
+    let hidden = shot != ""
+    let frames: u64 = std.num.parse_u64(std.sys.Env.arg(1) ?? "60") ?? 60
+    provide { ui.WindowHost, ui.MacUnsafeHost, shell.Native, gfx.Metal, embed.Assets } {
+        let r = gfx.offscreen_init() ?? { std.sys.Stdio.eprintln("no GPU"); return 2 }
+        let .Some(sh) = shell.Shell.open(shell.Options { title: "Shell demo", w: 1100.0, h: 760.0, min_w: 600.0, min_h: 400.0, hidden }) else {
+            std.sys.Stdio.eprintln("no window")
+            gfx.offscreen_destroy(move r)
+            return 2
+        }
+        if !fonts_set(mut sh) { std.sys.Stdio.eprintln("no fonts") }
+        sh.menus(shell.Menus { help: ["Report a Bug"], handled: [.Settings] })
+        let scene = sh.scene<Msg>()
+        let s = State {}
+        let c = Canvas {}
+        let start = sh.now_ns
+        let frame: u64 = 0
+        let paused_at: u64 = 0
+        while !s.quit {
+            sh.turn(mut scene, mut s, draw, on) { mut _, mut _, move _ => false }
+            for event in sh.events {
+                if !hidden { std.sys.Stdio.write_out(std.bytes.of_str("$event\n")) ?? {} }
+                if !(event is .Move { x: _, y: _, mods: _, over: _ }) { s.last = "$event"; if s.last.len() > 40 { s.last = "..." } }
+                canvas_event(mut s, event)
+                scene.invalidate()
+            }
+            sh.cursor = if s.grabbed { .Grabbing } else { .Default }
+
+            if s.size != [sh.info.w, sh.info.h] || s.titlebar != sh.info.titlebar { scene.invalidate() }
+            s.size = [sh.info.w, sh.info.h]
+            s.titlebar = sh.info.titlebar
+            if !s.paused { paused_at = sh.now_ns - start }
+            canvas_draw(mut r, mut c, s, sh.info.density, paused_at.to_f64() / 1e9)
+            let texture = gfx.surface_texture(r, mut c.surface, if frame == 0 || hidden { 1000 } else { 0 })
+            let canvas = sh.picture(CANVAS, texture, c.surface.frame)
+            if canvas != s.canvas { s.canvas = canvas; scene.invalidate() }
+
+            sh.show(mut scene, s, draw, !s.paused || gfx.surface_pending(c.surface))
+            sh.canvas = node_named("canvas")
+            sh.titlebar(scene, [node_named("bar")])
+            if frame == 0 { sh.reveal_window() }
+            frame += 1
+            if hidden && frame >= frames { break }
+        }
+        if hidden { std.sys.Stdio.eprintln("saved ${sh.window.screenshot(shot)}") }
+        gfx.surface_destroy(mut c.surface)
+        sh.close()
+        gfx.offscreen_destroy(move r)
+    }
+    0
+}
+
+/// The id of a child of the root, by its key.
+fn node_named(name: str) -> ui.Id { ui.Id.root().child("root").child(name) }

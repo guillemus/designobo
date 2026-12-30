@@ -1,0 +1,487 @@
+namespace desktop
+
+// What may leave ui as it was: which events, and that a `UiStamp` changes with whatever `draw` shows. The app here has no GPU.
+
+const NO_MODS: ui.Mods = ui.Mods {}
+
+test "moving the pointer and panning the canvas leave the widgets to their stamp" {
+    let moved = shell.Event.Move { x: 1.0, y: 2.0, mods: NO_MODS, over: true }
+    let wheel = shell.Event.Wheel { x: 1.0, y: 2.0, dx: 0.0, dy: 9.0, precise: true, momentum: false, phase: .Changed, mods: NO_MODS, over: true }
+    let pinch = shell.Event.Pinch { x: 1.0, y: 2.0, amount: 0.1, phase: .Changed, mods: NO_MODS, over: true }
+    assert leaves_ui([], false, false)
+    assert leaves_ui([moved.clone(), wheel.clone(), pinch.clone()], false, false)
+    // ui paints the hover, and what the app works out from the pointer is in the stamp.
+    assert leaves_ui([.Move { x: 1.0, y: 2.0, mods: NO_MODS, over: false }], false, false)
+    // Panning holds a button, and so do drags that change what the panels say.
+    assert leaves_ui([], true, true)
+    assert leaves_ui([moved.clone(), moved.clone()], true, true)
+    assert !leaves_ui([moved.clone()], true, false)
+    assert !leaves_ui([], true, false)
+    assert !leaves_ui([.Move { x: 1.0, y: 2.0, mods: NO_MODS, over: false }], true, true)
+}
+
+test "any other event may change the widgets" {
+    let moved = shell.Event.Move { x: 1.0, y: 2.0, mods: NO_MODS, over: true }
+    let others: Vec<shell.Event> = [
+        .Wheel { x: 1.0, y: 2.0, dx: 0.0, dy: 9.0, precise: true, momentum: true, phase: .Changed, mods: NO_MODS, over: false }
+        .Pinch { x: 1.0, y: 2.0, amount: 0.1, phase: .Changed, mods: NO_MODS, over: false }
+        .Leave
+        .Down { x: 1.0, y: 2.0, button: .Left, clicks: 1, mods: NO_MODS, over: true, first_mouse: false }
+        .Up { x: 1.0, y: 2.0, button: .Left, clicks: 1, mods: NO_MODS, over: true, cancelled: false }
+        .Mods { mods: NO_MODS }
+        .Focus { on: false }
+        .Resized { w: 900.0, h: 600.0 }
+        .DragLeft
+        .PanelClosed { paths: [] }
+    ]
+    for other in others {
+        assert !leaves_ui([moved.clone(), other.clone()], false, true)
+        assert !leaves_ui([moved.clone(), other.clone()], true, true)
+    }
+    // Of a drag, only its moves.
+    assert !leaves_ui([.Wheel { x: 1.0, y: 2.0, dx: 0.0, dy: 9.0, precise: true, momentum: false, phase: .Changed, mods: NO_MODS, over: true }], true, true)
+    assert !leaves_ui([.KeyDown { key: .Escape, code: 53, mods: NO_MODS, repeat: false, taken: false }], true, true)
+}
+
+test "only gestures whose steps no widget shows leave the widgets" {
+    for kind in [core.GestureKind.Pan, core.GestureKind.Frames, core.GestureKind.Marquee] { assert on_canvas_only(kind) }
+    for kind in [core.GestureKind.None, core.GestureKind.Press, core.GestureKind.Resize, core.GestureKind.TextSelect, core.GestureKind.NoteNew] { assert !on_canvas_only(kind) }
+}
+
+/// The dashboard with three projects, or the editor on the first.
+priv fn desk_of(screen: core.Screen) -> Desk needs { db.dsql.Sqlite, embed.Assets, std.sys.Fs, std.Log, text.TextLib } fails { db.Error, db.SchemaError } {
+    let canvas = render.canvas_new(render.painter_new(gfx.Renderer {}, 2.0), 1440.0, 900.0)
+    let d = Desk { a: core.app_new(config.Config {}, db.open_at(":memory:")?, move canvas, design.Env.new(), library.FontFiles {}) }
+    d.info = shell.Info { w: 1440.0, h: 900.0 }
+    d.a.screen = screen
+    d.a.clock.time = 100.0
+    d.a.projects = [db.Project { row: db.ProjectRow { id: id, name: "Project $id", updated_at: 20000 * 86400 }, frames: 1, cover: 0, favorite: false } for id in 1i64..=3]
+    d.a.project = d.a.projects[0].row.clone()
+    d.home.board.seen = home.projects_seen(d.a.projects)
+    d.home.board.now = 20000 * 86400
+    home.board_measure(mut d.home.board, 1440.0)
+    d.panels.pill.look = .Some(panels.PILL_TRIAL)
+    d
+}
+
+/// The palette open for a while, as it finds the first of two things.
+priv fn palette_on(mut d: Desk) {
+    d.a.over.palette = true
+    d.settings.palette = settings.Palette {
+        open: true
+        opened_at: 1.0
+        items: [settings.PaletteItem { kind: .Project, label: "Shop", project: 1 }, settings.PaletteItem { kind: .Project, label: "Icons", project: 2 }]
+        shown: [0, 1]
+    }
+}
+
+/// What the last frame gives the GPU to draw, clip numbers aside.
+@derive(Eq)
+priv struct Looks {
+    words: Vec<u8>
+    /// By their bits, as some strokes keep other things in them.
+    places: Vec<[u32; 4]>
+    inks: Vec<[f32; 4]>
+    whats: Vec<u32>
+}
+
+priv fn bits_of(at: simd<f32, 4>) -> [u32; 4] {
+    let raw = at.to_array()
+    [raw[0].to_bits(), raw[1].to_bits(), raw[2].to_bits(), raw[3].to_bits()]
+}
+
+priv fn ink_of(ink: simd<f16, 4>) -> [f32; 4] {
+    let raw = ink.to_array()
+    [raw[0].to_f32(), raw[1].to_f32(), raw[2].to_f32(), raw[3].to_f32()]
+}
+
+priv fn looks_of(w: ui.Scene<Msg>) -> Looks {
+    let fb = ui.engine.FrameBuffers.new()
+    fb.ensure_for(w.slab.v.decl, w.slab.shown)
+    ui.engine.encode_gpu(w.slab.v.decl, w.slab.shown, ui.tokens.Theme.Dark, mut fb)
+    let l = Looks { words: w.slab.v.decl.bytes.clone(), places: [], inks: [], whats: [] }
+    for q in fb.quads {
+        for at in [q.rect, q.clip] { l.places.push(bits_of(at)) }
+        for ink in [q.radii, q.border, q.fill, q.second_ink, q.shadow] { l.inks.push(ink_of(ink)) }
+        l.whats.push(q.kind)
+    }
+    for r in fb.runs {
+        for at in [r.rect, r.clip] { l.places.push(bits_of(at)) }
+        for what in [r.byte_off, r.byte_len, r.size_milli.to_u32(), r.face.to_u32()] { l.whats.push(what) }
+        for i in 0..4u64 { l.whats.push(r.rgba[i].to_u32()) }
+    }
+    for s in fb.strokes {
+        for at in [s.ctrl, s.end_w] { l.places.push(bits_of(at)) }
+        for ink in [s.arc, s.ink] { l.inks.push(ink_of(ink)) }
+    }
+    for t in fb.tris { for ink in [t.ink_a, t.ink_b, t.ink_c] { l.inks.push(ink_of(ink)) } }
+    for i in fb.images {
+        for at in [i.rect, i.clip] { l.places.push(bits_of(at)) }
+        l.inks.push(ink_of(i.tint))
+        l.whats.push(i.image)
+    }
+    l
+}
+
+priv struct Rig {
+    w: ui.Scene<Msg>
+    sh: ui.FakeShell = ui.FakeShell {}
+    text: ui.OutlineText = ui.OutlineText {}
+}
+
+priv fn rig_new() -> Rig { Rig { w: ui.Scene.new<Msg>(1440.0, 900.0) } }
+
+/// Draws all of it again.
+priv fn Rig.draw_again(mut r: Rig, d: Desk) -> Looks {
+    r.w.invalidate()
+    let _ = r.w.step_with(d, mut r.sh, r.text, draw)
+    looks_of(r.w)
+}
+
+/// Moves the pointer and shows what ui does by itself.
+priv fn Rig.point(mut r: Rig, mut d: Desk, x: f32, y: f32) -> Looks {
+    r.w.input_with(mut d, .Move { x, y }, draw, { mut _d, move _, move cmds => cmds })
+    let _ = r.w.step_with(d, mut r.sh, r.text, draw)
+    looks_of(r.w)
+}
+
+/// Makes a change that shows, and wants the stamp to say so.
+priv fn shows(mut d: Desk, mut r: Rig, what: str, change: |mut Desk| -> ()) {
+    let was = ui_stamp(d)
+    let before = r.draw_again(d)
+    let steady = before == r.draw_again(d)
+    assert was.is_some() && steady
+    change(mut d)
+    let differs = r.draw_again(d) != before
+    let told = ui_stamp(d) != was
+    // Which one it was, as an assert can't say.
+    if !differs || !told { let _ = dbg(what.clone()) }
+    assert differs && told
+}
+
+test "the dashboard's stamp has what it shows" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, text.TextLib } {
+        let d = desk_of(.Dashboard)?
+        let r = rig_new()
+        shows(mut d, mut r, "a tab") { mut d => d.home.board.tab = .Themes }
+        shows(mut d, mut r, "the other tab") { mut d => d.home.board.tab = .Projects }
+        shows(mut d, mut r, "the sort") { mut d => d.a.sort = .Name }
+        shows(mut d, mut r, "another day") { mut d => d.home.board.now += 86400 }
+        shows(mut d, mut r, "a name") { mut d => d.a.projects[1].row.name = "Shop" }
+        d.home.board.seen = home.projects_seen(d.a.projects)
+        shows(mut d, mut r, "the traffic lights") { mut d => d.home.leading = 20.0 }
+        shows(mut d, mut r, "the license") { mut d => d.panels.pill.look = .Some(panels.PILL_ENDED) }
+        shows(mut d, mut r, "the plate's picture") { mut d => d.panels.pill.image = ui.ImageId { raw: 7 } }
+        shows(mut d, mut r, "a press on the plate") { mut d => d.panels.pill.press = 1.0 }
+        shows(mut d, mut r, "the banner") { mut d => d.settings.license.banner = true }
+        shows(mut d, mut r, "the update button") { mut d => d.settings.update.enabled = true }
+        shows(mut d, mut r, "an update") { mut d => d.settings.update.state = .Available }
+        shows(mut d, mut r, "a download") { mut d => d.settings.update.state = .Downloading }
+        shows(mut d, mut r, "its size") { mut d => d.settings.update.total = 200 }
+        shows(mut d, mut r, "its progress") { mut d => d.settings.update.now = 50 }
+        // A cover only shows once there's a frame for it.
+        shows(mut d, mut r, "a cover") { mut d =>
+            let _ = render.put_frame(mut d.a.c, design.Document {}, render.FrameRoot { id: "cover2" })
+        }
+        shows(mut d, mut r, "a cover's picture") { mut d =>
+            d.home.sheet.cells = [.Some(.Project(1)), .Some(.Project(2))]
+            d.home.covers = [ui.ImageId { raw: 8 }, ui.ImageId { raw: 9 }]
+        }
+        shows(mut d, mut r, "a cover's place on the sheet") { mut d => d.home.sheet.cells = [.Some(.Project(2)), .None] }
+        // A server may not say how big a download is.
+        d.settings.update.total = -1
+        // Lists read again may differ in what isn't compared here.
+        let was = ui_stamp(d)
+        d.home.board.loads += 1
+        assert was.is_some() && ui_stamp(d) != was
+        db.close(move d.a.db)?
+    }
+}
+
+test "the palette's stamp has what it shows, over the dashboard and the editor" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, text.TextLib } {
+        for screen in [core.Screen.Dashboard, core.Screen.Editor] {
+            let d = desk_of(screen)?
+            let r = rig_new()
+            shows(mut d, mut r, "the palette") { mut d => palette_on(mut d) }
+            shows(mut d, mut r, "the row under the pointer") { mut d => d.settings.palette.selected = 1 }
+            shows(mut d, mut r, "what's found") { mut d => d.settings.palette.shown = [1] }
+            shows(mut d, mut r, "what's typed") { mut d => d.settings.palette.query = "ic" }
+            shows(mut d, mut r, "nothing found") { mut d => d.settings.palette.shown = [] }
+            // It fades in: a stamp can't tell.
+            d.settings.palette.opened_at = d.a.clock.time - 0.05
+            assert ui_stamp(d) == .None
+            db.close(move d.a.db)?
+        }
+    }
+}
+
+test "only the palette's own field leaves the rest as it was" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, text.TextLib } {
+        let d = desk_of(.Dashboard)?
+        palette_on(mut d)
+        d.a.over.typing = true
+        assert ui_stamp(d) == .None
+        d.kit.edit = .Some(kit.new_edit(settings.palette_field(), "", 0, 0))
+        assert ui_stamp(d) != .None
+        d.kit.edit = .Some(kit.new_edit(ui.Id.root().child("other"), "", 0, 0))
+        assert ui_stamp(d) == .None
+
+        // What's animated, or open over the screen, runs each turn.
+        let plain = desk_of(.Welcome)?
+        assert ui_stamp(plain) == .None
+        plain.a.screen = .Dashboard
+        assert ui_stamp(plain) != .None
+        plain.a.over.dialog = true
+        assert ui_stamp(plain) == .None
+        db.close(move plain.a.db)?
+        db.close(move d.a.db)?
+    }
+}
+
+test "the perf overlay stays stamped between refreshes" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, text.TextLib } {
+        let d = desk_of(.Editor)?
+        let r = rig_new()
+        shows(mut d, mut r, "opening the perf overlay") { mut d => d.perf.visible = true }
+        let open = ui_stamp(d)
+        assert open.is_some()
+        shows(mut d, mut r, "hiding the perf overlay") { mut d => d.perf.visible = false }
+        assert ui_stamp(d) != open
+        db.close(move d.a.db)?
+    }
+}
+
+test "what the pointer lights up is the same whether the widgets are drawn again or not" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, text.TextLib } {
+        for (screen, searching) in [(core.Screen.Dashboard, false), (core.Screen.Dashboard, true), (core.Screen.Editor, false), (core.Screen.Editor, true)] {
+            let d = desk_of(screen)?
+            if searching { palette_on(mut d) }
+            // One only paints from its first frame on, as the window does; the other draws the widgets again each time.
+            let (r, again) = (rig_new(), rig_new())
+            let last = r.draw_again(d)
+            assert again.draw_again(d) == last
+            let lit: u64 = 0
+            for row in 0..23u64 {
+                for col in 0..36u64 {
+                    let (x, y) = (col.to_f32() * 40.0 + 10.0, row.to_f32() * 39.0 + 8.0)
+                    let pointed = r.point(mut d, x, y)
+                    if pointed != last { lit += 1 }
+                    let _ = again.point(mut d, x, y)
+                    assert pointed == again.draw_again(d)
+                    last = move pointed
+                }
+            }
+            // The palette's rows are the app's to light.
+            assert searching || lit > 5
+            db.close(move d.a.db)?
+        }
+    }
+}
+
+// Gestures, from the window's events to whether the widgets are drawn again.
+
+/// The editor on a page with three frames of 200 by 100, side by side from x 400 and 300 apart, as they're saved.
+priv fn desk_with_frames() -> Desk needs { core.Host } fails { db.Error, db.SchemaError, design.Error } {
+    let d = desk_of(.Editor)?
+    let made = db.project_create(mut d.a.db, "Shop")?
+    d.a.project = db.project_get(mut d.a.db, made.0)?
+    d.a.page = made.1
+    d.a.pages = db.page_list(mut d.a.db, made.0)?
+    d.a.designs = library.load_designs(mut d.a.db, d.a.env, made.0)
+    for i in 0..3u64 {
+        let at = library.new_design(mut d.a.designs, mut d.a.db, made.1, "Frame $i", 400.0 + i.to_f64() * 300.0, 300.0, library.NewDesign { styles: [("width", "200px"), ("height", "100px")].to_vec() })?
+        library.save_designs(mut d.a.designs, mut d.a.db, [at])?
+    }
+    core.page_frames(mut d.a)
+    for id in d.a.frames.clone() { core.draw_frame_as(mut d.a, id, core.frame_key(id)) }
+    // There are no fonts here, and a stamp waits for those on their way.
+    text.font_family_failed(mut d.a.c.p.text.fonts, "Funnel Display")
+    d.a.c.camera = render.Camera { zoom: 1.0 }
+    d.panels.tab = .Layers
+    d
+}
+
+/// The window's turns, without the window.
+priv struct Turns {
+    d: Desk
+    seen: UiSeen = UiSeen {}
+    rig: Rig
+    /// What's on screen: what the widgets were last drawn as.
+    shown: Looks
+}
+
+priv fn turns_new() -> Turns needs { core.Host, std.sys.Process } fails { db.Error, db.SchemaError, design.Error } {
+    let d = desk_with_frames()?
+    let rig = rig_new()
+    let shown = rig.draw_again(d)
+    let t = Turns { d: move d, rig: move rig, shown: move shown }
+    // Comes to rest.
+    for _ in 0..4 { let _ = t.turn([]) }
+    assert !t.turn([])
+    t
+}
+
+/// A turn of the loop in `turn`: whether it drew the widgets again. Whatever it did, they have to look as if it had.
+priv fn Turns.turn(mut t: Turns, events: [shell.Event]) -> bool needs { core.Host, std.sys.Process } {
+    core.clock_tick(mut t.d.a, t.d.a.clock.time + 0.016)
+    let input = input_read(mut t.d.input, events) { _, _ => false }
+    let held = t.d.input.went_down || t.d.input.down != core.Buttons {}
+    t.d.a.over.pressed = held
+    input.focused = true
+    core.canvas_input(mut t.d.a, input)
+    core.links_check(mut t.d.a)
+    player.tick(mut t.d.player, mut t.d.a, t.d.kit)
+    inspector.tick(mut t.d.inspector, mut t.d.a, mut t.d.kit)
+    panels.tick(mut t.d.panels, mut t.d.a, mut t.d.kit)
+    let ticked = ui_stamp(t.d)
+    render.layout_dirty_frames(mut t.d.a.c)
+    let drew = ui_changed(mut t.seen, t.d, move ticked, !leaves_ui(events, held, on_canvas_only(t.d.a.gesture.kind)))
+    let full = t.rig.draw_again(t.d)
+    if !drew && full != t.shown { let _ = dbg("left as they were: ${t.d.a.gesture.kind}") }
+    assert drew || full == t.shown
+    t.shown = move full
+    drew
+}
+
+priv fn down_at(x: f32, y: f32) -> shell.Event { .Down { x, y, button: .Left, clicks: 1, mods: NO_MODS, over: true, first_mouse: false } }
+
+priv fn up_at(x: f32, y: f32) -> shell.Event { .Up { x, y, button: .Left, clicks: 1, mods: NO_MODS, over: true, cancelled: false } }
+
+priv fn move_to(x: f32, y: f32) -> shell.Event { .Move { x, y, mods: NO_MODS, over: true } }
+
+/// Presses the first frame and drags it until the widgets rest.
+priv fn Turns.frame_drag(mut t: Turns) needs { core.Host, std.sys.Process } {
+    assert t.turn([down_at(500.0, 350.0)])
+    assert t.turn([move_to(510.0, 390.0)])
+    assert t.d.a.gesture.kind == .Frames
+    let _ = t.turn([move_to(511.0, 391.0)])
+}
+
+test "dragging a frame draws no widget until it's dropped" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let t = turns_new()?
+        let first = t.d.a.frames[0]
+        t.frame_drag()
+        assert t.d.a.selection == [core.frame_key(first)]
+
+        // Past what it snaps to, so the guides come and go too.
+        let gen = t.d.a.c.scene_gen
+        let guided: u64 = 0
+        for i in 0..40u64 {
+            assert !t.turn([move_to(520.0 + i.to_f32() * 2.0, 392.0 - i.to_f32() * 2.0)])
+            if t.d.a.c.editor.guides.len() > 0 { guided += 1 }
+        }
+        assert guided > 0 && guided < 40
+        assert t.d.a.c.scene_gen >= gen + 40
+        assert !t.turn([])
+
+        // Over a panel the widgets are the ones under the pointer.
+        assert t.turn([.Move { x: 100.0, y: 300.0, mods: NO_MODS, over: false }])
+        let _ = t.turn([move_to(600.0, 450.0)])
+        assert !t.turn([move_to(601.0, 460.0)])
+
+        // What isn't the drag's still shows.
+        let at = core.design_at(t.d.a, first) ?? 0
+        t.d.a.designs.frames[at].name = "Renamed"
+        render.scene_changed(mut t.d.a.c)
+        let before = t.shown.clone()
+        assert t.turn([move_to(602.0, 461.0)])
+        assert t.shown != before
+        assert !t.turn([move_to(603.0, 462.0)])
+
+        assert t.turn([up_at(603.0, 462.0)])
+        assert t.d.a.gesture.kind == .None && t.d.a.undo.len() == 1
+        // Its right side snapped to the next one's left.
+        assert t.d.a.designs.frames[core.design_at(t.d.a, first) ?? 0].x == 500.0
+        db.close(move t.d.a.db)?
+    }
+}
+
+test "Escape and another button in a drag draw the widgets at once" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let t = turns_new()?
+        t.frame_drag()
+        assert !t.turn([move_to(540.0, 420.0)])
+        assert t.turn([.Down { x: 540.0, y: 420.0, button: .Right, clicks: 1, mods: NO_MODS, over: true, first_mouse: false }])
+        let _ = t.turn([move_to(541.0, 420.0)])
+        assert !t.turn([move_to(542.0, 420.0)])
+        assert t.turn([.KeyDown { key: .Escape, code: 53, mods: NO_MODS, repeat: false, taken: false }])
+        assert t.d.a.gesture.kind == .None && t.d.a.undo.len() == 0
+        db.close(move t.d.a.db)?
+    }
+}
+
+test "a marquee draws the widgets when it selects something else" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let t = turns_new()?
+        assert t.turn([down_at(380.0, 200.0)])
+        assert t.d.a.gesture.kind == .Marquee
+        let _ = t.turn([move_to(390.0, 210.0)])
+        for i in 0..8u64 { assert !t.turn([move_to(400.0 + i.to_f32() * 5.0, 220.0 + i.to_f32() * 5.0)]) }
+        assert t.d.a.selection.len() == 0 && t.d.a.c.editor.marquee.w > 0.0
+
+        for (x, count) in [(500.0f32, 1u64), (800.0, 2), (1100.0, 3), (790.0, 2), (450.0, 1)] {
+            let before = t.shown.clone()
+            assert t.turn([move_to(x, 350.0)])
+            assert t.d.a.selection.len() == count && t.shown != before
+            assert !t.turn([move_to(x + 3.0, 352.0)])
+        }
+
+        assert t.turn([up_at(453.0, 352.0)])
+        assert t.d.a.gesture.kind == .None && t.d.a.selection.len() == 1
+        db.close(move t.d.a.db)?
+    }
+}
+
+test "a resize shows the size at every step" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let t = turns_new()?
+        assert t.turn([down_at(500.0, 350.0)])
+        assert t.turn([up_at(500.0, 350.0)])
+        assert t.turn([down_at(600.0, 400.0)])
+        assert t.d.a.gesture.kind == .Resize
+        for i in 1..6u64 {
+            let before = t.shown.clone()
+            assert t.turn([move_to(600.0 + i.to_f32() * 11.0, 400.0 + i.to_f32() * 13.0)])
+            assert t.shown != before
+        }
+
+        // The same size again lays nothing out.
+        let gen = t.d.a.c.scene_gen
+        let _ = t.turn([move_to(655.0, 465.0)])
+        assert t.d.a.c.scene_gen == gen
+        assert t.turn([up_at(655.0, 465.0)])
+        assert t.d.a.gesture.kind == .None && t.d.a.undo.len() == 1
+        db.close(move t.d.a.db)?
+    }
+}
+
+test "the editor's stamp leaves out where things are, and the dashboard's doesn't" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let d = desk_with_frames()?
+        let key = core.frame_key(d.a.frames[0])
+        render.layout_dirty_frames(mut d.a.c)
+        panels.tick(mut d.panels, mut d.a, mut d.kit)
+        let was = ui_stamp(d)
+        assert was.is_some()
+        assert render.move_frame(mut d.a.c, key, 7.0, 8.0)
+        render.marquee_set(mut d.a.c, 1.0, 1.0, 9.0, 9.0)
+        assert ui_stamp(d) == was
+        assert render.resize_frame(mut d.a.c, key, [7.0, 8.0, 210.0, 100.0])
+        assert ui_stamp(d) != was
+
+        // As many selected as before, but others.
+        d.a.selection = [key.clone()]
+        let one = ui_stamp(d)
+        d.a.selection = [core.frame_key(d.a.frames[1])]
+        assert ui_stamp(d) != one
+
+        d.a.screen = .Dashboard
+        let covers = ui_stamp(d)
+        assert covers.is_some()
+        assert render.move_frame(mut d.a.c, key, 9.0, 8.0)
+        assert ui_stamp(d) != covers
+        db.close(move d.a.db)?
+    }
+}

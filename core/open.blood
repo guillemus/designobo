@@ -1,0 +1,122 @@
+namespace core
+
+// Going to what a link or a reference names.
+
+/// Takes what `designobo open` asked for, if anything.
+pub fn open_take(mut a: App) needs { Host } { if library.open_take(mut a.db) is .Some(reference) { a.open_waiting = .Some(move reference) } }
+
+/// Goes to what was asked for, once nothing is under way that it would interrupt.
+pub fn open_asked(mut a: App) -> bool needs { Host } {
+    if a.open_waiting.is_none() || user_busy(a) { return false }
+    let reference = std.mem.take(mut a.open_waiting) ?? { return false }
+    open_reference(mut a, reference)
+    true
+}
+
+const CANT_OPEN_LINK: str = "Can't open that link"
+const NO_PROJECT: str = "That project isn't here"
+
+pub fn open_link(mut a: App, url: str) needs { Host } {
+    if library.reference_parse(url) is .Some(reference) {
+        open_reference(mut a, reference)
+        return
+    }
+
+    let scheme = "designobo://"
+    let rest = if url.starts_with(scheme) { url[scheme.len()..url.len()].clone() } else { url.clone() }
+    let mark = rest.find("?") ?? rest.len()
+    let path = rest[0..mark].clone()
+    let query = if mark < rest.len() { rest[mark + 1..rest.len()].clone() } else { "" }
+    let folder = "projects/"
+    if !path.starts_with(folder) {
+        toast(mut a, CANT_OPEN_LINK)
+        return
+    }
+    let text = path[folder.len()..path.len()].clone()
+    if text.ends_with("/") { text = text[0..text.len() - 1].clone() }
+    if text == "" || text.contains("/") {
+        toast(mut a, CANT_OPEN_LINK)
+        return
+    }
+
+    let project = project_named(mut a, text) ?? { return }
+    let ids: Vec<i64> = []
+    for param in design.split_on(query, '&') {
+        if !param.starts_with("frames=") { continue }
+        for id_text in design.split_on(param["frames=".len()..param.len()], ',') { if library.parse_int(id_text) is .Some(id) { ids.push(id) } }
+    }
+    open_frames(mut a, project, 0, ids)
+}
+
+/// The project a link gives by its id or name, or says why there's none.
+priv fn project_named(mut a: App, text: str) -> Option<i64> needs { Host } {
+    if library.parse_int(text) is .Some(id) {
+        if (try db.project_get(mut a.db, id)) is .Ok(_) { return .Some(id) }
+        toast(mut a, NO_PROJECT)
+        return .None
+    }
+
+    let decoded = library.percent_decode(text) ?? {
+        toast(mut a, CANT_OPEN_LINK)
+        return .None
+    }
+    let wanted = design.trim_text(decoded).lower()
+    let found: Vec<i64> = []
+    for project in db.project_list(mut a.db) ?? [] { if project.row.name.lower() == wanted { found.push(project.row.id) } }
+    if found.len() == 1 { return .Some(found[0]) }
+    toast(mut a, if found.len() == 0 { NO_PROJECT } else { "More than one project has that name" })
+    .None
+}
+
+/// Opens what a reference names; a layer opens its frame.
+pub fn open_reference(mut a: App, reference: library.Reference) needs { Host } {
+    let resolved = library.Reference { project: reference.project, page: reference.page, items: reference.items.clone() }
+    if (try library.reference_resolve(mut resolved, mut a.db)) is .Err(_) {
+        toast(mut a, "That isn't here")
+        return
+    }
+    if (try db.project_get(mut a.db, resolved.project)) is .Err(_) {
+        toast(mut a, NO_PROJECT)
+        return
+    }
+    let ids: Vec<i64> = []
+    for item in resolved.items { if library.reference_item_frame(item) is .Some(id) { ids.push(id) } }
+    open_frames(mut a, resolved.project, resolved.page, ids)
+}
+
+/// Opens a project on the page of the first of `ids` that is in it, or on `page`, and selects those on that
+/// page.
+pub fn open_frames(mut a: App, project: i64, page: i64, ids: Vec<i64>) needs { Host } {
+    let shown = page
+    let jump: Vec<i64> = []
+    for id in ids {
+        let place = db.frame_place(mut a.db, id) ?? { continue }
+        if place.0 != project || (jump.len() > 0 && place.1 != shown) { continue }
+        shown = place.1
+        jump.push(id)
+    }
+
+    if a.screen != .Editor || a.project.id != project {
+        open_project(mut a, project, shown)
+    } else if shown != 0 && a.page != shown {
+        open_page(mut a, shown)
+    }
+    if jump.len() == 0 { return }
+
+    nav_leave(mut a)
+    select_only(mut a, [frame_key(id) for id in jump])
+    jump_to_frames(mut a, jump)
+}
+
+/// Opens a component's page, fits the view to it and selects `node`, one of its layers or its root.
+pub fn go_to_component(mut a: App, component: i64, node: str) needs { Host } {
+    let place = db.frame_place(mut a.db, component) ?? (0, 0)
+    if place.0 == 0 || place.0 != a.project.id {
+        toast(mut a, "That component isn't here")
+        return
+    }
+    nav_leave(mut a)
+    if a.page != place.1 { open_page(mut a, place.1) }
+    select_only(mut a, [node.clone()].to_vec())
+    jump_to_frames(mut a, [component].to_vec())
+}

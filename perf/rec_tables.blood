@@ -1,0 +1,287 @@
+namespace perf
+
+// What a recording's files say, but for the report.
+
+priv const PEAK_WINDOW_MS: f64 = 1000.0
+priv const REC_SLOW: u64 = 12
+
+/// When the frame went to the screen, in ms since the start.
+priv fn frame_shown(frame: RecFrame) -> f64 { frame.time + frame.step_ms + frame.ms }
+
+priv fn frame_work(frame: RecFrame) -> f64 { frame.step_ms + frame.ms - frame.wait_ms }
+
+priv fn percent_of(part: f64, whole: f64) -> f64 { if whole <= 0.0 { 0.0 } else { part / whole * 100.0 } }
+
+/// The bigger first.
+priv fn falling(a: f64, b: f64) -> std.Ordering { if a > b { .Less } else if a < b { .Greater } else { .Equal } }
+
+@derive(Copy, Eq, Show)
+pub struct LateFrame { pub index: u64, pub interval: f64 }
+
+/// Frames in a run of input or camera motion, by how long after the frame before they reached the screen, longest
+/// first. An interaction's run ends with settle frames that aren't active, so the pause before the next one isn't
+/// counted.
+pub fn late_frames(r: Recording) -> Vec<LateFrame> {
+    let frames = r.session.frames
+    let found: Vec<LateFrame> = []
+    for i in 1..std.num.max(frames.len(), 1) {
+        if !frames[i].active || !frames[i - 1].active { continue }
+        found.push(LateFrame { index: i, interval: frame_shown(frames[i]) - frame_shown(frames[i - 1]) })
+    }
+    found.sort_by({ a, b => falling(a.interval, b.interval) })
+    found
+}
+
+/// The frames with the most work, most first.
+priv fn slowest(r: Recording) -> Vec<u64> {
+    let ranked: Vec<(u64, f64)> = []
+    for i in 0..r.session.frames.len() { ranked.push((i, frame_work(r.session.frames[i]))) }
+    ranked.sort_by({ a, b => falling(a.1, b.1) })
+    [ranked[i].0 for i in 0..std.num.min(ranked.len(), REC_SLOW)]
+}
+
+/// The GPU time each process used in a while.
+priv struct GpuWindow {
+    ms: f64 = 0.0
+    own_ms: f64 = 0.0
+    other_ms: f64 = 0.0
+    by_pid: Map<i32, f64> = Map.new()
+}
+
+/// Of the samples that overlap from_ms..to_ms.
+priv fn gpu_window(r: Recording, from_ms: f64, to_ms: f64) -> GpuWindow {
+    let window = GpuWindow {}
+    for i in 1..std.num.max(r.samples.len(), 1) {
+        let before = r.samples[i - 1]
+        let sample = r.samples[i]
+        if sample.time <= from_ms || before.time >= to_ms { continue }
+        window.ms += sample.time - before.time
+        for client in sample.clients {
+            for earlier in before.clients {
+                if earlier.pid != client.pid || client.gpu_ns < earlier.gpu_ns { continue }
+                let used = (client.gpu_ns - earlier.gpu_ns).to_f64() / 1e6
+                window.by_pid.insert(client.pid, (window.by_pid.get(client.pid) ?? 0.0) + used)
+                if client.pid == r.session.pid { window.own_ms += used } else { window.other_ms += used }
+            }
+        }
+    }
+    window
+}
+
+/// The GPU's busiest user but for this app, and its time.
+priv fn busiest_other(r: Recording, window: GpuWindow) -> (str, f64) {
+    let found: Option<i32> = .None
+    let ms: f64 = 0.0
+    for (pid, used) in window.by_pid.entries() {
+        if pid == r.session.pid || used <= ms { continue }
+        found = .Some(pid)
+        ms = used
+    }
+    if found is .Some(pid) { (gpu_name(r, pid), ms) } else { ("", 0.0) }
+}
+
+priv fn gpu_name(r: Recording, pid: i32) -> str {
+    if pid == r.session.pid { return "Designobo (this app)" }
+    "${r.gpu_names.get(pid) ?? "?"} ($pid)"
+}
+
+priv fn thread_name(r: Recording, id: u64) -> str { r.names.get(id) ?? "thread $id" }
+
+/// The columns scene_mb and cache_mb are empty: they would have to be counted, which takes too long for every frame.
+pub fn frames_table(r: Recording) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("t_ms\tvideo_s\tinterval_ms\tactive\tstep_ms\tframe_ms\twork_ms\twait_ms\tscreen\tmouse_x\tmouse_y\tdown\tnodes_visited\tinstances\tdraw_calls\tglyphs_drawn\tglyphs_vector\tglyphs_rastered\tsvgs_rastered\traster_px\traster_us\tflush_us\tframes\tnodes\ttext_nodes\tscene_mb\tcache_mb\timage_mb\timages_evicted\tatlas_pages\tsvg_pages\n")
+    let frames = r.session.frames
+    for i in 0..frames.len() {
+        let f = frames[i]
+        let interval = if i > 0 { frame_shown(f) - frame_shown(frames[i - 1]) } else { 0.0 }
+        out.push_str("${fixed(f.time, 2)}\t${fixed(frame_shown(f) / 1000.0, 3)}\t${fixed(interval, 2)}\t${bit(f.active)}\t${fixed(f.step_ms, 3)}\t${fixed(f.ms, 3)}\t${fixed(frame_work(f), 3)}\t${fixed(f.wait_ms, 3)}")
+        out.push_str("\t${f.screen}\t${fixed(f.mouse[0].to_f64(), 0)}\t${fixed(f.mouse[1].to_f64(), 0)}\t${bit(f.down)}")
+        let s = f.stats
+        for count in [s.nodes_visited, s.instances, s.draw_calls, s.glyphs_drawn, s.glyphs_vector, s.glyphs_rastered, s.svgs_rastered, s.raster_px, s.raster_us, s.flush_us, f.scene.frames, f.scene.nodes, f.scene.texts] { out.push_str("\t$count") }
+        out.push_str("\t\t\t${fixed(megabytes(f.scene.image_bytes), 1)}\t${f.scene.images_evicted}\t${f.scene.atlas_pages}\t${f.scene.svg_pages}\n")
+    }
+    out.finish()
+}
+
+pub fn input_text(input: RecInput) -> str {
+    match input.kind {
+        .Key | .Text | .Nav | .Screen => input.text.clone()
+        .Click => "${input.value[0].to_u64()} click(s)"
+        .Wheel => "dx ${fixed(input.value[0], 1)} dy ${fixed(input.value[1], 1)}"
+        .Pinch => "scale ${fixed(input.value[0], 3)}"
+        .Resize => "${fixed(input.value[0], 0)}x${fixed(input.value[1], 0)}"
+        .Release | .RightClick | .MiddleClick => ""
+    }
+}
+
+/// As the recordings name them.
+priv fn input_name(kind: InputKind) -> str {
+    match kind {
+        .Key => "Key"
+        .Text => "Text"
+        .Click => "Click"
+        .Release => "Release"
+        .RightClick => "Right_Click"
+        .MiddleClick => "Middle_Click"
+        .Nav => "Nav"
+        .Wheel => "Wheel"
+        .Pinch => "Pinch"
+        .Resize => "Resize"
+        .Screen => "Screen"
+    }
+}
+
+pub fn inputs_table(r: Recording) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("t_ms\tvideo_s\tkind\tdetail\tx\ty\n")
+    for input in r.session.inputs {
+        out.push_str("${fixed(input.time, 2)}\t${fixed(input.time / 1000.0, 3)}\t${input_name(input.kind)}\t${input_text(input)}\t${fixed(input.position[0].to_f64(), 0)}\t${fixed(input.position[1].to_f64(), 0)}\n")
+    }
+    out.finish()
+}
+
+priv struct ThreadTotal {
+    id: u64
+    first: u64
+    last: u64
+    /// The most of a core it took over a second, in percent.
+    peak: f64 = 0.0
+}
+
+priv fn thread_cpu(sample: RecSample, id: u64) -> Option<u64> {
+    for thread in sample.threads { if thread.id == id { return .Some(thread.cpu_ns) } }
+    .None
+}
+
+/// The first sample of the second that ends at a sample.
+priv fn window_start(samples: [RecSample], at: u64) -> u64 {
+    let start = at
+    while start > 0 && samples[at].time - samples[start - 1].time <= PEAK_WINDOW_MS { start -= 1 }
+    start
+}
+
+/// Each thread's CPU time, most first.
+priv fn thread_totals(r: Recording) -> Vec<ThreadTotal> {
+    let totals: Vec<ThreadTotal> = []
+    for i in 0..r.samples.len() {
+        let start = window_start(r.samples, i)
+        for thread in r.samples[i].threads {
+            let at = totals.find_index({ total => total.id == thread.id }) ?? totals.len()
+            if at == totals.len() { totals.push(ThreadTotal { id: thread.id, first: thread.cpu_ns, last: thread.cpu_ns }) }
+            totals[at].last = thread.cpu_ns
+            if start == i { continue }
+            let earlier = thread_cpu(r.samples[start], thread.id) ?? { continue }
+            let percent = thread.cpu_ns.saturating_sub(earlier).to_f64() / 1e4 / (r.samples[i].time - r.samples[start].time)
+            totals[at].peak = totals[at].peak.max(percent)
+        }
+    }
+    totals.sort_by({ a, b => falling((a.last - a.first).to_f64(), (b.last - b.first).to_f64()) })
+    totals
+}
+
+/// The process's CPU time between two samples, in percent of a core.
+priv fn cpu_percent(from: RecSample, to: RecSample) -> f64 { (to.cpu_us - from.cpu_us).to_f64() / 10.0 / (to.time - from.time) }
+
+pub fn resources_table(r: Recording) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("t_ms\tfootprint_mb\tcpu_pct\tmetal_mb\tgpu_device_pct\tgpu_renderer_pct\tgpu_tiler_pct\tgpu_system_mem_mb\tdesignobo_gpu_ms\tother_gpu_ms\tbusiest_other\tbusiest_other_gpu_ms\n")
+    for i in 0..r.samples.len() {
+        let s = r.samples[i]
+        let cpu = if i > 0 { cpu_percent(r.samples[i - 1], s) } else { 0.0 }
+        let window = if i > 0 { gpu_window(r, r.samples[i - 1].time + 0.001, s.time) } else { GpuWindow {} }
+        let other = busiest_other(r, window)
+        out.push_str("${fixed(s.time, 1)}\t${fixed(megabytes(s.footprint), 1)}\t${fixed(cpu, 1)}\t${fixed(megabytes(s.metal), 1)}\t${s.gpu[0]}\t${s.gpu[1]}\t${s.gpu[2]}\t${fixed(megabytes(s.gpu_mem), 0)}")
+        out.push_str("\t${fixed(window.own_ms, 2)}\t${fixed(window.other_ms, 2)}\t${other.0}\t${fixed(other.1, 2)}\n")
+    }
+    out.finish()
+}
+
+pub fn threads_table(r: Recording) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("t_ms")
+    let busy: Vec<u64> = [total.id for total in thread_totals(r) if total.last - total.first >= 1_000_000]
+    for id in busy { out.push_str("\t${thread_name(r, id)}") }
+    out.push_str("\n")
+    for i in 1..std.num.max(r.samples.len(), 1) {
+        let before = r.samples[i - 1]
+        let sample = r.samples[i]
+        out.push_str(fixed(sample.time, 1))
+        for id in busy {
+            let earlier = thread_cpu(before, id) ?? 0
+            let now = thread_cpu(sample, id) ?? 0
+            let percent = if earlier > 0 && now >= earlier { (now - earlier).to_f64() / 1e4 / (sample.time - before.time) } else { 0.0 }
+            out.push_str("\t${fixed(percent, 1)}")
+        }
+        out.push_str("\n")
+    }
+    out.finish()
+}
+
+pub fn json_str(text: str) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("\"")
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\"")
+            '\\' => out.push_str("\\\\")
+            '\n' => out.push_str("\\n")
+            '\t' => out.push_str("\\t")
+            _ => if c < ' ' { out.push_str(" ") } else { out.push_char(c) }
+        }
+    }
+    out.push_str("\"")
+    out.finish()
+}
+
+priv fn us(ms: f64) -> str { fixed(ms * 1000.0, 3) }
+
+/// For ui.perfetto.dev and chrome://tracing.
+pub fn trace_json(r: Recording) -> str {
+    let events: Vec<str> = []
+    let start = r.session.start_ns
+    for track in r.zones {
+        events.push("{\"ph\":\"M\",\"name\":\"thread_name\",\"pid\":1,\"tid\":${track.thread_id},\"args\":{\"name\":${json_str(thread_name(r, track.thread_id))}}}")
+        for event in track.events {
+            if event.start < start { continue }
+            events.push("{\"ph\":\"X\",\"name\":${json_str(event.name)},\"pid\":1,\"tid\":${track.thread_id},\"ts\":${fixed((event.start - start).to_f64() / 1000.0, 3)},\"dur\":${fixed(event.duration.to_f64() / 1000.0, 3)}}")
+        }
+    }
+    for f in r.session.frames { events.push("{\"ph\":\"C\",\"name\":\"frame work ms\",\"pid\":1,\"ts\":${us(f.time)},\"args\":{\"work\":${fixed(frame_work(f), 3)},\"wait\":${fixed(f.wait_ms, 3)}}}") }
+    for i in 0..r.samples.len() {
+        let s = r.samples[i]
+        events.push("{\"ph\":\"C\",\"name\":\"memory MB\",\"pid\":1,\"ts\":${us(s.time)},\"args\":{\"footprint\":${fixed(megabytes(s.footprint), 1)},\"metal\":${fixed(megabytes(s.metal), 1)}}}")
+        events.push("{\"ph\":\"C\",\"name\":\"gpu %\",\"pid\":1,\"ts\":${us(s.time)},\"args\":{\"device\":${s.gpu[0]},\"renderer\":${s.gpu[1]},\"tiler\":${s.gpu[2]}}}")
+        if i == 0 { continue }
+        let window = gpu_window(r, r.samples[i - 1].time + 0.001, s.time)
+        events.push("{\"ph\":\"C\",\"name\":\"gpu ms by process\",\"pid\":1,\"ts\":${us(s.time)},\"args\":{\"designobo\":${fixed(window.own_ms, 2)},\"others\":${fixed(window.other_ms, 2)}}}")
+        events.push("{\"ph\":\"C\",\"name\":\"process cpu %\",\"pid\":1,\"ts\":${us(s.time)},\"args\":{\"cpu\":${fixed(cpu_percent(r.samples[i - 1], s), 1)}}}")
+    }
+    for input in r.session.inputs {
+        events.push("{\"ph\":\"i\",\"s\":\"g\",\"name\":${json_str("${input_name(input.kind)} ${input_text(input)}")},\"pid\":1,\"tid\":${r.session.main_thread},\"ts\":${us(input.time)}}")
+    }
+    "{\"displayTimeUnit\":\"ms\",\"traceEvents\":[\n${std.text.join(events, ",\n")}\n]}\n"
+}
+
+/// The line of the start with the same names; 0 without one.
+priv fn mem_before(r: Recording, line: render.MemLine) -> u64 {
+    for before in r.session.mem_start { if before.area == line.area && before.name == line.name { return before.bytes } }
+    0
+}
+
+priv fn left(text: str, width: u64) -> str { "$text${" ".repeat(width.saturating_sub(text.len()))}" }
+
+priv fn right(text: str, width: u64) -> str { "${" ".repeat(width.saturating_sub(text.len()))}$text" }
+
+pub fn memory_table(r: Recording) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("${left("area", 9)} ${left("what", 28)} ${right("start MB", 10)} ${right("end MB", 10)} ${right("delta MB", 10)} ${right("count", 9)}\n")
+    for line in r.session.mem_end {
+        let before = megabytes(mem_before(r, line))
+        let after = megabytes(line.bytes)
+        let delta = fixed(after - before, 1)
+        if !delta.starts_with("-") { delta = "+$delta" }
+        out.push_str("${left(line.area, 9)} ${left(line.name, 28)} ${right(fixed(before, 1), 10)} ${right(fixed(after, 1), 10)} ${right(delta, 10)} ${right("${line.count}", 9)}\n")
+    }
+    out.finish()
+}

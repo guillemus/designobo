@@ -1,0 +1,110 @@
+namespace core
+
+// The keys and the input method of the text edited on the canvas.
+
+priv const CARET_BLINK_S: f64 = 1.0
+priv const CARET_ON_S: f64 = 0.6
+priv const CARET_WAKE_S: f64 = 0.25
+
+fn text_edit_keys(mut a: App, input: CanvasInput) needs { Host } {
+    if input.focused && !render.text_edit_composing(a.c) {
+        for key in input.keys {
+            if !a.c.text_edit.active { break }
+            if text_edit_key(mut a, key) { a.clock.caret_time = a.clock.time }
+        }
+    }
+    if !a.c.text_edit.active { return }
+
+    // Once a shortcut has put other characters than the typed ones, later ranges are off.
+    let ranges_hold = true
+    let bracket_typed = false
+    for typed in input.typed {
+        match typed {
+            .Insert { text, from, to } => {
+                if ranges_hold { render.text_edit_select(mut a.c, from, to) }
+                type_text(mut a, text, true)
+                bracket_typed = text.ends_with("[")
+                ranges_hold = ranges_hold && a.c.text_edit.caret == from + text.len()
+            },
+            .Mark { text, from, to, selected } => { render.text_edit_mark(mut a.c, text, from, to, selected) },
+            .Unmark => render.text_edit_unmark(mut a.c),
+        }
+        a.clock.caret_time = a.clock.time
+    }
+    if a.gesture.kind == .TextSelect { a.clock.caret_time = a.clock.time }
+
+    if bracket_typed { link_pick_typed(mut a) }
+    text_session_step(mut a, a.gesture.kind != .None)
+
+    // Scripted runs keep the caret on, so idle settles and shots are the same each time.
+    if a.caret_steady {
+        render.text_edit_blink(mut a.c, true)
+        return
+    }
+    render.text_edit_blink(mut a.c, (a.clock.time - a.clock.caret_time) % CARET_BLINK_S < CARET_ON_S)
+    wake_in(mut a, CARET_WAKE_S)
+}
+
+/// Puts text where the caret is, as far as a text holds it.
+pub fn type_text(mut a: App, text: str, typed: bool = false) needs { Host } {
+    let cleaned = clean_text(text)
+    let (from, to) = edit_range(a)
+    let used = a.c.text_edit.text.len() - (to - from)
+    let room = if used >= design.MAX_TEXT_BYTES { 0 } else { design.MAX_TEXT_BYTES - used }
+    if cleaned.len() > room {
+        toast(mut a, "A text holds at most 16 KB")
+        let bytes: [u8] = cleaned
+        while room > 0 && (bytes[room] & 0xc0) == 0x80 { room -= 1 }
+        cleaned = cleaned[0..room].clone()
+    }
+    if cleaned != "" { render.text_edit_insert(mut a.c, cleaned, typed) }
+}
+
+/// A key for the edited text; false when it isn't one.
+priv fn text_edit_key(mut a: App, key: Shortcut) -> bool needs { Host } {
+    let mods = key.mods
+    let shift = mods.shift
+    let moving = Mods { cmd: mods.cmd, alt: mods.alt, ctrl: mods.ctrl }
+    match key.key {
+        .Escape => {
+            let id = a.c.text_edit.id.clone()
+            end_text_edit(mut a)
+            select_only(mut a, [id])
+            prune_selection(mut a)
+        },
+        .Enter => {
+            if mods == CMD { end_text_edit(mut a) } else if mods == NO_MODS || mods == SHIFT {
+                if a.c.text_edit.text.len() >= design.MAX_TEXT_BYTES { type_text(mut a, "\n") } else { render.text_edit_newline(mut a.c, mods == SHIFT) }
+            } else { return false }
+        },
+        .Backspace => render.text_edit_delete(mut a.c, if moving == ALT { .WordBack } else if moving == CMD { .LineBack } else { .Back }),
+        .Delete => render.text_edit_delete(mut a.c, if moving == ALT { .WordForward } else { .Forward }),
+        .Left => render.text_edit_move(mut a.c, if moving == ALT { .WordLeft } else if moving == CMD { .LineStart } else { .Left }, shift),
+        .Right => render.text_edit_move(mut a.c, if moving == ALT { .WordRight } else if moving == CMD { .LineEnd } else { .Right }, shift),
+        .Up => render.text_edit_move(mut a.c, if moving == CMD { .TextStart } else { .Up }, shift),
+        .Down => render.text_edit_move(mut a.c, if moving == CMD { .TextEnd } else { .Down }, shift),
+        .Z => { if mods == CMD { render.text_edit_undo(mut a.c) } else if mods == CMD_SHIFT { render.text_edit_redo(mut a.c) } else { return false } },
+        .C => {
+            if mods != CMD { return false }
+            ask(mut a, .Copy(render.text_edit_selection(a.c)))
+        },
+        .X => {
+            if mods != CMD { return false }
+            ask(mut a, .Copy(render.text_edit_selection(a.c)))
+            render.text_edit_delete(mut a.c, .Back)
+        },
+        .V => { if mods == CMD { ask(mut a, .Paste) } else { return false } },
+        .A => { if mods == CMD { render.text_edit_select_all(mut a.c) } else { return false } },
+        .B => { if mods == CMD { render.text_edit_mark_toggle(mut a.c, .Bold) } else { return false } },
+        .I => { if mods == CMD { render.text_edit_mark_toggle(mut a.c, .Italic) } else { return false } },
+        .U => { if mods == CMD_SHIFT { link_pick_selection(mut a) } else { return false } },
+        .N0 => { if mods == CMD_ALT { render.text_edit_heading(mut a.c, 0) } else { return false } },
+        .N1 => { if mods == CMD_ALT { render.text_edit_heading(mut a.c, 1) } else { return false } },
+        .N2 => { if mods == CMD_ALT { render.text_edit_heading(mut a.c, 2) } else { return false } },
+        .N3 => { if mods == CMD_ALT { render.text_edit_heading(mut a.c, 3) } else { return false } },
+        .N7 => { if mods == CMD_SHIFT { render.text_edit_list(mut a.c, true) } else { return false } },
+        .N8 => { if mods == CMD_SHIFT { render.text_edit_list(mut a.c, false) } else { return false } },
+        _ => { return false },
+    }
+    true
+}

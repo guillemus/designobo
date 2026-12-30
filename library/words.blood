@@ -1,0 +1,161 @@
+namespace library
+
+// Numbers and names in messages.
+
+/// What the calls that read and write the database, files, images and videos need.
+pub bundle Data = { db.dsql.Sqlite, embed.Assets, std.Log, std.sys.Clock, std.sys.Fs, std.sys.Net, media.ImageIo, movie.AvFoundation }
+
+priv const MAX_SHORT_NAME: u64 = 60
+
+/// A failure with only a message, as the document edits have.
+pub fn failure(message: str) -> design.Error { design.Error { message: message.clone() } }
+
+/// The first line of SQLite's message for the last failure, the one without the SQL.
+pub fn cli_db_error(c: db.Conn, error: db.Error) -> str needs { db.Sql } {
+    let line = db.error_message(c).lines()
+    if line.len() > 0 { return line[0].clone() }
+    "db: ${error_name(error)}"
+}
+
+/// What a failed lookup means: `missing` when there's no such row, else what went wrong.
+pub fn lookup_error(c: db.Conn, error: db.Error, missing: str) -> design.Error needs { db.Sql } {
+    if error == .NoRows { failure(missing) } else { failure(cli_db_error(c, error)) }
+}
+
+/// An error's name in messages.
+pub fn error_name(error: db.Error) -> str {
+    match error {
+        .NoRows => "No_Rows",
+        .Unique => "Unique",
+        .ForeignKey => "Foreign_Key",
+        .Constraint => "Constraint",
+        .Sql => "Sql",
+        .Scan => "Scan",
+        .Busy => "Busy",
+        .ReadOnly => "Read_Only",
+        .Full => "Full",
+        .Io => "Io",
+        .Corrupt => "Corrupt",
+        .NoMemory => "No_Memory",
+        .Other => "Other",
+    }
+}
+
+/// The name messages give why a file can't be read.
+pub fn io_error_name(error: std.sys.IoError) -> str {
+    if error.path == "" { return "Invalid_Path" }
+    match error.kind {
+        .NotFound => "Not_Exist",
+        .Denied => "Permission_Denied",
+        .Exists => "Exist",
+        .NotDir => "ENOTDIR",
+        .IsDir => "Is_Dir",
+        .Invalid => "EINVAL",
+        .NotEmpty => "ENOTEMPTY",
+        .TimedOut => "Timeout",
+        .BrokenPipe => "Broken_Pipe",
+        kind => kind.message(),
+    }
+}
+
+/// A frame's name in messages: a note's is all its text.
+pub fn short_name(name: str) -> str {
+    let out: str = ""
+    let count: u64 = 0
+    for c in name.chars() {
+        if count == MAX_SHORT_NAME { return "$out…" }
+        out.push_char(c)
+        count += 1
+    }
+    out
+}
+
+/// A number with an exponent past six digits.
+pub fn float_text(v: f64) -> str {
+    if v.is_nan() { return "NaN" }
+    if v.is_infinite() { return if v > 0.0 { "+Inf" } else { "-Inf" } }
+
+    let plain = design.css_format_float(v)
+    let sign = if v < 0.0 { "-" } else { "" }
+    let digits = plain.replace("-", "")
+    let point = digits.find(".") ?? digits.len()
+    let bare = digits.replace(".", "")
+    let first: u64 = 0
+    let b: [u8] = bare
+    while first < b.len() && b[first] == '0' { first += 1 }
+    if first == b.len() { return plain }
+
+    let exponent = point.to_i64() - first.to_i64() - 1
+    if exponent >= -4 && exponent < FLOAT_PLAIN_DIGITS { return plain }
+
+    let end = b.len()
+    while end > first + 1 && b[end - 1] == '0' { end -= 1 }
+    let rest = bare[first + 1..end].clone()
+    let shown = exponent.abs()
+    "$sign${bare[first..first + 1]}${if rest == "" { "" } else { ".$rest" }}e${if exponent < 0 { "-" } else { "+" }}${if shown < 10 { "0" } else { "" }}$shown"
+}
+
+priv const FLOAT_PLAIN_DIGITS: i64 = 21
+
+/// A decimal number, _ between its digits allowed. None unless it's all of `text`.
+pub fn parse_id(text: str) -> Option<i64> { parse_digits(text, 0, 10) }
+
+pub fn parse_hex(text: str) -> Option<i64> { parse_digits(text, 0, 16) }
+
+/// A number that may also start with 0x, 0o, 0b, 0d or 0z.
+pub fn parse_int(text: str) -> Option<i64> {
+    let b: [u8] = text
+    let sign: u64 = if b.len() > 1 && (b[0] == '-' || b[0] == '+') { 1 } else { 0 }
+    if b.len() - sign > 2 && b[sign] == '0' {
+        let base: i64 = match b[sign + 1] {
+            'b' => 2,
+            'o' => 8,
+            'd' => 10,
+            'z' => 12,
+            'x' => 16,
+            _ => 0,
+        }
+        if base > 0 { return parse_digits(text, 2, base) }
+    }
+    parse_digits(text, 0, 10)
+}
+
+/// The digits after a sign and `prefix` more bytes.
+priv fn parse_digits(text: str, prefix: u64, base: i64) -> Option<i64> {
+    let b: [u8] = text
+    let signed = b.len() > 1 && (b[0] == '-' || b[0] == '+')
+    let start = prefix + if signed { 1 } else { 0 }
+    let value: i64 = 0
+    let digits: u64 = 0
+    for i in start..b.len() {
+        if b[i] == '_' { continue }
+        let digit = digit_value(b[i])
+        if digit >= base || value > (std.i64.MAX - digit) / base { return .None }
+        value = value * base + digit
+        digits += 1
+    }
+    if digits == 0 { return .None }
+    .Some(if signed && b[0] == '-' { -value } else { value })
+}
+
+priv fn digit_value(c: u8) -> i64 {
+    if c >= '0' && c <= '9' { return (c - '0').to_i64() }
+    if c >= 'a' && c <= 'f' { return (c - 'a').to_i64() + 10 }
+    if c >= 'A' && c <= 'F' { return (c - 'A').to_i64() + 10 }
+    99
+}
+
+priv const SECONDS_PER_MINUTE: i64 = 60
+priv const SECONDS_PER_HOUR: i64 = 3600
+priv const SECONDS_PER_DAY: i64 = 86400
+priv const DAYS_PER_MONTH: i64 = 30
+
+pub fn time_ago(unix_time: i64) -> str needs { std.sys.Clock } { ago(db.now_unix() - unix_time) }
+
+priv fn ago(elapsed: i64) -> str {
+    if elapsed < SECONDS_PER_MINUTE { return "just now" }
+    if elapsed < SECONDS_PER_HOUR { return "${elapsed / SECONDS_PER_MINUTE}m ago" }
+    if elapsed < SECONDS_PER_DAY { return "${elapsed / SECONDS_PER_HOUR}h ago" }
+    if elapsed < SECONDS_PER_DAY * DAYS_PER_MONTH { return "${elapsed / SECONDS_PER_DAY}d ago" }
+    "${elapsed / (SECONDS_PER_DAY * DAYS_PER_MONTH)}mo ago"
+}

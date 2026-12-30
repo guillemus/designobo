@@ -1,0 +1,370 @@
+namespace css
+
+// A fixture drawn with the app's renderer, off screen, and compared with what Chrome drew.
+
+/// Device px per CSS px: what a retina screen shows, where 1px edges matter.
+priv const SCALE: u64 = 2
+priv const SETTLE_MAX_S: f64 = 8.0
+priv const BUNDLED: [str; 4] = ["InterVariable", "InterVariable-Italic", "NotoColorEmoji-COLRv1", "FunnelDisplay-Variable"]
+priv const FIRST_COMPONENT_FILE: i64 = 100
+
+priv struct Stage {
+    c: render.Canvas
+    env: design.Env
+    /// The way to the repo's root, which every path starts from.
+    root: str
+    fonts: Vec<std.bytes.Bytes>
+    /// The files of the other families, whose ids follow the bundled ones'.
+    files: Vec<str> = []
+    target: u32 = 0
+    size: [u64; 2] = [0, 0]
+    now: f64 = 1000.0
+}
+
+/// What drawing a fixture gave, or why it couldn't be compared.
+priv struct Drawn {
+    known: Known = Known {}
+    report: Vec<str> = []
+    canvas: pagemap.Pixels = pagemap.Pixels {}
+    chrome: pagemap.Pixels = pagemap.Pixels {}
+    diff: pagemap.Pixels = pagemap.Pixels {}
+    error: str = ""
+}
+
+priv fn stage_open(root: str) -> Option<Stage> needs { Mac } fails { std.sys.IoError } {
+    let env = design.Env.new()
+    for file in std.sys.Fs.list("${root}$HERE/assets")? {
+        let bytes = asset_bytes(root, "/assets/${file.name}") ?? { continue }
+        let probed = media.image_probe(bytes.view_of()) ?? { continue }
+        env.images.insert("/assets/${file.name}", design.Dimensions { w: probed.size[0].to_f64(), h: probed.size[1].to_f64() })
+    }
+    let fonts: Vec<std.bytes.Bytes> = []
+    for name in BUNDLED { fonts.push(std.sys.Fs.read_regular_bounded("${root}assets/fonts/${name}.ttf", FILE_MAX)?) }
+    let renderer = gfx.offscreen_init() ?? { return .None }
+    let c = render.canvas_new(render.painter_new(move renderer, SCALE.to_f32()), 64.0, 64.0)
+    c.options = render.CanvasOptions { hide_labels: true, hide_highlights: true, readonly: true }
+    c.p.background = design.Color { r: 255, g: 255, b: 255, a: 255 }
+    // Chrome snaps to whole CSS px where the 2x screen is emulated, as in chrome.mjs.
+    c.p.edge_density = 1.0
+    .Some(Stage { c: move c, env: move env, root: root.clone(), fonts: move fonts })
+}
+
+/// A test image, an SVG file as the markup the app keeps of it.
+priv fn asset_bytes(root: str, url: str) -> Option<std.bytes.Bytes> needs { std.sys.Fs } {
+    if !url.starts_with("/assets/") { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded("${root}$HERE$url", FILE_MAX) ?? { return .None }
+    if design.svg_file_markup(bytes.view_of()) is .Some(read) { 
+        let markup: Vec<u8> = []
+        markup.append_copy(std.bytes.of_str(read.0))
+        return .Some(std.bytes.Bytes.from_vec(move markup))
+     }
+    .Some(move bytes)
+}
+
+/// The file chrome.mjs downloaded for a family, the nearest weight as the app does.
+priv fn family_file(mut s: Stage, request: text.FontRequest) -> text.FamilyFile needs { std.sys.Fs } {
+    let styles: Vec<str> = if request.italic { ["i", "n"] } else { ["n"] }
+    let near = (request.weight.to_i64() + 50) / 100 * 100
+    for i in 0..styles.len() {
+        for step in 0..9i64 {
+            for sign in [-1i64, 1] {
+                let path = "${s.root}$FONTS_DIR/${request.family}-${near + sign * step * 100}-${styles[i]}.ttf"
+                if (try std.sys.Fs.lstat(path)) is .Err(_) { continue }
+                let at = s.files.find_index({ known => known == path }) ?? s.files.len()
+                if at == s.files.len() { s.files.push(path) }
+                return .File { id: (BUNDLED.len() + at).to_u32(), synth_italic: request.italic && i == 1 }
+            }
+        }
+    }
+    .Unknown
+}
+
+/// Answers what the renderer asked for; whether it had.
+priv fn stage_poll(mut s: Stage) -> bool needs { Mac } {
+    let arrived = false
+    while s.c.p.text.fonts.style_requests.len() > 0 || s.c.p.text.fonts.file_requests.len() > 0 {
+        arrived = true
+        for request in std.mem.take(mut s.c.p.text.fonts.style_requests) {
+            let source: Option<text.FamilyFile> = if text.family_has_source(request.family) { .Some(family_file(mut s, request)) } else { .None }
+            text.on_font_style(mut s.c.p.text.fonts, request.style, text.families_resolve(request, source) ?? [])
+        }
+        for file in std.mem.take(mut s.c.p.text.fonts.file_requests) {
+            let bytes = if file < BUNDLED.len() { s.fonts[file].clone() } else { std.sys.Fs.read_regular_bounded(s.files[file - BUNDLED.len()], FILE_MAX) ?? std.bytes.Bytes.from_vec([]) }
+            let _ = text.on_font_file(mut s.c.p.text.fonts, file, bytes.view_of())
+        }
+    }
+    for job in std.mem.take(mut s.c.p.images.cache.loads) {
+        arrived = true
+        let decoded = media.Decoded {}
+        if asset_bytes(s.root, job.src) is .Some(bytes) { decoded = media.image_decode(bytes.view_of(), job.max_px, true) ?? media.Decoded {} }
+        decoded.image = job.image
+        decoded.ticket = job.ticket
+        let _ = render.image_arrive(mut s.c.p, decoded)
+    }
+    if arrived {
+        render.layout_dirty_frames(mut s.c)
+        render.scene_moved(mut s.c)
+    }
+    arrived
+}
+
+/// Draws the frame alone at the top left until nothing more loads or rasterises, then reads its pixels back.
+priv fn shoot(mut s: Stage, w: u64, h: u64) -> Option<pagemap.Pixels> needs { Mac } {
+    s.c.css_w = w.to_f32()
+    s.c.css_h = h.to_f32()
+    render.camera_set_view(mut s.c, 0.0, 0.0, 1.0)
+    let size: [u64; 2] = [w * SCALE, h * SCALE]
+    if size != s.size {
+        if s.target != 0 { gfx.texture_destroy(mut s.c.p.gpu, s.target) }
+        s.target = gfx.target_create(mut s.c.p.gpu, size[0], size[1])
+        s.size = size
+    }
+    let started = gfx.real_ms()
+    let frames: u64 = 0
+    while true {
+        // Animations and waits go by at once.
+        s.now += 16.0
+        render.clock_set(mut s.c, s.now)
+        let arrived = stage_poll(mut s)
+        render.canvas_begin(mut s.c)
+        gfx.offscreen_frame(mut s.c.p.gpu)
+        let back = s.c.p.background
+        render.draw_begin(mut s.c, s.target, .Some(back))
+        render.scene_push(mut s.c)
+        let settled = render.draw_mark(s.c).is_some()
+        render.draw_end(mut s.c)
+        gfx.offscreen_submit(mut s.c.p.gpu)
+        let more = render.canvas_end(mut s.c)
+        let asked = s.c.p.images.cache.loads.len() > 0 || s.c.p.text.fonts.style_requests.len() > 0 || s.c.p.text.fonts.file_requests.len() > 0
+        frames += 1
+        if frames > 1 && settled && !arrived && !more && !asked && !s.c.p.zooming { break }
+        if seconds_since(started) > SETTLE_MAX_S { return .None }
+    }
+    let bytes: Vec<u8> = []
+    if gfx.texture_read(mut s.c.p.gpu, s.target, mut bytes).is_none() { return .None }
+    for at in 0..size[0] * size[1] { bytes[at * 4 + 3] = 255 }
+    .Some(pagemap.Pixels { w: size[0], h: size[1], bytes: move bytes })
+}
+
+/// A fixture as the canvas gets it.
+priv struct CanvasFrame {
+    doc: design.Document
+    root: str
+    /// Each layer name's node id; the outermost when a name repeats (a text element with a background is a box around a
+    /// text node of the same name).
+    ids: Map<str, str>
+    warnings: Vec<str>
+}
+
+/// Reads the components html starts with, and gives the rest of it.
+priv fn take_components(env: design.Env, mut lib: design.Library, mut warnings: Vec<design.Warning>, html: str) -> str fails { design.Error } {
+    let open = "<template data-component=\""
+    let rest = html.clone()
+    while rest.starts_with(open) {
+        let style_start = rest.find("\" style=\"") ?? rest.len()
+        let tag_end = rest.find("\">") ?? 0
+        let close = rest.find("</template>") ?? 0
+        if tag_end < style_start || close < tag_end { fail design.Error { message: "write a component as <template data-component=\"Name\" style=\"...\">...</template>" } }
+        let name: str = rest[open.len()..style_start].clone()
+        let style: str = rest[style_start + 9..tag_end].clone()
+        let content: str = rest[tag_end + 2..close].clone()
+        rest = std.text.trim_start(rest[close + 11..rest.len()])
+
+        // Read from its source, as the app keeps it.
+        let file = FIRST_COMPONENT_FILE + lib.frames.len().to_i64()
+        let loaded = design.load_source(env, design.Library {}, "<div id=\"$file-0\" data-name=\"$name\" style=\"$style\"></div>", 1)?
+        for warning in loaded.warnings { warnings.push(warning.clone()) }
+        let doc = loaded.doc.clone()
+        if !content.trim_view().is_empty() {
+            let written = design.insert_html(env, lib, doc, .Into(doc.root.base.id.clone(), .None), content)?
+            for warning in written.warnings { warnings.push(warning.clone()) }
+            doc = written.doc.clone()
+        }
+        lib.add(file, name)
+        lib.components.insert(file, design.Component { file, name: name.clone(), doc: move doc })
+    }
+    rest
+}
+
+priv fn take_names(mut ids: Map<str, str>, tree: design.Node, root: str) {
+    for node in design.all_nodes(tree) {
+        if node.base.id == root || node.base.name == "" || ids.contains(node.base.name) { continue }
+        ids.insert(node.base.name.clone(), node.base.id.clone())
+    }
+}
+
+priv fn canvas_frame(env: design.Env, html: str, w: u64, h: u64) -> CanvasFrame fails { design.Error } {
+    let lib = design.Library.new()
+    let warnings: Vec<design.Warning> = []
+    let body = take_components(env, mut lib, mut warnings, html)?
+    let made = design.new_document(env, lib, 1, "Frame", [("width", "${w}px"), ("height", "${h}px")])?
+    let written = design.insert_html(env, lib, made.doc, .Into(made.doc.root.base.id.clone(), .None), body)?
+    for warning in written.warnings { warnings.push(warning.clone()) }
+    // Through the library's form, as the app draws it.
+    let loaded = design.load_stored(env, lib, design.store_frame(env, lib, written.doc)?)?
+    let doc = design.expand_frame(env, lib, loaded)
+    let root = loaded.root.base.id.clone()
+    let ids: Map<str, str> = Map.new()
+    // Layers inside components have an id only once expanded.
+    take_names(mut ids, loaded.root, root)
+    take_names(mut ids, doc.root, root)
+    CanvasFrame { doc: move doc, root: move root, ids: move ids, warnings: [design.warning_string(warning) for warning in warnings] }
+}
+
+/// What Chrome measured: the fixture's boxes, by name; which are inline; and what its clicks hit.
+priv struct Expected {
+    boxes: Map<str, Option<[f64; 4]>> = Map.new()
+    inline: Map<str, bool> = Map.new()
+    hits: Map<str, Option<str>> = Map.new()
+}
+
+priv fn expected_read(source: [u8]) -> Expected fails { std.json.Bad } {
+    let e = Expected {}
+    let top = std.json.Cursor.new(source)
+    let boxes = top.field("boxes")?
+    while boxes.next_field()? is .Some(field) {
+        let box: Option<[f64; 4]> = .None
+        if field.value.kind()? == .Array {
+            let sides = [0.0f64; 4]
+            for i in 0..4u64 { sides[i] = field.value.index(i)?.as_f64()? }
+            box = .Some(sides)
+        }
+        e.boxes.insert(field.key_str()?, box)
+    }
+    if top.opt_field("inline")? is .Some(found) {
+        let names = found
+        while names.next_elem()? is .Some(name) { e.inline.insert(name.as_str()?, true) }
+    }
+    if top.opt_field("hits")? is .Some(found) {
+        let hits = found
+        while hits.next_field()? is .Some(field) {
+            let hit: Option<str> = if field.value.kind()? == .Str { .Some(field.value.as_str()?) } else { .None }
+            e.hits.insert(field.key_str()?, hit)
+        }
+    }
+    e
+}
+
+priv fn keys_sorted<T>(map: Map<str, T>) -> Vec<str> {
+    let keys = [key.clone() for key in map.keys()]
+    keys.sort()
+    keys
+}
+
+priv fn fixture_draw(mut s: Stage, name: str) -> Drawn needs { Mac } {
+    let drawn = Drawn {}
+    try { fixture_compare(mut s, name, mut drawn)? } catch { design.Error { message } => { drawn.error = message.clone() } }
+    drawn
+}
+
+priv fn fixture_compare(mut s: Stage, name: str, mut drawn: Drawn) needs { Mac } fails { design.Error } {
+    let html = std.sys.Fs.read_text("$HERE/${name}.html") ?? { fail bad("can't read the fixture") }
+    if !html.starts_with("<!--") { fail bad("start the fixture with its frame size, as <!-- 360x160 -->") }
+    let end = html.find("-->") ?? { fail bad("the frame size's comment doesn't end") }
+    let size = html[4..end].trim().split("x")
+    let w = std.num.parse_u64(size[0]) ?? 0
+    let h = std.num.parse_u64(size[1]) ?? 0
+    html = std.text.trim_start(html[end + 3..html.len()])
+    // <!-- hits: x,y ... --> are points whose click Chrome and the app should agree on.
+    if html.starts_with("<!-- hits:") { html = std.text.trim_start(html[(html.find("-->") ?? 0) + 3..html.len()]) }
+
+    let frame = canvas_frame(s.env, html, w, h)?
+    render.clear_frames(mut s.c)
+    let slot = render.put_frame(mut s.c, frame.doc, render.FrameRoot { id: frame.root.clone(), name: "Frame" })
+    // Something was still loading or changing, so what it shows is no measurement.
+    let canvas = shoot(mut s, w, h) ?? { fail bad("the canvas never went idle") }
+
+    let chrome = png_load("$CHROME_DIR/${name}.png") ?? { fail bad("can't read $CHROME_DIR/${name}.png (run node tests/css/chrome.mjs)") }
+    let source = std.sys.Fs.read_regular_bounded("$CHROME_DIR/${name}.json", FILE_MAX) ?? { fail bad("no chrome boxes (run node tests/css/chrome.mjs)") }
+    let expected = expected_read(source.view_of()) ?? { fail bad("chrome boxes don't parse") }
+    if canvas.w != chrome.w || canvas.h != chrome.h { fail bad("the canvas is ${canvas.w}x${canvas.h} px, chrome ${chrome.w}x${chrome.h}") }
+
+    let marks = marks_of(canvas, chrome)
+    drawn.diff = marks_image(canvas, marks)
+    drawn.known.off = marks_count(marks, canvas.w, [0, 0, canvas.w.to_i64(), canvas.h.to_i64()])
+    drawn.known.warnings = frame.warnings.clone()
+    drawn.report.push("${drawn.known.off.pixels} of ${canvas.w * canvas.h} px off, ${drawn.known.off.shape} in shape")
+
+    let root = render.node_world_rect(mut s.c, frame.root) ?? [0.0, 0.0, 0.0, 0.0]
+    for box_name in keys_sorted(expected.boxes) {
+        let want = expected.boxes.get(box_name) ?? .None
+        if want is .Some(sides) {
+            if is_cell(box_name) {
+                let cell: [i64; 4] = [0, 0, 0, 0]
+                for k in 0..4u64 { cell[k] = (sides[k] * SCALE.to_f64()).round().to_i64() }
+                drawn.known.cells.insert(box_name.clone(), marks_count(marks, canvas.w, cell))
+            }
+        }
+        let label = if box_name == "" { "(frame)" } else { box_name.clone() }
+        let id: view str = if box_name == "" { frame.root } else { frame.ids.get_view_str(box_name) ?? "" }
+        let got: Option<[f64; 4]> = .None
+        if id != "" { if render.node_world_rect(mut s.c, id) is .Some(rect) { got = .Some([rect[0] - root[0], rect[1] - root[1], rect[2], rect[3]]) } }
+        match (want, got) {
+            (.None, .None) => {}
+            (.None, .Some(_)) => {
+                drawn.known.boxes.insert(label.clone(), NOT_HIDDEN)
+                drawn.report.push("box $label: drawn, but chrome hides it")
+            }
+            (.Some(sides), .None) => {
+                // An inline element is a run of its text node, not a layer of its own.
+                if id == "" && expected.inline.contains(box_name) { continue }
+                drawn.known.boxes.insert(label.clone(), NOT_DRAWN)
+                drawn.report.push("box $label: not drawn; chrome ${box_text(sides)}")
+            }
+            (.Some(sides), .Some(rect)) => {
+                let delta: f64 = 0.0
+                for k in 0..4u64 { delta = delta.max((sides[k] - rect[k]).abs()) }
+                if delta > BOX_SLACK {
+                    drawn.known.boxes.insert(label.clone(), (delta * 10.0).round() / 10.0)
+                    drawn.report.push("box $label: chrome ${box_text(sides)}, canvas ${box_text(rect)}")
+                }
+            }
+        }
+    }
+    if expected.hits.len() > 0 { hits_compare(s.c.frames[slot], frame, expected, root, mut drawn) }
+    for warning in frame.warnings { drawn.report.push("write_html: $warning") }
+    drawn.canvas = move canvas
+    drawn.chrome = move chrome
+}
+
+priv fn bad(message: str) -> design.Error { design.Error { message: message.clone() } }
+
+/// Clicks at the fixture's probes: what the app hits, named as its nearest [data-name] layer, should be what Chrome's
+/// elementFromPoint finds. A miss is recorded as a box "hit x,y".
+priv fn hits_compare(canvas: render.Frame, frame: CanvasFrame, expected: Expected, root: [f64; 4], mut drawn: Drawn) {
+    // Only [data-name] layers: Chrome sees no others.
+    let names: Map<str, str> = Map.new()
+    for name in frame.ids.keys() { if expected.boxes.contains(name) { names.insert(frame.ids.lookup(name) ?? "", name.clone()) } }
+    for probe in keys_sorted(expected.hits) {
+        let want = expected.hits.lookup(probe) ?? .None
+        let point = probe.split(",")
+        let x = root[0] + (std.num.parse_f64(point[0]) ?? 0.0) - canvas.x
+        let y = root[1] + (std.num.parse_f64(point[1]) ?? 0.0) - canvas.y
+        let got: Option<str> = .None
+        let at = render.leaf_at(canvas, x.to_f32(), y.to_f32())
+        while at is .Some(node) {
+            if node == 0 {
+                got = .Some("")
+                break
+            }
+            if names.lookup(canvas.nodes[node].id) is .Some(name) {
+                got = .Some(name.clone())
+                break
+            }
+            at = .Some(canvas.nodes[node].parent)
+        }
+        if got != want {
+            drawn.known.boxes.insert("hit $probe", HIT_WRONG)
+            drawn.report.push("hit $probe: chrome hits ${hit_name(want)}, canvas ${hit_name(got)}")
+        }
+    }
+}
+
+priv fn hit_name(hit: Option<str>) -> str {
+    match hit {
+        .None => "nothing"
+        .Some(name) => if name == "" { "the frame" } else { name.clone() }
+    }
+}
+
+priv fn box_text(box: [f64; 4]) -> str { "x ${num(box[0])} y ${num(box[1])} w ${num(box[2])} h ${num(box[3])}" }

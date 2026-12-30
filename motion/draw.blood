@@ -1,0 +1,389 @@
+namespace anim
+
+@derive(Copy, Eq, Show)
+pub enum Family { Sans, Display }
+
+@derive(Copy, Eq, Show)
+pub enum Weight { Regular, Medium, Semibold, Heading, Bold }
+
+pub fn Weight.value(weight: Weight) -> i32 {
+    match weight {
+        .Regular => theme.WEIGHT_REGULAR,
+        .Medium => theme.WEIGHT_MEDIUM,
+        .Semibold => theme.WEIGHT_SEMIBOLD,
+        .Heading => theme.WEIGHT_HEADING,
+        .Bold => theme.WEIGHT_BOLD,
+    }
+}
+
+/// What a text is set in.
+@derive(Copy, Eq, Show)
+pub struct Face {
+    pub family: Family = .Display
+    pub weight: Weight = .Regular
+}
+
+/// Where drawing goes: units to device px, the clip in device px, and the opacity over it all.
+@derive(Copy)
+pub struct View {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub scale: f32 = 1.0
+    pub pixel_ratio: f32 = 1.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub clip: [f32; 4] = [0.0; 4]
+    pub round: f32 = 0.0
+    /// An offset and a zoom.
+    pub camera: [f32; 3] = [0.0, 0.0, 1.0]
+    pub alpha: f32 = 1.0
+}
+
+@derive(Copy)
+priv struct SavedClip {
+    clip: [f32; 4]
+    round: f32
+}
+
+/// The state of what's drawing an animation, kept from frame to frame.
+pub struct Motion {
+    pub view: View = View {}
+    priv cameras: Vec<[f32; 3]> = []
+    priv alphas: Vec<f32> = []
+    priv clips: Vec<SavedClip> = []
+    /// A text waited for its font: draw again once it came. Whoever draws sets it back to false.
+    pub waiting: bool = false
+    priv page: Page = Page {}
+    pub tunes: Tunes = Tunes {}
+}
+
+pub fn motion_new() -> Motion { Motion {} }
+
+/// Starts drawing a w by h view at x, y, `scale` times as big; all in CSS px.
+pub fn set_view(mut m: Motion, x: f32, y: f32, scale: f32, pixel_ratio: f32, w: f32, h: f32) {
+    let clip = [x * pixel_ratio, y * pixel_ratio, w * scale * pixel_ratio, h * scale * pixel_ratio]
+    m.view = View { x, y, scale, pixel_ratio, w, h, clip }
+    m.cameras.clear()
+    m.alphas.clear()
+    m.clips.clear()
+}
+
+/// Zooms around a point, until pop_camera.
+pub fn push_camera(mut m: Motion, cx: f32, cy: f32, zoom: f32) {
+    let camera = m.view.camera
+    m.cameras.push(camera)
+    m.view.camera = [
+        camera[0] + cx * (1.0 - zoom) * camera[2],
+        camera[1] + cy * (1.0 - zoom) * camera[2],
+        camera[2] * zoom,
+    ]
+}
+
+pub fn push_offset(mut m: Motion, dx: f32, dy: f32) {
+    let camera = m.view.camera
+    m.cameras.push(camera)
+    m.view.camera = [camera[0] + dx * camera[2], camera[1] + dy * camera[2], camera[2]]
+}
+
+pub fn pop_camera(mut m: Motion) { m.view.camera = m.cameras.pop() ?? m.view.camera }
+
+pub fn push_alpha(mut m: Motion, alpha: f32) {
+    m.alphas.push(m.view.alpha)
+    m.view.alpha *= clamp01(alpha)
+}
+
+pub fn pop_alpha(mut m: Motion) { m.view.alpha = m.alphas.pop() ?? m.view.alpha }
+
+/// Narrows the clip to an area, whose radius then goes for the clip's corners wherever they are.
+pub fn push_clip(mut m: Motion, area: render.Rect, radius: f32) {
+    let outer = m.view.clip
+    m.clips.push(SavedClip { clip: outer, round: m.view.round })
+
+    let inner = device_rect(m, area)
+    let left = inner[0].max(outer[0])
+    let top = inner[1].max(outer[1])
+    let right = (inner[0] + inner[2]).min(outer[0] + outer[2])
+    let bottom = (inner[1] + inner[3]).min(outer[1] + outer[3])
+    m.view.clip = [left, top, (right - left).max(0.0), (bottom - top).max(0.0)]
+    m.view.round = radius * unit(m)
+}
+
+pub fn pop_clip(mut m: Motion) {
+    let saved = m.clips.pop() ?? { return }
+    m.view.clip = saved.clip
+    m.view.round = saved.round
+}
+
+pub fn device_point(m: Motion, x: f32, y: f32) -> [f32; 2] {
+    let camera = m.view.camera
+    let device_scale = m.view.scale * m.view.pixel_ratio
+    [
+        m.view.x * m.view.pixel_ratio + (x * camera[2] + camera[0]) * device_scale,
+        m.view.y * m.view.pixel_ratio + (y * camera[2] + camera[1]) * device_scale,
+    ]
+}
+
+/// Device px in a unit.
+@inline
+pub fn unit(m: Motion) -> f32 { m.view.camera[2] * m.view.scale * m.view.pixel_ratio }
+
+priv fn device_rect(m: Motion, area: render.Rect) -> [f32; 4] {
+    let at = device_point(m, area.x, area.y)
+    [at[0], at[1], area.w * unit(m), area.h * unit(m)]
+}
+
+/// The clip as text and SVGs take it.
+priv fn clip_frame(m: Motion) -> render.ClipFrame { render.ClipFrame { clip: m.view.clip, radii: [m.view.round; 4] } }
+
+pub fn rgb(hex: u32, alpha: f32) -> design.Color {
+    design.Color { r: (hex >> 16).to_u8(), g: (hex >> 8).to_u8(), b: hex.to_u8(), a: (clamp01(alpha) * 255.0 + 0.5).to_u8() }
+}
+
+pub fn fade(color: design.Color, alpha: f32) -> design.Color {
+    design.Color { a: (color.a.to_f32() * clamp01(alpha) + 0.5).to_u8(), ..color }
+}
+
+/// Mixes two colours in OKLab.
+pub fn color_mix(from: design.Color, to: design.Color, amount: f32) -> design.Color {
+    let k = clamp01(amount)
+    if k == 0.0 { return from }
+    if k == 1.0 { return to }
+
+    let a = oklab(from)
+    let b = oklab(to)
+    from_oklab([lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k)], lerp(from.a.to_f32(), to.a.to_f32(), k))
+}
+
+priv fn linear(channel: u8) -> f32 {
+    let x = channel.to_f32() / 255.0
+    if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).pow(2.4) }
+}
+
+priv fn gamma(linear: f32) -> u8 {
+    let x = clamp01(linear)
+    let encoded = if x <= 0.0031308 { x * 12.92 } else { 1.055 * x.pow(1.0 / 2.4) - 0.055 }
+    (clamp01(encoded) * 255.0 + 0.5).to_u8()
+}
+
+priv fn oklab(color: design.Color) -> [f32; 3] {
+    let r = linear(color.r)
+    let g = linear(color.g)
+    let b = linear(color.b)
+    let third: f32 = 1.0 / 3.0
+    let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).pow(third)
+    let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).pow(third)
+    let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).pow(third)
+    [
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    ]
+}
+
+priv fn from_oklab(lab: [f32; 3], alpha: f32) -> design.Color {
+    let l = cube(lab[0] + 0.3963377774 * lab[1] + 0.2158037573 * lab[2])
+    let m = cube(lab[0] - 0.1055613458 * lab[1] - 0.0638541728 * lab[2])
+    let s = cube(lab[0] - 0.0894841775 * lab[1] - 1.2914855480 * lab[2])
+    design.Color {
+        r: gamma(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+        g: gamma(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+        b: gamma(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s),
+        a: (std.f32.clamp(alpha, 0.0, 255.0) + 0.5).to_u8(),
+    }
+}
+
+@inline
+priv fn cube(x: f32) -> f32 { x * x * x }
+
+/// An instance over an area, under the clip.
+priv fn shape(m: Motion, area: render.Rect, radius: f32) -> gfx.Instance {
+    gfx.Instance {
+        rect: device_rect(m, area)
+        radii: [radius * unit(m); 4]
+        clip: m.view.clip
+        clip_radii: [m.view.round; 4]
+    }
+}
+
+pub fn rrect(mut m: Motion, mut p: render.Painter, area: render.Rect, radius: f32, color: design.Color) {
+    let faded = fade(color, m.view.alpha)
+    if faded.a == 0 { return }
+
+    gfx.batch_push(mut p.batch, gfx.Instance {
+        color0: render.rgba(faded)
+        params: [1.0, 0.0, 0.0, 1.0]
+        meta: [gfx.InstanceKind.Rect.code(), gfx.InstanceFill.Solid.code(), 0, 0]
+        ..shape(m, area, radius)
+    })
+}
+
+pub fn circle(mut m: Motion, mut p: render.Painter, cx: f32, cy: f32, radius: f32, color: design.Color) {
+    rrect(mut m, mut p, around([cx, cy], [radius, radius]), radius, color)
+}
+
+/// The box of half its size around a point.
+@inline
+priv fn around(center: [f32; 2], half: [f32; 2]) -> render.Rect {
+    render.Rect { x: center[0] - half[0], y: center[1] - half[1], w: half[0] * 2.0, h: half[1] * 2.0 }
+}
+
+/// A smooth line through points, as a pen `width` wide draws it.
+pub fn pen_line(mut m: Motion, mut p: render.Painter, points: [[f32; 2]], width: f32, color: design.Color) {
+    if points.len() == 0 { return }
+
+    let radius = width / 2.0
+    let last = points.len() - 1
+    for i in 0..last {
+        let from = points[i]
+        let to = points[i + 1]
+        let long = length(minus(to, from))
+        if long == 0.0 { continue }
+
+        let from_tangent = pen_tangent(minus(to, points[if i == 0 { 0 } else { i - 1 }]), long)
+        let to_tangent = pen_tangent(minus(points[std.num.min(i + 2, last)], from), long)
+        let steps = std.num.max(std.f32.ceil(long / (radius * 0.4)).to_u64(), 1)
+        for step in 0..steps {
+            let at = hermite(from, from_tangent, to, to_tangent, step.to_f32() / steps.to_f32())
+            circle(mut m, mut p, at[0], at[1], radius, color)
+        }
+    }
+    circle(mut m, mut p, points[last][0], points[last][1], radius, color)
+}
+
+priv fn hermite(from: [f32; 2], from_tangent: [f32; 2], to: [f32; 2], to_tangent: [f32; 2], t: f32) -> [f32; 2] {
+    let t2 = t * t
+    let t3 = t * t * t
+    let start = plus(times(from, 2.0 * t3 - 3.0 * t2 + 1.0), times(from_tangent, t3 - 2.0 * t2 + t))
+    plus(plus(start, times(to, 3.0 * t2 - 2.0 * t3)), times(to_tangent, t3 - t2))
+}
+
+priv fn pen_tangent(direction: [f32; 2], long: f32) -> [f32; 2] { times(norm(direction), long) }
+
+/// An outline inside an area's edge.
+pub fn stroke(mut m: Motion, mut p: render.Painter, area: render.Rect, radius: f32, width: f32, color: design.Color) {
+    let faded = fade(color, m.view.alpha)
+    if faded.a == 0 { return }
+
+    gfx.batch_push(mut p.batch, gfx.Instance {
+        color1: render.rgba(faded)
+        params: [1.0, width * unit(m), 0.0, 1.0]
+        meta: [gfx.InstanceKind.Rect.code(), gfx.InstanceFill.None.code(), 0, gfx.StrokeAlign.Inside.code()]
+        ..shape(m, area, radius)
+    })
+}
+
+/// The shadow of an area, left bare under it.
+pub fn shadow(mut m: Motion, mut p: render.Painter, area: render.Rect, radius: f32, offset: [f32; 2], blur: f32, color: design.Color) {
+    let box = device_rect(m, area)
+    let shifted = [box[0] + offset[0] * unit(m), box[1] + offset[1] * unit(m), box[2], box[3]]
+    push_blurred(mut m, mut p, gfx.Instance { rect: shifted, uv: box, ..shape(m, area, radius) }, blur, color)
+}
+
+/// A soft light around a point.
+pub fn glow(mut m: Motion, mut p: render.Painter, cx: f32, cy: f32, w: f32, h: f32, blur: f32, color: design.Color) {
+    let area = render.Rect { x: cx - w / 2.0, y: cy - h / 2.0, w, h }
+    // Nothing is left bare.
+    let light = gfx.Instance { uv: [-1e6, -1e6, 0.0, 0.0], ..shape(m, area, w.min(h) * 0.5) }
+    push_blurred(mut m, mut p, light, blur, color)
+}
+
+priv fn push_blurred(mut m: Motion, mut p: render.Painter, instance: gfx.Instance, blur: f32, color: design.Color) {
+    let faded = fade(color, m.view.alpha)
+    if faded.a == 0 { return }
+
+    let sigma = blur * 0.5 * unit(m)
+    gfx.batch_push(mut p.batch, gfx.Instance {
+        color0: render.rgba(faded)
+        params: [3.0 * sigma + 1.0, 0.0, sigma, 1.0]
+        meta: [gfx.InstanceKind.Shadow.code(), 0, 1, 0]
+        ..instance
+    })
+}
+
+/// How far a gradient's tile reaches past its area.
+priv const GRADIENT_MARGIN: f32 = 100.0
+
+pub fn gradient(mut m: Motion, mut p: render.Painter, area: render.Rect, radius: f32, angle: f32, from: design.Color, to: design.Color, alpha: f32) {
+    let opacity = clamp01(alpha) * m.view.alpha
+    if opacity <= 0.0 { return }
+
+    let paint = render.paint_record(mut p.glyphs, gradient_layer([area.w, area.h], angle, from, to), [area.w, area.h], [0.0; 4])
+    gfx.batch_push(mut p.batch, gfx.Instance {
+        color0: [paint.to_u8(), (paint >> 8).to_u8(), (paint >> 16).to_u8(), (paint >> 24).to_u8()]
+        params: [1.0, 0.0, 0.0, opacity]
+        meta: [gfx.InstanceKind.Rect.code(), gfx.InstanceFill.Paint.code(), 0, 0]
+        ..shape(m, area, radius)
+    })
+}
+
+/// A linear gradient across a box, in units: a record serves every zoom. Paint stops at its tile's edge, which
+/// would leave a box's soft edge bare, so the tile is bigger than the box and the stops are where the box's are.
+priv fn gradient_layer(size: [f32; 2], angle: f32, from: design.Color, to: design.Color) -> render.FillLayer {
+    let radians = angle * std.f32.PI / 180.0
+    let across = sin(radians).abs()
+    let down = cos(radians).abs()
+    let line = size[0] * across + size[1] * down
+    let before = GRADIENT_MARGIN * (across + down)
+    let corner = render.Len { value: -GRADIENT_MARGIN }
+    render.FillLayer {
+        kind: .Gradient
+        tile: render.TileSize { sized: true, size: [size[0] + 2.0 * GRADIENT_MARGIN, size[1] + 2.0 * GRADIENT_MARGIN] }
+        gradient: render.Gradient {
+            angle
+            tile_pos: [corner, corner]
+            stops: [
+                render.GradientStop { pos: .Some(before), color: from, px: true },
+                render.GradientStop { pos: .Some(before + line), color: to, px: true },
+            ]
+        }
+    }
+}
+
+pub fn font(mut p: render.Painter, face: Face) -> u64 needs { text.TextLib } {
+    let family = if face.family == .Display { theme.FONT } else { "Inter" }
+    text.font_intern(mut p.text.fonts, family, face.weight.value(), false)
+}
+
+pub fn measure(mut p: render.Painter, content: str, size: f32, face: Face) -> f32 needs { text.TextLib } {
+    if content.is_empty() { return 0.0 }
+
+    let id = font(mut p, face)
+    let shaped = text.shape_plain(mut p.text.fonts, mut p.text.shaper, id, content)
+    let width: f32 = 0.0
+    for glyph in text.shaped_glyphs(p.text.shaper, shaped) { width += glyph.advance * size }
+    width
+}
+
+/// Draws a line of text from x on its baseline y; gives how wide it is.
+pub fn text(mut m: Motion, mut p: render.Painter, x: f32, y: f32, content: str, size: f32, color: design.Color, face: Face) -> f32 needs { gfx.Metal, text.TextLib } {
+    if content.is_empty() { return 0.0 }
+
+    let id = font(mut p, face)
+    let faded = fade(color, m.view.alpha)
+    if faded.a == 0 { return measure(mut p, content, size, face) }
+    if !text.font_drawable(mut p.text.fonts, id) {
+        m.waiting = true
+        return measure(mut p, content, size, face)
+    }
+
+    let em = size * unit(m)
+    let clip = clip_frame(m)
+    let origin = device_point(m, x, y)
+    let pen_x = origin[0]
+    let shaped = text.shape_plain(mut p.text.fonts, mut p.text.shaper, id, content)
+    // Copied: drawing glyphs changes the painter.
+    for glyph in text.shaped_glyphs(p.text.shaper, shaped).to_vec() {
+        if !glyph.has(text.HIDDEN) && !glyph.has(text.SPACE) {
+            let at_x = pen_x + glyph.offset_x * em
+            let at_y = origin[1] - glyph.offset_y * em
+            render.push_glyph(mut p, glyph.font, glyph.id, em, at_x, at_y, faded, clip, 1.0)
+        }
+        pen_x += glyph.advance * em
+    }
+    (pen_x - origin[0]) / unit(m)
+}
+
+pub fn text_mid(mut m: Motion, mut p: render.Painter, cx: f32, y: f32, content: str, size: f32, color: design.Color, face: Face) needs { gfx.Metal, text.TextLib } {
+    let width = measure(mut p, content, size, face)
+    let _ = text(mut m, mut p, cx - width / 2.0, y, content, size, color, face)
+}

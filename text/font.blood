@@ -1,0 +1,591 @@
+namespace text
+
+// Fonts load like Chrome loads Google Fonts. A text or span asks for a style (family, weight,
+// italic); the host answers with the family's @font-face match for it: WOFF2 slices, each a file
+// with the unicode ranges it serves, plus the weight a variable file is set to. A slice is only
+// asked for when text needs a character in its ranges, and when the style's metrics need it (the
+// slice with U+0020, CSS's "first available font").
+//
+//   FontStyle  what the scene asks for; its slices are faces, in the order CSS checks them
+//   Font       a face: one file opened at one weight (glyphs, shaping and caches use these ids)
+//   FontFile   one file, shared by the faces of every style it serves
+//
+// What the store asks for waits in style_requests and file_requests, for the host to answer between
+// frames with on_font_style and on_font_file.
+
+@derive(Copy, Eq, Show)
+pub enum FontState {
+    /// Known, not asked for yet.
+    Idle
+    Loading
+    Ready
+    /// The family does not exist or the fetch failed; text uses the default font instead.
+    Failed
+}
+
+pub struct FontStyle {
+    pub family: str = ""
+    pub weight: i32 = 400
+    pub italic: bool = false
+    /// Of the manifest match.
+    pub state: FontState = .Idle
+    priv retrying: bool = false
+    priv failed_at: f64 = 0.0
+    /// A text or span asks for it, so it needs its metrics face.
+    priv primary: bool = false
+    /// In the order CSS checks them (last declared first).
+    pub faces: Vec<u16> = []
+    /// The face with U+0020.
+    pub metrics: Option<u64> = .None
+}
+
+/// One family file at one weight. Shaping and glyph caches refer to faces by index in
+/// FontStore.fonts.
+@derive(Copy)
+pub struct Font {
+    pub file: u64 = 0
+    /// The variable 'wght' axis value, 0 = the file's default.
+    pub wght: f32 = 0.0
+    /// Italic asked for but the file is upright: outlines are sheared.
+    pub synth_italic: bool = false
+    /// Ready once the file arrived and opened.
+    pub state: FontState = .Idle
+    priv face: u64 = 0
+    /// em per font unit.
+    pub em_per_unit: f32 = 0.0
+    /// em, hhea.
+    pub ascent: f32 = DEFAULT_ASCENT
+    pub descent: f32 = DEFAULT_DESCENT
+    pub line_gap: f32 = 0.0
+    /// em; tabs and blanks without a glyph use it.
+    pub space_advance: f32 = 0.0
+    /// em, the top of the 'x' and 'H' glyphs.
+    pub x_height: f32 = DEFAULT_X_HEIGHT
+    pub cap_height: f32 = DEFAULT_CAP_HEIGHT
+    /// Has COLR v1 color glyphs (colr.blood).
+    pub colr: bool = false
+}
+
+pub struct FontFile {
+    pub state: FontState = .Idle
+    priv retrying: bool = false
+    priv failed_at: f64 = 0.0
+    /// The sfnt bytes, native/text.c's copy.
+    priv data: u64 = 0
+    /// Sorted; the characters this slice serves.
+    pub ranges: Vec<(u32, u32)> = []
+}
+
+pub struct FontRequest {
+    pub style: u64 = 0
+    pub family: str = ""
+    pub weight: i32 = 400
+    pub italic: bool = false
+}
+
+pub struct FontStore {
+    pub styles: Vec<FontStyle> = []
+    priv style_ids: Map<str, u64> = Map.new()
+    pub fonts: Vec<Font> = []
+    pub files: Vec<FontFile> = []
+    /// Interned OpenType feature sets of text and spans; 0 is none.
+    priv feature_sets: Vec<Vec<Feature>> = [[]]
+    priv feature_ids: Map<str, u16> = Map.new()
+    priv library: u64 = 0
+    /// Scratch for style_ids' keys.
+    priv key: str = ""
+
+    /// Styles and files to load, for the host to take and answer.
+    pub style_requests: Vec<FontRequest> = []
+    pub file_requests: Vec<u64> = []
+    /// The clock in ms, set by the host; only fonts_retry_failed needs it.
+    pub now: f64 = 0.0
+
+    /// Everything shaped, measured or rasterised with another gen is stale.
+    pub gen: u64 = 0
+    /// A font arrived or failed: text that was waiting for one (Text.pending) is stale.
+    pub arrived: u64 = 0
+    /// Anything about the fonts changed, new styles included.
+    pub known: u64 = 0
+
+    /// The store is a copy for laying out text in another thread, which may not learn fonts. When it
+    /// would have to, needs_main says that what it laid out has to be done again by the owner.
+    pub maker: bool = false
+    pub needs_main: bool = false
+}
+
+/// Browsers draw the fonts a page falls back to for these CSS generic names; there is no system font
+/// here, so they map to Noto.
+pub fn generic_family(family: view str) -> view str {
+    let b: [u8] = family
+    if b.len() < 5 || b.len() > 18 { return family }
+
+    for name in ["sans-serif", "system-ui", "ui-sans-serif", "-apple-system", "blinkmacsystemfont", "cursive", "fantasy"] {
+        if std.text.eq_fold(family, name) { return "Noto Sans" }
+    }
+    for name in ["serif", "ui-serif"] {
+        if std.text.eq_fold(family, name) { return "Noto Serif" }
+    }
+    for name in ["monospace", "ui-monospace"] {
+        if std.text.eq_fold(family, name) { return "Noto Sans Mono" }
+    }
+    family
+}
+
+pub const DEFAULT_FAMILY: str = "Noto Sans"
+
+pub const DEFAULT_ASCENT: f32 = 0.9
+pub const DEFAULT_DESCENT: f32 = 0.25
+pub const DEFAULT_X_HEIGHT: f32 = 0.5
+pub const DEFAULT_CAP_HEIGHT: f32 = 0.7
+
+priv const MAX_FONT_FILE_ID: u64 = 1 << 20
+
+/// Whether this is a maker's copy, which may not do what the caller is about to.
+priv fn maker_stops(mut fonts: FontStore) -> bool {
+    if fonts.maker { fonts.needs_main = true }
+    fonts.maker
+}
+
+/// A style text is set in: its metrics face is loaded with it.
+pub fn font_intern(mut fonts: FontStore, family: str, weight: i32, italic: bool) -> u64 needs { TextLib } {
+    let id = font_intern_lazy(mut fonts, family, weight, italic)
+    if !fonts.styles[id].primary {
+        if maker_stops(mut fonts) { return id }
+
+        fonts.known += 1
+        fonts.styles[id].primary = true
+        if fonts.styles[id].state == .Ready && fonts.styles[id].metrics is .Some(face) {
+            let face_id: u64 = face
+            face_request(mut fonts, face_id)
+        }
+    }
+
+    if fonts.styles[id].state == .Idle { style_request(mut fonts, id) }
+    id
+}
+
+/// Interns a style without asking for it (state Idle until style_request): fallback families.
+pub fn font_intern_lazy(mut fonts: FontStore, family: str, weight: i32, italic: bool) -> u64 {
+    let known_family = generic_family(family)
+    fonts.key.clear()
+    fonts.key.push(known_family)
+    fonts.key.push(if italic { "|i" } else { "|n" })
+    fonts.key.push("$weight")
+    if fonts.style_ids.get_view_str(fonts.key) is .Some(id) { return id }
+
+    if maker_stops(mut fonts) { return 0 }
+
+    fonts.known += 1
+    let id = fonts.styles.len()
+    fonts.styles.push(FontStyle { family: known_family.to_owned(), weight, italic })
+    fonts.style_ids.insert(fonts.key.clone(), id)
+    id
+}
+
+priv fn style_request(mut fonts: FontStore, id: u64) {
+    if maker_stops(mut fonts) { return }
+
+    fonts.known += 1
+    fonts.styles[id].state = .Loading
+    style_ask(mut fonts, id)
+}
+
+priv fn style_ask(mut fonts: FontStore, id: u64) {
+    let style = fonts.styles[id]
+    let request = FontRequest { style: id, family: style.family.clone(), weight: style.weight, italic: style.italic }
+    fonts.style_requests.push(request)
+}
+
+priv fn face_request(mut fonts: FontStore, id: u64) needs { TextLib } {
+    if fonts.fonts[id].state != .Idle || maker_stops(mut fonts) { return }
+
+    fonts.known += 1
+    fonts.fonts[id].state = .Loading
+    let file = fonts.fonts[id].file
+    match fonts.files[file].state {
+        .Idle => {
+            fonts.files[file].state = .Loading
+            fonts.file_requests.push(file)
+        }
+        .Ready => {
+            let _ = face_open(mut fonts, id)
+            fonts_changed(mut fonts)
+        }
+        .Failed => { fonts.fonts[id].state = .Failed }
+        .Loading => {}
+    }
+}
+
+/// The host matched the style against its family's faces. `words`: flags (bit 0 synthetic italic),
+/// the wght value (f32 bits, 0 = default), the slice count, then per slice its file id, range count
+/// and that many lo, hi pairs, in the order CSS checks them. Empty: no such family, or the manifest
+/// could not be fetched.
+pub fn on_font_style(mut fonts: FontStore, id: u64, words: [u32]) needs { TextLib } {
+    fonts.known += 1
+    if id >= fonts.styles.len() { return }
+
+    fonts.styles[id].retrying = false
+    let was_failed = fonts.styles[id].state == .Failed
+
+    let .Some(faces) = parse_style(mut fonts, words) else {
+        fonts.styles[id].failed_at = fonts.now
+        fonts.styles[id].state = .Failed
+        fonts_changed(mut fonts)
+        return
+    }
+
+    let metrics: Option<u64> = .None
+    for face in faces {
+        let face_id = face.to_u64()
+        if file_has(fonts.files[fonts.fonts[face_id].file], 0x20) {
+            metrics = .Some(face_id)
+            break
+        }
+    }
+
+    fonts.styles[id].faces = move faces
+    fonts.styles[id].metrics = metrics
+    fonts.styles[id].state = .Ready
+    if metrics is .Some(face) && fonts.styles[id].primary { face_request(mut fonts, face) }
+
+    if was_failed { font_invalidate(mut fonts) } else { fonts_changed(mut fonts) }
+}
+
+/// The host is fetching the style's family: text waits for it, as for a face still loading.
+pub fn font_loading(mut fonts: FontStore, id: u64) {
+    fonts.known += 1
+    fonts.styles[id].state = .Loading
+}
+
+pub fn font_family_arrived(mut fonts: FontStore, family: str) {
+    fonts.known += 1
+    for i in 0..fonts.styles.len() {
+        let style = fonts.styles[i]
+        let waiting = style.state == .Loading || (style.state == .Failed && !style.retrying)
+        if waiting && std.text.eq_fold(style.family, family) {
+            fonts.styles[i].retrying = true
+            style_ask(mut fonts, i)
+        }
+    }
+}
+
+/// A fetch of the family failed: its waiting styles fail, and text draws without them until
+/// fonts_retry_failed asks again.
+pub fn font_family_failed(mut fonts: FontStore, family: str) {
+    fonts.known += 1
+    let now = fonts.now
+    for style in mut fonts.styles {
+        if style.state == .Loading && std.text.eq_fold(style.family, family) {
+            style.state = .Failed
+            style.retrying = false
+            style.failed_at = now
+        }
+    }
+    fonts_changed(mut fonts)
+}
+
+pub fn font_family_gone(mut fonts: FontStore, family: str) {
+    fonts.known += 1
+    for i in 0..fonts.styles.len() {
+        if std.text.eq_fold(fonts.styles[i].family, family) {
+            fonts.styles[i].state = .Failed
+            fonts.styles[i].retrying = true
+            fonts.styles[i].failed_at = fonts.now
+            style_ask(mut fonts, i)
+        }
+    }
+    font_invalidate(mut fonts)
+}
+
+priv fn parse_style(mut fonts: FontStore, words: [u32]) -> Option<Vec<u16>> needs { TextLib } {
+    if words.len() < 3 { return .None }
+
+    let synth_italic = words[0] & 1 != 0
+    let wght = std.f32.from_bits(words[1])
+    let faces: Vec<u16> = []
+    let at: u64 = 3
+    for _ in 0..words[2] {
+        if at + 2 > words.len() { return .None }
+
+        let file = words[at].to_u64()
+        let range_count = words[at + 1].to_u64()
+        at += 2
+        if file > MAX_FONT_FILE_ID || at + 2 * range_count > words.len() { return .None }
+
+        while fonts.files.len() <= file { fonts.files.push(FontFile {}) }
+        if fonts.files[file].ranges.len() == 0 {
+            let ranges: Vec<(u32, u32)> = []
+            for i in 0..range_count { ranges.push((words[at + 2 * i], words[at + 2 * i + 1])) }
+            if range_count == 0 { ranges.push((0, 0x10FFFF)) }
+            ranges.sort_by { a, b => a.0.cmp(b.0) }
+            fonts.files[file].ranges = move ranges
+        }
+
+        at += 2 * range_count
+        faces.push(face_intern(mut fonts, file, wght, synth_italic).to_u16())
+    }
+    .Some(faces)
+}
+
+/// One face per file, weight and slant, whichever styles share it.
+priv fn face_intern(mut fonts: FontStore, file: u64, wght: f32, synth_italic: bool) -> u64 needs { TextLib } {
+    for i in 0..fonts.fonts.len() {
+        let font = fonts.fonts[i]
+        if font.file == file && font.wght == wght && font.synth_italic == synth_italic { return i }
+    }
+
+    let id = fonts.fonts.len()
+    fonts.fonts.push(Font { file, wght, synth_italic })
+    if fonts.files[file].state == .Ready { let _ = face_open(mut fonts, id) }
+    id
+}
+
+/// Styles and files still being fetched.
+pub fn fonts_pending(fonts: FontStore) -> u64 {
+    let pending: u64 = 0
+    for style in fonts.styles { if style.state == .Loading || style.retrying { pending += 1 } }
+    for file in fonts.files { if file.state == .Loading || file.retrying { pending += 1 } }
+    pending
+}
+
+/// The host has a file: sfnt bytes, which are copied, or none when it failed. Returns whether it
+/// opened.
+pub fn on_font_file(mut fonts: FontStore, id: u64, bytes: [u8]) -> bool needs { TextLib } {
+    fonts.known += 1
+    if id >= fonts.files.len() { return false }
+
+    let retried = fonts.files[id].retrying
+    fonts.files[id].retrying = false
+
+    let ok = bytes.len() > 0
+    if ok {
+        fonts.files[id].data = TextLib.file_new(bytes)
+        fonts.files[id].state = .Ready
+        for i in 0..fonts.fonts.len() {
+            if fonts.fonts[i].file == id && fonts.fonts[i].state == .Loading {
+                ok = face_open(mut fonts, i) && ok
+            }
+        }
+    } else {
+        fonts.files[id].state = .Failed
+        fonts.files[id].failed_at = fonts.now
+        for font in mut fonts.fonts {
+            if font.file == id && font.state == .Loading { font.state = .Failed }
+        }
+    }
+
+    // A file that failed before may now change text that settled on other faces meanwhile.
+    if retried && ok { font_invalidate(mut fonts) } else { fonts_changed(mut fonts) }
+    ok
+}
+
+priv fn face_open(mut fonts: FontStore, id: u64) -> bool needs { TextLib } {
+    if fonts.library == 0 { fonts.library = TextLib.library_new() }
+
+    let font = fonts.fonts[id]
+    let metrics = FaceMetrics {}
+    let synth_italic: u32 = if font.synth_italic { 1 } else { 0 }
+    let face = TextLib.face_new(fonts.library, fonts.files[font.file].data, font.wght, synth_italic, mut metrics)
+    if face == 0 {
+        fonts.fonts[id].state = .Failed
+        return false
+    }
+
+    let em = 1.0 / metrics.units_per_em.to_f32()
+    font.face = face
+    font.em_per_unit = em
+    // hhea, else OS/2 typo, else win metrics (FreeType's choice, the same as the browsers').
+    font.ascent = metrics.ascender.to_f32() * em
+    font.descent = (-metrics.descender).to_f32() * em
+    let line_gap = metrics.height - metrics.ascender + metrics.descender
+    font.line_gap = std.f32.max(line_gap.to_f32() * em, 0.0)
+    font.space_advance = metrics.space_advance.to_f32() * em
+    if metrics.x_top >= 0 { font.x_height = metrics.x_top.to_f32() * em }
+    if metrics.cap_top >= 0 { font.cap_height = metrics.cap_top.to_f32() * em }
+    font.colr = metrics.colr != 0
+    font.state = .Ready
+    fonts.fonts[id] = font
+    true
+}
+
+/// Whether the face serves the character: in its slice's ranges (CSS unicode-range) and in its cmap.
+priv fn font_has(fonts: FontStore, id: u64, codepoint: u32) -> bool needs { TextLib } {
+    let font = fonts.fonts[id]
+    file_has(fonts.files[font.file], codepoint) && TextLib.face_has(font.face, codepoint) != 0
+}
+
+priv fn file_has(file: FontFile, codepoint: u32) -> bool {
+    let ranges: [(u32, u32)] = file.ranges
+    let lo: u64 = 0
+    let hi = ranges.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if ranges[mid].1 < codepoint { lo = mid + 1 } else { hi = mid }
+    }
+    lo < ranges.len() && ranges[lo].0 <= codepoint
+}
+
+/// A font arrived or failed: paragraphs that were waiting for one are shaped again. Paragraphs that
+/// settled do not change, since a grapheme only settles once every face before its choice is known.
+priv fn fonts_changed(mut fonts: FontStore) {
+    fonts.known += 1
+    fonts.arrived += 1
+}
+
+/// Everything shaped, measured or rasterised is stale.
+pub fn font_invalidate(mut fonts: FontStore) {
+    fonts.known += 1
+    fonts.gen += 1
+}
+
+pub const FONT_RETRY_MS: f64 = 3000.0
+
+/// Asks the host again for styles and files that failed, e.g. after a network blip (at most every few
+/// seconds, so a family that does not exist is not requested on every edit). Text keeps using the
+/// default font meanwhile.
+pub fn fonts_retry_failed(mut fonts: FontStore) {
+    fonts.known += 1
+    for i in 0..fonts.styles.len() {
+        let style = fonts.styles[i]
+        if style.state == .Failed && !style.retrying && fonts.now - style.failed_at > FONT_RETRY_MS {
+            fonts.styles[i].retrying = true
+            style_ask(mut fonts, i)
+        }
+    }
+
+    for i in 0..fonts.files.len() {
+        let file = fonts.files[i]
+        if file.state != .Failed || file.retrying || fonts.now - file.failed_at <= FONT_RETRY_MS { continue }
+
+        fonts.files[i].retrying = true
+        for font in mut fonts.fonts {
+            if font.file == i && font.state == .Failed { font.state = .Loading }
+        }
+        fonts.file_requests.push(i)
+    }
+}
+
+/// The style text is laid out with: itself, or the default family at its weight when it (or its
+/// metrics face) failed.
+pub fn font_primary(mut fonts: FontStore, id: u64) -> u64 needs { TextLib } {
+    let style = fonts.styles[id]
+    let metrics_missing = match style.metrics {
+        .Some(face) => fonts.fonts[face].state == .Failed,
+        .None => true,
+    }
+    let ready_without_metrics = style.state == .Ready && metrics_missing
+    if style.state != .Failed && !ready_without_metrics { return id }
+
+    if style.family == DEFAULT_FAMILY { return id }
+
+    let weight = style.weight
+    let italic = style.italic
+    font_intern(mut fonts, DEFAULT_FAMILY, weight, italic)
+}
+
+/// The face a style's metrics come from, once it is ready.
+priv fn metrics_face(mut fonts: FontStore, id: u64) -> Option<u64> needs { TextLib } {
+    let primary = font_primary(mut fonts, id)
+    let style = fonts.styles[primary]
+    if style.state != .Ready { return .None }
+
+    match style.metrics {
+        .Some(face) if fonts.fonts[face].state == .Ready => .Some(face),
+        _ => .None,
+    }
+}
+
+/// The file and weight of the face a style's text is set in, for drawing it with another renderer.
+@derive(Copy, Eq, Show)
+pub struct FontFace {
+    pub file: u64 = 0
+    /// 'wght', 0 as designed.
+    pub wght: f32 = 0.0
+}
+
+@derive(Copy, Eq, Show)
+pub enum FaceAnswer {
+    Loading
+    /// The style has no face.
+    None
+    Ready { face: FontFace }
+}
+
+/// The font face for the bytes, which font_file_bytes copies.
+pub fn font_face_of(mut fonts: FontStore, id: u64) -> FaceAnswer needs { TextLib } {
+    if !font_drawable(mut fonts, id) { return .Loading }
+
+    let primary = font_primary(mut fonts, id)
+    let .Some(face) = fonts.styles[primary].metrics else { return .None }
+    let font = fonts.fonts[face]
+    if font.state != .Ready { return .None }
+
+    .Ready(FontFace { file: font.file, wght: font.wght })
+}
+
+pub fn font_file_bytes(fonts: FontStore, file: u64) -> Vec<u8> needs { TextLib } {
+    let data = fonts.files[file].data
+    let out = std.Vec.zeroed_u8(TextLib.file_size(data))
+    TextLib.file_read(data, mut out)
+    move out
+}
+
+/// Whether the style's text is laid out for good: its metrics face arrived, or it failed and the
+/// default family stands in.
+pub fn font_drawable(mut fonts: FontStore, id: u64) -> bool needs { TextLib } {
+    let primary = font_primary(mut fonts, id)
+    let style = fonts.styles[primary]
+    match style.state {
+        .Idle | .Loading => false,
+        .Failed => true,
+        .Ready => match style.metrics {
+            .Some(face) => fonts.fonts[face].state != .Loading,
+            .None => true,
+        },
+    }
+}
+
+/// The cap height in em of the style's metrics face.
+pub fn cap_height(mut fonts: FontStore, id: u64) -> f32 needs { TextLib } {
+    if metrics_face(mut fonts, id) is .Some(face) { fonts.fonts[face].cap_height } else { DEFAULT_CAP_HEIGHT }
+}
+
+/// The x-height in em of the style's metrics face.
+pub fn x_height(mut fonts: FontStore, id: u64) -> f32 needs { TextLib } {
+    if metrics_face(mut fonts, id) is .Some(face) { fonts.fonts[face].x_height } else { DEFAULT_X_HEIGHT }
+}
+
+@derive(Copy, Eq, Show)
+pub struct FontMetrics {
+    pub ascent: f32 = DEFAULT_ASCENT
+    pub descent: f32 = DEFAULT_DESCENT
+    pub line_gap: f32 = 0.0
+}
+
+/// Ascent, descent and line gap in em of the style's metrics face.
+pub fn font_metrics(mut fonts: FontStore, id: u64) -> FontMetrics needs { TextLib } {
+    let .Some(face) = metrics_face(mut fonts, id) else { return FontMetrics {} }
+    let font = fonts.fonts[face]
+    FontMetrics { ascent: font.ascent, descent: font.descent, line_gap: font.line_gap }
+}
+
+/// A copy for laying out text in another thread, with the same faces, which the original owns: it
+/// has to outlive the copy. Threads shape with them in turns (native/text.c).
+pub fn fonts_for_maker(fonts: FontStore) -> FontStore {
+    let copy = fonts.clone()
+    copy.style_requests.clear()
+    copy.file_requests.clear()
+    copy.maker = true
+    copy.needs_main = false
+    move copy
+}
+
+/// Frees the faces, files and library of a store that isn't a maker's copy.
+pub fn fonts_free(mut fonts: FontStore) needs { TextLib } {
+    if fonts.maker { return }
+    for font in mut fonts.fonts { TextLib.face_free(font.face); font.face = 0; font.state = .Failed }
+    for file in mut fonts.files { TextLib.file_free(file.data); file.data = 0; file.state = .Failed }
+    TextLib.library_free(fonts.library)
+    fonts.library = 0
+}

@@ -1,0 +1,312 @@
+namespace design
+
+// Effects draw a node and its subtree offscreen, then back through CSS filter, mask-image,
+// clip-path and mix-blend-mode; backdrop-filter filters what is under it.
+
+pub const FILTERS: [(FilterKind, str); 10] = [
+    (.Blur, "blur"),
+    (.Brightness, "brightness"),
+    (.Contrast, "contrast"),
+    (.DropShadow, "drop-shadow"),
+    (.Grayscale, "grayscale"),
+    (.HueRotate, "hue-rotate"),
+    (.Invert, "invert"),
+    (.Opacity, "opacity"),
+    (.Saturate, "saturate"),
+    (.Sepia, "sepia"),
+]
+
+pub const BLENDS: [(BlendMode, str); 17] = [
+    (.Normal, "normal"),
+    (.Multiply, "multiply"),
+    (.Screen, "screen"),
+    (.Overlay, "overlay"),
+    (.Darken, "darken"),
+    (.Lighten, "lighten"),
+    (.ColorDodge, "color-dodge"),
+    (.ColorBurn, "color-burn"),
+    (.HardLight, "hard-light"),
+    (.SoftLight, "soft-light"),
+    (.Difference, "difference"),
+    (.Exclusion, "exclusion"),
+    (.Hue, "hue"),
+    (.Saturation, "saturation"),
+    (.Color, "color"),
+    (.Luminosity, "luminosity"),
+    (.PlusLighter, "plus-lighter"),
+]
+
+pub const MAX_FILTERS: u64 = 8
+
+/// How many points a clip-path keeps, its curves' included.
+pub const MAX_CLIP_POINTS: u64 = 512
+
+pub const MAX_TEXT_SHADOWS: u64 = 4
+
+pub fn effects_any(effects: Effects) -> bool {
+    effects.filter.len() > 0 || effects.backdrop.len() > 0 || effects.blend != .Normal || effects.clip.is_some()
+        || !(effects.mask is .None)
+}
+
+/// Reads a filter list; none is an empty one.
+pub fn parse_filters(value: str, lengths: Lengths, current: Color) -> Option<Vec<FilterFn>> {
+    let filters: Vec<FilterFn> = []
+    if equal_fold(value.trim_view(), "none") { return .Some(move filters) }
+
+    let from: u64 = 0
+    while trim_in(value, from, value.len()).len() > 0 {
+        let open = index_byte_from(value, '(', from) ?? { return .None }
+        if trim_in(value, from, open).len() == 0 { return .None }
+        let close = closing_paren(value, open) ?? { return .None }
+        filters.push(parse_filter(trim_in(value, from, close + 1), lengths, current) ?? { return .None })
+        from = close + 1
+    }
+    if filters.len() > 0 && filters.len() <= MAX_FILTERS { .Some(move filters) } else { .None }
+}
+
+priv fn parse_filter(value: str, lengths: Lengths, current: Color) -> Option<FilterFn> {
+    let .Some(call) = css_function(value) else { return .None }
+    let args = call.1
+    for known in FILTERS {
+        if known.1 != call.0 { continue }
+        let kind = known.0
+        if kind == .DropShadow {
+            let .Some(read) = parse_shadows(args, lengths, current) else { return .None }
+            if read.0.len() != 1 || read.0[0].inset || read.0[0].spread != 0.0 { return .None }
+            return .Some(FilterFn { kind, shadow: read.0[0] })
+        }
+        if kind == .Blur {
+            if args == "" { return .Some(FilterFn { kind }) }
+            let amount = lengths_px(lengths, args) ?? { return .None }
+            return if amount >= 0.0 { .Some(FilterFn { kind, amount }) } else { .None }
+        }
+        if kind == .HueRotate {
+            if args == "" { return .Some(FilterFn { kind }) }
+            return css_angle(args).map { move amount => FilterFn { kind, amount } }
+        }
+
+        if args == "" { return .Some(FilterFn { kind, amount: 1.0 }) }
+        let amount = if is_percent(args) is .Some(percent) { percent / 100.0 } else { css_number(args) ?? { return .None } }
+        if amount < 0.0 { return .None }
+        let capped = kind is .Grayscale | .Invert | .Opacity | .Sepia
+        return .Some(FilterFn { kind, amount: if capped { std.f64.min(amount, 1.0) } else { amount } })
+    }
+    .None
+}
+
+/// Reads deg, turn, rad or grad, and a bare 0.
+pub fn css_angle(text: str) -> Option<f64> {
+    let value = trim_lower(text)
+    for unit in [("deg", 1.0f64), ("grad", 0.9), ("rad", 57.29577951308232), ("turn", 360.0)] {
+        if cut_suffix(value, unit.0) is .Some(number) { return css_number(number).map { move n => n * unit.1 } }
+    }
+    if css_number(value) == .Some(0.0) { .Some(0.0) } else { .None }
+}
+
+pub fn filters_css(filters: Vec<FilterFn>) -> str {
+    if filters.len() == 0 { return "none" }
+    let out = ""
+    for filter in filters {
+        if out != "" { out.push(" ") }
+        for known in FILTERS { if known.0 == filter.kind { out.push(known.1) } }
+        out.push("(")
+        if filter.kind == .Blur {
+            out.push(css_px(filter.amount))
+        } else if filter.kind == .HueRotate {
+            out.push("${css_format_number(filter.amount)}deg")
+        } else if filter.kind == .DropShadow {
+            out.push(shadow_css(filter.shadow))
+        } else {
+            out.push(css_format_number(filter.amount))
+        }
+        out.push(")")
+    }
+    move out
+}
+
+/// A shadow without spread: a drop-shadow's or a text's.
+pub fn shadow_css(shadow: Shadow) -> str { "${css_px(shadow.x)} ${css_px(shadow.y)} ${css_px(shadow.blur)} ${color_css(shadow.color)}" }
+
+pub fn parse_blend(value: str) -> Option<BlendMode> {
+    let name = trim_lower(value)
+    for known in BLENDS { if known.1 == name { return .Some(known.0) } }
+    .None
+}
+
+pub fn blend_name(mode: BlendMode) -> str {
+    for known in BLENDS { if known.0 == mode { return known.1.clone() } }
+    "normal"
+}
+
+priv fn clip_length(word: str, lengths: Lengths) -> Option<Length> {
+    if is_percent(word) is .Some(percent) { return .Some(percent_length(percent)) }
+    lengths_px(lengths, word).map { move value => Length { value } }
+}
+
+/// Where a whole word is among `words`.
+priv fn word_at(words: Vec<view str>, word: str) -> u64 { words.find_index { w => w == word } ?? words.len() }
+
+/// Reads inset(), circle(), ellipse(), polygon() and the like, with an optional border-box after;
+/// `.Some(.None)` is none.
+pub fn parse_clip_path(value: str, lengths: Lengths) -> Option<Option<ClipPath>> {
+    let text = trim_lower(value)
+    if text == "none" { return .Some(.None) }
+    if text.starts_with("path(") {
+        let .Some(clip) = parse_clip_data(value) else { return .None }
+        return .Some(.Some(move clip))
+    }
+    let shape = cut_suffix(text, "border-box") ?? text[0..text.len()]
+    let trimmed = shape.trim_view()
+    let .Some(call) = css_function(trimmed) else { return .None }
+    let name = call.0
+    let args = call.1
+
+    let clip = ClipPath { at: [percent_length(50.0), percent_length(50.0)] }
+    if name == "inset" || name == "rect" || name == "xywh" {
+        if name == "rect" { clip.kind = .Rect }
+        if name == "xywh" { clip.kind = .Xywh }
+        let all = fields(args)
+        let round_at = word_at(all, "round")
+        let words: Vec<str> = []
+        for i in 0..round_at { words.push(all[i].to_owned()) }
+        // A calc() may have spaces in it.
+        if args.contains("(") { words = [w.to_owned() for w in split_top(trim_in(args, 0, args.find("round") ?? args.len()), ' ')] }
+        let count = words.len()
+        if count > 4 || (name != "inset" && count != 4) { return .None }
+        let sides = boxes(count) ?? { return .None }
+        for i in 0..4u64 {
+            let word = words[sides[i]]
+            clip.inset[i] = if name == "rect" && word == "auto" {
+                percent_length(if i == 1 || i == 2 { 100.0 } else { 0.0 })
+            } else {
+                clip_length(word, lengths) ?? { return .None }
+            }
+        }
+        if round_at < all.len() {
+            let corners = boxes(all.len() - round_at - 1) ?? { return .None }
+            for i in 0..4u64 { clip.round[i] = lengths_px(lengths, all[round_at + 1 + corners[i]]) ?? { return .None } }
+        }
+        return .Some(.Some(move clip))
+    }
+
+    if name == "circle" || name == "ellipse" {
+        clip.kind = if name == "circle" { .Circle } else { .Ellipse }
+        clip.extent = [.ClosestSide, .ClosestSide]
+        let words = fields(args)
+        let at = word_at(words, "at")
+        let axes: u64 = if name == "circle" { 1 } else { 2 }
+        if at != 0 && at != axes { return .None }
+        for i in 0..at {
+            if words[i] == "farthest-side" {
+                clip.extent[i] = .FarthestSide
+            } else if words[i] != "closest-side" {
+                clip.extent[i] = .Length
+                clip.radius[i] = clip_length(words[i], lengths) ?? { return .None }
+            }
+        }
+        if at < words.len() { clip.at = gradient_position(words, at + 1, lengths) ?? { return .None } }
+        return .Some(.Some(move clip))
+    }
+
+    if name != "polygon" { return .None }
+    clip.kind = .Polygon
+    let points = split_top(args, ',')
+    let first: u64 = 0
+    if points.len() > 0 && (points[0] == "evenodd" || points[0] == "nonzero") {
+        clip.evenodd = points[0] == "evenodd"
+        first = 1
+    }
+    if points.len() < first + 3 { return .None }
+    for i in first..points.len() {
+        let words = fields(points[i])
+        if words.len() != 2 { return .None }
+        let x = clip_length(words[0], lengths) ?? { return .None }
+        let y = clip_length(words[1], lengths) ?? { return .None }
+        clip.points.push([x, y])
+    }
+    .Some(.Some(move clip))
+}
+
+/// Reads path(), whose data keeps its case.
+priv fn parse_clip_data(value: str) -> Option<ClipPath> {
+    let .Some(call) = css_function(value) else { return .None }
+    if call.0 != "path" { return .None }
+    let clip = ClipPath { kind: .Path }
+    let args = call.1
+    let from: u64 = 0
+    if index_byte(args, ',') is .Some(comma) {
+        let rule = trim_in(args, 0, comma)
+        if equal_fold(rule, "evenodd") || equal_fold(rule, "nonzero") {
+            clip.evenodd = equal_fold(rule, "evenodd")
+            from = comma + 1
+        }
+    }
+    let data = trim_quotes(trim_in(args, from, args.len()))
+    let points = path_points(data) ?? { return .None }
+    if points.len() > MAX_CLIP_POINTS { return .None }
+    clip.path = data.to_owned()
+    for p in points { clip.points.push([Length { value: p.x }, Length { value: p.y }]) }
+    .Some(move clip)
+}
+
+/// `s` without the quotes around it.
+pub fn trim_quotes(s: view str) -> view str {
+    let b: [u8] = s
+    let from: u64 = 0
+    let to = b.len()
+    while from < to && (b[from] == '"' || b[from] == '\'') { from += 1 }
+    while to > from && (b[to - 1] == '"' || b[to - 1] == '\'') { to -= 1 }
+    s[from..to]
+}
+
+priv fn clip_length_css(v: Length) -> str { if v.percent { css_percent(v.value) } else { css_px(v.value) } }
+
+priv fn extent_css(clip: ClipPath, axis: u64) -> str {
+    match clip.extent[axis] {
+        .ClosestSide => "closest-side",
+        .FarthestSide => "farthest-side",
+        .Length => clip_length_css(clip.radius[axis]),
+    }
+}
+
+pub fn clip_path_css(clip: ClipPath) -> str {
+    let at = "at ${clip_length_css(clip.at[0])} ${clip_length_css(clip.at[1])}"
+    match clip.kind {
+        .Inset | .Rect | .Xywh => {
+            let name = if clip.kind == .Rect { "rect" } else if clip.kind == .Xywh { "xywh" } else { "inset" }
+            let sides = std.text.join([clip_length_css(v) for v in clip.inset], " ")
+            if clip.round == [0.0, 0.0, 0.0, 0.0] { return "$name($sides)" }
+            "$name($sides round ${css_px(clip.round[0])} ${css_px(clip.round[1])} ${css_px(clip.round[2])} ${css_px(clip.round[3])})"
+        },
+        .Circle => "circle(${extent_css(clip, 0)} $at)",
+        .Ellipse => "ellipse(${extent_css(clip, 0)} ${extent_css(clip, 1)} $at)",
+        .Path => "path(${if clip.evenodd { "evenodd, " } else { "" }}${quote_css(clip.path)})",
+        .Polygon => {
+            let parts: Vec<str> = if clip.evenodd { ["evenodd"] } else { [] }
+            for p in clip.points { parts.push("${clip_length_css(p[0])} ${clip_length_css(p[1])}") }
+            "polygon(${std.text.join(parts, ", ")})"
+        },
+    }
+}
+
+pub fn parse_text_shadows(value: str, lengths: Lengths, current: Color) -> Option<TextShadows> {
+    let .Some(read) = parse_shadows(value, lengths, current) else { return .None }
+    if read.0.len() > MAX_TEXT_SHADOWS { return .None }
+    let out = TextShadows {}
+    for shadow in read.0 {
+        if shadow.inset || shadow.spread != 0.0 { return .None }
+        out.shadows[out.count.to_u64()] = shadow
+        out.count += 1
+    }
+    .Some(out)
+}
+
+pub fn text_shadows_css(shadows: TextShadows) -> str {
+    if shadows.count == 0 { return "none" }
+    let out = ""
+    for i in 0..shadows.count.to_u64() {
+        if i > 0 { out.push(", ") }
+        out.push(shadow_css(shadows.shadows[i]))
+    }
+    move out
+}

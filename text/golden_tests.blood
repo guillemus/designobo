@@ -1,0 +1,415 @@
+namespace text
+
+// Lays out the recorded texts and compares with their golden answers, floats bit for bit.
+
+/// The app around the fonts: it answers what they ask for as the golden fixtures expect.
+priv struct TestHost {
+    files: Vec<std.bytes.Bytes> = []
+    file_ids: Map<str, u32> = Map.new()
+    /// The font the fallback families get, if any.
+    extra: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// What it answers for the family "Later".
+    later: str = "loading"
+}
+
+priv fn test_host() -> TestHost needs { std.sys.Fs } fails { std.sys.IoError } {
+    let host = TestHost {}
+    for name in ["InterVariable", "InterVariable-Italic", "NotoColorEmoji-COLRv1", "FunnelDisplay-Variable"] {
+        host.files.push(std.sys.Fs.read_regular_bounded("assets/fonts/${name}.ttf", 1 << 26)?)
+    }
+    host
+}
+
+priv fn test_family(mut host: TestHost, request: FontRequest) -> FamilyFile {
+    if request.family == "Away" { return .Loading }
+    if request.family == "Later" {
+        return match host.later {
+            "loading" => .Loading,
+            "file" => .File { id: test_file(mut host, "later"), synth_italic: request.italic },
+            "broken" => .File { id: test_file(mut host, "broken"), synth_italic: request.italic },
+            _ => .Unknown,
+        }
+    }
+    if request.family == "Noto Sans Mono" { return .File { id: test_file(mut host, "mono"), synth_italic: request.italic } }
+    if host.extra.len() > 0 && request.family.starts_with("Noto Sans ") {
+        return .File { id: test_file(mut host, "extra"), synth_italic: request.italic }
+    }
+    .Unknown
+}
+
+priv fn test_file(mut host: TestHost, key: str) -> u32 {
+    if host.file_ids.get_view_str(key) is .Some(id) { return id }
+
+    let id = host.files.len().to_u32()
+    host.files.push(match key {
+        "extra" => host.extra.clone(),
+        "broken" => std.bytes.Bytes.from_vec(move std.bytes.of_str("This is not a font at all.")),
+        _ => host.files[3].clone(),
+    })
+    host.file_ids.insert(key.clone(), id)
+    id
+}
+
+/// Answers what the fonts asked for; whether they had.
+priv fn host_poll(mut fonts: FontStore, mut host: TestHost) -> bool needs { TextLib } {
+    let arrived = false
+    while fonts.style_requests.len() > 0 || fonts.file_requests.len() > 0 {
+        arrived = true
+        let styles = std.mem.take(mut fonts.style_requests)
+        for request in styles {
+            let source: Option<FamilyFile> = if family_has_source(request.family) { .Some(test_family(mut host, request)) } else { .None }
+            match families_resolve(request, source) {
+                .Some(words) => on_font_style(mut fonts, request.style, words),
+                .None => font_loading(mut fonts, request.style),
+            }
+        }
+        let files = std.mem.take(mut fonts.file_requests)
+        for file in files { let _ = on_font_file(mut fonts, file, host.files[file].view_of()) }
+    }
+    arrived
+}
+
+/// The numbers of a line of the golden fixtures, in order.
+priv struct Numbers {
+    parts: Vec<str> = []
+    at: u64 = 1
+}
+
+priv fn numbers_of(line: str) -> Numbers { Numbers { parts: line.split(" ").map { part => part.clone() } } }
+
+priv fn next_i64(mut numbers: Numbers) -> i64 fails { std.Malformed, std.Overflow } {
+    numbers.at += 1
+    std.num.parse_i64_radix(numbers.parts[numbers.at - 1], 16)?
+}
+
+priv fn next_u64(mut numbers: Numbers) -> u64 fails { std.Malformed, std.Overflow } { next_i64(mut numbers)?.to_u64() }
+priv fn next_u16(mut numbers: Numbers) -> u16 fails { std.Malformed, std.Overflow } { next_i64(mut numbers)?.to_u16() }
+priv fn next_bool(mut numbers: Numbers) -> bool fails { std.Malformed, std.Overflow } { next_i64(mut numbers)? != 0 }
+priv fn next_f32(mut numbers: Numbers) -> f32 fails { std.Malformed, std.Overflow } { std.f32.from_bits(next_i64(mut numbers)?.to_u32()) }
+
+priv fn next_color(mut numbers: Numbers) -> design.Color fails { std.Malformed, std.Overflow } {
+    let word = next_u64(mut numbers)?
+    design.Color { r: (word & 255).to_u8(), g: (word >> 8 & 255).to_u8(), b: (word >> 16 & 255).to_u8(), a: (word >> 24).to_u8() }
+}
+
+priv const LINE_STYLES: [design.DecorationStyle; 5] = [.Solid, .Double, .Dotted, .Dashed, .Wavy]
+priv const ALIGNS: [design.TextAlign; 4] = [.Left, .Center, .Right, .Justify]
+priv const LAST_ALIGNS: [design.TextAlignLast; 5] = [.Auto, .Left, .Center, .Right, .Justify]
+priv const WORD_BREAKS: [design.WordBreak; 3] = [.Normal, .BreakAll, .KeepAll]
+priv const OVERFLOW_WRAPS: [design.OverflowWrap; 3] = [.Normal, .Anywhere, .BreakWord]
+priv const WRAP_STYLES: [design.WrapStyle; 3] = [.Auto, .Balance, .Pretty]
+priv const DIRECTIONS: [TextDir; 3] = [.Auto, .Ltr, .Rtl]
+priv const EDGES: [design.TextEdge; 5] = [.None, .Text, .Cap, .Ex, .Alphabetic]
+priv const INLINE_ALIGNS: [design.InlineAlign; 5] = [.Middle, .TextTop, .TextBottom, .Top, .Bottom]
+
+priv fn next_align(mut numbers: Numbers) -> Option<design.InlineAlign> fails { std.Malformed, std.Overflow } {
+    let at = next_u64(mut numbers)?
+    if at == 0 { .None } else { .Some(INLINE_ALIGNS[at - 1]) }
+}
+
+priv fn next_decoration(mut n: Numbers) -> TextDecoration fails { std.Malformed, std.Overflow } {
+    let lines = design.DecorationLines { bits: next_u64(mut n)?.to_u8() }
+    let style = LINE_STYLES[next_u64(mut n)?]
+    let has_color = next_bool(mut n)?
+    let color = next_color(mut n)?
+    let thickness = next_f32(mut n)?
+    let has_offset = next_bool(mut n)?
+    let offset = next_f32(mut n)?
+    TextDecoration {
+        lines,
+        style,
+        color: if has_color { .Some(color) } else { .None },
+        thickness,
+        underline_offset: if has_offset { .Some(offset) } else { .None },
+        no_skip: next_bool(mut n)?,
+    }
+}
+
+priv fn next_span(mut n: Numbers) -> Span fails { std.Malformed, std.Overflow } {
+    Span {
+        start: next_u64(mut n)?.to_u32(),
+        end: next_u64(mut n)?.to_u32(),
+        font: next_u16(mut n)?,
+        decoration: next_decoration(mut n)?,
+        color: next_color(mut n)?,
+        features: next_u16(mut n)?,
+        size: next_f32(mut n)?,
+        letter: next_f32(mut n)?,
+        word: next_f32(mut n)?,
+        line_height: next_f32(mut n)?,
+        line_height_px: next_bool(mut n)?,
+        line_height_own: next_bool(mut n)?,
+        shift: next_f32(mut n)?,
+        align: next_align(mut n)?,
+        box: next_u16(mut n)?,
+    }
+}
+
+priv fn next_box(mut n: Numbers) -> InlineBox fails { std.Malformed, std.Overflow } {
+    InlineBox {
+        parent: next_u16(mut n)?,
+        padding: [next_f32(mut n)?, next_f32(mut n)?, next_f32(mut n)?, next_f32(mut n)?],
+        margin_left: next_f32(mut n)?,
+        margin_right: next_f32(mut n)?,
+        font: next_u16(mut n)?,
+        size: next_f32(mut n)?,
+        align: next_align(mut n)?,
+        shift: next_f32(mut n)?,
+    }
+}
+
+priv fn next_atom(mut n: Numbers) -> Atom fails { std.Malformed, std.Overflow } {
+    Atom {
+        offset: next_u64(mut n)?,
+        w: next_f32(mut n)?,
+        h: next_f32(mut n)?,
+        ascent: next_f32(mut n)?,
+        margin_left: next_f32(mut n)?,
+        margin_top: next_f32(mut n)?,
+        align: next_align(mut n)?,
+        shift: next_f32(mut n)?,
+    }
+}
+
+/// A text of the golden fixtures: what it is laid out from.
+priv struct Replay {
+    name: str = ""
+    info: TextInfo = TextInfo {}
+    atoms: Vec<Atom> = []
+    widths: Vec<f32> = []
+    typed: bool = false
+    caret: i64 = -1
+    typing: Span = Span {}
+}
+
+priv fn replay_info(mut replay: Replay, mut n: Numbers) fails { std.Malformed, std.Overflow } {
+    let info = TextInfo {
+        text: replay.info.text.clone(),
+        font: next_u16(mut n)?,
+        features: next_u16(mut n)?,
+        font_size: next_f32(mut n)?,
+        line_height: next_f32(mut n)?,
+        line_height_px: next_bool(mut n)?,
+        letter_spacing: next_f32(mut n)?,
+        word_spacing: next_f32(mut n)?,
+        indent_px: next_f32(mut n)?,
+        indent_pct: next_f32(mut n)?,
+        align: ALIGNS[next_u64(mut n)?],
+        align_last: LAST_ALIGNS[next_u64(mut n)?],
+        color: next_color(mut n)?,
+        decoration: next_decoration(mut n)?,
+        wrap: design.TextWrap {
+            word_break: WORD_BREAKS[next_u64(mut n)?],
+            overflow_wrap: OVERFLOW_WRAPS[next_u64(mut n)?],
+            style: WRAP_STYLES[next_u64(mut n)?],
+        },
+        lists: next_bool(mut n)?,
+        direction: DIRECTIONS[next_u64(mut n)?],
+        max_lines: next_u16(mut n)?,
+        nowrap: next_bool(mut n)?,
+        size_probe: next_bool(mut n)?,
+        round_up: next_bool(mut n)?,
+        trim: [EDGES[next_u64(mut n)?], EDGES[next_u64(mut n)?]],
+    }
+    replay.info = move info
+    replay.typed = next_bool(mut n)?
+    replay.caret = next_i64(mut n)?
+}
+
+priv fn say_f32(mut out: std.text.Builder, value: f32) { say_int(mut out, std.f32.to_bits(value).to_u64()) }
+
+priv fn say_int(mut out: std.text.Builder, value: u64) {
+    out.push_str(" ")
+    out.push_hex(value, 0, .Lower)
+}
+
+priv fn say_bool(mut out: std.text.Builder, value: bool) { say_int(mut out, if value { 1 } else { 0 }) }
+
+priv fn say_color(mut out: std.text.Builder, color: design.Color) {
+    say_int(mut out, color.r.to_u64() | color.g.to_u64() << 8 | color.b.to_u64() << 16 | color.a.to_u64() << 24)
+}
+
+/// Lays the text out in its widths and writes the answers as the golden fixtures do.
+priv fn answers_say(mut t: Text, replay: Replay, mut said: std.text.Builder) needs { TextLib } {
+    said.push_str("answers\n")
+    for width in replay.widths {
+        t.scratch.atoms = replay.atoms.clone()
+        t.pending = false
+        let widest = text_max_content(mut t, replay.info)
+        let narrowest = text_min_content(mut t, replay.info, widest)
+
+        let out = TextOutput {}
+        t.edit.typed_in = replay.typed
+        t.edit.typing = if replay.caret >= 0 { .Some((replay.caret.to_u64(), replay.typing)) } else { .None }
+        let laid = layout_text(mut t, replay.info, if width < 0.0 { widest } else { width }, width >= 0.0, mut out)
+        t.edit.typed_in = false
+
+        said.push_str("width")
+        say_f32(mut said, width)
+        say_f32(mut said, widest)
+        say_f32(mut said, narrowest)
+        say_f32(mut said, laid.height)
+        say_bool(mut said, t.pending)
+        said.push_str("\n")
+        layout_say(out, mut said)
+        for atom in t.scratch.atoms {
+            said.push_str("a")
+            say_bool(mut said, atom.cut)
+            if !atom.cut {
+                say_f32(mut said, atom.line_x)
+                say_f32(mut said, atom.line_y)
+            }
+            said.push_str("\n")
+        }
+        if replay.typed { edit_say(t.edit, mut said) }
+    }
+}
+
+priv fn layout_say(out: TextOutput, mut said: std.text.Builder) {
+    for glyph in out.glyphs {
+        said.push_str("g")
+        say_f32(mut said, glyph.x)
+        say_f32(mut said, glyph.y)
+        say_int(mut said, glyph.id.to_u64())
+        say_int(mut said, glyph.font.to_u64())
+        say_int(mut said, glyph.span.to_u64())
+        said.push_str("\n")
+    }
+    for line in out.lines {
+        said.push_str("l")
+        for value in [line.x, line.y, line.w, line.h, line.baseline] { say_f32(mut said, value) }
+        for value in [line.glyph_first, line.glyph_count, line.start, line.end] { say_int(mut said, value.to_u64()) }
+        say_bool(mut said, line.ellipsis)
+        say_bool(mut said, line.rtl)
+        said.push_str("\n")
+    }
+    for rect in out.decorations {
+        said.push_str("d")
+        for value in [rect.x, rect.y, rect.w, rect.h] { say_f32(mut said, value) }
+        say_color(mut said, rect.color)
+        let style = if rect.box { 5 } else { LINE_STYLES.find_index({ style => style == rect.style }) ?? 9 }
+        say_int(mut said, style)
+        say_f32(mut said, rect.skip_y)
+        say_f32(mut said, rect.skip_h)
+        say_int(mut said, rect.line.to_u64())
+        say_int(mut said, rect.span.to_u64())
+        say_int(mut said, rect.ends.to_u64())
+        said.push_str("\n")
+    }
+}
+
+priv fn edit_say(edit: TextEdit, mut said: std.text.Builder) {
+    for stop in edit.stops {
+        said.push_str("s")
+        say_int(mut said, stop.offset)
+        say_f32(mut said, stop.x0)
+        say_f32(mut said, stop.x1)
+        say_bool(mut said, stop.rtl)
+        said.push_str("\n")
+    }
+    for line in edit.lines {
+        said.push_str("e")
+        for value in [line.y, line.h, line.baseline, line.x] { say_f32(mut said, value) }
+        for value in [line.start, line.end, line.first, line.count] { say_int(mut said, value) }
+        say_bool(mut said, line.para_end)
+        said.push_str("\n")
+    }
+}
+
+/// Lays a text out until no font it needs is missing, and compares. `wanted` is the hash of the
+/// answers, or all of them.
+priv fn replay_check(mut t: Text, mut host: TestHost, replay: Replay, wanted: str, number: u64) needs { TextLib, std.test.Asserts } {
+    let said = std.text.Builder.new()
+    while true {
+        answers_say(mut t, replay, mut said)
+        if !host_poll(mut t.fonts, mut host) { break }
+    }
+    let got = said.finish()
+    let label = "${number} ${replay.name}: ${replay.info.text}"
+    if wanted.starts_with("hash ") {
+        let hashed = std.text.Builder.new()
+        hashed.push_str("hash")
+        say_int(mut hashed, std.hash.fnv1a(got))
+        std.test.assert_eq_str(label, hashed.finish(), wanted)
+    } else {
+        std.test.assert_eq_str(label, got, wanted)
+    }
+}
+
+/// What the app tells the fonts of the family "Later".
+priv fn font_event(mut fonts: FontStore, kind: str) {
+    match kind {
+        "arrived" => font_family_arrived(mut fonts, "Later"),
+        "gone" => font_family_gone(mut fonts, "Later"),
+        "failed" => font_family_failed(mut fonts, "later"),
+        "retry" => {
+            fonts.now += 10_000.0
+            fonts_retry_failed(mut fonts)
+        }
+        _ => {}
+    }
+}
+
+priv fn unescaped(text: str) -> str {
+    let parts = text.split("\\\\").map { part => part.replace("\\n", "\n").replace("\\t", "\t").replace("\\r", "\r") }
+    std.text.join(parts, "\\")
+}
+
+test "texts are measured and laid out as the golden fixtures say" {
+    provide { std.sys.Host, TextLib } {
+        let host = test_host()?
+        let t = Text {}
+        let replay = Replay {}
+        let wanted = std.text.Builder.new()
+        let number: u64 = 0
+
+        let written = std.sys.Fs.read_text("text/testdata/layout.txt")?
+        for line in written.split("\n") {
+            let fields = line.split("\t")
+            let words = numbers_of(line)
+            let kind = if fields.len() > 1 { fields[0] } else { words.parts[0] }
+            let sets_up = kind == "text" || kind == "event" || kind == "style" || kind == "features" || line.len() == 0
+            if sets_up && wanted.len() > 0 {
+                let expected = std.mem.replace(mut wanted, std.text.Builder.new()).finish()
+                replay_check(mut t, mut host, replay, expected, number)
+            }
+
+            if kind == "style" {
+                let id = font_intern(mut t.fonts, fields[1], std.num.parse_i32(fields[2])?, fields[3] == "1")
+                std.test.assert_eq(line, "$id", fields[4])
+                let _ = host_poll(mut t.fonts, mut host)
+            } else if kind == "features" {
+                std.test.assert_eq(line, "${feature_intern(mut t.fonts, fields[1])}", fields[2])
+            } else if kind == "event" {
+                host.later = fields[2].clone()
+                font_event(mut t.fonts, fields[1])
+            } else if kind == "extra" {
+                host.extra = std.sys.Fs.read_regular_bounded(fields[1], 1 << 28)?
+            } else if kind == "text" {
+                number += 1
+                replay = Replay { name: fields[1].clone(), info: TextInfo { text: unescaped(fields[2]) } }
+            } else if kind == "info" {
+                replay_info(mut replay, mut words)?
+            } else if kind == "span" {
+                replay.info.spans.push(next_span(mut words)?)
+            } else if kind == "typing" {
+                replay.typing = next_span(mut words)?
+            } else if kind == "box" {
+                replay.info.boxes.push(next_box(mut words)?)
+            } else if kind == "atom" {
+                replay.atoms.push(next_atom(mut words)?)
+            } else if kind == "shadows" {
+                while words.at < words.parts.len() { replay.info.shadows.push(TextShadow { span: next_u16(mut words)? }) }
+            } else if kind == "widths" {
+                while words.at < words.parts.len() { replay.widths.push(next_f32(mut words)?) }
+            } else if kind == "hash" {
+                wanted.push_str(line)
+            } else if line.len() > 0 {
+                wanted.push_str(line)
+                wanted.push_str("\n")
+            }
+        }
+        assert number > 1000
+        text_free(mut t)
+    }
+}

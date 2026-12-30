@@ -1,0 +1,400 @@
+namespace render
+
+// Where the caret of the edited text goes and is, by its lines as they were last laid out (text.TextEdit).
+
+/// CSS px around the edited text that still are it.
+priv const EDIT_HIT_SLOP_PX: f64 = 4.0
+
+// Words and paragraphs
+
+priv fn is_boundary(breaks: [u8], offset: u64) -> bool { offset == 0 || offset >= breaks.len() || breaks[offset - 1] == 0 }
+
+priv fn next_grapheme(s: str, offset: u64) -> u64 needs { text.TextLib } {
+    let breaks = text.text_breaks(s, .Grapheme)
+    let at = offset + 1
+    while at < s.len() && !is_boundary(breaks, at) { at += 1 }
+    std.num.min(at, s.len())
+}
+
+priv fn prev_grapheme(s: str, offset: u64) -> u64 needs { text.TextLib } {
+    if offset == 0 { return 0 }
+    let breaks = text.text_breaks(s, .Grapheme)
+    let at = offset - 1
+    while !is_boundary(breaks, at) { at -= 1 }
+    at
+}
+
+@derive(Copy)
+priv struct WordSegment {
+    from: u64
+    to: u64
+    /// Letters or digits.
+    word: bool
+}
+
+/// What's between two word breaks around a byte.
+priv fn segment_at(s: str, breaks: [u8], at: u64) -> WordSegment {
+    if s.is_empty() { return WordSegment { from: 0, to: 0, word: false } }
+    let from = std.num.min(at, s.len() - 1)
+    let to = from + 1
+    while !is_boundary(breaks, from) { from -= 1 }
+    while !is_boundary(breaks, to) { to += 1 }
+    let first = s.decode_char(from).c
+    WordSegment { from, to, word: design.is_letter_or_digit(first) || first == '_' }
+}
+
+priv fn word_left(s: str, offset: u64) -> u64 needs { text.TextLib } {
+    let breaks = text.text_breaks(s, .Word)
+    let at = offset
+    while at > 0 {
+        let segment = segment_at(s, breaks, at - 1)
+        at = segment.from
+        if segment.word { break }
+    }
+    at
+}
+
+priv fn word_right(s: str, offset: u64) -> u64 needs { text.TextLib } {
+    let breaks = text.text_breaks(s, .Word)
+    let at = offset
+    while at < s.len() {
+        let segment = segment_at(s, breaks, at)
+        at = segment.to
+        if segment.word { break }
+    }
+    at
+}
+
+/// The paragraph around a byte, without its line break.
+priv fn para_bounds(s: str, offset: u64) -> (u64, u64) {
+    let from = offset
+    while from > 0 && s.byte(from - 1) != '\n' { from -= 1 }
+    let to = offset
+    while to < s.len() && s.byte(to) != '\n' { to += 1 }
+    (from, to)
+}
+
+// Lines
+
+/// The line a caret is on; None before the text is laid out.
+priv fn line_of(c: Canvas, offset: u64) -> Option<u64> {
+    let lines = c.p.text.edit.lines
+    if lines.is_empty() { return .None }
+
+    let found: u64 = 0
+    for i in 0..lines.len() { if lines[i].start <= offset { found = i } }
+    if c.text_edit.upstream && found > 0 {
+        let above = lines[found - 1]
+        if !above.para_end && above.end == offset { found -= 1 }
+    }
+    .Some(found)
+}
+
+@inline
+priv fn stops_of(edit: text.TextEdit, line: text.EditLine) -> [text.EditStop] { edit.stops[line.first..line.first + line.count] }
+
+/// Where a caret before a stop's character goes, and the one after it.
+@inline
+priv fn stop_leading_x(stop: text.EditStop) -> f32 { if stop.rtl { stop.x1 } else { stop.x0 } }
+
+@inline
+priv fn stop_trailing_x(stop: text.EditStop) -> f32 { if stop.rtl { stop.x0 } else { stop.x1 } }
+
+/// Where the stop after one starts, or the line ends.
+priv fn next_stop(stops: [text.EditStop], offset: u64, end: u64) -> u64 {
+    let next = end
+    for stop in stops { if stop.offset > offset && stop.offset < next { next = stop.offset } }
+    next
+}
+
+priv fn caret_x(edit: text.TextEdit, line: text.EditLine, offset: u64) -> f32 {
+    let stops = stops_of(edit, line)
+    if stops.len() == 0 { return line.x }
+
+    let before: Option<text.EditStop> = .None
+    let first = stops[0]
+    for stop in stops {
+        if stop.offset == offset { return stop_leading_x(stop) }
+        if stop.offset < first.offset { first = stop }
+        if stop.offset < offset {
+            let nearer = match before { .Some(best) => stop.offset > best.offset, .None => true }
+            if nearer { before = .Some(stop) }
+        }
+    }
+    let best = before ?? { return stop_leading_x(first) }
+
+    // In the middle of a stop, such as a ligature.
+    let next = next_stop(stops, best.offset, line.end)
+    if offset >= next || next <= best.offset { return stop_trailing_x(best) }
+    let fraction = (offset - best.offset).to_f32() / (next - best.offset).to_f32()
+    if best.rtl { best.x1 - (best.x1 - best.x0) * fraction } else { best.x0 + (best.x1 - best.x0) * fraction }
+}
+
+/// A place for the caret, and whether it's at a soft wrap, on the line above.
+@derive(Copy)
+priv struct CaretPlace {
+    offset: u64
+    upstream: bool = false
+}
+
+/// The place nearest to x on a line.
+priv fn offset_on_line(c: Canvas, line: text.EditLine, x: f32) -> CaretPlace {
+    let stops = stops_of(c.p.text.edit, line)
+    if stops.len() == 0 { return CaretPlace { offset: c.text_edit.text.floor_char_boundary(line.start) } }
+
+    let leftmost = stops[0]
+    let rightmost = stops[0]
+    let under: Option<text.EditStop> = .None
+    for stop in stops {
+        if x >= stop.x0 && x < stop.x1 {
+            under = .Some(stop)
+            break
+        }
+        if stop.x0 < leftmost.x0 { leftmost = stop }
+        if stop.x1 > rightmost.x1 { rightmost = stop }
+    }
+
+    let stop = under ?? (if x < leftmost.x0 { leftmost } else { rightmost })
+    let right_half = if under.is_some() { x >= (stop.x0 + stop.x1) * 0.5 } else { x >= leftmost.x0 }
+    let offset = if right_half != stop.rtl { next_stop(stops, stop.offset, line.end) } else { stop.offset }
+    CaretPlace { offset: c.text_edit.text.floor_char_boundary(offset), upstream: offset == line.end && !line.para_end }
+}
+
+/// The place nearest to a point of the node's box.
+priv fn offset_at(c: Canvas, x: f32, y: f32) -> CaretPlace {
+    let lines = c.p.text.edit.lines
+    for line in lines { if y < line.y + line.h { return offset_on_line(c, line, x) } }
+    offset_on_line(c, lines[lines.len() - 1], x)
+}
+
+/// Lays the text out if it changed; whether it has lines.
+priv fn edit_laid(mut c: Canvas) -> bool needs { text.TextLib } {
+    layout_dirty_frames(mut c)
+    edited_ref(c).is_some() && !c.p.text.edit.lines.is_empty()
+}
+
+// Moving
+
+@derive(Copy, Eq, Show)
+pub enum TeMove {
+    Left
+    Right
+    Up
+    Down
+    WordLeft
+    WordRight
+    LineStart
+    LineEnd
+    TextStart
+    TextEnd
+    ParaStart
+    ParaEnd
+}
+
+/// The offset a move takes the caret to from another, and whether that's upstream.
+priv fn move_target(mut c: Canvas, op: TeMove, from: u64) -> (u64, bool) needs { text.TextLib } {
+    let end = c.text_edit.text.len()
+    match op {
+        .Left => (prev_grapheme(c.text_edit.text, from), false),
+        .Right => (next_grapheme(c.text_edit.text, from), false),
+        .WordLeft => (word_left(c.text_edit.text, from), false),
+        .WordRight => (word_right(c.text_edit.text, from), false),
+        .TextStart => (0, false),
+        .TextEnd => (end, false),
+        .ParaStart => {
+            let start = para_bounds(c.text_edit.text, from).0
+            (if start == from && from > 0 { para_bounds(c.text_edit.text, from - 1).0 } else { start }, false)
+        }
+        .ParaEnd => {
+            let to = para_bounds(c.text_edit.text, from).1
+            (if to == from && from < end { para_bounds(c.text_edit.text, from + 1).1 } else { to }, false)
+        }
+        .LineStart | .LineEnd | .Up | .Down => line_target(mut c, op, from),
+    }
+}
+
+priv fn line_target(mut c: Canvas, op: TeMove, from: u64) -> (u64, bool) needs { text.TextLib } {
+    if !edit_laid(mut c) { return (from, false) }
+    let at = line_of(c, from) ?? { return (from, false) }
+    let line = c.p.text.edit.lines[at]
+    let (para_start, para_end) = para_bounds(c.text_edit.text, from)
+
+    // Lines past where a text is cut aren't laid out: there the paragraph bounds the line.
+    if op == .LineStart { return (std.num.max(c.text_edit.text.floor_char_boundary(line.start), para_start), false) }
+    if op == .LineEnd {
+        let line_end = c.text_edit.text.floor_char_boundary(line.end)
+        return if line_end < from { (para_end, false) } else { (line_end, !line.para_end) }
+    }
+
+    let x = c.text_edit.goal_x ?? caret_x(c.p.text.edit, line, from)
+    c.text_edit.goal_x = .Some(x)
+    if op == .Up && at == 0 { return (0, false) }
+    let next = if op == .Up { at - 1 } else { at + 1 }
+    if next >= c.p.text.edit.lines.len() { return (c.text_edit.text.len(), false) }
+    let place = offset_on_line(c, c.p.text.edit.lines[next], x)
+    (place.offset, place.upstream)
+}
+
+/// The caret moved, or a selection changed.
+priv fn caret_moved(mut c: Canvas) {
+    c.text_edit.caret_on = true
+    c.text_edit.last_step = .None
+    if c.text_edit.typing.is_some() {
+        c.text_edit.typing = .None
+        edited_dirty(mut c)
+    } else {
+        scene_moved(mut c)
+    }
+}
+
+/// extend: Shift is held, and the selection follows.
+pub fn text_edit_move(mut c: Canvas, op: TeMove, extend: bool) needs { text.TextLib } {
+    if !c.text_edit.active { return }
+    if op != .Up && op != .Down { c.text_edit.goal_x = .None }
+
+    let (from, to) = edit_selected(c.text_edit)
+    if !extend && from != to && (op == .Left || op == .Right) {
+        c.text_edit.caret = if op == .Left { from } else { to }
+        c.text_edit.anchor = c.text_edit.caret
+        c.text_edit.upstream = false
+    } else {
+        let target = move_target(mut c, op, c.text_edit.caret)
+        c.text_edit.caret = target.0
+        c.text_edit.upstream = target.1
+        if !extend { c.text_edit.anchor = target.0 }
+    }
+    caret_moved(mut c)
+}
+
+pub fn text_edit_select_all(mut c: Canvas) {
+    if !c.text_edit.active { return }
+    c.text_edit.anchor = 0
+    c.text_edit.caret = c.text_edit.text.len()
+    caret_settle(mut c.text_edit)
+    caret_moved(mut c)
+}
+
+/// A press at a point, in CSS px (clicks 1 to 3: caret, word, paragraph), or with clicks 0 a drag from the last
+/// press. extend: Shift is held.
+pub fn text_edit_pointer(mut c: Canvas, css_x: f32, css_y: f32, clicks: u64, extend: bool) needs { text.TextLib } {
+    if clicks == 0 && c.text_edit.press.is_none() { return }
+    if !edit_laid(mut c) { return }
+    let ref = edited_ref(c) ?? { return }
+
+    let point = node_point(c, ref, css_x.to_f64(), css_y.to_f64()) ?? text.Point {}
+    let place = offset_at(c, point.x, point.y)
+    caret_settle(mut c.text_edit)
+    c.text_edit.composing = .None
+
+    let unit = if clicks > 0 { clicks } else { match c.text_edit.press { .Some(press) => press.unit, .None => 1 } }
+    let (from, to) = match unit {
+        2 => {
+            let end = c.text_edit.text.len()
+            let at = if place.offset >= end && end > 0 { place.offset - 1 } else { place.offset }
+            let segment = segment_at(c.text_edit.text, text.text_breaks(c.text_edit.text, .Word), at)
+            (segment.from, segment.to)
+        }
+        3 => para_bounds(c.text_edit.text, place.offset),
+        _ => (place.offset, place.offset),
+    }
+
+    if clicks > 0 && !extend {
+        c.text_edit.press = .Some(Press { from, to, unit })
+        c.text_edit.anchor = from
+        c.text_edit.caret = to
+    } else {
+        // It extends from the pressed unit to the one under the pointer.
+        let held = Press { from: c.text_edit.anchor, to: c.text_edit.anchor, unit }
+        let press = if clicks > 0 { held } else { c.text_edit.press ?? held }
+        c.text_edit.press = .Some(press)
+        let back = from < press.from
+        c.text_edit.anchor = if back { press.to } else { press.from }
+        c.text_edit.caret = if back { from } else { to }
+    }
+    c.text_edit.upstream = place.upstream && from == to
+    caret_moved(mut c)
+}
+
+/// Whether a point, in CSS px, is on the edited text's box in its frame, or a few px around it.
+pub fn text_edit_contains(c: Canvas, css_x: f32, css_y: f32) -> bool {
+    let ref = edited_ref(c) ?? { return false }
+    let frame = c.frames[ref.frame]
+    let zoom = c.camera.zoom
+    let x = (c.camera.x + css_x.to_f64() / zoom - frame.x).to_f32()
+    let y = (c.camera.y + css_y.to_f64() / zoom - frame.y).to_f32()
+    if !rect_contains(frame.nodes[0].box, x, y) { return false }
+
+    let at = node_point(c, ref, css_x.to_f64(), css_y.to_f64()) ?? { return false }
+    let slop = (EDIT_HIT_SLOP_PX / zoom).to_f32()
+    let box = frame.nodes[ref.node].box
+    at.x >= -slop && at.x <= box.w + slop && at.y >= -slop && at.y <= box.h + slop
+}
+
+// Drawing
+
+/// Of the caret, in CSS px.
+priv const CARET_PX: f32 = 1.0
+
+pub fn text_edit_blink(mut c: Canvas, on: bool) {
+    c.text_edit.caret_on = on
+    scene_moved(mut c)
+}
+
+/// The selection, the line under what's composed and the caret, over the edited node.
+priv fn draw_text_edit(mut c: Canvas) needs { text.TextLib } {
+    let ref = edited_ref(c) ?? { return }
+    let caret_line = line_of(c, c.text_edit.caret) ?? { return }
+    let over = node_overlay(mut c, ref)
+    let ratio = c.p.pixel_ratio
+    let node = c.frames[ref.frame].nodes[ref.node]
+    let info = c.frames[ref.frame].texts[node.text ?? 0].info
+    let size = info.font_size
+    let ink = node.fill
+
+    let (from, to) = edit_selected(c.text_edit)
+    if from != to {
+        for rect in selection_rects(c.p.text.edit, over, from, to, info.text.len(), size * 0.3) { fill_rect(mut c, rect, with_alpha(SELECT_COLOR, 0.3), 0.0) }
+    }
+
+    if c.text_edit.composing is .Some(marked) {
+        let under: Vec<Rect> = []
+        for line in c.p.text.edit.lines {
+            let y = over.rect[1] + (line.baseline + size * 0.15) * over.scale
+            for stop in stops_of(c.p.text.edit, line) {
+                if stop.offset >= marked[0] && stop.offset < marked[1] { under.push(Rect { y, h: ratio.max(over.scale), ..stop_rect(over, line, stop) }) }
+            }
+        }
+        for rect in under { fill_rect(mut c, rect, ink, 0.0) }
+    }
+
+    if from == to && c.text_edit.caret_on {
+        let line = c.p.text.edit.lines[caret_line]
+        let x = over.rect[0] + caret_x(c.p.text.edit, line, from) * over.scale
+        let w = (ratio * CARET_PX).max(1.0)
+        let format = format_at(mut c, from, from)
+        let color = design.Color { a: 255, ..c.text_edit.formats[format].span.color }
+        // Kept clear of the selection outline on the box's left edge.
+        fill_rect(mut c, Rect { x: (x - w * 0.5).max(over.rect[0] + ratio), y: over.rect[1] + line.y * over.scale, w, h: line.h * over.scale }, color, 0.0)
+    }
+    c.p.batch.space = gfx.DEVICE_SPACE
+}
+
+priv fn stop_rect(over: Overlay, line: text.EditLine, stop: text.EditStop) -> Rect {
+    Rect { x: over.rect[0] + stop.x0 * over.scale, y: over.rect[1] + line.y * over.scale, w: (stop.x1 - stop.x0) * over.scale, h: line.h * over.scale }
+}
+
+/// The selected characters, and a sliver past the end of a line for a selected line break, like Figma.
+priv fn selection_rects(edit: text.TextEdit, over: Overlay, from: u64, to: u64, text_end: u64, sliver: f32) -> Vec<Rect> {
+    let rects: Vec<Rect> = []
+    for line in edit.lines {
+        let right = line.x
+        for stop in stops_of(edit, line) {
+            if stop.offset >= from && stop.offset < to { rects.push(stop_rect(over, line, stop)) }
+            right = right.max(stop.x1)
+        }
+        if line.para_end && to > line.end && from <= line.end && line.end < text_end {
+            rects.push(stop_rect(over, line, text.EditStop { x0: right, x1: right + sliver }))
+        }
+    }
+    rects
+}

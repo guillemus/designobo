@@ -1,0 +1,265 @@
+namespace design
+
+/// A list of one. `[move x]` makes room for four, and a Node takes 2.6 KB.
+pub fn only<T>(move x: T) -> Vec<T> {
+    let list: Vec<T> = Vec.with_capacity(1)
+    list.push(move x)
+    list
+}
+
+/// Reads a CSS number: decimal only, finite, surrounding space trimmed. Unlike
+/// `std.num.parse_f64` it rejects inf and nan.
+pub fn css_number(s: str) -> Option<f64> {
+    let trimmed = s.trim_view()
+    let b: [u8] = trimmed
+    for c in b {
+        let numeric = std.text.is_ascii_digit(c) || c == '+' || c == '-' || c == '.' || c == 'e' || c == 'E'
+        if !numeric { return .None }
+    }
+    let value = std.num.parse_f64(trimmed) ?? std.f64.NAN
+    if std.f64.is_finite(value) { .Some(value) } else { .None }
+}
+
+/// Reads a CSS integer: an optional sign and decimal digits only.
+pub fn css_int(s: str) -> Option<i64> {
+    let b: [u8] = s
+    let start: u64 = if b.len() > 0 && (b[0] == '+' || b[0] == '-') { 1 } else { 0 }
+    if start == b.len() { return .None }
+    let value: i64 = 0
+    for i in start..b.len() {
+        if !std.text.is_ascii_digit(b[i]) { return .None }
+        let digit = (b[i] - '0').to_i64()
+        if value > (std.i64.MAX - digit) / 10 { return .None }
+        value = value * 10 + digit
+    }
+    .Some(if b[0] == '-' { -value } else { value })
+}
+
+/// Writes `v` as a CSS number: the shortest decimal that reads back as `v`, never with an
+/// exponent or a + sign.
+pub fn css_format_float(v: f64) -> str {
+    let shown = "${v}"
+    let b: [u8] = shown
+    let e = b.len()
+    for i in 0..b.len() { if b[i] == 'e' { e = i } }
+
+    let negative = b[0] == '-'
+    let digits = std.text.Builder.new()
+    let point: i64 = 0
+    let dotted = false
+    for i in (if negative { 1u64 } else { 0u64 })..e {
+        if b[i] == '.' { dotted = true; continue }
+        digits.push_byte(b[i])
+        if !dotted { point += 1 }
+    }
+    if e < b.len() { point += css_int(shown[e + 1..b.len()]) ?? 0 }
+
+    let out = std.text.Builder.new()
+    if negative { out.push_byte('-') }
+    let d = digits.view_of()
+    let count = d.len().to_i64()
+    if point <= 0 { out.push_byte('0') }
+    for i in 0..std.num.max(point, 0) {
+        out.push_byte(if i < count { d[i.to_u64()] } else { '0' })
+    }
+
+    let last = count
+    while last > 0 && last > point && d[(last - 1).to_u64()] == '0' { last -= 1 }
+    if last > point {
+        out.push_byte('.')
+        for _ in point..0 { out.push_byte('0') }
+        for i in std.num.max(point, 0)..last { out.push_byte(d[i.to_u64()]) }
+    }
+    move out.finish()
+}
+
+pub fn round2(v: f64) -> f64 { std.f64.round(v * 100.0) / 100.0 }
+
+pub fn round4(v: f64) -> f64 { std.f64.round(v * 10000.0) / 10000.0 }
+
+pub fn css_format_number(v: f64) -> str { css_format_float(round2(v)) }
+
+pub fn css_px(v: f64) -> str {
+    if v == 0.0 { "0" } else { "${css_format_number(v)}px" }
+}
+
+pub fn css_percent(v: f64) -> str { "${css_format_number(v)}%" }
+
+pub fn css_is_space(c: u8) -> bool {
+    c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 12
+}
+
+pub fn trim_lower(s: str) -> str { lower(s.trim_view()) }
+
+pub fn lower(s: str) -> str { std.text.lower(s) }
+
+pub fn is_ascii(s: str) -> bool {
+    let b: [u8] = s
+    for c in b { if c >= 128 { return false } }
+    true
+}
+
+/// Splits `s` around the first `sep`.
+pub fn cut(s: view str, sep: str) -> Option<(view str, view str)> from { s } {
+    let at = s.find(sep) ?? { return .None }
+    .Some((s[0..at], s[at + sep.len()..s.len()]))
+}
+
+pub fn cut_prefix(s: view str, prefix: str) -> Option<view str> from { s } {
+    if s.starts_with(prefix) { .Some(s[prefix.len()..s.len()]) } else { .None }
+}
+
+pub fn cut_suffix(s: view str, suffix: str) -> Option<view str> from { s } {
+    if s.ends_with(suffix) { .Some(s[0..s.len() - suffix.len()]) } else { .None }
+}
+
+pub fn equal_fold(a: str, b: str) -> bool { a.len() == b.len() && std.text.ascii_lower_str(a) == std.text.ascii_lower_str(b) }
+
+/// The words of `s` between spaces.
+pub fn fields(s: view str) -> Vec<view str> {
+    let out: Vec<view str> = []
+    let b: [u8] = s
+    let start: u64 = 0
+    for i in 0..=b.len() {
+        if i < b.len() && !css_is_space(b[i]) { continue }
+        if i > start { out.push(move s[start..i]) }
+        start = i + 1
+    }
+    out
+}
+
+pub fn index_byte(s: str, c: u8) -> Option<u64> { index_byte_from(s, c, 0) }
+
+pub fn index_byte_from(s: str, c: u8, from: u64) -> Option<u64> {
+    let b: [u8] = s
+    for i in from..b.len() { if b[i] == c { return .Some(i) } }
+    .None
+}
+
+/// `s[from..to]` without the space around it, as `trim_text`.
+pub fn trim_in(s: view str, from: u64, to: u64) -> view str {
+    let b: [u8] = s
+    let start = from
+    let end = to
+    while start < end && css_is_space(b[start]) { start += 1 }
+    while end > start && css_is_space(b[end - 1]) { end -= 1 }
+    if start < end && (b[start] >= 0x80 || b[end - 1] >= 0x80) { return trim_text(s[start..end]) }
+    s[start..end]
+}
+
+/// `s` apart at each `sep`, without the space around the parts.
+pub fn split_on(s: view str, sep: u8) -> Vec<view str> {
+    let out: Vec<view str> = []
+    let b: [u8] = s
+    let start: u64 = 0
+    for i in 0..=b.len() {
+        if i < b.len() && b[i] != sep { continue }
+        out.push(move trim_in(s, start, i))
+        start = i + 1
+    }
+    out
+}
+
+/// Where `needle` first is in `s` from `from` on.
+pub fn find_from(s: str, needle: str, from: u64) -> Option<u64> {
+    if from > s.len() { return .None }
+    std.text.find_sub_in(s, from, s.len(), needle)
+}
+
+pub fn starts_at(s: str, at: u64, prefix: str) -> bool {
+    if at + prefix.len() > s.len() { return false }
+    // By bytes, as a slice could cut a character in two.
+    let b: [u8] = s
+    let want: [u8] = prefix
+    b[at..at + want.len()] == want
+}
+
+/// Words joined with spaces, or `sep`.
+pub fn join(parts: [view str], sep: str = " ") -> str {
+    let out = ""
+    for i in 0..parts.len() {
+        if i > 0 { out.push(sep) }
+        out.push(parts[i])
+    }
+    move out
+}
+
+/// Text quoted and escaped for messages.
+pub fn quoted(s: str) -> str {
+    let out = "\""
+    let b: [u8] = s
+    let from: u64 = 0
+    for i in 0..b.len() {
+        let escape = match b[i] {
+            '"' => "\\\"",
+            '\\' => "\\\\",
+            '\n' => "\\n",
+            '\t' => "\\t",
+            '\r' => "\\r",
+            _ => "",
+        }
+        if escape.is_empty() { continue }
+        out.push(s[from..i])
+        out.push(escape)
+        from = i + 1
+    }
+    out.push(s[from..s.len()])
+    out.push("\"")
+    move out
+}
+
+/// The bytes of the space that starts at `at`, as Unicode has them: no-break spaces too. 0 for none.
+priv fn space_len(b: [u8], at: u64) -> u64 {
+    let c = b[at]
+    if c < 0x80 { return if std.text.is_ascii_space(c) { 1 } else { 0 } }
+    if c == 0xC2 { return if at + 1 < b.len() && (b[at + 1] == 0x85 || b[at + 1] == 0xA0) { 2 } else { 0 } }
+    if at + 2 >= b.len() { return 0 }
+    let next = b[at + 1]
+    let last = b[at + 2]
+    let is_space = match c {
+        0xE1 => next == 0x9A && last == 0x80,
+        0xE2 => (next == 0x80 && ((last >= 0x80 && last <= 0x8A) || last == 0xA8 || last == 0xA9 || last == 0xAF)) || (next == 0x81 && last == 0x9F),
+        0xE3 => next == 0x80 && last == 0x80,
+        _ => false,
+    }
+    if is_space { 3 } else { 0 }
+}
+
+/// Written text without the space around it, no-break spaces too, which `trim_view` keeps.
+pub fn trim_text(s: view str) -> view str {
+    let b: [u8] = s
+    let start: u64 = 0
+    while start < b.len() {
+        let n = space_len(b, start)
+        if n == 0 { break }
+        start += n
+    }
+    let end = start
+    let i = start
+    while i < b.len() {
+        let n = space_len(b, i)
+        i += if n == 0 { 1 } else { n }
+        if n == 0 { end = i }
+    }
+    s[start..end]
+}
+
+/// The words of written text, no-break spaces between them too.
+pub fn text_words(s: str) -> Vec<str> {
+    let b: [u8] = s
+    let words: Vec<str> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < b.len() {
+        let n = space_len(b, i)
+        if n == 0 {
+            i += 1
+            continue
+        }
+        if i > start { words.push(s[start..i].clone()) }
+        i += n
+        start = i
+    }
+    if i > start { words.push(s[start..i].clone()) }
+    words
+}

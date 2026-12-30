@@ -1,0 +1,366 @@
+namespace inspector
+
+// The panel floats over the canvas, as tall as what it shows: the page's colour with nothing selected, else the
+// selected layer's sections of fields.
+
+const WEIGHT_MENU: str = "insp-weight"
+const CORNER_MENU: str = "insp-corner"
+/// How many of the frames that link to one are listed.
+const LINKED_MAX: u64 = 20
+
+pub fn draw<M: Host + themes.Host + pickers.Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, t: themes.State, p: pickers.State, k: kit.State, mut v: ui.View<M>) {
+    let rect = core.inspector_rect(a)
+    let theme_shown = themes.on_tab(t)
+    let bar = themes.save_bar_h(t, a)
+    let look = v.style(ui.Style {
+        bg: .Some(kit.ink(theme.SURFACE))
+        border: .Some(kit.ink(theme.LINE))
+        border_w: 1.0 / a.window.density.max(1.0)
+        radius: theme.RADIUS_XL
+        clip_children: true
+    })
+    kit.at(mut v, "inspector-panel", ui.Rect.new(rect.x, rect.y, rect.w, rect.h), ui.Box {}) { mut v =>
+        v.col("panel", ui.Box { w: .Fill, h: .Hug, max_h: rect.h, style: look }) { mut v =>
+            kit.scroll(mut v, k, SCROLL, ui.Box { w: .Fill, h: .Hug, max_h: rect.h - bar }) { mut v =>
+                tabs(mut v, a, theme_shown)
+                if theme_shown { themes.draw_tab(t, a, p, k, mut v) } else { selected(mut v, s, a, t, p, k) }
+            }
+            if bar > 0.0 { themes.save_bar(a, mut v) }
+        }
+    }
+}
+
+priv fn tabs<M: themes.Host + std.Clone + std.Storable>(mut v: ui.View<M>, a: core.App, theme_shown: bool) {
+    v.row("tabs", ui.Box { w: .Fill, h: .Fixed { pt: 47.5 }, gap: 4.0, pad: ui.Insets { left: 8.0, right: 8.0, top: 0.5 }, align: .Center }) { mut v =>
+        tab(mut v, "Design", !theme_shown, false, themes.Host.from_themes<M>(.Tab(false)))
+        tab(mut v, "Theme", theme_shown, !theme_shown && core.theme_change_count(a) > 0, themes.Host.from_themes<M>(.Tab(true)))
+    }
+    kit.rule(mut v, theme.LINE_SUBTLE)
+}
+
+priv fn tab<M: std.Clone + std.Storable>(mut v: ui.View<M>, name: str, on: bool, changed: bool, move msg: M) {
+    let style = v.style(ui.Style { radius: theme.RADIUS_MD, bg: if on { .Some(kit.ink(theme.SELECTED)) } else { .None } })
+    v.row(name, ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, gap: 6.0, pad: ui.Insets.xy(10.0, 0.0), align: .Center, justify: .Center, style }) { mut v =>
+        kit.label(mut v, name, kit.Text { variant: .Compact, weight: .Semibold, tone: if on { .Ink } else { .Muted } })
+        if changed { pickers.changed_dot(mut v) }
+    }
+    pickers.on_press(mut v) { _ => msg.clone() }
+    kit.role(mut v, "tab", name)
+}
+
+priv fn selected<M: Host + themes.Host + pickers.Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, s: State, a: core.App, t: themes.State, p: pickers.State, k: kit.State) {
+    match s.shown {
+        .Nothing => {}
+        .Page => page(mut v, a, p, k, s.shown_scope)
+        .Many(n) => pickers.title_row(mut v, "title", .Frame, theme.MUTED, "$n layers")
+        .Drawn(drawn) => {
+            let (icon, color) = layer_icon(drawn.icon)
+            pickers.title_row(mut v, "title", icon, color, drawn.name)
+            component_link(mut v, drawn.component, drawn.source, "This layer comes from a component.", "")
+        }
+        // By its id, so a field left for another layer's isn't taken for it.
+        .Layer(layer) => v.col("of:${layer.id}", ui.Box { w: .Fill }) { mut v => layer_sections(mut v, s, a, t, p, k, layer) }
+    }
+}
+
+priv fn page<M: Host + pickers.Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, a: core.App, p: pickers.State, k: kit.State, scope: u64) {
+    let name = if a.pages.find_index({ shown => shown.row.id == a.page }) is .Some(i) { a.pages[i].row.name.clone() } else { "" }
+    pickers.title_row(mut v, "title", .Folder, theme.INK_SECONDARY, name)
+    pickers.section(mut v, "background", "Background") { mut v =>
+        let color = a.c.p.background
+        pickers.color_bar(mut v, "page-color", pickers.color_open(p, .Page)) { mut v =>
+            pickers.color_swatch(mut v, "swatch", .Page, "Background", color, true)
+            pickers.hex_input(mut v, k, "hex", color, "Background", scope) { move typed => Host.from_inspector<M>(.PageColor(move typed)) }
+            kit.label(mut v, "100%", kit.Text { variant: .Compact })
+        }
+    }
+}
+
+priv fn layer_sections<M: Host + themes.Host + pickers.Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, s: State, a: core.App, t: themes.State, p: pickers.State, k: kit.State, l: LayerShown) {
+    let (icon, color) = layer_icon(l.icon)
+    let scope = s.shown_scope
+    pickers.title_row_named(mut v, k, "title", icon, color, l.name, scope) { move typed =>
+        Host.from_inspector<M>(.Rename { id: l.id.clone(), was: l.name.clone(), typed: move typed })
+    }
+    if l.component is .Some(component) { component_link(mut v, component, core.frame_key(component), "", l.id) }
+    position(mut v, k, l, scope)
+    if l.text is .Some(text) { typography(mut v, a, p, k, text, scope) }
+    layout(mut v, k, l, scope)
+    if l.root { themes.frame_theme_section(a, l.frame, mut v) }
+    if l.linked { linked_from(mut v, a, s.linked.frames) }
+    appearance(mut v, k, l, scope)
+    if l.paint is .Some(paint) {
+        fill_section(mut v, s, a, p, k, l, paint)
+        stroke_section(mut v, a, p, k, l, paint, scope)
+    }
+}
+
+/// A field that shows a number and does something with the one typed.
+priv fn number<M: Host + kit.Host + std.Clone>(mut v: ui.View<M>, k: kit.State, key: str, prefix: str, value: f64, name: str, id: str, field: Field, scope: u64) {
+    pickers.num_field(mut v, k, key, prefix, value, name, scope) { move typed => typed_msg<M>(id, field, move typed) }
+}
+
+fn typed_msg<M: Host>(id: str, field: Field, move typed: str) -> M { Host.from_inspector<M>(.Typed { id: id.clone(), field: field.clone(), typed: move typed }) }
+
+/// A small filled field without a letter.
+fn filled(name: str, text: str, scope: u64) -> kit.Field { kit.Field { style: .Filled, label: name.clone(), text: COMPACT, height: pickers.ROW_H, revision: pickers.revision_of(text), scope } }
+
+const COMPACT: kit.Text = kit.Text { variant: .Compact }
+
+priv fn position<M: Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, k: kit.State, l: LayerShown, scope: u64) {
+    match l.place {
+        .None => {}
+        .Laid(at) => pickers.section(mut v, "position", "Position") { mut v =>
+            v.row("shown", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                number_shown(mut v, "X", at[0])
+                number_shown(mut v, "Y", at[1])
+            }
+            // Only what takes the pointer has a tooltip.
+            v.on_input { move _ => .Pass }
+            kit.tip(mut v, "Placed by the layout")
+        }
+        .Set(at) => pickers.section(mut v, "position", "Position") { mut v =>
+            pickers.pair(mut v, "place") { mut v =>
+                number(mut v, k, "x", "X", at[0], "X", l.id, .X(at[0]), scope)
+                number(mut v, k, "y", "Y", at[1], "Y", l.id, .Y(at[1]), scope)
+            }
+        }
+    }
+}
+
+priv fn number_shown<M: std.Clone>(mut v: ui.View<M>, prefix: str, value: f64) {
+    v.row(prefix, ui.Box { w: .Fill, h: .Fixed { pt: pickers.ROW_H }, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), align: .Center }) { mut v =>
+        v.row("prefix", ui.Box { w: .Hug, h: .Hug, min_w: 12.0, justify: .Center }) { mut v =>
+            kit.label(mut v, prefix, kit.Text { variant: .Label, weight: .Medium, tone: .Muted })
+        }
+        kit.label(mut v, pickers.format_num(value), kit.Text { variant: .Compact, tone: .Muted })
+    }
+}
+
+priv fn typography<M: Host + pickers.Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, a: core.App, p: pickers.State, k: kit.State, t: TextShown, scope: u64) {
+    pickers.section(mut v, "typography", "Typography") { mut v =>
+        let target = pickers.FontTarget.Layer(t.id.clone())
+        choice(mut v, "family", t.family, "Font", .Fill, 14.0, pickers.face(p, t.family, 400), if pickers.font_open(p, target) { .Picking } else { .Closed })
+        pickers.opens_font(mut v, target, t.family, t.weight)
+
+        pickers.pair(mut v, "weight-size") { mut v =>
+            choice(mut v, "weight", pickers.weight_name(t.weight), "Font weight", .Fixed { pt: pickers.HALF_W }, 14.0, 0, if k.is_open(WEIGHT_MENU) { .Open } else { .Closed })
+            kit.opens(mut v, WEIGHT_MENU)
+            number(mut v, k, "size", "Size", t.size, "Font size", t.id, .FontSize(t.size), scope)
+        }
+
+        pickers.pair(mut v, "spacing") { mut v =>
+            pickers.group(mut v, "line", "Line height", pickers.HALF_W) { mut v =>
+                let text = if t.line_height > 0.0 { hundredths(t.line_height) } else { "Auto" }
+                kit.field(mut v, k, "line-height", text, filled("Line height", text, scope)) { move typed => typed_msg<M>(t.id, .LineHeight(t.line_height), move typed) }
+            }
+            pickers.group(mut v, "letters", "Letter spacing", pickers.HALF_W) { mut v =>
+                let text = hundredths(t.letter_spacing)
+                kit.field(mut v, k, "letter-spacing", text, filled("Letter spacing", text, scope)) { move typed => typed_msg<M>(t.id, .LetterSpacing(t.letter_spacing), move typed) }
+            }
+        }
+
+        pickers.group(mut v, "color", "Color", 0.0) { mut v => color_row(mut v, a, p, k, "color-row", t.id, "color", t.color, "Text color", false, scope) }
+    }
+}
+
+fn hundredths(value: f64) -> str { pickers.format_num((value * 100.0).round() / 100.0) }
+
+priv fn layout<M: Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, k: kit.State, l: LayerShown, scope: u64) {
+    pickers.section(mut v, "layout", "Layout") { mut v =>
+        pickers.group(mut v, "size", "Dimensions", 0.0) { mut v =>
+            pickers.pair(mut v, "size-pair") { mut v =>
+                number(mut v, k, "w", "W", l.size[0], "Width", l.id, .Width(l.size[0]), scope)
+                if l.wraps { v.spacer("no-height", .Fixed { pt: pickers.HALF_W }, .Fixed { pt: 1.0 }) } else {
+                    number(mut v, k, "h", "H", l.size[1], "Height", l.id, .Height(l.size[1]), scope)
+                }
+            }
+        }
+        if l.auto is .Some(auto) {
+            pickers.group(mut v, "auto", "Auto layout · ${auto.name}", 0.0) { mut v =>
+                pickers.pair(mut v, "auto-pair") { mut v =>
+                    number(mut v, k, "gap", "Gap", auto.gap, "Gap", l.id, .Gap(auto.gap), scope)
+                    number(mut v, k, "padding", "Padding", auto.padding, "Padding", l.id, .Padding(auto.padding), scope)
+                }
+            }
+        }
+    }
+}
+
+priv fn linked_from<M: Host + std.Clone + std.Storable>(mut v: ui.View<M>, a: core.App, frames: Vec<db.FrameLinking>) {
+    pickers.section(mut v, "linked", "Linked from") { mut v =>
+        v.col("rows", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            for i in 0..std.num.min(frames.len(), LINKED_MAX) { linked_row(mut v, a, i, frames[i]) }
+            if frames.len() > LINKED_MAX { kit.label(mut v, "${frames.len() - LINKED_MAX} more", PLACE_TEXT) }
+        }
+    }
+}
+
+const PLACE_TEXT: kit.Text = kit.Text { variant: .Label, tone: .Muted }
+
+priv fn linked_row<M: Host + std.Clone + std.Storable>(mut v: ui.View<M>, a: core.App, i: u64, l: db.FrameLinking) {
+    let style = v.style(ui.Style { radius: theme.RADIUS_MD, hover_bg: .Some(kit.ink(theme.SURFACE_RAISED)) })
+    let place = if l.project != a.project.id { l.project_name.clone() } else if l.page != a.page { l.page_name.clone() } else { "" }
+    v.row_at("linked", i, ui.Box { w: .Fill, h: .Fixed { pt: pickers.ROW_H }, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), align: .Center, style }) { mut v =>
+        kit.icon(mut v, .Link, 14.0, theme.MUTED)
+        kit.label(mut v, l.name, kit.Text { variant: .Compact, width: .Fill })
+        if place != "" {
+            let long = kit.text_width(mut v, place, PLACE_TEXT) > pickers.HALF_W
+            kit.label(mut v, place, kit.Text { width: if long { .Fixed { pt: pickers.HALF_W } } else { .Hug }, ..PLACE_TEXT })
+        }
+    }
+    v.on_click(Host.from_inspector<M>(.OpenFrame { project: l.project, page: l.page, frame: l.frame }))
+}
+
+priv fn appearance<M: Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, k: kit.State, l: LayerShown, scope: u64) {
+    pickers.section(mut v, "appearance", "Appearance") { mut v =>
+        pickers.pair(mut v, "pair") { mut v =>
+            pickers.group(mut v, "opacity", "Opacity", pickers.HALF_W) { mut v =>
+                let text = "${(l.opacity * 100.0).round().to_i64()}%"
+                kit.field(mut v, k, "opacity-field", text, kit.Field { prefix_icon: .Opacity, ..filled("Opacity", text, scope) }) { move typed =>
+                    typed_msg<M>(l.id, .Opacity, move typed)
+                }
+            }
+            if l.paint is .Some(paint) && !l.note {
+                pickers.group(mut v, "corners", "Corner radius", pickers.HALF_W) { mut v => corners(mut v, k, l.id, paint.corner, scope) }
+            }
+        }
+    }
+}
+
+priv fn corners<M: Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, k: kit.State, id: str, c: CornerShown, scope: u64) {
+    if !c.themed {
+        corner_number(mut v, k, id, c.radius, scope)
+        return
+    }
+    let open = k.is_open(CORNER_MENU)
+    if c.token is .Some(i) {
+        choice(mut v, "corner", RADIUS_TOKENS[i][0], "Corner radius", .Fill, 12.0, 0, if open { .Open } else { .Closed })
+        kit.opens(mut v, CORNER_MENU)
+        return
+    }
+    v.row("corner", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        corner_number(mut v, k, id, c.radius, scope)
+        let raised = kit.ink(theme.SURFACE_RAISED)
+        let style = v.style(ui.Style { radius: theme.RADIUS_MD, bg: if open { .Some(raised) } else { .None }, hover_bg: .Some(raised) })
+        v.row("tokens", ui.Box { w: .Fixed { pt: CORNER_BUTTON }, h: .Fixed { pt: CORNER_BUTTON }, align: .Center, justify: .Center, style }) { mut v =>
+            pickers.icon_lit(mut v, "icon", .ChevronDown, 16.0, if open { theme.INK } else { theme.MUTED }, theme.INK)
+        }
+        // The menu hangs from the whole row.
+        pickers.on_press(mut v) { at =>
+            let row = ui.Rect.new(at.x + at.w - pickers.HALF_W, at.y - (pickers.ROW_H - at.h) / 2.0, pickers.HALF_W, pickers.ROW_H)
+            kit.Host.from_kit<M>(.Toggle { name: CORNER_MENU, at: row, how: .Pointer })
+        }
+        kit.tip(mut v, "Theme corners")
+    }
+}
+
+const CORNER_BUTTON: f32 = 20.0
+
+priv fn corner_number<M: Host + kit.Host + std.Clone>(mut v: ui.View<M>, k: kit.State, id: str, radius: f64, scope: u64) {
+    let text = pickers.format_num(radius)
+    kit.field(mut v, k, "radius", text, kit.Field { prefix_icon: .Radius, ..filled("Corner radius", text, scope) }) { move typed => typed_msg<M>(id, .Radius(radius), move typed) }
+}
+
+priv fn fill_section<M: Host + pickers.Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, s: State, a: core.App, p: pickers.State, k: kit.State, l: LayerShown, paint: PaintShown) {
+    let set = paint.fill.kind != .None
+    let hidden = s.hidden.lookup(l.id)
+    if l.note && !set && hidden.is_none() { return }
+    let scope = s.shown_scope
+    if a.designs.env.theme.is_some() {
+        pickers.section(mut v, "fill", "Fill") { mut v => color_row(mut v, a, p, k, "fill-row", l.id, "background", paint.fill, "Fill", false, scope) }
+        return
+    }
+    if !set && hidden.is_none() {
+        pickers.section_to_add(mut v, "fill", "Fill", Host.from_inspector<M>(.Style { id: l.id.clone(), prop: "background", value: "#ffffff" }))
+        return
+    }
+    let hidden_shown: ColorShown = match hidden {
+        .Some(h) => fill_shown(h.shown),
+        .None => ColorShown {},
+    }
+    pickers.section_to_remove(mut v, "fill", "Fill", Host.from_inspector<M>(.RemoveFill { id: l.id.clone(), set })) { mut v =>
+        v.row("row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            if set {
+                color_row(mut v, a, p, k, "fill-row", l.id, "background", paint.fill, "Fill", false, scope)
+                pickers.row_action(mut v, "eye", .Eye, "Hide fill", pickers.ROW_H, Host.from_inspector<M>(.HideFill(l.id.clone())))
+            } else {
+                color_row(mut v, a, p, k, "fill-row", l.id, "background", hidden_shown, "Fill", true, scope)
+                pickers.row_action(mut v, "eye", .EyeOff, "Show fill", pickers.ROW_H, Host.from_inspector<M>(.ShowFill(l.id.clone())))
+            }
+        }
+    }
+}
+
+priv fn stroke_section<M: Host + pickers.Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, a: core.App, p: pickers.State, k: kit.State, l: LayerShown, paint: PaintShown, scope: u64) {
+    let themed = a.designs.env.theme.is_some()
+    let .Some(stroke) = paint.stroke else {
+        if l.note { return }
+        if themed {
+            pickers.section(mut v, "stroke", "Stroke") { mut v => color_row(mut v, a, p, k, "stroke-row", l.id, "border-color", ColorShown {}, "Stroke", false, scope) }
+        } else { pickers.section_to_add(mut v, "stroke", "Stroke", Host.from_inspector<M>(.AddStroke(l.id.clone()))) }
+        return
+    }
+    if themed {
+        pickers.section(mut v, "stroke", "Stroke") { mut v => stroke_row(mut v, a, p, k, l.id, stroke, scope) }
+    } else {
+        pickers.section_to_remove(mut v, "stroke", "Stroke", Host.from_inspector<M>(.RemoveStroke(l.id.clone()))) { mut v => stroke_row(mut v, a, p, k, l.id, stroke, scope) }
+    }
+}
+
+priv fn stroke_row<M: Host + pickers.Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, a: core.App, p: pickers.State, k: kit.State, id: str, stroke: StrokeShown, scope: u64) {
+    pickers.pair(mut v, "stroke-pair") { mut v =>
+        color_row(mut v, a, p, k, "stroke-row", id, "border-color", stroke.color, "Stroke", false, scope)
+        let text = pickers.format_num(stroke.width)
+        kit.field(mut v, k, "stroke-w", text, kit.Field { prefix: "W", width: .Fixed { pt: 64.0 }, ..filled("Stroke width", text, scope) }) { move typed =>
+            typed_msg<M>(id, .StrokeWidth(stroke.width), move typed)
+        }
+    }
+}
+
+/// A button that opens the component on its page and selects `node` there, under a note if there's one. `detach`, an
+/// instance's id, adds a button that detaches it.
+priv fn component_link<M: Host + std.Clone + std.Storable>(mut v: ui.View<M>, component: i64, node: str, note: str, detach: str) {
+    v.col("component", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        kit.rule(mut v, theme.LINE_SUBTLE)
+        v.col("in", ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets { left: 12.0, top: 11.5, right: 12.0, bottom: 14.0 } }) { mut v =>
+            if note != "" { kit.text(mut v, note, core.PANEL_W - 24.0, kit.Text { variant: .Compact, tone: .Muted, width: .Fill }) }
+            v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                let go: M = Host.from_inspector<M>(.GoToComponent { component, node: node.clone() })
+                kit.button(mut v, "go", "Go to component", kit.Button { icon: .Component, width: .Fill, height: pickers.ROW_H }, move go)
+                if detach != "" { kit.button(mut v, "detach", "Detach", kit.Button { width: .Hug, height: pickers.ROW_H }, Host.from_inspector<M>(.Detach(detach.clone()))) }
+            }
+        }
+    }
+}
+
+/// The menus of the panel, over every screen.
+pub fn draw_over<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    let .Layer(l) = s.shown else { return }
+    if a.screen != .Editor || !core.inspector_shown(a) { return }
+    if l.text is .Some(text) {
+        kit.menu(mut v, k, WEIGHT_MENU, kit.MenuBox { width: 160.0 }) { mut m =>
+            for i in 1..10i64 {
+                let name = pickers.weight_name(i * 100)
+                let picked: M = Host.from_inspector<M>(.Style { id: text.id.clone(), prop: "font-weight", value: "${i * 100}" })
+                m.item(name, kit.Item { checked: .Some(pickers.weight_name(text.weight) == name) }, move picked)
+            }
+        }
+    }
+    if l.paint is .Some(paint) && paint.corner.themed && !l.note { corner_menu(mut v, a, k, l.id, paint.corner) }
+}
+
+priv fn corner_menu<M: Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, a: core.App, k: kit.State, id: str, c: CornerShown) {
+    kit.menu(mut v, k, CORNER_MENU, kit.MenuBox { width: 200.0 }) { mut m =>
+        for i in 0..RADIUS_TOKENS.len() {
+            let px = "${pickers.format_num(radius_token_px(a.designs.env.theme, i, c.dark))}px"
+            let checked: Option<bool> = if c.token == .Some(i) { .Some(true) } else { .None }
+            let picked: M = Host.from_inspector<M>(.Style { id: id.clone(), prop: "border-radius", value: RADIUS_TOKENS[i][1].clone() })
+            m.item(RADIUS_TOKENS[i][0], kit.Item { shortcut: px, checked }, move picked)
+        }
+        if c.token.is_some() {
+            m.separator()
+            m.item("Custom", kit.Item {}, Host.from_inspector<M>(.Style { id: id.clone(), prop: "border-radius", value: design.css_px(c.radius) }))
+        }
+    }
+}

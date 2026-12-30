@@ -1,0 +1,419 @@
+namespace pickers
+
+// How the font picker is drawn.
+
+const SIDE_W: f32 = 172.0
+const LIST_W: f32 = 300.0
+const SPECIMEN_PAD: f32 = 16.0
+const SPECIMEN_W: f32 = FONT_W - SIDE_W - LIST_W - SPECIMEN_PAD * 2.0
+const FOOT_H: f32 = 52.0
+const TILE_W: f32 = 80.0
+const TILES_A_ROW: u64 = 3
+const SPECIMEN_FILL: design.Color = design.Color { r: 0x1f, g: 0x21, b: 0x26, a: 255 }
+const STAR_INK: design.Color = design.Color { r: 0xf0, g: 0xb3, b: 0x5a, a: 255 }
+const ERROR_INK: design.Color = design.Color { r: 0xf2, g: 0x72, b: 0x6b, a: 255 }
+const PICKED_FILL: design.Color = design.Color { r: 0x20, g: 0x3a, b: 0x52, a: 255 }
+const META: kit.Text = kit.Text { variant: .Meta, tone: .Muted }
+
+fn to_font<M: Host>(move m: FontMsg) -> M { Host.from_pickers<M>(.Font(move m)) }
+
+fn font_draw<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    let .Some(p) = s.font else { return }
+    let at = font_rect(p, a)
+    let style = v.style(ui.Style { clip_children: true, ..panel_look() })
+    kit.layer(mut v, "font-picker", at, ui.Box { w: pt(at.w), h: pt(at.h), style }) { mut v =>
+        font_head(p, k, mut v)
+        line_across(mut v)
+        v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            font_sidebar(s, p, mut v)
+            line_down(mut v)
+            v.col("list", ui.Box { w: pt(LIST_W - 0.5), h: .Fill }) { mut v => font_list(s, p, a, k, mut v) }
+            line_down(mut v)
+            font_specimen(s, p, a, k, mut v)
+        }
+    }
+}
+
+fn line_across<M: std.Clone>(mut v: ui.View<M>) { kit.rule(mut v, theme.LINE_SUBTLE) }
+
+fn line_down<M>(mut v: ui.View<M>) {
+    v.rect("line", ui.Box { w: pt(0.5), h: .Fill, style: v.style(ui.Style { bg: .Some(kit.ink(theme.LINE_SUBTLE)) }) })
+}
+
+fn font_head<M: Host + kit.Host + std.Clone>(p: FontPicker, k: kit.State, mut v: ui.View<M>) {
+    v.row("head", ui.Box { w: .Fill, h: pt(HEAD_H - 0.5), pad: ui.Insets.xy(10.0, 0.0), gap: 10.0, align: .Center }) { mut v =>
+        let typing = k.edit is .Some(e) && e.id == search_id()
+        let style = v.style(ui.Style {
+            radius: theme.RADIUS_MD
+            bg: .Some(kit.ink(theme.SURFACE_RAISED))
+            border_w: 1.0
+            border: .Some(if typing { kit.ink(theme.ACCENT) } else { ui.Color.clear() })
+        })
+        v.row("search", ui.Box { pad: ui.Insets.xy(10.0, 0.0), gap: 8.0, style, ..line_box(32.0) }) { mut v =>
+            kit.icon(mut v, .Search, 14.0, theme.MUTED)
+            let f = kit.Field { style: .Bare, pad: 0.0, height: 30.0, placeholder: "Search fonts", autofocus: true, revision: p.revision }
+            kit.field(mut v, k, "query", p.query, f) { move _ => to_font(.Searched) }
+        }
+        kit.button(mut v, "add", "Add font file…", kit.Button { icon: .Plus, pad: 12.0, height: 32.0 }, to_font<M>(.AddFiles))
+        kit.icon_button(mut v, "close", .Close, kit.IconButton { tip: "Close", size: 28.0 }, Host.from_pickers<M>(.Close))
+    }
+}
+
+fn font_sidebar<M: Host + std.Clone>(s: State, p: FontPicker, mut v: ui.View<M>) {
+    v.col("side", ui.Box { w: pt(SIDE_W - 0.5), h: .Fill, pad: ui.Insets { left: 8.0, top: 8.0, right: 7.5, bottom: 8.0 }, gap: 1.0 }) { mut v =>
+        category_row(p, .Starred, .Star, 0, mut v)
+        category_row(p, .Yours, .Upload, 0, mut v)
+        category_row(p, .Installed, .Laptop, 0, mut v)
+        v.row("google", ui.Box { w: .Fill, h: pt(36.0), pad: ui.Insets { left: 8.0, top: 14.0 } }) { mut v =>
+            kit.label(mut v, "Google Fonts", kit.Text { weight: .Medium, ..META })
+        }
+        category_row(p, .All, .Grid, 0, mut v)
+        category_row(p, .Sans, .None, face_or_own(s, CATEGORY_FACES[0].0, CATEGORY_FACES[0].1), mut v)
+        category_row(p, .Serif, .None, face_or_own(s, CATEGORY_FACES[1].0, CATEGORY_FACES[1].1), mut v)
+        category_row(p, .Display, .None, face_or_own(s, CATEGORY_FACES[2].0, CATEGORY_FACES[2].1), mut v)
+        category_row(p, .Handwriting, .None, face_or_own(s, CATEGORY_FACES[0].0, CATEGORY_FACES[0].1), mut v)
+        category_row(p, .Mono, .Braces, 0, mut v)
+    }
+}
+
+/// The font at the weight, or the app's own at the closest one it has until it's there.
+fn face_or_own(s: State, name: str, weight: i64) -> u8 {
+    let found = face(s, name, weight)
+    if found > 0 { return found }
+    let inter = face(s, INTER_FACE, weight)
+    if inter > 0 { return inter }
+    kit.face(if weight >= 700 { .Bold } else if weight >= 600 { .Semibold } else if weight >= 500 { .Medium } else { .Regular })
+}
+
+/// With an icon, or "Ag" in a font of the category.
+fn category_row<M: Host + std.Clone>(p: FontPicker, category: FontCategory, icon: look.Icon, glyphs: u8, mut v: ui.View<M>) {
+    let on = p.category == category
+    let name = category_name(category)
+    let style = v.style(ui.Style {
+        radius: theme.RADIUS_MD
+        bg: if on { .Some(kit.ink(theme.SURFACE_RAISED)) } else { .None }
+        hover_bg: .Some(if on { kit.ink(theme.SURFACE_RAISED) } else { kit.ink_over(theme.SURFACE, theme.FILL) })
+    })
+    v.row(name, ui.Box { pad: ui.Insets.xy(8.0, 0.0), gap: 8.0, style, ..line_box(30.0) }) { mut v =>
+        let ink = if on { theme.INK } else { theme.MUTED }
+        v.row("glyph", ui.Box { w: pt(22.0), h: .Hug, align: .Center, justify: .Center }) { mut v =>
+            if icon != .None { kit.icon(mut v, icon, 14.0, ink) } else { kit.label(mut v, "Ag", kit.Text { color: ink, face: glyphs }) }
+        }
+        kit.label(mut v, name, if on { kit.Text { weight: .Medium } } else { kit.Text { tone: .Secondary } })
+    }
+    v.describe(if on { ui.SELECTED } else { 0 }, kit.NO_FOCUS)
+    quiet_click(mut v, .Category(category))
+}
+
+// The list
+
+fn font_list<M: Host + std.Clone + std.Storable>(s: State, p: FontPicker, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    if p.error != "" { font_error(p, mut v) }
+    if p.items.len() == 0 {
+        font_empty(s, p, a, mut v)
+        return
+    }
+    let picked = item_of(p.items, p.ask.family)
+    let under = hovered_item(p, a, k)
+    v.stack("fonts", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        kit.scroll(mut v, k, FONT_LIST, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(7.0, LIST_PAD) }) { mut v =>
+            let id = v.scope_id().child("items")
+            v.col("items", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                kit.tall_rows(mut v, k, FONT_LIST, p.tops) { mut v, i =>
+                    let item = p.items[i]
+                    match item.kind {
+                        .Section => section_row(mut v, item.name, false)
+                        .Font => font_row(s, p, k, item, picked == .Some(i), under == .Some(i), id, mut v)
+                        .Confirm => font_confirm(p, item, mut v)
+                    }
+                }
+            }
+            v.describe(0, "Fonts")
+            v.on_input { move e => match e.kind {
+                .Down { button, clicks } => if button is .Left { .Send(to_font(.At { y: e.y, twice: clicks == 2 })) } else { .Pass }
+                .Key { key, .. } => if e.mods != (ui.Mods {}) { .Pass } else { list_key(key) }
+                .Text { text } => .Send(to_font(.Typed(text.clone())))
+                _ => .Pass
+            } }
+        }
+        stuck_headings(p, k.scroll_y(FONT_LIST), mut v)
+    }
+}
+
+fn list_key<M: Host>(key: ui.KeyIn) -> ui.Reply<M> {
+    match key {
+        .Up => .Send(to_font(.Step(.Up)))
+        .Down => .Send(to_font(.Step(.Down)))
+        .Home => .Send(to_font(.Step(.First)))
+        .End => .Send(to_font(.Step(.Last)))
+        .Enter => .Send(to_font(.Use))
+        .Space => .Send(to_font(.Typed(" ")))
+        _ => .Pass
+    }
+}
+
+/// The item under the pointer.
+fn hovered_item(p: FontPicker, a: core.App, k: kit.State) -> Option<u64> {
+    let view = k.scroll_rect(FONT_LIST)?
+    if !holds(view, a.pointer[0], a.pointer[1]) { return .None }
+    item_at(p.tops, a.pointer[1] - view.y + k.scroll_y(FONT_LIST) - LIST_PAD)
+}
+
+fn section_row<M: std.Clone>(mut v: ui.View<M>, title: str, stuck: bool) {
+    let style = if stuck { v.style(ui.Style { bg: .Some(kit.ink(theme.SURFACE)) }) } else { ui.StyleId.none() }
+    v.row("heading", ui.Box { w: .Fill, h: pt(SECTION_H), pad: ui.Insets { left: 10.0, top: 10.0 }, style }) { mut v =>
+        kit.label(mut v, title, kit.Text { weight: .Medium, ..META })
+    }
+}
+
+/// The heading of the section on view stays on top, until the next one covers it.
+fn stuck_headings<M: std.Clone>(p: FontPicker, scrolled: f32, mut v: ui.View<M>) {
+    let top = scrolled - LIST_PAD
+    if top <= 0.0 { return }
+    for i in 0..p.items.len() {
+        if p.items[i].kind != .Section { continue }
+        let y = p.tops[i] - top
+        if y >= SECTION_H { break }
+        let last = true
+        for j in i + 1..p.items.len() {
+            if p.items[j].kind != .Section { continue }
+            last = p.tops[j] - top > 0.0
+            break
+        }
+        if !last { continue }
+        v.col_at("stuck", i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 7.0, right: 7.0, top: y.max(0.0) } }) { mut v => section_row(mut v, p.items[i].name, true) }
+    }
+}
+
+fn font_row<M: Host + std.Clone>(s: State, p: FontPicker, k: kit.State, item: FontItem, on: bool, hovered: bool, list: ui.Id, mut v: ui.View<M>) {
+    let fill: Option<ui.Color> = if on { .Some(kit.ink(PICKED_FILL)) } else if hovered { .Some(kit.ink(theme.SURFACE_RAISED)) } else { .None }
+    let style = v.style(ui.Style { radius: theme.RADIUS_MD, bg: fill })
+    v.stack("font", ui.Box { w: .Fill, h: pt(FONT_ROW_H - FONT_ROW_GAP), style }) { mut v =>
+        v.row("row", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(10.0, 0.0), gap: 8.0, align: .Center }) { mut v =>
+            v.col("text", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                let name = p.names.lookup(item.name) ?? ""
+                let own = face(s, name, 400)
+                kit.label(mut v, item.name, kit.Text { variant: .Emphasis, tone: if name != "" && own == 0 { .Secondary } else { .Ink }, face: own, width: .Fill })
+                if item.label != "" { kit.label(mut v, item.label, kit.Text { variant: .Meta, tone: .Secondary }) }
+            }
+            if item.yours && hovered {
+                kit.icon_button(mut v, "remove", .Trash, kit.IconButton { tip: "Remove font", size: 24.0 }, to_font<M>(.AskRemove(item.name.clone())))
+            }
+            let starred = is_starred(p, item.name)
+            if starred || hovered { star_button(mut v, item.name, starred, false) }
+            if on {
+                match p.status {
+                    .Ready => {}
+                    .Loading => state_slot(mut v) { mut v => kit.spinner(mut v, k, 14.0, theme.ACCENT) }
+                    .Failed(_) => state_slot(mut v) { mut v => kit.icon(mut v, .Alert, 14.0, ERROR_INK) }
+                }
+            }
+        }
+        if on { focus_ring(mut v, list, theme.RADIUS_MD) }
+    }
+}
+
+@inline
+fn state_slot<M>(mut v: ui.View<M>, body: |mut ui.View<M>| -> ()) {
+    v.row("state", ui.Box { w: pt(16.0), h: .Hug, align: .Center, justify: .Center }) { mut v => body(mut v) }
+}
+
+/// Filled in the star's colour while starred. `raised` is the one under the sample.
+fn star_button<M: Host + std.Clone>(mut v: ui.View<M>, family: str, starred: bool, raised: bool) {
+    let size: f32 = if raised { 30.0 } else { 24.0 }
+    let ink = if starred { STAR_INK } else if raised { theme.INK_SECONDARY } else { theme.MUTED }
+    let style = v.style(ui.Style {
+        radius: if raised { theme.RADIUS_MD } else { theme.RADIUS_SM }
+        bg: if raised { .Some(kit.ink(theme.SURFACE_RAISED)) } else { .None }
+        hover_bg: .Some(kit.ink(if raised { theme.SURFACE_PRESSED } else { theme.FILL }))
+    })
+    v.row("star", ui.Box { w: pt(size), h: pt(size), align: .Center, justify: .Center, style }) { mut v =>
+        icon_lit(mut v, "icon", if starred { .StarFilled } else { .Star }, 15.0, ink, if starred || raised { ink } else { theme.INK })
+    }
+    let name = if starred { "Unstar" } else { "Star" }
+    v.describe(0, if raised { "${kit.NO_FOCUS}${kit.TIP_ABOVE}$name" } else { "${kit.NO_FOCUS}$name" })
+    quiet_click(mut v, .Star(family.clone()))
+}
+
+fn font_confirm<M: Host + std.Clone>(p: FontPicker, item: FontItem, mut v: ui.View<M>) {
+    let style = v.style(ui.Style { radius: theme.RADIUS_MD, bg: .Some(kit.ink(theme.SURFACE_RAISED)) })
+    v.col("confirm", ui.Box { w: .Fill, h: pt(CONFIRM_H - 6.0), pad: ui.Insets.all(10.0), gap: 4.0, style }) { mut v =>
+        kit.label(mut v, "Remove ${item.name}?", kit.Text { weight: .Semibold, width: .Fill })
+        kit.text(mut v, uses_text(p.uses), LIST_W - 34.5, kit.Text { tone: .Secondary })
+        v.spacer("space", .Fill, .Fill)
+        v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+            kit.button(mut v, "keep", "Cancel", kit.Button { pad: 12.0, height: 30.0 }, to_font<M>(.Keep))
+            kit.button(mut v, "remove", "Remove", kit.Button { kind: .Danger, pad: 12.0, height: 30.0 }, to_font<M>(.Remove(item.name.clone())))
+        }
+    }
+    // A click in it is none on the list.
+    v.on_input { move e => if e.kind is .Down { .. } { .Take } else { .Pass } }
+}
+
+fn error_style<M>(mut v: ui.View<M>, under: design.Color) -> ui.StyleId {
+    v.style(ui.Style {
+        radius: theme.RADIUS_LG
+        bg: .Some(kit.ink_over(under, kit.alpha(ERROR_INK, 20)))
+        border_w: 1.0
+        border: .Some(kit.ink_over(under, kit.alpha(ERROR_INK, 90)))
+    })
+}
+
+fn font_error<M: Host + std.Clone>(p: FontPicker, mut v: ui.View<M>) {
+    v.row("error", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 10.0, right: 10.0, top: 10.0 } }) { mut v =>
+        let style = error_style(mut v, theme.SURFACE)
+        v.row("banner", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(10.0), gap: 10.0, align: .Start, style }) { mut v =>
+            kit.icon(mut v, .Alert, 16.0, ERROR_INK)
+            v.col("text", ui.Box { w: .Fill, h: .Hug }) { mut v => kit.text(mut v, p.error, LIST_W - 96.5, kit.Text {}) }
+            kit.icon_button(mut v, "dismiss", .Close, kit.IconButton { tip: "Dismiss", size: 20.0 }, to_font<M>(.HideError))
+        }
+    }
+}
+
+/// What the list says without fonts: an icon, a title, a text, and the button under them.
+struct FontEmpty { icon: look.Icon, title: str, text: str = "", add: bool = false, all: bool = false }
+
+fn font_empty_of(p: FontPicker, looking: bool) -> FontEmpty {
+    let query = p.query.trim()
+    if query != "" && p.elsewhere > 0 {
+        let matches = if p.elsewhere == 1 { "1 font" } else { "${p.elsewhere} fonts" }
+        return FontEmpty { icon: .Search, title: "No matches in ${category_name(p.category)}", text: "“$query” matches $matches in All.", all: true }
+    }
+    if query != "" { return FontEmpty { icon: .Search, title: "No fonts match “$query”", text: "It isn't on Google Fonts or this Mac. If you have the file, add it.", add: true } }
+    match p.category {
+        .Starred => FontEmpty { icon: .Star, title: "No starred fonts yet", text: "Star a font to keep it at the top of every list." }
+        .Yours => FontEmpty { icon: .Upload, title: "No fonts of your own yet", text: "Add a .ttf, .otf, .woff or .woff2 file.", add: true }
+        .Installed => FontEmpty { icon: .Laptop, title: if looking { "Looking for fonts on this Mac…" } else { "No fonts installed on this Mac" } }
+        _ => FontEmpty { icon: .Search, title: "No fonts here" }
+    }
+}
+
+fn font_empty<M: Host + std.Clone>(s: State, p: FontPicker, a: core.App, mut v: ui.View<M>) {
+    let what = font_empty_of(p, !s.scanned && a.env.fonts.installed.len() == 0)
+    let width = LIST_W - 40.5
+    v.col("empty", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(20.0), gap: 8.0 }) { mut v =>
+        kit.icon(mut v, what.icon, 20.0, theme.MUTED)
+        kit.text(mut v, what.title, width, kit.Text { weight: .Semibold })
+        if what.text != "" { kit.text(mut v, what.text, width, kit.Text { tone: .Secondary }) }
+        if what.add || what.all {
+            v.row("action", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { top: 6.0 } }) { mut v =>
+                let b = kit.Button { kind: .Primary, pad: 12.0, height: 30.0 }
+                if what.add { kit.button(mut v, "add", "Add font file…", b, to_font<M>(.AddFiles)) }
+                else { kit.button(mut v, "all", "Show in All", b, to_font<M>(.ShowAll)) }
+            }
+        }
+    }
+}
+
+// The picked font
+
+fn font_specimen<M: Host + std.Clone>(s: State, p: FontPicker, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    let fill = v.style(ui.Style { bg: .Some(kit.ink(SPECIMEN_FILL)) })
+    v.col("specimen", ui.Box { w: .Fill, h: .Fill, style: fill }) { mut v =>
+        v.col("sample", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(SPECIMEN_PAD) }) { mut v =>
+            kit.label(mut v, p.ask.family, kit.Text { variant: .Emphasis, weight: .Semibold, width: .Fill })
+            let font = design.lookup_font(a.env.fonts, p.ask.family)
+            let category = if font is .Some(known) { if known.category == "installed" { "Only on this Mac" } else { font_label(known) } } else { "" }
+            kit.label(mut v, category, META)
+            match p.status {
+                .Ready => font_sample(s, p, mut v)
+                .Loading => font_loading(k, mut v)
+                .Failed(reason) => font_failed(a, reason, mut v)
+            }
+        }
+        line_across(mut v)
+        v.row("foot", ui.Box { pad: ui.Insets.xy(12.0, 0.0), gap: 8.0, justify: .End, ..line_box(FOOT_H - 0.5) }) { mut v =>
+            star_button(mut v, p.ask.family, is_starred(p, p.ask.family), true)
+            if p.status is .Ready && p.ask.family != "" { kit.button(mut v, "use", "Use font", kit.Button { kind: .Primary, pad: 12.0, height: 30.0 }, to_font<M>(.Use)) }
+            else {
+                let off = v.style(ui.Style { radius: theme.RADIUS_MD, bg: .Some(kit.ink_over(SPECIMEN_FILL, kit.alpha(theme.ACCENT, 50))) })
+                v.row("use-off", ui.Box { w: .Hug, h: pt(30.0), pad: ui.Insets.xy(12.0, 0.0), align: .Center, style: off }) { mut v =>
+                    kit.label(mut v, "Use font", kit.Text { weight: .Semibold, color: kit.alpha(theme.WHITE, 90) })
+                }
+            }
+        }
+    }
+}
+
+fn font_sample<M: Host + std.Clone>(s: State, p: FontPicker, mut v: ui.View<M>) {
+    let own = face_or_own(s, p.shown, p.ask.weight)
+    v.col("letters", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { top: 16.0 }, gap: 12.0 }) { mut v =>
+        kit.text(mut v, SAMPLE, SPECIMEN_W, kit.Text { variant: .Heading, face: own })
+        v.col("all", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            kit.text(mut v, UPPER, SPECIMEN_W, kit.Text { tone: .Secondary, face: own })
+            kit.text(mut v, LOWER, SPECIMEN_W, kit.Text { tone: .Secondary, face: own })
+        }
+    }
+    if p.tiles.len() == 0 { return }
+    v.col("weights", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { top: 16.0 }, gap: 6.0 }) { mut v =>
+        for row in 0..(p.tiles.len() + TILES_A_ROW - 1) / TILES_A_ROW {
+            v.row_ix(row, ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                for i in row * TILES_A_ROW..std.num.min((row + 1) * TILES_A_ROW, p.tiles.len()) { weight_tile(s, p, i, mut v) }
+            }
+        }
+    }
+}
+
+fn weight_tile<M: Host + std.Clone>(s: State, p: FontPicker, i: u64, mut v: ui.View<M>) {
+    let weight = p.tiles[i].0
+    let on = weight == p.ask.weight
+    let fill = kit.ink(if on { PICKED_FILL } else { theme.SURFACE_RAISED })
+    let style = v.style(ui.Style {
+        radius: theme.RADIUS_MD
+        bg: .Some(fill)
+        hover_bg: .Some(if on { fill } else { kit.ink(theme.SURFACE_PRESSED) })
+        border_w: if on { 1.0 } else { 0.0 }
+        border: .Some(kit.ink(theme.ACCENT))
+    })
+    v.col_ix(i, ui.Box { w: pt(TILE_W), h: pt(56.0), pad: ui.Insets.xy(10.0, 6.0), style }) { mut v =>
+        kit.label(mut v, "Aa", kit.Text { variant: .Emphasis, face: face_or_own(s, p.tiles[i].1, weight) })
+        kit.label(mut v, tile_name(weight), META)
+    }
+    v.describe(if on { ui.SELECTED } else { 0 }, kit.NO_FOCUS)
+    v.on_input { move e => match e.kind {
+        .Down { button, clicks } => if button is .Left { .Send(to_font(if clicks == 2 { .Weight { weight, use: true } } else { .Hold })) } else { .Pass }
+        .Up { .. } => if released_in(e) { .Send(to_font(.Weight { weight, use: false })) } else { .Pass }
+        _ => .Pass
+    } }
+}
+
+/// A click that leaves the keyboard in the search field, for what the Tab key passes over.
+fn quiet_click<M: Host>(mut v: ui.View<M>, move m: FontMsg) {
+    v.on_input { move e => match e.kind {
+        .Down { button, .. } => if button is .Left { .Send(to_font(.Hold)) } else { .Pass }
+        .Up { .. } => if released_in(e) { .Send(to_font(m.clone())) } else { .Pass }
+        _ => .Pass
+    } }
+}
+
+fn released_in(e: ui.InputEvent) -> bool { e.x >= 0.0 && e.y >= 0.0 && e.x < e.rect.w && e.y < e.rect.h }
+
+fn font_loading<M: std.Clone>(k: kit.State, mut v: ui.View<M>) {
+    v.col("loading", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { top: 16.0 }, gap: 8.0 }) { mut v =>
+        let big = v.style(ui.Style { radius: theme.RADIUS_MD, bg: .Some(kit.ink(theme.SURFACE_RAISED)) })
+        let small = v.style(ui.Style { radius: theme.RADIUS_SM, bg: .Some(kit.ink(theme.SURFACE_RAISED)) })
+        v.rect("one", ui.Box { w: pt(250.0), h: pt(26.0), style: big })
+        v.rect("two", ui.Box { w: pt(180.0), h: pt(26.0), style: big })
+        v.rect("three", ui.Box { w: .Fill, h: pt(10.0), style: small })
+        v.rect("four", ui.Box { w: pt(220.0), h: pt(10.0), style: small })
+        v.row("text", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: 12.0 }, gap: 8.0, align: .Center }) { mut v =>
+            kit.spinner(mut v, k, 14.0, theme.ACCENT)
+            kit.label(mut v, "Loading…", kit.Text { tone: .Secondary })
+        }
+    }
+}
+
+fn font_failed<M: Host + std.Clone>(a: core.App, reason: str, mut v: ui.View<M>) {
+    v.col("failed", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { top: 24.0 } }) { mut v =>
+        let style = error_style(mut v, SPECIMEN_FILL)
+        v.col("box", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(14.0), gap: 8.0, style }) { mut v =>
+            kit.icon(mut v, .Alert, 18.0, ERROR_INK)
+            kit.label(mut v, "Couldn't download it", kit.Text { weight: .Semibold })
+            kit.text(mut v, reason, SPECIMEN_W - 28.0, kit.Text { tone: .Secondary })
+            if a.config.fonts_offline { return }
+            v.row("again", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { top: 4.0 } }) { mut v =>
+                kit.button(mut v, "retry", "Try again", kit.Button { pad: 12.0, height: 30.0 }, to_font<M>(.Retry))
+            }
+        }
+    }
+}

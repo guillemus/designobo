@@ -1,0 +1,115 @@
+namespace render
+
+// Borders that aren't one plain ring: double, groove and ridge are two, one inside the other, and
+// inset and outset are one with two of its sides darker. Widths and shades are Chrome's.
+
+/// How far a box's border reaches into it: top, right, bottom, left.
+pub fn stroke_inset(node: Node) -> [f32; 4] {
+    if node.collapse { return node.edge_inset }
+    if node.stroke_width <= 0.0 { return [0.0; 4] }
+    if node.stroke_sides || node.stroke_align == .Inside { return node.stroke_widths }
+    if node.stroke_align == .Outside { return [0.0; 4] }
+
+    let w = node.stroke_widths
+    [w[0] * 0.5, w[1] * 0.5, w[2] * 0.5, w[3] * 0.5]
+}
+
+/// The corners of a box's edge moved in by `inset`, along each axis on its own: CSS makes an ellipse of
+/// a round corner between sides of different widths. The second ones, vertical, are 0 where a corner is
+/// round.
+pub fn inset_radii(radii: [f32; 4], radii_y: [f32; 4], inset: [f32; 4]) -> ([f32; 4], [f32; 4]) {
+    let inset_x = [inset[3], inset[1], inset[1], inset[3]]
+    let inset_y = [inset[0], inset[0], inset[2], inset[2]]
+    let inner = [0.0f32; 4]
+    let inner_y = [0.0f32; 4]
+    for corner in 0..4 {
+        let outer_y = if radii_y[corner] > 0.0 { radii_y[corner] } else { radii[corner] }
+        let x = radii[corner] - inset_x[corner]
+        let y = outer_y - inset_y[corner]
+        if x <= 0.0 || y <= 0.0 { continue }
+
+        inner[corner] = x
+        if x != y { inner_y[corner] = y }
+    }
+    (inner, inner_y)
+}
+
+/// Turns inset and outset sides into plain ones of the colours they show, and thin double, groove and
+/// ridge ones into the plain ones they look like. Whether some side is more than plain, dashed or dotted.
+priv fn stroke_shade(mut styles: [design.StrokeStyle; 4], mut colors: [design.Color; 4], widths: [f32; 4]) -> bool {
+    let shaded = false
+    for side in 0..4 {
+        let style = styles[side]
+        match style {
+            .Solid | .Dashed | .Dotted => continue,
+            .Double => if widths[side] < 3.0 { styles[side] = .Solid },
+            .Groove | .Ridge => if widths[side] <= 1.0 { styles[side] = .Solid },
+            .Inset | .Outset => {
+                colors[side] = side_shade(colors[side], side, style == .Inset)
+                styles[side] = .Solid
+            },
+        }
+        shaded = true
+    }
+    shaded
+}
+
+/// How much a colour must differ from its dark shade to be shaded with it.
+priv const MIN_SHADE_CONTRAST: f32 = 1.25
+
+/// What a side of a sunken or raised box looks like: a dark shade of its colour or a light one. A
+/// colour too dark for that takes two light ones.
+pub fn side_shade(color: design.Color, side: u64, sunken: bool) -> design.Color {
+    let dark = color_dark(color)
+    let too_dark = contrast_ratio(color, dark) < MIN_SHADE_CONTRAST
+    let shade = if too_dark { color_light(color) } else { color }
+
+    let top_left = side == 0 || side == 3
+    if top_left != sunken { return color_light(shade) }
+    if too_dark { shade } else { dark }
+}
+
+/// Chrome's Color::Dark.
+pub fn color_dark(color: design.Color) -> design.Color {
+    if color.r == 255 && color.g == 255 && color.b == 255 { return design.Color { r: 171, g: 171, b: 171, a: color.a } }
+
+    let highest = color_highest(color)
+    if highest == 0.0 { return color }
+    color_scaled(color, ((highest - 0.33) / highest).max(0.0))
+}
+
+/// Chrome's Color::Light.
+pub fn color_light(color: design.Color) -> design.Color {
+    if color.r == 0 && color.g == 0 && color.b == 0 { return design.Color { r: 84, g: 84, b: 84, a: color.a } }
+
+    let highest = color_highest(color)
+    color_scaled(color, (highest + 0.33).min(1.0) / highest)
+}
+
+priv fn color_highest(color: design.Color) -> f32 { std.num.max(std.num.max(color.r, color.g), color.b).to_f32() / 255.0 }
+
+priv fn color_scaled(color: design.Color, factor: f32) -> design.Color {
+    design.Color {
+        r: channel_scaled(color.r, factor),
+        g: channel_scaled(color.g, factor),
+        b: channel_scaled(color.b, factor),
+        a: color.a,
+    }
+}
+
+priv fn channel_scaled(channel: u8, factor: f32) -> u8 { (channel.to_f32() / 255.0 * factor * 255.999).min(255.0).to_u8() }
+
+priv fn contrast_ratio(a: design.Color, b: design.Color) -> f32 {
+    let first = luminance(a)
+    let second = luminance(b)
+    (first.max(second) + 0.05) / (first.min(second) + 0.05)
+}
+
+priv fn luminance(color: design.Color) -> f32 {
+    channel_linear(color.r) * 0.2126 + channel_linear(color.g) * 0.7152 + channel_linear(color.b) * 0.0722
+}
+
+priv fn channel_linear(channel: u8) -> f32 {
+    let value = channel.to_f32() / 255.0
+    if value > 0.04045 { ((value + 0.055) / 1.055).pow(2.4) } else { value / 12.92 }
+}

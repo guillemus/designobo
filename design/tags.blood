@@ -1,0 +1,245 @@
+namespace design
+
+// Start tags as written in a frame's source, which edits change in place.
+
+pub fn splice(source: str, start: u64, end: u64, text: str) -> str { "${source[0..start]}${text}${source[end..source.len()]}" }
+
+pub fn is_html_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0C }
+
+/// Where the white space before `index` starts.
+pub fn space_before(source: str, index: u64) -> u64 {
+    let b: [u8] = source
+    let start = index
+    while start > 0 && is_html_space(b[start - 1]) { start -= 1 }
+    start
+}
+
+/// The indentation of the line `index` is on, when only white space comes before it there.
+pub fn line_indent(source: str, index: u64) -> str {
+    let b: [u8] = source
+    let start = index
+    while start > 0 && b[start - 1] != '\n' {
+        if b[start - 1] != ' ' && b[start - 1] != '\t' { return "" }
+        start -= 1
+    }
+    source[start..index].clone()
+}
+
+/// An attribute in a start tag: from its name to its end, and its value's bounds.
+@derive(Copy, Eq)
+pub struct TagAttr {
+    pub start: u64 = 0
+    pub end: u64 = 0
+    pub value_start: u64 = 0
+    pub value_end: u64 = 0
+    pub has_value: bool = false
+    pub quoted: bool = false
+}
+
+pub fn tag_name_end(tag: str) -> u64 {
+    let b: [u8] = tag
+    let i: u64 = 1
+    while i < b.len() && !is_html_space(b[i]) && b[i] != '>' && b[i] != '/' { i += 1 }
+    i
+}
+
+pub fn tag_attr(tag: str, name: str) -> Option<TagAttr> {
+    let b: [u8] = tag
+    let pos = tag_name_end(tag)
+    loop {
+        while pos < b.len() && (is_html_space(b[pos]) || b[pos] == '/') { pos += 1 }
+        if pos >= b.len() || b[pos] == '>' { return .None }
+
+        let attr = TagAttr { start: pos }
+        while pos < b.len() && !is_html_space(b[pos]) && b[pos] != '=' && b[pos] != '>' && b[pos] != '/' { pos += 1 }
+        let key_end = pos
+        attr.end = pos
+
+        let cursor = pos
+        while cursor < b.len() && is_html_space(b[cursor]) { cursor += 1 }
+        if cursor < b.len() && b[cursor] == '=' {
+            cursor += 1
+            while cursor < b.len() && is_html_space(b[cursor]) { cursor += 1 }
+            if cursor < b.len() && (b[cursor] == '"' || b[cursor] == '\'') {
+                attr.value_start = cursor + 1
+                attr.value_end = index_byte_from(tag, b[cursor], cursor + 1) ?? b.len()
+                attr.quoted = true
+                pos = std.num.min(attr.value_end + 1, b.len())
+            } else {
+                attr.value_start = cursor
+                while cursor < b.len() && !is_html_space(b[cursor]) && b[cursor] != '>' { cursor += 1 }
+                attr.value_end = cursor
+                pos = cursor
+            }
+            attr.has_value = true
+            attr.end = pos
+        }
+        if equal_fold(tag[attr.start..key_end], name) { return .Some(attr) }
+    }
+}
+
+/// An attribute's value as written, entities and all.
+pub fn tag_value(tag: str, name: str) -> Option<str> {
+    tag_attr(tag, name).map { move attr => tag[attr.value_start..attr.value_end].clone() }
+}
+
+/// Sets an attribute of a start tag to a value as written.
+pub fn tag_set(tag: str, name: str, raw: str) -> str {
+    if tag_attr(tag, name) is .Some(attr) {
+        let b: [u8] = tag
+        if attr.quoted && b[attr.value_start - 1] == '"' { return splice(tag, attr.value_start, attr.value_end, raw) }
+        return splice(tag, attr.start, attr.end, "$name=\"$raw\"")
+    }
+    let at = tag_name_end(tag)
+    splice(tag, at, at, " $name=\"$raw\"")
+}
+
+/// Sets an attribute of a start tag without a value.
+pub fn tag_set_bare(tag: str, name: str) -> str {
+    if tag_attr(tag, name) is .Some(attr) {
+        return if attr.has_value { splice(tag, attr.start, attr.end, name) } else { tag.clone() }
+    }
+    let at = tag_name_end(tag)
+    splice(tag, at, at, " $name")
+}
+
+pub fn tag_remove(tag: str, name: str) -> str {
+    let attr = tag_attr(tag, name) ?? { return tag.clone() }
+    splice(tag, space_before(tag, attr.start), attr.end, "")
+}
+
+/// The `>` that ends a tag whose attributes start at `from`, skipping quotes.
+pub fn tag_close(src: str, from: u64) -> Option<u64> {
+    let b: [u8] = src
+    let cursor = from
+    loop {
+        cursor = tag_skip(src, cursor)
+        if cursor >= b.len() || b[cursor] == '<' { return .None }
+        if b[cursor] == '>' { return .Some(cursor) }
+        cursor = (index_byte_from(src, b[cursor], cursor + 1) ?? { return .None }) + 1
+    }
+}
+
+pub fn escape_attr(value: str) -> str { value.replace("&", "&amp;").replace("\"", "&quot;") }
+
+/// Text as HTML, with line breaks as <br>.
+pub fn escape_text(text: str) -> str {
+    let b: [u8] = text
+    let out = std.text.Builder.with_capacity(b.len())
+    let from: u64 = 0
+    for i in 0..b.len() {
+        let entity = match b[i] {
+            '&' => "&amp;",
+            '\'' => "&#39;",
+            '<' => "&lt;",
+            '>' => "&gt;",
+            '"' => "&#34;",
+            '\n' => "<br>",
+            _ => { continue },
+        }
+        out.push_str(text[from..i])
+        out.push_str(entity)
+        from = i + 1
+    }
+    out.push_str(text[from..b.len()])
+    move out.finish()
+}
+
+pub fn style_attr(decls: [Decl]) -> str { std.text.join(["${decl.prop}: ${decl.value}" for decl in decls], "; ") }
+
+/// A property set, or removed when the value is empty.
+@derive(Eq)
+pub struct StyleUpdate { pub prop: str, pub value: str = "" }
+
+/// The longhands a property sets, through nested shorthands.
+pub fn removed_by(prop: str) -> Vec<str> {
+    let removed: Vec<str> = []
+    for longhand in longhands_of(prop) {
+        if longhand == prop { removed.push(prop.clone()) } else { removed.append_move(removed_by(longhand)) }
+    }
+    removed
+}
+
+/// Changes the style attribute of a start tag, dropping it when nothing is left.
+pub fn tag_restyle(tag: str, updates: [StyleUpdate]) -> str {
+    let style = html_unescape(tag_value(tag, "style") ?? "", true)
+    let restyled = restyle(style, updates)
+    if restyled == style { return tag.clone() }
+    if restyled.trim_view().is_empty() { return tag_remove(tag, "style") }
+    tag_set(tag, "style", escape_attr(restyled))
+}
+
+/// Changes a style, without entities, as written: a property set takes the place of what the style
+/// says of it and goes last; one removed takes only its own declarations.
+pub fn restyle(style: str, updates: [StyleUpdate]) -> str {
+    let out = style.clone()
+    for update in updates {
+        let gone = removed_by(update.prop)
+        gone.push(update.prop.clone())
+        if update.prop == "background-color" && update.value.is_empty() { gone.push("background") }
+
+        let segments = declaration_spans(out)
+        let kept = ""
+        let last_gone = false
+        for i in 0..segments.len() {
+            let text = out[segments[i].0..segments[i].1]
+            let colon = index_byte(text, ':') ?? text.len()
+            if gone.contains(trim_lower(text[0..colon])) {
+                last_gone = i + 1 == segments.len()
+                continue
+            }
+            kept.push(text)
+        }
+        if last_gone {
+            kept = trim_css_end(kept)
+            if kept.ends_with(";") { kept = kept[0..kept.len() - 1].clone() }
+        }
+        if !update.value.is_empty() {
+            kept = trim_css_end(kept)
+            if !kept.is_empty() && !kept.ends_with(";") { kept.push(";") }
+            if !kept.is_empty() { kept.push(" ") }
+            kept.push("${update.prop}: ${update.value}")
+        }
+        out = move kept
+    }
+    out
+}
+
+/// Where each declaration of a style is, with its semicolon and the space after it.
+priv fn declaration_spans(style: str) -> Vec<(u64, u64)> {
+    let b: [u8] = style
+    let out: Vec<(u64, u64)> = []
+    let depth: u64 = 0
+    let quote: u8 = 0
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < b.len() {
+        let c = b[i]
+        if quote != 0 {
+            if c == quote { quote = 0 }
+        } else if c == '"' || c == '\'' {
+            quote = c
+        } else if c == '(' {
+            depth += 1
+        } else if c == ')' {
+            if depth > 0 { depth -= 1 }
+        } else if c == ';' && depth == 0 {
+            let end = i + 1
+            while end < b.len() && is_html_space(b[end]) { end += 1 }
+            out.push((start, end))
+            start = end
+            i = end
+            continue
+        }
+        i += 1
+    }
+    if start < b.len() { out.push((start, b.len())) }
+    out
+}
+
+pub fn trim_css_end(s: str) -> str {
+    let b: [u8] = s
+    let end = b.len()
+    while end > 0 && css_is_space(b[end - 1]) { end -= 1 }
+    s[0..end].clone()
+}

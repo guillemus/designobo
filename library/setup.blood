@@ -1,0 +1,206 @@
+namespace library
+
+// Setting Designobo up for agents: a link to the command, the skill that says how to use it, and a
+// link to the skill where each agent looks for its own.
+
+priv const SKILL_OWNED: str = "Installed by Designobo"
+priv const SETUP_SKILLS_DIR: str = ".agents/skills"
+
+pub struct SetupItem { pub ok: bool = false, pub detail: str = "", pub err: str = "" }
+
+pub struct SetupAgent { pub id: str, pub name: str, pub skills: str, pub probe: str }
+
+pub const SETUP_AGENTS: [SetupAgent; 6] = [
+    SetupAgent { id: "claude-code", name: "Claude Code", skills: ".claude/skills", probe: ".claude" },
+    SetupAgent { id: "windsurf", name: "Windsurf", skills: ".codeium/windsurf/skills", probe: ".codeium/windsurf" },
+    SetupAgent { id: "antigravity", name: "Antigravity", skills: ".gemini/config/skills", probe: ".gemini/antigravity" },
+    SetupAgent { id: "amp", name: "Amp", skills: ".config/agents/skills", probe: ".config/amp" },
+    SetupAgent { id: "goose", name: "Goose", skills: ".config/goose/skills", probe: ".config/goose" },
+    SetupAgent { id: "kiro", name: "Kiro", skills: ".kiro/skills", probe: ".kiro" },
+]
+
+pub struct SetupAgentState { pub found: bool = false, pub linked: bool = false, pub err: str = "" }
+
+pub struct SetupReport {
+    pub link: SetupItem = SetupItem {}
+    pub skill: SetupItem = SetupItem {}
+    /// as SETUP_AGENTS has them
+    pub agents: Vec<SetupAgentState> = []
+}
+
+/// Where things go, and the program that's set up.
+pub struct SetupPaths {
+    pub home: str
+    pub bin_dir: str
+    pub link: str
+    pub skill_dir: str
+    pub skill_file: str
+    pub exe: str
+}
+
+pub fn setup_paths(env: config.Config) -> SetupPaths needs { std.sys.Fs, std.sys.Process } {
+    let home = env.home.clone()
+    let skill_dir = "$home/$SETUP_SKILLS_DIR/designobo"
+    SetupPaths {
+        bin_dir: "$home/.local/bin",
+        link: "$home/.local/bin/designobo",
+        skill_file: "$skill_dir/SKILL.md",
+        skill_dir: move skill_dir,
+        home: move home,
+        exe: setup_exe(),
+    }
+}
+
+/// The path without links, "" when nothing is there.
+priv fn setup_real(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.resolve(path) ?? "" }
+
+pub fn setup_exe() -> str needs { std.sys.Fs, std.sys.Process } {
+    let path = std.sys.Process.self_path() ?? ""
+    std.sys.Fs.resolve(path) ?? path
+}
+
+/// How an agent runs the app: the full path, so it runs whatever PATH its shell has.
+pub fn setup_command() -> str needs { std.sys.Fs, std.sys.Process } { setup_quoted(setup_exe()) }
+
+pub fn setup_quoted(path: str) -> str {
+    for c in std.bytes.of_str(path) {
+        if !std.text.is_ascii_alnum(c) && c != '/' && c != '.' && c != '_' && c != '-' { return "'${path.replace("'", "'\\''")}'" }
+    }
+    path.clone()
+}
+
+/// Whether the program runs from an app, and not from a build folder.
+pub fn setup_bundled(exe: str) -> bool { exe.contains(".app/Contents/MacOS/") }
+
+/// Whether macOS runs a downloaded app from a place that goes away.
+pub fn setup_temporary(exe: str) -> bool { exe.contains("/AppTranslocation/") || exe.starts_with("/Volumes/") }
+
+priv fn setup_tilde(paths: SetupPaths, path: str) -> str {
+    if path.starts_with(paths.home) { "~${path[paths.home.len()..path.len()]}" } else { path.clone() }
+}
+
+priv fn setup_skill_text(exe: str) -> str needs { embed.Assets } { embed.text(.Skill).replace("{{designobo}}", setup_quoted(exe)) }
+
+priv fn setup_write(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let new_path = "$path.new"
+    if (try std.sys.Fs.write(new_path, std.bytes.of_str(text))) is .Err(_) { return false }
+    setup_put(new_path, path)
+}
+
+priv fn setup_symlink(target: str, path: str) -> bool needs { std.sys.Fs } {
+    let new_path = "$path.new"
+    let _ = try std.sys.Fs.remove(new_path)
+    if (try std.sys.Fs.symlink(target, new_path)) is .Err(_) { return false }
+    setup_put(new_path, path)
+}
+
+priv fn setup_put(new_path: str, path: str) -> bool needs { std.sys.Fs } {
+    if (try std.sys.Fs.rename(new_path, path)) is .Ok(_) { return true }
+    let _ = try std.sys.Fs.remove(new_path)
+    false
+}
+
+priv fn setup_dir(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.make_dir_all(path)) is .Ok(_) }
+
+priv fn setup_is_link(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.read_link(path)) is .Ok(_) }
+
+priv fn setup_done(detail: str) -> SetupItem { SetupItem { ok: true, detail: detail.clone() } }
+
+priv fn setup_failed(err: str) -> SetupItem { SetupItem { err: err.clone() } }
+
+/// Links ~/.local/bin/designobo to the app. A build that isn't the app leaves a link that works.
+pub fn setup_link(paths: SetupPaths) -> SetupItem needs { std.sys.Fs } {
+    let shown = setup_tilde(paths, paths.link)
+    if setup_temporary(paths.exe) { return setup_failed("Move Designobo to Applications, then open it again") }
+
+    if setup_is_link(paths.link) {
+        if setup_real(paths.link) == paths.exe { return setup_done(shown) }
+        if !setup_bundled(paths.exe) && file_there(paths.link) { return setup_done("Kept $shown") }
+    } else if file_there(paths.link) {
+        return setup_failed("$shown already exists")
+    }
+
+    if !setup_dir(paths.bin_dir) || !setup_symlink(paths.exe, paths.link) { return setup_failed("Can't write $shown") }
+    setup_done(shown)
+}
+
+/// Writes the skill, unless someone else's is there or this isn't the app and one is.
+pub fn setup_write_skill(paths: SetupPaths) -> SetupItem needs { embed.Assets, std.sys.Fs } {
+    let shown = setup_tilde(paths, paths.skill_dir)
+    let text = setup_skill_text(paths.exe)
+    if (try std.sys.Fs.read(paths.skill_file)) is .Ok(bytes) {
+        let current = std.text.from_utf8_lossy(bytes)
+        if !current.contains(SKILL_OWNED) { return setup_failed("$shown already exists") }
+        if current == text || !setup_bundled(paths.exe) { return setup_done(shown) }
+    }
+
+    if !setup_dir(paths.skill_dir) || !setup_write(paths.skill_file, text) { return setup_failed("Can't write $shown") }
+    setup_done(shown)
+}
+
+priv fn setup_agent_path(paths: SetupPaths, agent: SetupAgent) -> str { "${paths.home}/${agent.skills}/designobo" }
+
+priv fn setup_agent_linked(paths: SetupPaths, agent: SetupAgent) -> bool needs { std.sys.Fs } {
+    let path = setup_agent_path(paths, agent)
+    if !setup_is_link(path) { return false }
+    let target = setup_real(path)
+    target != "" && target == setup_real(paths.skill_dir)
+}
+
+priv fn setup_agent_state(paths: SetupPaths, agent: SetupAgent) -> SetupAgentState needs { std.sys.Fs } {
+    SetupAgentState { found: file_there("${paths.home}/${agent.probe}"), linked: setup_agent_linked(paths, agent) }
+}
+
+/// Says what went wrong, "" for nothing.
+pub fn setup_link_agent(paths: SetupPaths, agent: SetupAgent) -> str needs { std.sys.Fs } {
+    if setup_agent_linked(paths, agent) { return "" }
+
+    let path = setup_agent_path(paths, agent)
+    let shown = setup_tilde(paths, path)
+    if file_there(path) { return "$shown already exists" }
+    if !setup_dir("${paths.home}/${agent.skills}") || !setup_symlink(paths.skill_dir, path) { return "Can't write $shown" }
+    ""
+}
+
+pub fn setup_unlink_agent(paths: SetupPaths, agent: SetupAgent) -> str needs { std.sys.Fs } {
+    if !setup_agent_linked(paths, agent) { return "" }
+
+    let path = setup_agent_path(paths, agent)
+    if (try std.sys.Fs.remove(path)) is .Ok(_) { "" } else { "Can't remove ${setup_tilde(paths, path)}" }
+}
+
+/// What is set up already.
+pub fn setup_check(env: config.Config) -> SetupReport needs { std.sys.Fs, std.sys.Process } {
+    let paths = setup_paths(env)
+    let report = SetupReport { agents: [setup_agent_state(paths, agent) for agent in SETUP_AGENTS] }
+    let linked = setup_is_link(paths.link) && file_there(paths.link)
+    if linked && setup_bundled(paths.exe) { linked = setup_real(paths.link) == paths.exe }
+    if linked { report.link = setup_done(setup_tilde(paths, paths.link)) }
+    if file_there(paths.skill_file) { report.skill = setup_done(setup_tilde(paths, paths.skill_dir)) }
+    report
+}
+
+/// Sets up, and links the agents `picked`, by their ids. `remove_others` unlinks the rest. After it,
+/// `setup_path` puts the command on the PATH.
+pub fn setup_run(env: config.Config, picked: Vec<str>, remove_others: bool) -> SetupReport needs { embed.Assets, std.sys.Fs, std.sys.Process } {
+    let paths = setup_paths(env)
+    let report = SetupReport { link: setup_link(paths), skill: setup_write_skill(paths) }
+    for agent in SETUP_AGENTS {
+        let err = ""
+        if report.skill.ok && picked.contains(agent.id) {
+            err = setup_link_agent(paths, agent)
+        } else if report.skill.ok && remove_others {
+            err = setup_unlink_agent(paths, agent)
+        }
+        let state = setup_agent_state(paths, agent)
+        state.err = move err
+        report.agents.push(move state)
+    }
+    report
+}
+
+/// Brings the skill up to date with the app that starts.
+pub fn setup_refresh(env: config.Config) needs { embed.Assets, std.sys.Fs, std.sys.Process } {
+    let paths = setup_paths(env)
+    if setup_bundled(paths.exe) && file_there(paths.skill_file) { let _ = setup_write_skill(paths) }
+}

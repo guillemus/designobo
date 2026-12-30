@@ -1,0 +1,93 @@
+namespace pickers
+
+// Colours and numbers as text, and back. What a field was typed gives `.None` when it isn't a value, or is the same one.
+
+const NUM_FIELD_MAX: f64 = 1000000.0
+
+/// "12", or "12.50".
+pub fn format_num(value: f64) -> str {
+    if value == value.trunc() && std.f64.abs(value) < 1e15 { return "${value.to_i64()}" }
+    let cents = (std.f64.abs(value) * 100.0).round().to_u64()
+    let sign = if value < 0.0 { "-" } else { "" }
+    let rest = cents % 100
+    "$sign${cents / 100}.${if rest < 10 { "0" } else { "" }}$rest"
+}
+
+/// The number typed, when it isn't `value`.
+pub fn number_of(typed: str, value: f64) -> Option<f64> {
+    let number = std.f64.clamp(design.css_number(typed.trim())?, 0.0 - NUM_FIELD_MAX, NUM_FIELD_MAX)
+    if number == value { .None } else { .Some(number) }
+}
+
+/// "50%" and "50" are 50.
+pub fn percent_of(typed: str) -> Option<f64> {
+    let text = typed.trim()
+    let end = text.len()
+    while end > 0 && text.byte(end - 1) == '%' { end -= 1 }
+    design.css_number(text[0..end].trim())
+}
+
+priv fn hex_pair(value: u8) -> str {
+    let digits = "0123456789abcdef"
+    let hi = (value / 16).to_u64()
+    let lo = (value % 16).to_u64()
+    "${digits[hi..hi + 1]}${digits[lo..lo + 1]}"
+}
+
+/// "#1a2b3c", or "#1a2b3c80" when it's translucent.
+pub fn css_color(c: design.Color) -> str { "#${hex_pair(c.r)}${hex_pair(c.g)}${hex_pair(c.b)}${if c.a == 255 { "" } else { hex_pair(c.a) }}" }
+
+/// "1A2B3C", without its opacity.
+pub fn hex_text(c: design.Color) -> str { std.text.upper("${hex_pair(c.r)}${hex_pair(c.g)}${hex_pair(c.b)}") }
+
+/// "50%".
+pub fn alpha_text(alpha: u8) -> str { "${percent(alpha.to_f32() / 255.0)}%" }
+
+/// A part of one as a whole percent.
+fn percent(part: f32) -> i64 { std.f32.round(part * 100.0).to_i64() }
+
+/// "#1A2B3C", or "#1A2B3C 50%" when it's translucent.
+pub fn color_text(c: design.Color) -> str { if c.a == 255 { "#${hex_text(c)}" } else { "#${hex_text(c)} ${alpha_text(c.a)}" } }
+
+/// The colour typed in `hex_input`, when it isn't `was`. One without opacity keeps `was`'s.
+pub fn hex_parse(typed: str, was: design.Color) -> Option<design.Color> {
+    let word = typed.trim()
+    if word.len() == 0 { return .None }
+    let text = if word.byte(0) == '#' { word.clone() } else { "#$word" }
+    let color = design.parse_color(text)?
+    if text.len() == 7 || text.len() == 4 { color.a = was.a }
+    if color == was { .None } else { .Some(color) }
+}
+
+/// The opacity typed in `alpha_input`, when it isn't `was`.
+pub fn alpha_parse(typed: str, was: u8) -> Option<u8> {
+    let alpha = (std.f64.clamp(percent_of(typed)?, 0.0, 100.0) / 100.0 * 255.0).round().to_u8()
+    if alpha == was { .None } else { .Some(alpha) }
+}
+
+/// "Regular" for 400.
+pub fn weight_name(weight: i64) -> str {
+    let names = ["Thin", "Extra light", "Light", "Regular", "Medium", "Semibold", "Bold", "Extra bold", "Black"]
+    names[(std.num.clamp((weight + 50) / 100, 1, 9) - 1).to_u64()].clone()
+}
+
+/// The first family of a CSS font list, without its quotes.
+pub fn font_family_of(value: str) -> str {
+    let end = value.find(",") ?? value.len()
+    let name = value[0..end].trim()
+    let from: u64 = 0
+    let to = name.len()
+    while from < to && (name.byte(from) == '"' || name.byte(from) == '\'') { from += 1 }
+    while to > from && (name.byte(to - 1) == '"' || name.byte(to - 1) == '\'') { to -= 1 }
+    name[from..to].clone()
+}
+
+/// How light a colour looks, 0 to 1.
+pub fn luminance(c: design.Color) -> f32 { (0.2126 * c.r.to_f32() + 0.7152 * c.g.to_f32() + 0.0722 * c.b.to_f32()) / 255.0 }
+
+/// Which of two colours reads better on `fill` laid over `backdrop`.
+pub fn readable_on(fill: design.Color, backdrop: design.Color, first: design.Color, second: design.Color) -> design.Color {
+    let alpha = fill.a.to_f32() / 255.0
+    let seen = luminance(fill) * alpha + luminance(backdrop) * (1.0 - alpha)
+    if std.f32.abs(luminance(first) - seen) >= std.f32.abs(luminance(second) - seen) { first } else { second }
+}

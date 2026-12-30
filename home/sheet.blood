@@ -1,0 +1,316 @@
+namespace home
+
+// The covers and theme cards, which only our renderer can draw. They're painted side by side on the canvas's texture,
+// which shows nothing else on the dashboard, and each card shows its part: so they scroll and clip as any ui image.
+
+/// Few enough that a row fits any GPU's widest texture.
+const SHEET_COLS: u64 = 8
+const SHEET_MAX: u64 = 16384
+const COVER_RADIUS: f32 = 8.0
+
+struct Sheet {
+    /// What each cell shows, row by row.
+    cells: Vec<Option<Card>> = []
+    /// A cell in points, and in whole pixels.
+    w: f32 = 0.0
+    h: f32 = 0.0
+    px: [u64; 2] = [0, 0]
+    density: f32 = 1.0
+    /// How big the dragged favourite's place is, under the cells, in pixels. Zero when none is.
+    ghost: [u64; 2] = [0, 0]
+    /// A cell shows another card than in the texture on screen.
+    moved: bool = false
+}
+
+/// Gives each card shown a cell. A card keeps its cell while it's wanted, so scrolling only paints what comes in.
+fn sheet_fill(mut s: Sheet, wanted: Vec<Card>, w: f32, h: f32, density: f32) {
+    if w != s.w || h != s.h || density != s.density {
+        s = Sheet { w, h, density, px: [(w * density).ceil().to_u64(), (h * density).ceil().to_u64()], moved: true }
+    }
+    for i in 0..s.cells.len() { if s.cells[i] is .Some(card) { if !wanted.contains(card) { s.cells[i] = .None } } }
+    for card in wanted {
+        if s.cells.contains(.Some(card)) { continue }
+        let free = s.cells.find_index({ cell => cell.is_none() }) ?? {
+            if (s.cells.len() / SHEET_COLS + 1) * s.px[1] > SHEET_MAX { return }
+            for _ in 0..SHEET_COLS { s.cells.push(.None) }
+            s.cells.len() - SHEET_COLS
+        }
+        s.cells[free] = .Some(card)
+        s.moved = true
+    }
+}
+
+fn sheet_find(s: Sheet, card: Card) -> Option<u64> { s.cells.find_index({ cell => cell == .Some(card) }) }
+
+/// How big the canvas's texture has to be on this screen, in pixels, or none for the window's size.
+pub fn sheet_size(s: State, a: core.App) -> Option<[u64; 2]> {
+    if a.screen != .Dashboard || s.sheet.cells.len() == 0 { return .None }
+    .Some([SHEET_COLS * s.sheet.px[0], ghost_top(s.sheet) + s.sheet.ghost[1]])
+}
+
+priv fn ghost_top(s: Sheet) -> u64 { s.cells.len() / SHEET_COLS * s.px[1] }
+
+/// The part of the texture each cell is, and last the dragged favourite's, for `Shell.part`: left, top, right and bottom, from 0 to 1.
+pub fn sheet_parts(s: State, a: core.App) -> Vec<[f32; 4]> {
+    let size = sheet_size(s, a) ?? { return [] }
+    let w = size[0].to_f32()
+    let h = size[1].to_f32()
+    let parts: Vec<[f32; 4]> = []
+    for i in 0..s.sheet.cells.len() {
+        let at = cell_at(s.sheet, i)
+        parts.push([at[0] / w, at[1] / h, (at[0] + s.sheet.px[0].to_f32()) / w, (at[1] + s.sheet.px[1].to_f32()) / h])
+    }
+    if s.sheet.ghost[1] > 0 { parts.push([0.0, ghost_top(s.sheet).to_f32() / h, s.sheet.ghost[0].to_f32() / w, 1.0]) }
+    parts
+}
+
+/// Whether the texture on screen can't be shown any more, as its cells hold other cards now.
+pub fn sheet_moved(mut s: State) -> bool { std.mem.replace(mut s.sheet.moved, false) }
+
+/// A cell's corner, in pixels.
+priv fn cell_at(s: Sheet, i: u64) -> [f32; 2] { [(i % SHEET_COLS * s.px[0]).to_f32(), (i / SHEET_COLS * s.px[1]).to_f32()] }
+
+/// Paints what these screens show on the canvas's texture, between `render.draw_begin` and `render.draw_end`.
+pub fn canvas_paint(mut s: State, mut a: core.App) needs { gfx.Metal, media.Svg, text.TextLib } {
+    match a.screen {
+        .Dashboard => {
+            for i in 0..s.sheet.cells.len() {
+                match s.sheet.cells[i] {
+                    .Some(.Project(id)) => cover_paint(mut s, mut a, i, id)
+                    .Some(card) => theme_paint(mut s, mut a, i, card)
+                    .None => {}
+                }
+            }
+            if s.sheet.ghost[1] > 0 { ghost_paint(mut s, mut a) }
+        }
+        .Welcome => welcome_paint(mut s, mut a)
+        .Editor => {}
+    }
+}
+
+/// Starts drawing in a cell, in points from its corner.
+priv fn cell_begin(mut s: State, i: u64) {
+    let at = cell_at(s.sheet, i)
+    // The whole cell is the card, so there are few parts however wide the window is.
+    let density = s.sheet.px[0].to_f32() / s.sheet.w
+    anim.set_view(mut s.motion, at[0] / density, at[1] / density, 1.0, density, s.sheet.w, s.sheet.px[1].to_f32() / density)
+    s.motion.view.round = COVER_RADIUS * density
+}
+
+/// A project's cover fills the card's width from its top.
+priv fn cover_paint(mut s: State, mut a: core.App, i: u64, id: i64) needs { gfx.Metal, media.Svg, text.TextLib } {
+    if a.c.frame_slot("cover$id").is_none() { return }
+    cell_begin(mut s, i)
+    anim.rrect(mut s.motion, mut a.c.p, render.Rect { x: 0.0, y: 0.0, w: s.sheet.w, h: s.motion.view.h }, COVER_RADIUS, theme.CANVAS)
+    let at = cell_at(s.sheet, i)
+    let area = render.Rect { x: at[0], y: at[1], w: s.sheet.px[0].to_f32(), h: s.sheet.px[1].to_f32() }
+    cover_draw(mut a, id, area, COVER_RADIUS * s.sheet.density, 0.0, area)
+}
+
+/// A project's picture in an area, in pixels, turned about the texture's corner by an angle in radians.
+priv fn cover_draw(mut a: core.App, id: i64, area: render.Rect, radius: f32, angle: f32, view: render.Rect) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let slot = a.c.frame_slot("cover$id") ?? { return }
+    if a.c.frames[slot].nodes.len() == 0 { return }
+    let root = a.c.frames[slot].nodes[0].box
+    if root.w <= 0.0 || root.h <= 0.0 { return }
+
+    let scale = area.w / root.w
+    if root.h * scale < area.h { scale = (area.h / root.h).min(area.w / root.w) }
+    let transform = render.Xform {
+        offset_x: area.x + (area.w - root.w * scale) / 2.0 - root.x * scale
+        offset_y: area.y - root.y * scale
+        scale
+        scale_y: scale
+    }
+    let how = render.FrameDraw { clip: [area.x, area.y, area.w, area.h], radii: [radius; 4] }
+    if angle != 0.0 {
+        let cos = angle.cos()
+        let sin = angle.sin()
+        transform = render.xform_mul(render.Xform { scale: cos, scale_y: cos, xy: -sin, yx: sin }, transform)
+        how.clip_xform = [cos, -sin, sin, cos]
+    }
+    render.draw_frame(mut a.c.p, a.c.frames[slot], transform, view, how)
+}
+
+/// What a theme's card shows of it, in its light colours.
+struct ThemeLook {
+    family: str = ""
+    radius: f32 = 6.0
+    background: design.Color = kit.CLEAR
+    foreground: design.Color = kit.CLEAR
+    border: design.Color = kit.CLEAR
+    /// Fill and text of "Save" and "Cancel".
+    save: [design.Color; 2] = [kit.CLEAR; 2]
+    cancel: [design.Color; 2] = [kit.CLEAR; 2]
+    swatches: [design.Color; 4] = [kit.CLEAR; 4]
+}
+
+fn theme_look(vars: Option<design.Theme>) -> ThemeLook {
+    ThemeLook {
+        family: themes.font_family_of(design.theme_value(vars, "font-sans", false) ?? "")
+        radius: themes.theme_px(vars, "radius", false, 6.0).to_f32().min(BUTTON_H / 2.0)
+        background: themes.theme_tone(vars, "background", false)
+        foreground: themes.theme_tone(vars, "foreground", false)
+        border: themes.theme_tone(vars, "border", false)
+        save: [themes.theme_tone(vars, "primary", false), themes.theme_tone(vars, "primary-foreground", false)]
+        cancel: [themes.theme_tone(vars, "secondary", false), themes.theme_tone(vars, "secondary-foreground", false)]
+        swatches: [themes.theme_tone(vars, "primary", false), themes.theme_tone(vars, "secondary", false), themes.theme_tone(vars, "accent", false), themes.theme_tone(vars, "foreground", false)]
+    }
+}
+
+const BUTTON_H: f32 = 26.0
+const COVER_PAD: f32 = 16.0
+const SWATCH: f32 = 12.0
+
+priv fn theme_paint(mut s: State, mut a: core.App, i: u64, card: Card) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let look = look_of(s.board, card) ?? { return }
+    cell_begin(mut s, i)
+    theme_draw(mut s.motion, mut a.c.p, look, render.Rect { x: 0.0, y: 0.0, w: s.sheet.w, h: s.motion.view.h }, 1.0, 80.0)
+}
+
+/// A theme's font, buttons and colours on its background. `sample_y`: the middle of "Aa".
+priv fn theme_draw(mut m: anim.Motion, mut p: render.Painter, look: ThemeLook, area: render.Rect, scale: f32, sample_y: f32) needs { gfx.Metal, media.Svg, text.TextLib } {
+    anim.rrect(mut m, mut p, area, COVER_RADIUS * scale, look.background)
+
+    // Whole words at once: the frame's budget for new glyphs is the canvas's.
+    p.ui_text = true
+    let pad = COVER_PAD * scale
+    let button_h = BUTTON_H * scale
+    let size = 12.0 * scale
+    family_text(mut m, mut p, look.family, "Aa", area.x + pad, area.y + sample_y * scale, 44.0 * scale, look.foreground)
+    let y = area.y + area.h - pad - button_h
+    let x = area.x + pad
+    for button in [("Save", look.save), ("Cancel", look.cancel)] {
+        let w = family_width(mut p, look.family, button.0, size) + 20.0 * scale
+        anim.rrect(mut m, mut p, render.Rect { x, y, w, h: button_h }, look.radius * scale, button.1[0])
+        family_text(mut m, mut p, look.family, button.0, x + 10.0 * scale, y + button_h / 2.0, size, button.1[1])
+        x += w + 6.0 * scale
+    }
+    p.ui_text = false
+
+    let swatch = SWATCH * scale
+    x = area.x + area.w - pad - swatch * 4.0 - 6.0 * scale * 3.0
+    for color in look.swatches {
+        let box = render.Rect { x, y: y + (button_h - swatch) / 2.0, w: swatch, h: swatch }
+        anim.rrect(mut m, mut p, box, swatch / 2.0, color)
+        anim.stroke(mut m, mut p, box, swatch / 2.0, scale, look.border)
+        x += swatch + 6.0 * scale
+    }
+}
+
+/// Room around the dragged card for its tilt and its shadow.
+const GHOST_PAD: f32 = 56.0
+const TILT: f32 = 3.0
+const LIFT_SCALE: f32 = 0.04
+
+/// Makes room for the dragged card, or none.
+fn sheet_ghost(mut s: Sheet, on: bool, card_h: f32) {
+    s.ghost = if on { [((s.w + GHOST_PAD * 2.0) * s.density).ceil().to_u64(), ((card_h + GHOST_PAD * 2.0) * s.density).ceil().to_u64()] } else { [0, 0] }
+}
+
+/// The dragged favourite's picture and its size, once it's painted.
+fn ghost_image(s: State) -> Option<(ui.ImageId, ui.Size)> {
+    if s.sheet.ghost[1] == 0 || s.covers.len() != s.sheet.cells.len() + 1 { return .None }
+    .Some((s.covers[s.covers.len() - 1], ui.Size { w: s.sheet.ghost[0].to_f32() / s.sheet.density, h: s.sheet.ghost[1].to_f32() / s.sheet.density }))
+}
+
+/// The dragged favourite, tilted and a little bigger as it lifts: ui can't turn anything on the Mac.
+priv fn ghost_paint(mut s: State, mut a: core.App) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let c = dragged_look(s, a) ?? { return }
+    let lift = s.board.lift
+    let scale = 1.0 + LIFT_SCALE * lift
+    let angle = TILT * lift * std.f32.PI / 180.0
+    let cos = angle.cos()
+    let sin = angle.sin()
+    let density = s.sheet.density
+    let top = ghost_top(s.sheet).to_f32()
+    let place = render.Rect { x: 0.0, y: top, w: s.sheet.ghost[0].to_f32(), h: s.sheet.ghost[1].to_f32() }
+
+    // It turns about the texture's corner, so it's drawn where turning puts its middle in place.
+    let middle = [GHOST_PAD + s.board.card_w / 2.0, top / density + GHOST_PAD + s.board.card_h() / 2.0]
+    let x = cos * middle[0] + sin * middle[1] - s.board.card_w * scale / 2.0
+    let y = cos * middle[1] - sin * middle[0] - s.board.card_h() * scale / 2.0
+    let thumb = render.Rect { x, y, w: s.board.card_w * scale, h: s.board.thumb_h * scale }
+    let radius = COVER_RADIUS * scale
+    let turned = gfx.Space { xform: [cos, sin, -sin, cos] }
+
+    anim.set_view(mut s.motion, 0.0, 0.0, 1.0, density, place.w / density, (place.y + place.h) / density)
+    s.motion.view.clip = [place.x, place.y, place.w, place.h]
+    a.c.p.batch.space = turned
+    // As dark as 89 of 255 is over the dashboard: ui blends in linear light.
+    anim.shadow(mut s.motion, mut a.c.p, thumb, radius, [0.0, 16.0 * scale], 24.0 * scale, look.shade(theme.BLACK, 116))
+    anim.rrect(mut s.motion, mut a.c.p, thumb, radius, theme.CANVAS)
+    match c.card {
+        .Project(id) => {
+            let area = render.Rect { x: thumb.x * density, y: thumb.y * density, w: thumb.w * density, h: thumb.h * density }
+            if c.empty { empty_paint(mut s.motion, mut a.c.p, thumb, scale) } else { cover_draw(mut a, id, area, radius * density, angle, place) }
+        }
+        card => if look_of(s.board, card) is .Some(look) { theme_draw(mut s.motion, mut a.c.p, look, thumb, scale, 74.4) }
+    }
+    a.c.p.batch.space = turned
+    anim.stroke(mut s.motion, mut a.c.p, thumb, radius, scale, theme.LINE)
+
+    if c.favorite {
+        let star = render.Rect { x: thumb.x + 8.0 * scale, y: thumb.y + 8.0 * scale, w: 32.0 * scale, h: 32.0 * scale }
+        anim.rrect(mut s.motion, mut a.c.p, star, 6.0 * scale, theme.SURFACE_RAISED)
+        icon_paint(mut s.motion, mut a.c.p, .StarFilled, star.x + star.w / 2.0, star.y + star.h / 2.0, 16.0 * scale, theme.WARNING)
+    }
+
+    a.c.p.ui_text = true
+    let text_y = thumb.y + thumb.h + 20.5 * scale
+    let name_size = theme.TYPE_BODY.size * scale
+    let name = look.fit_text(mut a.c.p.text, c.name, thumb.w, look.Text { weight: .Semibold, size: name_size })
+    line_paint(mut s.motion, mut a.c.p, name, x, text_y, name_size, theme.INK, .Semibold)
+    line_paint(mut s.motion, mut a.c.p, c.meta, x, text_y + 19.5 * scale, theme.TYPE_LABEL.size * scale, theme.MUTED, .Regular)
+    a.c.p.ui_text = false
+    a.c.p.batch.space = gfx.DEVICE_SPACE
+}
+
+/// What a card without a picture says.
+priv fn empty_paint(mut m: anim.Motion, mut p: render.Painter, box: render.Rect, scale: f32) needs { gfx.Metal, media.Svg, text.TextLib } {
+    icon_paint(mut m, mut p, .Image, box.x + box.w / 2.0, box.y + box.h / 2.0 - 14.0, 16.0, theme.MUTED)
+    let size = theme.TYPE_LABEL.size
+    anim.text_mid(mut m, mut p, box.x + box.w / 2.0, box.y + box.h / 2.0 + 8.0 + size * look.BASELINE_OFFSET, "No preview yet", size, theme.MUTED, anim.Face {})
+}
+
+/// An icon around a point.
+priv fn icon_paint(mut m: anim.Motion, mut p: render.Painter, icon: look.Icon, cx: f32, cy: f32, size: f32, color: design.Color) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let id = render.svg_intern(mut p.svgs, look.icon_svg(icon), color)
+    let at = anim.device_point(m, cx - size / 2.0, cy - size / 2.0)
+    let side = size * anim.unit(m)
+    render.draw_svg_id(mut p, id, render.Rect { x: at[0], y: at[1], w: side, h: side }, render.ClipFrame { clip: m.view.clip }, 1.0, [side, side])
+}
+
+/// A line of the app's text, centred on y.
+priv fn line_paint(mut m: anim.Motion, mut p: render.Painter, content: str, x: f32, y: f32, size: f32, color: design.Color, weight: anim.Weight) needs { gfx.Metal, text.TextLib } {
+    let _ = anim.text(mut m, mut p, x, y + size * look.BASELINE_OFFSET, content, size, color, anim.Face { weight })
+}
+
+priv fn family_font(mut p: render.Painter, family: str) -> u64 needs { text.TextLib } {
+    text.font_intern(mut p.text.fonts, if family == "" { theme.FONT } else { family }, theme.WEIGHT_MEDIUM, false)
+}
+
+priv fn family_width(mut p: render.Painter, family: str, content: str, size: f32) -> f32 needs { text.TextLib } {
+    let id = family_font(mut p, family)
+    let shaped = text.shape_plain(mut p.text.fonts, mut p.text.shaper, id, content)
+    let width: f32 = 0.0
+    for glyph in text.shaped_glyphs(p.text.shaper, shaped) { width += glyph.advance * size }
+    width
+}
+
+/// A line of text in any family, centred on y. Nothing until its font comes.
+priv fn family_text(mut m: anim.Motion, mut p: render.Painter, family: str, content: str, x: f32, y: f32, size: f32, color: design.Color) needs { gfx.Metal, text.TextLib } {
+    let id = family_font(mut p, family)
+    if color.a == 0 || !text.font_drawable(mut p.text.fonts, id) { return }
+    let em = size * anim.unit(m)
+    let at = anim.device_point(m, x, y + size * look.BASELINE_OFFSET)
+    let clip = render.ClipFrame { clip: m.view.clip, radii: [m.view.round; 4] }
+    let pen_x = at[0]
+    let shaped = text.shape_plain(mut p.text.fonts, mut p.text.shaper, id, content)
+    for glyph in text.shaped_glyphs(p.text.shaper, shaped).to_vec() {
+        if !glyph.has(text.HIDDEN) && !glyph.has(text.SPACE) {
+            render.push_glyph(mut p, glyph.font, glyph.id, em, pen_x + glyph.offset_x * em, at[1] - glyph.offset_y * em, color, clip, 1.0)
+        }
+        pen_x += glyph.advance * em
+    }
+}

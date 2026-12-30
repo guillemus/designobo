@@ -1,0 +1,406 @@
+namespace core
+
+// Every edit snapshots the frames it touches, saves them and can be undone.
+
+/// A frame as it was or became.
+pub struct Snap {
+    pub id: i64 = 0
+    page: i64 = 0
+    position: i64 = 0
+    rev: i64 = 0
+    exists: bool = false
+    name: str = ""
+    x: f64 = 0.0
+    y: f64 = 0.0
+    stored: design.StoredFrame = design.StoredFrame {}
+    kind: str = ""
+    parent: i64 = 0
+}
+
+pub struct Change {
+    pub page: i64
+    pub before: Vec<Snap> = []
+    pub after: Vec<Snap> = []
+    /// The arrows the change deleted or moved, as they were and became; one deleted isn't in `arrows_after`.
+    arrows_before: Vec<db.ArrowRow> = []
+    arrows_after: Vec<db.ArrowRow> = []
+    /// The layer ids detaching gave, by frame, for the arrows into them.
+    detached: Map<i64, Vec<Map<str, str>>> = Map.new()
+    selection: Vec<str> = []
+    /// The text edit the change is part of, 0 for none.
+    session: u64 = 0
+}
+
+/// Starts a change. Changes nest: the outermost commit saves them all as one undo step.
+pub fn tx_begin(mut a: App) needs { Host } {
+    a.change_depth += 1
+    if a.change_depth > 1 { return }
+
+    outside_refresh(mut a)
+    a.change = .Some(Change { page: a.page, selection: a.selection.clone() })
+}
+
+/// Remembers frame `id` as it is before the change touches it.
+pub fn tx_touch(mut a: App, id: i64) needs { Host } {
+    if a.change is .Some(change) { if change.before.find_index({ snap => snap.id == id }).is_some() { return } }
+    let snap = snap_of(mut a, id)
+    change_edit(mut a) { mut change => change.before.push(snap.clone()) }
+}
+
+/// Remembers that the open change made frame `id`.
+pub fn tx_made(mut a: App, id: i64) { change_edit(mut a) { mut change => change.before.push(Snap { id }) } }
+
+/// Remembers the layer ids detaching gave in the open change.
+pub fn tx_detached(mut a: App, moved: Map<i64, Vec<Map<str, str>>>) {
+    change_edit(mut a) { mut change => for entry in moved.entries() { change.detached.insert(entry.0, entry.1.clone()) } }
+}
+
+priv fn change_edit(mut a: App, edit: |mut Change| -> ()) {
+    let change = std.mem.take(mut a.change) ?? { return }
+    edit(mut change)
+    a.change = .Some(move change)
+}
+
+priv fn snap_of(mut a: App, id: i64) -> Snap needs { Host } {
+    let at = design_at(a, id) ?? { return Snap { id } }
+    library.load_stored(mut a.designs, mut a.db, at)
+    snap_made(a.designs.frames[at])
+}
+
+priv fn snap_made(frame: library.Design) -> Snap {
+    Snap {
+        id: frame.id,
+        page: frame.page,
+        position: frame.position,
+        rev: frame.rev,
+        exists: true,
+        name: frame.name.clone(),
+        x: frame.x,
+        y: frame.y,
+        stored: frame.stored.clone(),
+        kind: frame.kind.clone(),
+        parent: frame.parent,
+    }
+}
+
+/// Whether the change did anything to a frame it touched.
+priv fn snap_differs(snap: Snap, frame: library.Design) -> bool {
+    frame.edited || !snap.exists || frame.name != snap.name || frame.x != snap.x || frame.y != snap.y || frame.position != snap.position
+        || frame.page != snap.page || frame.parent != snap.parent
+}
+
+pub fn tx_commit(mut a: App) needs { Host } {
+    if a.change_depth == 0 { return }
+    a.change_depth -= 1
+    if a.change_depth > 0 { return }
+
+    let change = std.mem.take(mut a.change) ?? { return }
+
+    // Frames an edit touched but left as they were (a failed or no-op edit) are no change.
+    let changed: Vec<u64> = []
+    let gone: Vec<i64> = []
+    let kept: Vec<Snap> = []
+    for snap in change.before {
+        if design_at(a, snap.id) is .Some(at) {
+            if !snap_differs(snap, a.designs.frames[at]) { continue }
+            changed.push(at)
+        } else {
+            if !snap.exists { continue }
+            gone.push(snap.id)
+        }
+        kept.push(snap.clone())
+    }
+    change.before = move kept
+    if change.before.len() == 0 { return }
+
+    if (try db.begin(mut a.db)) is .Err(e) {
+        toast_failed(mut a, e, "Can't save")
+        snaps_restore(mut a, mut change.before)
+        return
+    }
+
+    for snap in change.before {
+        if !snap.exists { continue }
+        if (try db.frame_rev(mut a.db, snap.id)) is .Ok(rev) { if rev == snap.rev { continue } }
+        rollback(mut a)
+        toast(mut a, "${snap.name} changed meanwhile, so your edit was undone")
+        for touched in change.before { outside_note(mut a, touched.id, true) }
+        a.db_version = -1
+        return
+    }
+
+    let failed = change_save(mut a, mut change, changed, gone)
+    if failed != "" {
+        rollback(mut a)
+        toast(mut a, "Can't save: $failed")
+        snaps_restore(mut a, mut change.before)
+        return
+    }
+
+    let files = [snap.id for snap in change.before]
+    for id in files { change.after.push(snap_of(mut a, id)) }
+    a.undo.push(move change)
+    change_join(mut a)
+    a.redo = []
+
+    after_change(mut a, files)
+
+    // The frames just drawn show this change; an outside write that came before it mustn't prune it.
+    for id in files {
+        let _ = a.outside.files.shift_remove(id)
+        let _ = a.outside.content.shift_remove(id)
+    }
+}
+
+fn rollback(mut a: App) needs { Host } { if (try db.rollback(mut a.db)) is .Err(_) { std.Log.warn("a change wasn't rolled back") } }
+
+/// Saves an open change, or says why it can't.
+priv fn change_save(mut a: App, mut change: Change, changed: [u64], gone: Vec<i64>) -> str needs { Host } {
+    try {
+        library.save_designs(mut a.designs, mut a.db, changed, gone)?
+        change_arrows(mut a, mut change, gone)?
+        db.commit(mut a.db)?
+        ""
+    } catch {
+        design.Error { message } => message,
+        e => library.cli_db_error(a.db, e),
+    }
+}
+
+/// Draws what a saved change touched.
+fn after_change(mut a: App, files: Vec<i64>) needs { Host } {
+    names_changed(mut a)
+    for id in files { if design_at(a, id).is_none() { let _ = render.remove_frames(mut a.c, [frame_key(id)]) } }
+    page_frames(mut a)
+    redraw(mut a, files)
+    order_scene(mut a)
+    prune_selection(mut a)
+    render.text_edit_redrawn(mut a.c)
+}
+
+/// Makes `change` start from before `earlier`, the change just before it.
+priv fn change_prepend(mut change: Change, earlier: Change) {
+    let before = earlier.before.clone()
+    for snap in change.before { if before.find_index({ known => known.id == snap.id }).is_none() { before.push(snap.clone()) } }
+    for snap in earlier.after { if change.after.find_index({ known => known.id == snap.id }).is_none() { change.after.push(snap.clone()) } }
+    change.before = move before
+    for arrow in earlier.arrows_before { change.arrows_before.push(arrow.clone()) }
+    for arrow in earlier.arrows_after { change.arrows_after.push(arrow.clone()) }
+    change.selection = earlier.selection.clone()
+}
+
+/// Makes the change just saved and the one before it a single undo step when both are of the open text edit.
+/// A note made and left empty leaves no step.
+priv fn change_join(mut a: App) {
+    let session = a.session.id
+    if session == 0 { return }
+    let change = a.undo.pop() ?? { return }
+    change.session = session
+
+    let count = a.undo.len()
+    if count > 0 && a.undo[count - 1].session == session { if (try a.undo.pop()) is .Ok(earlier) { change_prepend(mut change, earlier) } }
+
+    let exists = change.before.find_index({ snap => snap.exists }).is_some() || change.after.find_index({ snap => snap.exists }).is_some()
+    if exists { a.undo.push(move change) }
+}
+
+/// Forgets every change. Nothing can be undone then, so only what was copied may still need a picture no frame uses.
+pub fn clear_history(mut a: App) needs { Host } {
+    a.undo = []
+    a.redo = []
+    let images: Vec<str> = []
+    let videos: Vec<str> = []
+    for frame in a.clip.frames {
+        let html = frame.stored.html.clone()
+        for name in db.image_names(html) { images.push(name.clone()) }
+        for path in db.video_paths(html) { videos.push(path.clone()) }
+    }
+    if (try db.images_loose_clear(mut a.db, images)) is .Err(e) { std.Log.warn("old images not let go: ${library.error_name(e)}") }
+    if (try db.videos_loose_clear(mut a.db, videos)) is .Err(e) { std.Log.warn("old videos not let go: ${library.error_name(e)}") }
+}
+
+/// Deletes the arrows of the frames gone and points the ones into detached layers at the layers they became,
+/// keeping them as they were and became for undo.
+priv fn change_arrows(mut a: App, mut change: Change, gone: Vec<i64>) needs { Host } fails { db.Error } {
+    if gone.len() == 0 && change.detached.len() == 0 { return }
+
+    let pages: Vec<i64> = []
+    for snap in change.before { if snap.exists && !pages.contains(snap.page) { pages.push(snap.page) } }
+
+    for page in pages {
+        for arrow in db.arrow_list(mut a.db, page)? {
+            if gone.contains(arrow.from_frame) || gone.contains(arrow.to_frame) {
+                change.arrows_before.push(arrow.clone())
+                db.arrow_delete(mut a.db, arrow.id)?
+                continue
+            }
+
+            let moved = arrow.clone()
+            for ids in change.detached.lookup(arrow.to_frame) ?? [] { if design.detached_id(ids, moved.to_node) is .Some(node) { moved.to_node = node } }
+            if moved.to_node == arrow.to_node { continue }
+            change.arrows_before.push(arrow.clone())
+            db.arrow_update(mut a.db, moved)?
+            change.arrows_after.push(move moved)
+        }
+    }
+}
+
+/// Makes the arrows of `current` what they are in `arrows`.
+priv fn put_arrows(mut a: App, arrows: Vec<db.ArrowRow>, current: Vec<db.ArrowRow>) needs { Host } fails { db.Error } {
+    for arrow in current { if arrows.find_index({ kept => kept.id == arrow.id }).is_none() { db.arrow_delete(mut a.db, arrow.id)? } }
+    for arrow in arrows { db.arrow_put(mut a.db, arrow)? }
+}
+
+priv enum Applied { Done, Clash, Failed(str) }
+
+/// Puts the frames of an edit that can't be saved back as they were.
+priv fn snaps_restore(mut a: App, mut snaps: Vec<Snap>) needs { Host } {
+    if apply_snaps(mut a, mut snaps, [], [], []) is .Failed(why) { std.Log.warn("an edit wasn't taken back: $why") }
+}
+
+/// Puts the frames of `snaps` back as they were, and `arrows`, if they still are as in `current`.
+priv fn apply_snaps(mut a: App, mut snaps: Vec<Snap>, current: Vec<Snap>, arrows: Vec<db.ArrowRow>, current_arrows: Vec<db.ArrowRow>) -> Applied needs { Host } {
+    if (try db.begin(mut a.db)) is .Err(e) { return .Failed(library.cli_db_error(a.db, e)) }
+
+    for snap in current {
+        let rev: Option<i64> = if (try db.frame_rev(mut a.db, snap.id)) is .Ok(known) { .Some(known) } else { .None }
+        let same = if rev is .Some(known) { snap.exists && known == snap.rev } else { !snap.exists }
+        if !same {
+            rollback(mut a)
+            return .Clash
+        }
+    }
+
+    let failed = try {
+        for i in 0..snaps.len() { snap_put(mut a, mut snaps, i)? }
+        put_arrows(mut a, arrows, current_arrows)?
+        db.project_touch(mut a.db, a.project.id)?
+        db.commit(mut a.db)?
+        ""
+    } catch { e => library.cli_db_error(a.db, e) }
+    if failed != "" {
+        rollback(mut a)
+        load_project_designs(mut a, a.project.id)
+        return .Failed(failed)
+    }
+
+    after_change(mut a, [snap.id for snap in snaps])
+    .Done
+}
+
+priv fn snap_put(mut a: App, mut snaps: Vec<Snap>, i: u64) needs { Host } fails { db.Error } {
+    let snap = snaps[i].clone()
+    if !snap.exists {
+        library.drop_design(mut a.designs, snap.id)
+        db.frame_delete(mut a.db, snap.id)?
+        return
+    }
+
+    let at = design_put(mut a, library.Design {
+        id: snap.id,
+        page: snap.page,
+        position: snap.position,
+        name: snap.name.clone(),
+        x: snap.x,
+        y: snap.y,
+        kind: snap.kind.clone(),
+        parent: snap.parent,
+        stored: snap.stored.clone(),
+        loaded: true,
+    })
+    library.write_design(mut a.designs, mut a.db, at)?
+    let rev = a.designs.frames[at].rev
+    relabel_history(mut a, snap.id, snap.rev, rev)
+    snaps[i].rev = rev
+}
+
+/// Puts a frame in the project, unread, in the place of the one with its id if there is one.
+fn design_put(mut a: App, move frame: library.Design) -> u64 {
+    let id = frame.id
+    design.library_forget(mut a.designs.library, id)
+    a.designs.library.frames.retain({ known => known.file != id })
+    let at = design_at(a, id) ?? { return library.add_design(mut a.designs, move frame) }
+    if library.is_component(frame) { a.designs.library.add(id, frame.name) }
+    a.designs.frames[at] = move frame
+    at
+}
+
+/// Gives the history's snaps of frame `id` at rev `old` the rev `new`. They hold the same frame, so the next undo
+/// or redo must not find it changed.
+pub fn relabel_history(mut a: App, id: i64, old: i64, new: i64) {
+    relabel_changes(mut a.undo, id, old, new)
+    relabel_changes(mut a.redo, id, old, new)
+}
+
+priv fn relabel_changes(mut changes: Vec<Change>, id: i64, old: i64, new: i64) {
+    for i in 0..changes.len() {
+        relabel_snaps(mut changes[i].before, id, old, new)
+        relabel_snaps(mut changes[i].after, id, old, new)
+    }
+}
+
+priv fn relabel_snaps(mut snaps: Vec<Snap>, id: i64, old: i64, new: i64) {
+    for i in 0..snaps.len() { if snaps[i].id == id && snaps[i].rev == old { snaps[i].rev = new } }
+}
+
+pub fn undo(mut a: App) needs { Host } {
+    end_text_edit(mut a)
+    outside_refresh(mut a)
+    let change = a.undo.pop() ?? { return }
+    if !change_page_open(mut a, change) {
+        history_clash(mut a, change, "undone")
+        return
+    }
+
+    match apply_snaps(mut a, mut change.before, change.after, change.arrows_before, change.arrows_after) {
+        .Failed(why) => {
+            toast(mut a, "Can't undo: $why")
+            a.undo.push(move change)
+        },
+        .Clash => history_clash(mut a, change, "undone"),
+        .Done => {
+            select_only(mut a, change.selection.clone())
+            prune_selection(mut a)
+            a.redo.push(move change)
+        },
+    }
+}
+
+pub fn redo(mut a: App) needs { Host } {
+    end_text_edit(mut a)
+    outside_refresh(mut a)
+    let change = a.redo.pop() ?? { return }
+    if !change_page_open(mut a, change) {
+        history_clash(mut a, change, "redone")
+        return
+    }
+
+    match apply_snaps(mut a, mut change.after, change.before, change.arrows_after, change.arrows_before) {
+        .Failed(why) => {
+            toast(mut a, "Can't redo: $why")
+            a.redo.push(move change)
+        },
+        .Clash => history_clash(mut a, change, "redone"),
+        .Done => {
+            prune_selection(mut a)
+            a.undo.push(move change)
+        },
+    }
+}
+
+/// Opens the page of a change, or says it's no longer in the project.
+priv fn change_page_open(mut a: App, change: Change) -> bool needs { Host } {
+    if !page_in_project(mut a, change.page, a.project.id) { return false }
+    if change.page != a.page { open_page(mut a, change.page) }
+    true
+}
+
+fn page_in_project(mut a: App, page: i64, project: i64) -> bool needs { Host } {
+    if (try db.page_get(mut a.db, page)) is .Ok(row) { row.project == project } else { false }
+}
+
+priv fn history_clash(mut a: App, change: Change, verb: str) {
+    toast(mut a, "Changed meanwhile, so it can't be $verb")
+    for snap in change.before { outside_note(mut a, snap.id, true) }
+    a.db_version = -1
+}

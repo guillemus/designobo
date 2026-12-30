@@ -1,0 +1,398 @@
+namespace pagemap
+
+// A page's arrows on the canvas: the way each goes from frame to frame, where its label fits, and
+// drawing them. Points are in page units.
+
+/// A box on the page.
+@derive(Copy, Eq, Show)
+pub struct Area {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+}
+
+/// What arrows run between: a page's frames, in the order they're drawn, and its arrows.
+pub struct PageScene {
+    pub frames: Vec<u64> = []
+    pub arrows: Vec<db.ArrowRow> = []
+}
+
+pub struct Route {
+    pub points: Vec<[f64; 2]> = []
+    pub label_at: [f64; 2] = [0.0, 0.0]
+    pub label_ok: bool = false
+    /// Which side of its vertical line the label goes, -1 or 1; 0 for on the line.
+    beside: i64 = 0
+    pub ok: bool = false
+}
+
+@derive(Copy, Eq)
+priv struct ArrowInk { line: design.Color, text: design.Color }
+
+priv const ARROW_VERTICAL_MIN_GAP: f64 = 160.0
+priv const ARROW_RAIL_PX: f64 = 14.0
+priv const ARROW_RAIL_MIN: f64 = 32.0
+priv const ARROW_NEST_PX: f64 = 24.0
+priv const ARROW_LABEL_LINE_PX: f64 = 10.0
+priv const ARROW_LABEL_CLEAR_PX: f64 = 6.0
+priv const ARROW_LABEL_TIE: f64 = 0.5
+
+pub fn opaque(rgb: u64) -> design.Color { design.Color { r: (rgb >> 16 & 255).to_u8(), g: (rgb >> 8 & 255).to_u8(), b: (rgb & 255).to_u8(), a: 255 } }
+
+priv fn arrow_ink(name: str, light: bool) -> ArrowInk {
+    let (line, text) = match name {
+        "red" => if light { (0xd13636u64, 0xc02a2au64) } else { (0xe55b5bu64, 0xff7b7bu64) },
+        "yellow" => if light { (0xd49a00u64, 0xa67600u64) } else { (0xd9a72bu64, 0xf2c24bu64) },
+        _ => if light { (0x7d828bu64, 0x2b2e34u64) } else { (0x8a909au64, 0xe4e6eau64) },
+    }
+    ArrowInk { line: opaque(line), text: opaque(text) }
+}
+
+/// Where the frames are and the arrows between them, for routing one of them.
+priv struct Routing {
+    areas: Map<i64, Area>
+    /// The frames with a caption.
+    captioned: Vec<i64>
+    arrows: Vec<db.ArrowRow>
+    zoom: f64
+}
+
+priv fn side_horizontal(side: str) -> bool { side is "left" | "right" }
+
+priv fn side_point(area: Area, side: str, along: f64) -> [f64; 2] {
+    match side {
+        "left" => [area.x, along],
+        "top" => [along, area.y],
+        "bottom" => [along, area.y + area.h],
+        _ => [area.x + area.w, along],
+    }
+}
+
+priv fn side_step(point: [f64; 2], side: str, length: f64) -> [f64; 2] {
+    match side {
+        "left" => [point[0] - length, point[1]],
+        "top" => [point[0], point[1] - length],
+        "bottom" => [point[0], point[1] + length],
+        _ => [point[0] + length, point[1]],
+    }
+}
+
+/// The sides an arrow leaves and enters by when it doesn't say.
+priv fn auto_sides(r: Routing, arrow: db.ArrowRow, from: Area, to: Area) -> (str, str) {
+    let from_bottom = from.y + from.h
+    let to_bottom = to.y + to.h
+    if to.x >= from.x + from.w { return ("right", "left") }
+    if to.x + to.w <= from.x { return ("left", "right") }
+    if to.y >= from_bottom && to.y - from_bottom >= ARROW_VERTICAL_MIN_GAP && !r.captioned.contains(arrow.from_frame) { return ("bottom", "top") }
+    if to_bottom <= from.y && from.y - to_bottom >= ARROW_VERTICAL_MIN_GAP && !r.captioned.contains(arrow.to_frame) { return ("top", "bottom") }
+    ("right", "right")
+}
+
+/// How many arrows leave a frame up or down the same column by the same side, and how many of them go
+/// less far.
+priv fn rail_nest(r: Routing, arrow: db.ArrowRow, from: Area, to: Area, side: str) -> (u64, u64) {
+    let nest: u64 = 0
+    let count: u64 = 1
+    let reach = (to.y - from.y).abs()
+    for other in r.arrows {
+        if other.id == arrow.id || other.from_frame != arrow.from_frame || other.heads == "dot" { continue }
+        if other.from_side != "" && other.from_side != side { continue }
+        let area = r.areas.lookup(other.to_frame) ?? { continue }
+        let same_column = area.x < from.x + from.w && from.x < area.x + area.w
+        if !same_column || (area.y > from.y) != (to.y > from.y) { continue }
+
+        count += 1
+        let other_reach = (area.y - from.y).abs()
+        if other_reach < reach || (other_reach == reach && other.id < arrow.id) { nest += 1 }
+    }
+    (nest, count)
+}
+
+/// Where along its side an arrow leaves, and by how much its siblings push it.
+@derive(Copy, Eq)
+priv struct ArrowStart { along: f64, offset: f64 }
+
+priv fn arrow_start(mut c: render.Canvas, r: Routing, arrow: db.ArrowRow, from: Area, to: Area, from_side: str) -> ArrowStart needs { text.TextLib } {
+    let along: f64 = 0.0
+    let shared_lo: f64 = 0.0
+    let shared_hi: f64 = 0.0
+    if side_horizontal(from_side) {
+        along = from.y + from.h / 2.0
+        shared_lo = from.y.max(to.y)
+        shared_hi = (from.y + from.h).min(to.y + to.h)
+        if shared_hi > shared_lo {
+            along = (shared_lo + shared_hi) / 2.0
+        } else if arrow.heads != "dot" {
+            along += if to.y > from.y { from.h / 4.0 } else { -from.h / 4.0 }
+        }
+        if arrow.heads == "dot" { along = from.y + (from.h / 2.0).min(64.0) }
+    } else {
+        along = from.x + from.w / 2.0
+        shared_lo = from.x.max(to.x)
+        shared_hi = (from.x + from.w).min(to.x + to.w)
+        // Clear of the name of the frame below.
+        let lower = if from_side == "bottom" { arrow.to_frame } else { arrow.from_frame }
+        if render.frame_label_span(mut c, design.root_id(lower)) is .Some(label) {
+            let end = label.x1 + 24.0 / r.zoom
+            if end < shared_hi { shared_lo = shared_lo.max(end) }
+        }
+        if shared_hi > shared_lo { along = (shared_lo + shared_hi) / 2.0 }
+    }
+
+    let index: u64 = 0
+    let count: u64 = 0
+    for other in r.arrows {
+        let same_way = other.from_frame == arrow.from_frame && other.to_frame == arrow.to_frame
+        let other_way = other.from_frame == arrow.to_frame && other.to_frame == arrow.from_frame
+        if !same_way && !other_way { continue }
+        count += 1
+        if other.id < arrow.id { index += 1 }
+    }
+    if count <= 1 { return ArrowStart { along, offset: 0.0 } }
+
+    let spread = (56.0 / r.zoom).max(40.0)
+    if shared_hi > shared_lo {
+        spread = spread.min((shared_hi - shared_lo) / count.to_f64())
+    } else {
+        spread = spread.min((if side_horizontal(from_side) { from.h } else { from.w }) / 4.0 / count.to_f64())
+    }
+    let offset = (index.to_f64() - (count - 1).to_f64() / 2.0) * spread
+    ArrowStart { along: along + offset, offset }
+}
+
+/// Where along its side an arrow enters.
+priv fn arrow_end(from: Area, to: Area, from_side: str, to_side: str, start: ArrowStart, is_pointer: bool) -> f64 {
+    let from_along = start.along
+    if !side_horizontal(to_side) {
+        if !side_horizontal(from_side) && from_along >= to.x && from_along <= to.x + to.w { return from_along }
+        return to.x + to.w / 2.0
+    }
+
+    let middle = to.y + to.h / 2.0
+    if side_horizontal(from_side) && from_along >= to.y && from_along <= to.y + to.h { return from_along }
+    let apart = from.y + from.h <= to.y || to.y + to.h <= from.y
+    if is_pointer || !apart { return middle }
+    middle + (if from.y > to.y { to.h / 4.0 } else { -to.h / 4.0 }) + start.offset
+}
+
+priv fn route_arrow(mut c: render.Canvas, r: Routing, arrow: db.ArrowRow) -> Route needs { text.TextLib } {
+    let route = Route {}
+    let from = r.areas.lookup(arrow.from_frame) ?? { return route }
+    let to_frame = r.areas.lookup(arrow.to_frame) ?? { return route }
+    let is_pointer = arrow.heads == "dot"
+    let to = to_frame
+    if is_pointer && arrow.to_node != "" {
+        if render.node_world_rect(mut c, arrow.to_node) is .Some(rect) { to = Area { x: rect[0], y: rect[1], w: rect[2], h: rect[3] } }
+    }
+
+    let (auto_from, auto_to) = auto_sides(r, arrow, from, to_frame)
+    let from_side = if arrow.from_side == "" { auto_from } else { arrow.from_side.clone() }
+    let to_side = if arrow.to_side == "" { auto_to } else { arrow.to_side.clone() }
+    let start = arrow_start(mut c, r, arrow, from, to, from_side)
+    let to_along = arrow_end(from, to, from_side, to_side, start, is_pointer)
+
+    // Arrows down one side of a column nest, the longest outside.
+    let from_along = start.along
+    let rail = ARROW_RAIL_MIN.max(ARROW_RAIL_PX / r.zoom)
+    if from_side == to_side && side_horizontal(from_side) && !is_pointer {
+        let (nest, count) = rail_nest(r, arrow, from, to_frame, from_side)
+        if count > 1 {
+            let direction = if to_frame.y < from.y { -1.0 } else { 1.0 }
+            let share = 0.2 + 0.25 * (count - nest).to_f64() / count.to_f64()
+            from_along = from.y + from.h / 2.0 + direction * from.h * share
+            rail += nest.to_f64() * ARROW_RAIL_MIN.max(ARROW_NEST_PX / r.zoom)
+            route.beside = if from_side == "left" { 1 } else { -1 }
+        }
+    }
+
+    let a = side_point(from, from_side, from_along)
+    let b = side_point(to, to_side, to_along)
+    route.points.push(a)
+    for turn in arrow_turns(r, arrow, from, to_frame, from_side, to_side, a, b, start.offset, rail) { route.points.push(turn) }
+    route.points.push(b)
+    route.ok = true
+    route
+}
+
+/// The corners of an arrow from `a` to `b`.
+priv fn arrow_turns(r: Routing, arrow: db.ArrowRow, from: Area, to: Area, from_side: str, to_side: str, a: [f64; 2], b: [f64; 2], offset: f64, rail: f64) -> Vec<[f64; 2]> {
+    let across = (from_side == "right" && to_side == "left" && b[0] > a[0]) || (from_side == "left" && to_side == "right" && b[0] < a[0])
+    if across {
+        if a[1] == b[1] { return [] }
+        let same_slope = (b[1] - a[1]) * (b[0] - a[0]) > 0.0
+        let middle = (a[0] + b[0]) / 2.0 + (if same_slope { -offset } else { offset })
+        if arrow.heads == "dot" { middle = pointer_turn(r, arrow, from, to, from_side) }
+        return [[middle, a[1]], [middle, b[1]]].to_vec()
+    }
+
+    let down = (from_side == "bottom" && to_side == "top" && b[1] > a[1]) || (from_side == "top" && to_side == "bottom" && b[1] < a[1])
+    if down {
+        if a[0] == b[0] { return [] }
+        let middle = (a[1] + b[1]) / 2.0
+        return [[a[0], middle], [b[0], middle]].to_vec()
+    }
+
+    if from_side == to_side {
+        match from_side {
+            "left" => { let x = from.x.min(to.x) - rail; return [[x, a[1]], [x, b[1]]].to_vec() },
+            "right" => { let x = (from.x + from.w).max(to.x + to.w) + rail; return [[x, a[1]], [x, b[1]]].to_vec() },
+            "top" => { let y = from.y.min(to.y) - rail; return [[a[0], y], [b[0], y]].to_vec() },
+            _ => { let y = (from.y + from.h).max(to.y + to.h) + rail; return [[a[0], y], [b[0], y]].to_vec() },
+        }
+    }
+
+    let stub = ARROW_RAIL_MIN.max(ARROW_RAIL_PX / r.zoom)
+    let out = side_step(a, from_side, stub)
+    let back = side_step(b, to_side, stub)
+    [out, if side_horizontal(from_side) { [back[0], out[1]] } else { [out[0], back[1]] }, back].to_vec()
+}
+
+/// Where a pointer's line turns: the pointers at a frame share the space beside it, by height.
+priv fn pointer_turn(r: Routing, arrow: db.ArrowRow, from: Area, to: Area, from_side: str) -> f64 {
+    let index: u64 = 0
+    let count: u64 = 0
+    for other in r.arrows {
+        if other.heads != "dot" || other.to_frame != arrow.to_frame { continue }
+        count += 1
+        let area = r.areas.lookup(other.from_frame) ?? { continue }
+        if area.y < from.y || (area.y == from.y && other.id < arrow.id) { index += 1 }
+    }
+    let share = (index + 1).to_f64() / (count + 1).to_f64()
+    if from_side == "left" { to.x + to.w + (from.x - to.x - to.w) * share } else { from.x + from.w + (to.x - from.x - from.w) * share }
+}
+
+// Labels
+
+/// A box labels keep clear of. An arrow's own line doesn't block its label.
+@derive(Copy, Eq)
+priv struct LabelBlocker { area: Area, arrow: Option<u64> = .None }
+
+/// The routes of the arrows of a page, in their order. Those that lost a frame aren't ok.
+pub fn route_arrows(mut c: render.Canvas, designs: library.Designs, page: PageScene) -> Vec<Route> needs { text.TextLib } {
+    render.layout_dirty_frames(mut c)
+    let r = Routing { areas: Map.new(), captioned: [], arrows: page.arrows.clone(), zoom: c.camera.zoom }
+    let blockers: Vec<LabelBlocker> = []
+    for at in page.frames {
+        let frame = designs.frames[at]
+        if frame.kind == "note" { r.captioned.push(frame.parent) }
+        let rect = render.node_world_rect(mut c, design.root_id(frame.id)) ?? { continue }
+        let area = Area { x: rect[0], y: rect[1], w: rect[2], h: rect[3] }
+        r.areas.insert(frame.id, area)
+        if library.is_section(frame) { continue }
+        blockers.push(LabelBlocker { area })
+        if render.frame_label_span(mut c, design.root_id(frame.id)) is .Some(band) {
+            blockers.push(LabelBlocker { area: Area { x: band.x0, y: band.y0, w: band.x1 - band.x0, h: band.y1 - band.y0 } })
+        }
+    }
+
+    let routes = [route_arrow(mut c, r, arrow) for arrow in page.arrows]
+    for i in 0..routes.len() {
+        for leg in 1..routes[i].points.len() { blockers.push(LabelBlocker { area: leg_area(routes[i].points[leg - 1], routes[i].points[leg]), arrow: .Some(i) }) }
+    }
+    for i in 0..routes.len() {
+        if !routes[i].ok || page.arrows[i].label == "" { continue }
+        let spot = label_spot(mut c, page.arrows[i].label, routes[i], blockers, i) ?? { continue }
+        routes[i].label_at = spot
+        routes[i].label_ok = true
+        blockers.push(LabelBlocker { area: arrow_label_area(mut c, page.arrows[i].label, spot), arrow: .Some(i) })
+    }
+    routes
+}
+
+/// The box an arrow's leg spans.
+pub fn leg_area(a: [f64; 2], b: [f64; 2]) -> Area { Area { x: a[0].min(b[0]), y: a[1].min(b[1]), w: (b[0] - a[0]).abs(), h: (b[1] - a[1]).abs() } }
+
+/// The middle of the longest free stretch of an arrow's line that its label fits in.
+priv fn label_spot(mut c: render.Canvas, label: str, route: Route, blockers: Vec<LabelBlocker>, own: u64) -> Option<[f64; 2]> needs { text.TextLib } {
+    let zoom = c.camera.zoom
+    let size = render.arrow_label_size(mut c, label)
+    let clearance = ARROW_LABEL_CLEAR_PX / zoom
+    let line_room = ARROW_LABEL_LINE_PX / zoom
+
+    let best: Option<[f64; 2]> = .None
+    let best_score = 0.0
+    for leg in 1..route.points.len() {
+        let a = route.points[leg - 1]
+        let b = route.points[leg]
+        let axis: u64 = if (b[0] - a[0]).abs() < (b[1] - a[1]).abs() { 1 } else { 0 }
+        let cross = 1 - axis
+        if route.beside != 0 && axis == 0 { continue }
+
+        let along_size = size[axis] / zoom
+        let across_size = size[cross] / zoom
+        let lo = a[axis].min(b[axis]) + along_size / 2.0 + line_room
+        let hi = a[axis].max(b[axis]) - along_size / 2.0 - line_room
+        if hi < lo { continue }
+
+        let line_at = a[cross] + route.beside.to_f64() * (across_size / 2.0 + clearance)
+        let spans: Vec<[f64; 2]> = [[lo, hi]]
+        for blocker in blockers {
+            if blocker.arrow == .Some(own) { continue }
+            let start = [blocker.area.x, blocker.area.y]
+            let length = [blocker.area.w, blocker.area.h]
+            if start[cross] + length[cross] + clearance <= line_at - across_size / 2.0 || start[cross] - clearance >= line_at + across_size / 2.0 { continue }
+            spans = spans_cut(spans, start[axis] - clearance - along_size / 2.0, start[axis] + length[axis] + clearance + along_size / 2.0)
+        }
+        for span in spans {
+            let middle = (span[0] + span[1]) / 2.0
+            let score = if route.beside != 0 { -(middle - b[axis]).abs() } else { span[1] - span[0] }
+            if best.is_some() && score <= best_score + ARROW_LABEL_TIE { continue }
+            best_score = score
+            best = .Some(if axis == 0 { [middle, line_at] } else { [line_at, middle] })
+        }
+    }
+    best
+}
+
+/// What's left of the spans without lo..hi.
+priv fn spans_cut(spans: Vec<[f64; 2]>, lo: f64, hi: f64) -> Vec<[f64; 2]> {
+    let kept: Vec<[f64; 2]> = []
+    for span in spans {
+        if hi <= span[0] || lo >= span[1] {
+            kept.push(span)
+            continue
+        }
+        if lo > span[0] { kept.push([span[0], lo]) }
+        if hi < span[1] { kept.push([hi, span[1]]) }
+    }
+    kept
+}
+
+pub fn arrow_label_area(mut c: render.Canvas, label: str, at: [f64; 2]) -> Area needs { text.TextLib } {
+    let size = render.arrow_label_size(mut c, label)
+    let w = size[0] / c.camera.zoom
+    let h = size[1] / c.camera.zoom
+    Area { x: at[0] - w / 2.0, y: at[1] - h / 2.0, w, h }
+}
+
+/// Draws arrows over the scene, the ways `route_arrows` gave them.
+pub fn draw_arrows(mut c: render.Canvas, arrows: Vec<db.ArrowRow>, routes: Vec<Route>) needs { gfx.Metal, text.TextLib } {
+    if arrows.is_empty() { return }
+    render.arrow_gaps_begin(mut c)
+    let light = render.canvas_light(c.p)
+    for i in 0..routes.len() {
+        if !routes[i].label_ok { continue }
+        let x = c.device_x(routes[i].label_at[0])
+        let y = c.device_y(routes[i].label_at[1])
+        render.arrow_label_gap(mut c, arrows[i].label, x, y)
+    }
+    for i in 0..routes.len() {
+        if !routes[i].ok { continue }
+        let arrow = arrows[i]
+        render.draw_arrow(mut c, render.ArrowDraw {
+            points: routes[i].points.clone(),
+            color: arrow_ink(arrow.color, light).line,
+            dashed: arrow.dashed,
+            head_start: arrow.heads is "start" | "both",
+            head_end: arrow.heads is "end" | "both" | "",
+            dot_end: arrow.heads == "dot",
+        })
+    }
+    for i in 0..routes.len() {
+        if !routes[i].label_ok { continue }
+        let x = c.device_x(routes[i].label_at[0])
+        let y = c.device_y(routes[i].label_at[1])
+        render.arrow_label(mut c, arrows[i].label, x, y, arrow_ink(arrows[i].color, light).text)
+    }
+}

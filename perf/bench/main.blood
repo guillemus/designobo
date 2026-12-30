@@ -1,0 +1,333 @@
+namespace perf.bench
+
+// Measures one case in one fresh process, so its first draw finds every cache cold, and prints a line of JSON.
+// tests/bench/run.nu runs every case and compares; its README.md says what each number is. From the repo's root:
+//
+//  bench NAME PROJECT.json FRAME_ID      a frame of the seed, with its project's components
+//  bench NAME DESIGN.html                a design in tests/bench/designs, its size in the first line
+//  bench NAME board ARG...               several of the above on one page
+
+priv const IMAGES: str = "tests/fixtures/images/"
+priv const FONTS: [str; 4] = ["InterVariable", "InterVariable-Italic", "NotoColorEmoji-COLRv1", "FunnelDisplay-Variable"]
+
+priv const SCALE: f32 = 2.0
+priv const BOARD_W: f64 = 1728.0
+priv const BOARD_H: f64 = 1080.0
+priv const BOARD_COLUMNS: u64 = 12
+priv const BOARD_CELL_W: f64 = 1540.0
+priv const BOARD_CELL_H: f64 = 5500.0
+/// The longest side of the target, in CSS px.
+priv const VIEW_MAX: f64 = 4000.0
+priv const REPEATS: u64 = 25
+priv const ZOOM_FRAMES: u64 = 24
+priv const SETTLE_LIMIT_MS: f64 = 10000.0
+
+priv bundle Mac = { gfx.Metal, media.ImageIo, media.Svg, text.TextLib, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks }
+
+priv struct Wrong { message: str }
+
+@derive(std.Json)
+priv struct SeedFrame { id: i64, name: str, html: str, next_id: i64 }
+
+priv struct Screen {
+    stored: design.StoredFrame
+    /// The components of its project.
+    library: design.Library
+    id: str
+    x: f64 = 0.0
+    y: f64 = 0.0
+}
+
+priv struct Stage {
+    c: render.Canvas
+    target: u32 = 0
+    size: [u64; 2] = [0, 0]
+    fonts: Vec<std.bytes.Bytes>
+}
+
+@derive(std.Json)
+priv struct Result {
+    name: str
+    open_ms: f64 = 0.0
+    load_ms: f64 = 0.0
+    layout_ms: f64 = 0.0
+    draw_ms: f64 = 0.0
+    zoom_ms: f64 = 0.0
+    gpu_ms: f64 = 0.0
+    nodes: u64 = 0
+    instances: u64 = 0
+    draw_calls: u64 = 0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, text.TextLib, gfx.Metal, media.ImageIo, media.Svg, std.tasks.PoolTasks } {
+        try {
+            run(std.os.args())?
+            0
+        } catch { Wrong { message } => {
+            std.sys.Stdio.eprintln("bench: $message")
+            1
+        } }
+    }
+}
+
+priv fn run(args: Vec<str>) needs { Mac } fails { Wrong } {
+    if args.len() < 2 { fail Wrong { message: "usage: bench NAME (PROJECT.json FRAME_ID | DESIGN.html | board ...)" } }
+    let env = design.Env.new()
+    let board = args[1] == "board"
+    let screens: Vec<Screen> = []
+    if board {
+        let at: u64 = 2
+        while at < args.len() { at += screen_open(mut screens, env, args[at..args.len()])? }
+    } else { let _ = screen_open(mut screens, env, args[1..args.len()])? }
+
+    let renderer = gfx.offscreen_init() ?? { fail Wrong { message: "no GPU device" } }
+    let fonts: Vec<std.bytes.Bytes> = []
+    for name in FONTS { fonts.push(std.sys.Fs.read_regular_bounded("assets/fonts/$name.ttf", 1 << 26) ?? { fail Wrong { message: "can't read the font $name" } }) }
+    let s = Stage { c: render.canvas_new(render.painter_new(move renderer, SCALE), 64.0, 64.0), fonts: move fonts }
+    s.c.options = render.CanvasOptions { hide_labels: true, hide_highlights: true, readonly: true }
+    s.c.p.background = design.Color { r: 255, g: 255, b: 255, a: 255 }
+
+    // The first pass of a process pays for the pipelines, whatever the design.
+    view_set(mut s, 64.0, 64.0)
+    let _ = frame_draw(mut s)
+
+    let decoder = media.decoder_new()
+    let ended: Option<Wrong> = .None
+    scope {
+        let decoding = fork { std.tasks.parallel_for(media.DECODE_THREADS, { _ => media.decode_work(decoder, image_bytes, { => () }) }) }
+        ended = try {
+            let result = measure(mut s, env, decoder, screens, board, args[0])?
+            if std.sys.Env.var("BENCH_SHOT") is .Some(path) { if !path.is_empty() { shot_save(mut s, decoder, path)? } }
+            std.sys.Stdio.write_out(std.bytes.of_str("${std.json.encode(result)}\n")) ?? {}
+            Option<Wrong>.None
+        } catch { Wrong { message } => .Some(Wrong { message }) }
+        media.decode_stop(decoder)
+        std.tasks.Task.join_ok(move decoding)
+    }
+    media.decoder_free(move decoder)
+    if ended is .Some(wrong) { fail Wrong { message: wrong.message.clone() } }
+}
+
+// What to draw
+
+/// Adds the screen args start with, and gives how many of them named it.
+priv fn screen_open(mut screens: Vec<Screen>, env: design.Env, args: [str]) -> u64 needs { std.sys.Fs } fails { Wrong } {
+    let path = args[0].clone()
+    let source = std.sys.Fs.read_text(path) ?? { fail Wrong { message: "can't read $path" } }
+    let at = screens.len()
+    let screen = Screen {
+        stored: design.StoredFrame {}
+        library: design.Library.new()
+        id: "screen-$at"
+        x: (at % BOARD_COLUMNS).to_f64() * BOARD_CELL_W
+        y: (at / BOARD_COLUMNS).to_f64() * BOARD_CELL_H
+    }
+    let seeded = path.ends_with(".json")
+    if seeded {
+        if args.len() < 2 { fail Wrong { message: "$path needs a frame id" } }
+        seed_open(mut screen, env, source, std.num.parse_i64(args[1]) ?? 0)?
+    } else { html_open(mut screen, env, path, source)? }
+    screens.push(move screen)
+    if seeded { 2 } else { 1 }
+}
+
+priv fn seed_open(mut screen: Screen, env: design.Env, source: str, id: i64) fails { Wrong } {
+    let frames = std.json.decode<Vec<SeedFrame>>(source) ?? { fail Wrong { message: "the project doesn't parse" } }
+    for frame in frames { screen.library.add(frame.id, frame.name) }
+    let at = frames.find_index({ frame => frame.id == id }) ?? { fail Wrong { message: "no frame $id" } }
+    screen.stored = design.StoredFrame { html: frames[at].html.clone(), next_id: frames[at].next_id }
+    // Components are read once, as the app does.
+    design.library_load(mut screen.library, env, screen.stored.html, { file =>
+        let found = frames.find_index({ frame => frame.id == file }) ?? { return .None }
+        .Some(design.StoredFrame { html: frames[found].html.clone(), next_id: frames[found].next_id })
+    })
+}
+
+priv fn html_open(mut screen: Screen, env: design.Env, path: str, source: str) fails { Wrong } {
+    let end = source.find("-->") ?? 0
+    if !source.starts_with("<!--") || end == 0 { fail Wrong { message: "start $path with its size, as <!-- 1280x900 -->" } }
+    let written: str = source[4..end].clone()
+    let size: Vec<str> = [std.text.trim(side).clone() for side in written.split("x")]
+    if size.len() != 2 { fail Wrong { message: "$path: bad size $written" } }
+
+    let library = design.Library {}
+    try {
+        let made = design.new_document(env, library, 1, "Frame", [("width", "${size[0]}px"), ("height", "${size[1]}px")])?
+        let root = made.doc.root.base.id.clone()
+        let html: str = source[end + 3..source.len()].clone()
+        let inserted = design.insert_html(env, library, made.doc, .Into(move root, .None), html)?
+        // A warning is a part of the design the app won't draw, so the case wouldn't measure it.
+        for warning in inserted.warnings { fail design.Error { message: design.warning_string(warning) } }
+        screen.stored = design.store_frame(env, library, inserted.doc)?
+    } catch { design.Error { message } => { fail Wrong { message: "$path: $message" } } }
+    screen.library = move library
+}
+
+priv fn screen_load(screen: Screen, env: design.Env) -> design.Document fails { Wrong } {
+    try { design.expand_frame(env, screen.library, design.load_stored(env, screen.library, screen.stored)?) } catch { design.Error { message } => { fail Wrong { message: "${screen.id}: $message" } } }
+}
+
+// The renderer, offscreen, with its scheduler off: nothing is put off to a later frame
+
+priv fn image_bytes(url: str) -> Option<std.bytes.Bytes> needs { std.sys.Fs } {
+    let sha: str = if url.starts_with("image:") { url[6..url.len()].clone() } else { url.clone() }
+    let bytes = std.sys.Fs.read_regular_bounded("$IMAGES$sha", 1 << 28) ?? { return .None }
+    .Some(move bytes)
+}
+
+priv fn view_set(mut s: Stage, w: f64, h: f64) needs { gfx.Metal } {
+    s.c.css_w = w.min(VIEW_MAX).to_f32()
+    s.c.css_h = h.min(VIEW_MAX).to_f32()
+    let size: [u64; 2] = [(s.c.css_w * SCALE + 0.5).to_u64(), (s.c.css_h * SCALE + 0.5).to_u64()]
+    if size != s.size {
+        if s.target != 0 { gfx.texture_destroy(mut s.c.p.gpu, s.target) }
+        s.target = gfx.target_create(mut s.c.p.gpu, size[0], size[1])
+        s.size = size
+    }
+    render.camera_set_view(mut s.c, 0.0, 0.0, 1.0)
+}
+
+/// Draws a frame: the CPU time it took without its waits on the GPU, and whether it wants another.
+priv fn frame_draw(mut s: Stage) -> (f64, bool) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let waited = s.c.p.gpu.sched.waited
+    let started = gfx.real_ms()
+    render.clock_set(mut s.c, started)
+    render.canvas_begin(mut s.c)
+    gfx.offscreen_frame(mut s.c.p.gpu)
+    let white = s.c.p.background
+    render.draw_begin(mut s.c, s.target, .Some(white))
+    render.scene_push(mut s.c)
+    render.draw_end(mut s.c)
+    gfx.offscreen_submit(mut s.c.p.gpu)
+    let more = render.canvas_end(mut s.c)
+    (gfx.real_ms() - started - (s.c.p.gpu.sched.waited - waited), more)
+}
+
+/// Answers what the renderer asked for since the last frame; whether it asked for fonts.
+priv fn host_poll(mut s: Stage, decoder: std.sync.Shared<media.Decoder>) -> bool needs { gfx.Metal, text.TextLib } {
+    let asked = false
+    while s.c.p.text.fonts.style_requests.len() > 0 || s.c.p.text.fonts.file_requests.len() > 0 {
+        asked = true
+        for request in std.mem.take(mut s.c.p.text.fonts.style_requests) {
+            // Families that aren't bundled fall back, as offline.
+            let source: Option<text.FamilyFile> = if text.family_has_source(request.family) { .Some(.Unknown) } else { .None }
+            let words = text.families_resolve(request, source) ?? { continue }
+            text.on_font_style(mut s.c.p.text.fonts, request.style, words)
+        }
+        for file in std.mem.take(mut s.c.p.text.fonts.file_requests) { let _ = text.on_font_file(mut s.c.p.text.fonts, file, s.fonts[file].view_of()) }
+    }
+    for job in std.mem.take(mut s.c.p.images.cache.loads) {
+        media.decode_submit(decoder, media.DecodeJob { image: job.image, ticket: job.ticket, src: job.src.clone(), max_px: job.max_px })
+    }
+    let _ = render.images_poll(mut s.c, decoder)
+    asked
+}
+
+/// Draws until everything visible is loaded and at its final quality.
+priv fn frame_settle(mut s: Stage, decoder: std.sync.Shared<media.Decoder>) needs { gfx.Metal, media.Svg, text.TextLib } fails { Wrong } {
+    let started = gfx.real_ms()
+    let first = true
+    while true {
+        let _ = host_poll(mut s, decoder)
+        let (_, more) = frame_draw(mut s)
+        let requests = s.c.p.text.fonts.style_requests.len() + s.c.p.text.fonts.file_requests.len() + s.c.p.images.cache.loads.len()
+        if !first && !more && requests == 0 && s.c.pending_loads() == 0 && !s.c.p.zooming { return }
+        first = false
+        if gfx.real_ms() - started > SETTLE_LIMIT_MS { fail Wrong { message: "the design never settled" } }
+    }
+}
+
+/// Writes the page as last drawn, to check by eye that a case draws what it should.
+priv fn shot_save(mut s: Stage, decoder: std.sync.Shared<media.Decoder>, path: str) needs { Mac } fails { Wrong } {
+    frame_settle(mut s, decoder)?
+    let pixels = pagemap.Pixels {}
+    let size = gfx.texture_read(mut s.c.p.gpu, s.target, mut pixels.bytes) ?? { fail Wrong { message: "can't read the picture" } }
+    pixels.w = size[0]
+    pixels.h = size[1]
+    std.sys.Fs.write(path, pagemap.png_bytes(pixels)) ?? { fail Wrong { message: "can't save $path" } }
+}
+
+// The numbers
+
+priv fn measure(mut s: Stage, env: design.Env, decoder: std.sync.Shared<media.Decoder>, screens: [Screen], board: bool, name: str) -> Result needs { gfx.Metal, media.Svg, text.TextLib } fails { Wrong } {
+    let result = Result { name: name.clone() }
+    if board {
+        view_set(mut s, BOARD_W, BOARD_H)
+        let rows = (screens.len() + BOARD_COLUMNS - 1) / BOARD_COLUMNS
+        let fit = (BOARD_W / (BOARD_COLUMNS.to_f64() * BOARD_CELL_W)).min(BOARD_H / (rows.to_f64() * BOARD_CELL_H))
+        render.camera_set_view(mut s.c, 0.0, 0.0, fit)
+    }
+
+    let opened = gfx.real_ms()
+    for screen in screens {
+        let doc = screen_load(screen, env)?
+        let slot = render.put_frame(mut s.c, doc, render.FrameRoot { id: screen.id.clone(), name: "Frame", x: screen.x, y: screen.y })
+        if board { continue }
+        render.layout_dirty_frames(mut s.c)
+        let box = s.c.frames[slot].nodes[0].box
+        view_set(mut s, box.w.to_f64(), box.h.to_f64())
+    }
+    frame_settle(mut s, decoder)?
+    result.open_ms = gfx.real_ms() - opened
+
+    for frame in s.c.frames { result.nodes += frame.nodes.len() }
+    let _ = frame_draw(mut s)
+    result.instances = s.c.p.stats.instances
+    result.draw_calls = s.c.p.stats.draw_calls
+
+    let samples: Vec<f64> = []
+    for _ in 0..REPEATS {
+        let started = gfx.real_ms()
+        for screen in screens { let _ = screen_load(screen, env)? }
+        samples.push(gfx.real_ms() - started)
+    }
+    result.load_ms = median(mut samples)
+
+    samples.clear()
+    for _ in 0..REPEATS {
+        render.mark_all_dirty(mut s.c)
+        let started = gfx.real_ms()
+        render.layout_dirty_frames(mut s.c)
+        samples.push(gfx.real_ms() - started)
+    }
+    result.layout_ms = median(mut samples)
+
+    frame_settle(mut s, decoder)?
+    samples.clear()
+    for _ in 0..REPEATS {
+        // A frame laid out again is drawn again from its nodes. Its layout isn't in the time.
+        render.mark_all_dirty(mut s.c)
+        render.layout_dirty_frames(mut s.c)
+        samples.push(frame_draw(mut s).0)
+    }
+    result.draw_ms = median(mut samples)
+
+    // A frame's GPU time is known once the next one has waited for it.
+    frame_settle(mut s, decoder)?
+    let _ = frame_draw(mut s)
+    let before = s.c.p.gpu.sched.gpu_ms
+    samples.clear()
+    for _ in 0..REPEATS {
+        let _ = frame_draw(mut s)
+        let now = s.c.p.gpu.sched.gpu_ms
+        samples.push(now - before)
+        before = now
+    }
+    result.gpu_ms = median(mut samples)
+
+    let start = s.c.camera
+    let total: f64 = 0.0
+    for i in 0..ZOOM_FRAMES {
+        render.camera_set_view(mut s.c, start.x, start.y, start.zoom * (1.0 + (i + 1).to_f64() / ZOOM_FRAMES.to_f64()))
+        total += frame_draw(mut s).0
+    }
+    result.zoom_ms = total / ZOOM_FRAMES.to_f64()
+    render.camera_set_view(mut s.c, start.x, start.y, start.zoom)
+    result
+}
+
+priv fn median(mut samples: Vec<f64>) -> f64 {
+    samples.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    samples[samples.len() / 2]
+}

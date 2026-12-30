@@ -1,0 +1,315 @@
+namespace gfx
+
+// The frame scheduler: how much work still fits in this frame, from what each kind of unit took in
+// the frames before.
+
+/// A kind of work: one of the UNIT_ constants, or from `sched_kind`.
+@derive(Copy, Eq, Show)
+pub struct UnitKind { pub index: u64 }
+
+@derive(Copy, Eq)
+pub struct UnitFlags {
+    /// It makes pixels, whose upload is counted with it.
+    pub raster: bool = false
+    /// Its time is set aside, so it doesn't count as the frame's own progress.
+    pub reserved: bool = false
+    /// Its rate leaves out the units inside it.
+    pub own_time: bool = false
+}
+
+pub const MAX_UNIT_KINDS: u64 = 32
+
+pub const UNIT_GLYPH: UnitKind = UnitKind { index: 0 }
+pub const UNIT_SVG: UnitKind = UnitKind { index: 1 }
+pub const UNIT_COLOR: UnitKind = UnitKind { index: 2 }
+pub const UNIT_IMAGE: UnitKind = UnitKind { index: 3 }
+pub const UNIT_UPLOAD: UnitKind = UnitKind { index: 4 }
+pub const UNIT_STAGE: UnitKind = UnitKind { index: 5 }
+
+priv const SCHED_HISTORY: u64 = 8
+priv const SCHED_DEFAULT_HZ: f64 = 60.0
+priv const SCHED_TAIL_MS: f64 = 0.6
+priv const SCHED_PAD_MS: f64 = 0.2
+priv const SCHED_BUSY_PAD_MS: f64 = 0.5
+priv const SCHED_NESTED_MS: f64 = 0.5
+priv const SCHED_RATE_SAFETY: f64 = 1.25
+priv const SCHED_FLOOR: f64 = 0.125
+priv const SCHED_DEPTH: u64 = 8
+
+@derive(Copy)
+pub struct UnitRate {
+    pub ms_per_weight: f64 = 0.0
+    pub tail: f64 = 0.0
+    pub seen: u64 = 0
+}
+
+@derive(Copy)
+pub struct OpenUnit {
+    pub kind: UnitKind = UNIT_GLYPH
+    pub started_at: f64 = 0.0
+    pub nested: f64 = 0.0
+}
+
+/// A piece of a frame's work, for a performance recording. Times are of std.perf.now_ns.
+pub struct WorkNote {
+    pub name: str
+    pub start: u64
+    pub end: u64
+    /// It was a unit of work: how long it took by the scheduler's count, and its weight.
+    pub unit: bool = false
+    pub ms: f64 = 0.0
+    pub weight: u64 = 0
+}
+
+pub struct Scheduler {
+    /// Write down each unit and `note_end`; who sets it takes the notes every frame.
+    pub noting: bool = false
+    pub notes: Vec<WorkNote> = []
+    pub names: Vec<str> = []
+    pub on: bool = false
+    pub period: f64 = 0.0
+    pub margin: f64 = 0.0
+    pub start: f64 = 0.0
+    pub waited: f64 = 0.0
+    /// GPU time of every command buffer finished so far.
+    pub gpu_ms: f64 = 0.0
+    pub spent: f64 = 0.0
+    pub history: [f64; 8] = [0.0; 8]
+    pub at: u64 = 0
+    pub fixed: f64 = 0.0
+    pub busy: bool = false
+    pub ran: bool = false
+    pub refused: bool = false
+    pub forced: bool = false
+    pub force_granted: bool = false
+    pub stalled: bool = false
+    pub nested_refused: bool = false
+    pub starved: bool = false
+    pub extra: f64 = 0.0
+    pub reserve: f64 = 0.0
+    pub rates: [UnitRate; 32] = [UnitRate {}; 32]
+    pub stack: [OpenUnit; 8] = [OpenUnit {}; 8]
+    pub depth: u64 = 0
+    pub nested: f64 = 0.0
+    pub raster: f64 = 0.0
+    pub upload_ratio: f64 = 0.0
+    pub spent_by: [f64; 32] = [0.0; 32]
+    pub last_spent: f64 = 0.0
+    pub last_busy: bool = false
+    /// Bytes waiting in the renderer to be uploaded.
+    pub staged: u64 = 0
+    /// What the app has queued for the GPU besides, in ms: it keeps this up to date.
+    pub queued_ms: f64 = 0.0
+    pub kinds: [UnitFlags; 32] = [UnitFlags {}; 32]
+    pub kind_count: u64 = 0
+}
+
+pub fn Scheduler.new() -> Scheduler {
+    let sched = Scheduler {}
+    for name in ["glyph", "svg", "color"] { let _ = sched_kind(mut sched, name, raster: true) }
+    let _ = sched_kind(mut sched, "image", .{})
+    for name in ["upload", "stage"] { let _ = sched_kind(mut sched, name, reserved: true) }
+    move sched
+}
+
+/// Milliseconds of a clock that never goes back.
+pub fn real_ms() -> f64 { std.perf.now_ns().to_f64() / 1e6 }
+
+/// A new kind of work, by the name recordings have for it.
+pub fn sched_kind(mut sched: Scheduler, name: str, flags: UnitFlags) -> UnitKind {
+    assert sched.kind_count < MAX_UNIT_KINDS
+    let kind = UnitKind { index: sched.kind_count }
+    sched.kinds[kind.index] = flags
+    sched.kind_count += 1
+    sched.names.push(name.clone())
+    kind
+}
+
+/// Budgets for `hz` frames a second; 1 or less takes 60.
+pub fn sched_set_rate(mut sched: Scheduler, hz: f64) {
+    sched.period = 1000.0 / (if hz > 1.0 { hz } else { SCHED_DEFAULT_HZ })
+    sched.margin = std.num.max(0.8, sched.period * 0.1)
+}
+
+/// Starts a frame, at `start` (of `real_ms`) or now.
+pub fn sched_begin(mut sched: Scheduler, busy: bool, start: Option<f64>) {
+    if sched.period == 0.0 { sched_set_rate(mut sched, 0.0) }
+
+    sched.on = true
+    sched.start = start ?? real_ms()
+    sched.waited = 0.0
+    sched.spent = 0.0
+    sched.raster = 0.0
+    sched.busy = busy
+    sched.ran = false
+    sched.refused = false
+    sched.forced = false
+    sched.force_granted = false
+    sched.starved = sched.nested_refused
+    sched.nested_refused = false
+    sched.extra = 0.0
+    sched.reserve = 0.0
+    sched.spent_by = [0.0; 32]
+
+    let slowest: f64 = 0.0
+    for ms in sched.history { slowest = std.num.max(slowest, ms) }
+    sched.fixed = slowest * 1.1 + (if busy { SCHED_BUSY_PAD_MS } else { SCHED_PAD_MS })
+}
+
+/// Ends the frame. Returns whether some work found no room.
+pub fn sched_end(mut sched: Scheduler) -> bool {
+    if !sched.on { return false }
+
+    assert sched.depth == 0
+    sched.on = false
+    let work = real_ms() - sched.start - sched.waited
+    sched.history[sched.at] = std.num.clamp(work - sched.spent, 0.0, sched.period)
+    sched.at = (sched.at + 1) % SCHED_HISTORY
+    sched.last_spent = sched.spent
+    sched.last_busy = sched.busy
+    sched.stalled = sched.refused && !sched.ran
+    sched.refused
+}
+
+/// What a frame has for units, in ms.
+pub fn sched_budget(sched: Scheduler) -> f64 { sched.period - sched.margin - sched.fixed }
+
+/// What this frame has left for units, in ms.
+pub fn sched_left(sched: Scheduler) -> f64 {
+    let now = real_ms()
+    let open_ms = open_unit_ms(sched, now)
+    let now_fixed = now - sched.start - sched.waited - sched.spent - open_ms
+    let fixed_ms = std.num.max(sched.fixed, now_fixed + SCHED_TAIL_MS)
+    let upload_ms = sched.upload_ratio * sched.raster
+    let stage_ms = sched_stage_ms(sched, sched.staged)
+    sched.period - sched.margin - fixed_ms - sched.spent - open_ms - sched.reserve - upload_ms - stage_ms - sched.queued_ms
+}
+
+priv fn open_unit_ms(sched: Scheduler, now: f64) -> f64 {
+    if sched.depth > 0 { now - sched.stack[0].started_at } else { 0.0 }
+}
+
+// However long the frame's own work takes, a frame that isn't busy gets a slice for units, so
+// text, images and rasters keep arriving on a loaded machine.
+priv fn sched_floor_left(sched: Scheduler) -> f64 {
+    if sched.busy { return 0.0 }
+    sched.period * SCHED_FLOOR - sched.spent - open_unit_ms(sched, real_ms())
+}
+
+pub fn sched_stage_ms(sched: Scheduler, bytes: u64) -> f64 {
+    if bytes > 0 { sched_estimate(sched, UNIT_STAGE, bytes >> 16) } else { 0.0 }
+}
+
+pub fn sched_estimate(sched: Scheduler, kind: UnitKind, weight: u64) -> f64 {
+    let rate = sched.rates[kind.index]
+    let upload_factor = if sched.kinds[kind.index].raster { 1.0 + sched.upload_ratio } else { 1.0 }
+    if rate.seen == 0 { return 0.05 * upload_factor }
+
+    (rate.ms_per_weight * SCHED_RATE_SAFETY * std.num.max(weight, 1).to_f64() + rate.tail) * upload_factor
+}
+
+/// Whether a unit of this weight still fits in the frame. If so, run it.
+pub fn sched_room(mut sched: Scheduler, kind: UnitKind, weight: u64) -> bool {
+    let estimate = sched_estimate(sched, kind, weight)
+    sched_room_ms(mut sched, estimate)
+}
+
+pub fn sched_room_ms(mut sched: Scheduler, estimate_ms: f64) -> bool {
+    if !sched.on || sched_left(sched) >= estimate_ms { return true }
+    if sched_floor_left(sched) >= estimate_ms { return true }
+
+    let can_force = !sched.busy && !sched.forced
+    let first_or_nested = !sched.ran || sched.depth > 0
+    let stuck_or_too_big = sched.stalled || estimate_ms > sched_budget(sched)
+    if can_force && first_or_nested && stuck_or_too_big {
+        // Spent by the unit that runs on it: asking without running one leaves it for the next.
+        sched.force_granted = true
+        return true
+    }
+
+    let nested_and_starved = !sched.busy && sched.depth > 0 && sched.starved
+    if nested_and_starved && sched.extra + estimate_ms <= SCHED_NESTED_MS {
+        sched.extra += estimate_ms
+        return true
+    }
+
+    sched.refused = true
+    if sched.depth > 0 { sched.nested_refused = true }
+    false
+}
+
+pub fn sched_unit_begin(mut sched: Scheduler, kind: UnitKind) {
+    if sched.force_granted && !sched.kinds[kind.index].reserved {
+        sched.forced = true
+        sched.force_granted = false
+    }
+    if sched.depth < SCHED_DEPTH {
+        sched.stack[sched.depth] = OpenUnit { kind, started_at: real_ms(), nested: sched.nested }
+    }
+    sched.depth += 1
+}
+
+pub fn sched_unit_end(mut sched: Scheduler, weight: u64) {
+    if sched.depth == 0 { return }
+
+    sched.depth -= 1
+    if sched.depth >= SCHED_DEPTH { return }
+
+    let unit = sched.stack[sched.depth]
+    let ms = real_ms() - unit.started_at
+    let own_ms = std.num.max(ms - (sched.nested - unit.nested), 0.0)
+    let flags = sched.kinds[unit.kind.index]
+    if flags.raster { sched.raster += own_ms }
+
+    if sched.depth > 0 {
+        sched.nested += own_ms
+    } else {
+        sched.spent += ms
+        if !flags.reserved { sched.ran = true }
+        if unit.kind == UNIT_UPLOAD {
+            if sched.raster > 0.05 {
+                let upload_per_raster = std.num.min(ms / sched.raster, 2.0)
+                sched.upload_ratio = 0.9 * sched.upload_ratio + 0.1 * upload_per_raster
+            }
+            sched.raster = 0.0
+        }
+    }
+
+    sched_note(mut sched, unit.kind, if flags.own_time { own_ms } else { ms }, weight)
+}
+
+/// When a piece of work begins, for `note_end`; 0 when nobody's recording.
+pub fn note_begin(sched: Scheduler) -> u64 { if sched.noting { std.perf.now_ns() } else { 0 } }
+
+pub fn note_end(mut sched: Scheduler, name: str, started: u64) {
+    if started != 0 { sched.notes.push(WorkNote { name: name.clone(), start: started, end: std.perf.now_ns() }) }
+}
+
+/// Learns what a unit took.
+pub fn sched_note(mut sched: Scheduler, kind: UnitKind, ms: f64, weight: u64) {
+    sched.spent_by[kind.index] += ms
+    if sched.noting {
+        let end = std.perf.now_ns()
+        sched.notes.push(WorkNote { name: sched.names[kind.index].clone(), start: end - std.num.min(end, (ms * 1e6).to_u64()), end, unit: true, ms, weight })
+    }
+
+    let rate = sched.rates[kind.index]
+    let weight_f = std.num.max(weight, 1).to_f64()
+    if rate.seen == 0 {
+        rate.ms_per_weight = ms / weight_f
+    } else {
+        let expected_ms = rate.ms_per_weight * weight_f * SCHED_RATE_SAFETY
+        rate.tail = 0.9 * rate.tail + 0.1 * std.num.max(ms - expected_ms, 0.0)
+        rate.ms_per_weight = rate.ms_per_weight * 0.85 + ms / weight_f * 0.15
+    }
+    rate.seen += 1
+    sched.rates[kind.index] = rate
+}
+
+/// Where a piece of work starts, for `sched_own_ms`.
+pub fn sched_mark(sched: Scheduler) -> [f64; 2] { [real_ms(), sched.nested] }
+
+/// What passed since `mark`, without the units inside.
+pub fn sched_own_ms(sched: Scheduler, mark: [f64; 2]) -> f32 {
+    std.num.max(real_ms() - mark[0] - (sched.nested - mark[1]), 0.0).to_f32()
+}

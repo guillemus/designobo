@@ -1,0 +1,27 @@
+/// What the command line and the app share and that has no UI: a project's frames as designs, their
+/// edits, images, videos, fonts and references, and the app's own housekeeping.
+Package {
+    name: "library"
+    caps: [.Fs, .Env, .Clock, .Net, .Process, .Stdio]
+    test_caps: [.Fs, .Env, .Clock, .Net, .Process, .Stdio]
+    deps: [
+        Dep { name: "config", source: .Path { path: "../config" } },
+        Dep { name: "db", source: .Path { path: "../db" }, allow_ffi: true },
+        Dep { name: "design", source: .Path { path: "../design" } },
+        Dep { name: "embed", source: .Path { path: "../embed" }, allow_ffi: true },
+        Dep { name: "mac", source: .Path { path: "../mac" }, allow_ffi: true },
+        Dep { name: "media", source: .Path { path: "../media" }, allow_ffi: true },
+        Dep { name: "movie", source: .Path { path: "../movie" }, allow_ffi: true, caps: [.Fs] },
+        Dep { name: "text", source: .Path { path: "../text" }, allow_ffi: true },
+    ]
+    ffi: Ffi {
+        symbols: [
+            "dz_lib_*",
+            "gethostname", "getppid", "sysconf", "getuid", "getpwuid", "memcpy",
+            "curl_global_init", "curl_easy_init", "curl_easy_reset", "curl_easy_cleanup",
+            "curl_easy_perform", "curl_easy_setopt", "curl_easy_getinfo",
+            "curl_slist_append", "curl_slist_free_all",
+        ]
+        macos: Link { libs: ["curl"] }
+    }
+}

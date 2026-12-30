@@ -1,0 +1,52 @@
+namespace pagemap
+
+// Pictures as PNG files.
+
+priv const PNG_LEVEL: u8 = 1
+
+/// Straight RGBA.
+@derive(std.Default)
+pub struct Pixels {
+    pub w: u64 = 0
+    pub h: u64 = 0
+    pub bytes: Vec<u8> = []
+}
+
+/// Saves a picture, opaque, making its folder.
+pub fn save_png(path: str, pixels: Pixels) needs { std.sys.Fs } fails { design.Error } {
+    if (try std.path.parent(path)) is .Ok(dir) { std.sys.Fs.make_dir_all(dir) ?? () }
+    try { std.sys.Fs.write(path, png_bytes(pixels))? } catch { _ => { fail design.Error { message: "can't save $path" } } }
+}
+
+pub fn png_bytes(pixels: Pixels) -> Vec<u8> {
+    let stride = pixels.w * 4
+    let rows: Vec<u8> = Vec.filled(pixels.h * (stride + 1), 0u8)
+    for y in 0..pixels.h {
+        // Each row starts with its filter, 0 for none.
+        let row = y * (stride + 1) + 1
+        rows.copy_from_slice(row, pixels.bytes, y * stride, stride)
+        for x in 0..pixels.w { rows[row + x * 4 + 3] = 255 }
+    }
+
+    let png = [0x89u8, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'].to_vec()
+    let head: Vec<u8> = []
+    push_u32(mut head, pixels.w)
+    push_u32(mut head, pixels.h)
+    // 8 bits a channel, RGBA.
+    head.append_copy([8u8, 6, 0, 0, 0])
+    png_chunk(mut png, "IHDR", head)
+    png_chunk(mut png, "IDAT", std.compress.deflate.deflate_zlib_level(rows, PNG_LEVEL))
+    png_chunk(mut png, "IEND", [])
+    png
+}
+
+priv fn push_u32(mut out: Vec<u8>, v: u64) { for shift in [24u64, 16, 8, 0] { out.push((v >> shift & 255).to_u8()) } }
+
+priv fn png_chunk(mut png: Vec<u8>, name: str, body: Vec<u8>) {
+    push_u32(mut png, body.len())
+    let start = png.len()
+    png.append_copy(std.bytes.of_str(name))
+    png.append_copy(body)
+    let sum = std.hash.crc32(png[start..png.len()])
+    push_u32(mut png, sum.to_u64())
+}

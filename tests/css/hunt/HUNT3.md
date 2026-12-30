@@ -1,7 +1,7 @@
 # Bug hunt, wave 3: write fixtures, run them, find root causes
 
-Designobo draws HTML/CSS with its own layout engine (`src/render/layout.odin`, `src/render/grid.odin`,
-`src/render/text.odin`; CSS is parsed into nodes in `src/design/`, mainly `compute.odin` and `build.odin`).
+Designobo draws HTML/CSS with its own layout engine (`render/layout.blood`, `render/grid.blood`;
+CSS is parsed into nodes in `design/`, mainly `compute.blood` and `build.blood`).
 A test draws each fixture in Designobo and in Chrome and compares the box of every `data-name`
 element. Chrome is right by definition.
 

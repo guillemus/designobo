@@ -12,7 +12,10 @@ const file = "libdui_darwin_arm64.a"
 const stamp_file = $"($repo)/libs/dui/($file).tag"
 
 # Says that the library in libs/dui goes with this tag.
-export def stamp-library [] { $"($tag)\n" | save --force $stamp_file }
+export def stamp-library [] {
+    mkdir ($stamp_file | path dirname)
+    $"($tag)\n" | save --force $stamp_file
+}
 
 def main [] {
     let url = $"https://github.com/duiorg/dui/releases/download/($tag)/($file)"
@@ -20,6 +23,8 @@ def main [] {
     let stamped = try { open --raw $stamp_file | str trim } catch { "" }
     if ($target | path exists) and $stamped == $tag { return }
 
+    # A fresh clone has no libs/dui.
+    mkdir ($target | path dirname)
     # Named by process: two builds can start at once.
     let partial = $repo | path join libs/dui $"download-($nu.pid).a"
 

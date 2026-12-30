@@ -1,0 +1,104 @@
+namespace library
+
+// Puts ~/.local/bin on the PATH a terminal gets. Agents don't need it, as the skill runs the app by
+// its full path, so a failure isn't worth a warning in the app.
+
+priv const SHELL_TIMEOUT_MS: u32 = 5000
+priv const SHELL_OUTPUT_SIZE: u64 = 1 << 20
+priv const PATH_MARK: str = "designobo-path:"
+priv const ADDED_MARK: str = "designobo-added"
+
+/// Appends once, on a line of its own even if the file doesn't end with one.
+priv const PROFILE_APPEND: str = "{ grep -qs '# Added by Designobo' \"$$f\" || printf '\\n# Added by Designobo\\nexport PATH=\"$$HOME/.local/bin:$$PATH\"\\n' >> \"$$f\"; } && echo designobo-added"
+
+@derive(Copy, Eq, Show)
+pub enum SetupPathResult { Present, Added, Failed }
+
+/// Puts ~/.local/bin on the PATH, unless it's there. It runs the user's shell and waits for it, for
+/// seconds at worst, so the app calls it on a thread of its own.
+pub fn setup_path(env: config.Config) -> SetupPathResult needs { Native, std.sys.Process } {
+    let shell = setup_login_shell(env)
+    if setup_path_has(setup_shell_path(shell), "${env.home}/.local/bin") { return .Present }
+    if setup_path_add(shell) { .Added } else { .Failed }
+}
+
+priv fn setup_login_shell(env: config.Config) -> str needs { Native } {
+    if env.shell != "" { return env.shell.clone() }
+    let shell = host_text(.LoginShell)
+    if shell == "" { "/bin/zsh" } else { shell }
+}
+
+/// The PATH a terminal gets, or "" if the shell doesn't say. It's started the way a terminal starts
+/// it, so it reads the same files.
+priv fn setup_shell_path(shell: str) -> str needs { std.sys.Process } {
+    let known = shell.ends_with("fish") || shell.ends_with("zsh") || shell.ends_with("bash")
+    let script = if shell.ends_with("fish") {
+        "printf 'designobo-path:%s\\n' (string join : $$PATH)"
+    } else {
+        "printf 'designobo-path:%s\\n' \"$$PATH\""
+    }
+    let output = setup_shell_output(shell, if known { "-ilc" } else { "-lc" }, script)
+    let marked: str = ""
+    for line in output.lines() {
+        let at = line.find(PATH_MARK) ?? { continue }
+        marked = line[at + PATH_MARK.len()..line.len()].clone()
+    }
+    design.trim_text(marked).to_owned()
+}
+
+/// Not interactive, so a profile that hangs can't stop it. zsh still says where ZDOTDIR is, and
+/// shells other than these three get the POSIX line in ~/.profile.
+priv fn setup_path_add(shell: str) -> bool needs { std.sys.Process } {
+    let runner = "/bin/sh"
+    let script = "f=\"$$HOME/.profile\"; $PROFILE_APPEND"
+    if shell.ends_with("fish") {
+        runner = shell.clone()
+        script = "fish_add_path ~/.local/bin; contains -- $$HOME/.local/bin $$fish_user_paths; and echo designobo-added"
+    } else if shell.ends_with("zsh") {
+        runner = shell.clone()
+        script = "f=\"$${ZDOTDIR:-$$HOME}/.zshrc\"; $PROFILE_APPEND"
+    } else if shell.ends_with("bash") {
+        // bash reads only the first of these, so a new .bash_profile would hide a .profile.
+        script = "f=\"$$HOME/.bash_profile\"; [ ! -e \"$$f\" ] && [ -e \"$$HOME/.profile\" ] && f=\"$$HOME/.profile\"; $PROFILE_APPEND"
+    }
+    setup_shell_output(runner, "-c", script).contains(ADDED_MARK)
+}
+
+priv fn setup_shell_output(shell: str, flags: str, script: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(shell)
+    cmd.args.push(flags.clone())
+    cmd.args.push(script.clone())
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }) ?? { return "" }
+    let deadline = std.perf.now_ns() + SHELL_TIMEOUT_MS.to_u64() * 1_000_000u64
+    let out = std.bytes.Bytes.new()
+    let timed_out = false
+    while out.len() < SHELL_OUTPUT_SIZE {
+        let now = std.perf.now_ns()
+        if now >= deadline {
+            timed_out = true
+            break
+        }
+        let got = match (try child.read_stdout_within(mut out, deadline - now)) {
+            .Ok(n) => n
+            .Err(_) => {
+                timed_out = std.perf.now_ns() >= deadline
+                break
+            }
+        }
+        if got == 0 { break }
+    }
+    if timed_out { child.abort() } else { let _ = try child.close_exit() }
+    let view = out.view_of()
+    let len = std.num.min(view.len(), SHELL_OUTPUT_SIZE)
+    std.text.from_utf8_lossy(view[0..len])
+}
+
+priv fn setup_path_has(path_variable: str, dir: str) -> bool {
+    for part in path_variable.split(":") {
+        let end = part.len()
+        let b: [u8] = part
+        while end > 0 && b[end - 1] == '/' { end -= 1 }
+        if part[0..end] == dir { return true }
+    }
+    false
+}

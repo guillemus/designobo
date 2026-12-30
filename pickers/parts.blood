@@ -1,0 +1,257 @@
+namespace pickers
+
+// The small parts of the panels of values: the inspector, the theme tab, the theme editor and the pickers.
+
+pub const ROW_H: f32 = core.ROW_H
+/// Half of the inspector's inside, for two groups in a `pair`.
+pub const HALF_W: f32 = (core.PANEL_W - 24.0 - 8.0) / 2.0
+/// Labels such as colours' hex are in this font: `want_face` it, and draw it with `face`.
+pub const MONO_FONT: str = "JetBrains Mono"
+
+/// A box as wide as its parent and `h` tall.
+fn line_box(h: f32) -> ui.Box { ui.Box { w: .Fill, h: .Fixed { pt: h }, align: .Center } }
+
+/// A size in points.
+fn pt(size: f32) -> ui.Sizing { .Fixed { pt: size } }
+
+/// A part of the inspector: a line above, its name, and what's in it, 8 points apart.
+@inline
+pub fn section<M: std.Clone>(mut v: ui.View<M>, key: str, name: str, body: |mut ui.View<M>| -> ()) {
+    let g = section_open(mut v, key)
+    v.row("section-title", line_box(20.0)) { mut v => section_label(mut v, name) }
+    body(mut v)
+    section_close(mut v, move g)
+}
+
+/// A section that isn't there yet: its whole title is a button to add it.
+pub fn section_to_add<M: std.Clone>(mut v: ui.View<M>, key: str, name: str, move add: M) {
+    let g = section_open(mut v, key)
+    v.row("section-title", line_box(20.0)) { mut v =>
+        section_label(mut v, name)
+        icon_lit(mut v, "add", .Plus, 16.0, theme.MUTED, theme.INK)
+    }
+    v.on_click(move add)
+    v.describe(0, "Add ${design.lower(name)}")
+    section_close(mut v, move g)
+}
+
+/// A section with a button in its title that removes it.
+@inline
+pub fn section_to_remove<M: std.Clone + std.Storable>(mut v: ui.View<M>, key: str, name: str, move remove: M, body: |mut ui.View<M>| -> ()) {
+    let g = section_open(mut v, key)
+    v.row("section-title", line_box(20.0)) { mut v =>
+        section_label(mut v, name)
+        row_action(mut v, "remove", .Minus, "Remove ${design.lower(name)}", 20.0, move remove)
+    }
+    body(mut v)
+    section_close(mut v, move g)
+}
+
+struct SectionGroups {
+    outer: ui.Group
+    inner: ui.Group
+}
+
+fn section_open<M: std.Clone>(mut v: ui.View<M>, key: str) -> SectionGroups {
+    let outer = v.open_col(key, ui.Box { w: .Fill })
+    kit.rule(mut v, theme.LINE_SUBTLE)
+    let inner = v.open_col("in", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets { left: 12.0, top: 11.5, right: 12.0, bottom: 14.0 } })
+    SectionGroups { outer: move outer, inner: move inner }
+}
+
+fn section_close<M>(mut v: ui.View<M>, move g: SectionGroups) {
+    v.end(move g.inner)
+    v.end(move g.outer)
+}
+
+fn section_label<M: std.Clone>(mut v: ui.View<M>, name: str) { kit.label(mut v, name, kit.Text { variant: .Label, weight: .Semibold, tone: .Secondary, width: .Fill }) }
+
+/// A part of the theme tab: a line above, its name, and its rows. `changed` puts a dot by the name.
+@inline
+pub fn token_section<M: std.Clone>(mut v: ui.View<M>, key: str, name: str, changed: bool, body: |mut ui.View<M>| -> ()) {
+    v.col(key, ui.Box { w: .Fill }) { mut v =>
+        kit.rule(mut v, theme.LINE_SUBTLE)
+        v.col("in", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets { left: 12.0, top: 9.5, right: 12.0, bottom: 10.0 } }) { mut v =>
+            v.row("section-title", ui.Box { gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), ..line_box(22.0) }) { mut v =>
+                kit.label(mut v, name, kit.Text { variant: .Label, weight: .Semibold, tone: .Secondary })
+                if changed { changed_dot(mut v) }
+            }
+            body(mut v)
+        }
+    }
+}
+
+/// The dot by what was changed and isn't saved.
+pub fn changed_dot<M>(mut v: ui.View<M>) {
+    let style = v.style(ui.Style { radius: 3.0, bg: .Some(kit.ink(theme.ACCENT)) })
+    v.rect("changed", ui.Box { w: pt(6.0), h: pt(6.0), style })
+}
+
+/// Fields under a small name. `width` 0 takes the room there is.
+@inline
+pub fn group<M: std.Clone>(mut v: ui.View<M>, key: str, name: str, width: f32, body: |mut ui.View<M>| -> ()) {
+    v.col(key, ui.Box { w: if width > 0.0 { pt(width) } else { .Fill }, gap: 6.0 }) { mut v =>
+        kit.label(mut v, name, kit.Text { variant: .Meta, weight: .Medium, tone: .Muted })
+        body(mut v)
+    }
+}
+
+/// Fields or groups side by side.
+@inline
+pub fn pair<M>(mut v: ui.View<M>, key: str, body: |mut ui.View<M>| -> ()) { v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v => body(mut v) } }
+
+/// The heading of a panel: what's selected.
+pub fn title_row<M: std.Clone>(mut v: ui.View<M>, key: str, icon: look.Icon, color: design.Color, name: str) {
+    v.row(key, title_box()) { mut v =>
+        kit.icon(mut v, icon, 16.0, color)
+        kit.label(mut v, name, kit.Text { size: 14.0, width: .Fill, ..title_text() })
+    }
+}
+
+/// The same with the name in a field. `renamed` gets what's typed; `new_name` says whether to take it.
+@inline
+pub fn title_row_named<M: kit.Host + std.Clone>(mut v: ui.View<M>, k: kit.State, key: str, icon: look.Icon, color: design.Color, name: str, scope: u64, renamed: |move str| -> M) {
+    v.row(key, title_box()) { mut v =>
+        kit.icon(mut v, icon, 16.0, color)
+        kit.field(mut v, k, "name", name, kit.Field { pad: 4.0, label: "Name", height: ROW_H, text: title_text(), revision: revision_of(name), scope }) { move text => renamed(move text) }
+    }
+}
+
+/// The name typed, when it isn't empty nor the same.
+pub fn new_name(typed: str, was: str) -> Option<str> { if typed.trim().len() == 0 || typed == was { .None } else { .Some(typed.clone()) } }
+
+fn title_box() -> ui.Box { ui.Box { gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), ..line_box(48.0) } }
+
+fn title_text() -> kit.Text { kit.Text { variant: .Compact, weight: .Semibold, size: 14.0 } }
+
+/// A small icon at the end of a row or a title that does something. `height` is `ROW_H` in rows.
+pub fn row_action<M: std.Clone>(mut v: ui.View<M>, key: str, icon: look.Icon, tip: str, height: f32, move msg: M) {
+    v.row(key, ui.Box { w: pt(20.0), h: pt(height), align: .Center, justify: .End }) { mut v => icon_lit(mut v, "icon", icon, 16.0, theme.MUTED, theme.INK) }
+    v.on_click(move msg)
+    kit.tip(mut v, tip)
+}
+
+/// An icon that takes another colour while the pointer is on the control it's in.
+pub fn icon_lit<M: std.Clone>(mut v: ui.View<M>, key: str, icon: look.Icon, size: f32, color: design.Color, lit: design.Color) {
+    let box: ui.Box = ui.Box { w: pt(size), h: pt(size) }
+    let below = v.style(ui.Style { hover_opacity: .Some(0.0), pressed_opacity: .Some(0.0), inherit_hover: true })
+    let above = v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), pressed_opacity: .Some(1.0), inherit_hover: true })
+    v.stack(key, box) { mut v =>
+        v.stack("plain", ui.Box { style: below, ..box }) { mut v => kit.icon(mut v, icon, size, color) }
+        v.stack("lit", ui.Box { style: above, ..box }) { mut v => kit.icon(mut v, icon, size, lit) }
+    }
+}
+
+/// Sends a message as the left button goes down on the box just closed, or on Enter and Space. `made` gets where the box is.
+@inline
+pub fn on_press<M>(mut v: ui.View<M>, made: |ui.Rect| -> M) {
+    v.on_input { move e =>
+        let pressed = match e.kind {
+            .Down { button, .. } => button is .Left
+            .Key { key, repeat } => !repeat && (key is .Enter || key is .Space)
+            _ => false
+        }
+        if pressed { .Send(made(e.rect)) } else { .Pass }
+    }
+}
+
+/// The name of a small group in a menu or a list.
+pub fn menu_heading<M: std.Clone>(mut v: ui.View<M>, key: str, text: str) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 8.0, top: 8.0, right: 8.0, bottom: 2.0 } }) { mut v =>
+        kit.label(mut v, text, kit.Text { variant: .Label, tone: .Muted })
+    }
+}
+
+/// A filled field with a letter or two before the number. `done` gets what's typed, for `number_of`.
+@inline
+pub fn num_field<M: kit.Host + std.Clone>(mut v: ui.View<M>, k: kit.State, key: str, prefix: str, value: f64, name: str, scope: u64, done: |move str| -> M) {
+    let text = format_num(value)
+    let f = kit.Field { style: .Filled, prefix: prefix.clone(), label: name.clone(), text: kit.Text { variant: .Compact }, height: ROW_H, revision: revision_of(text), scope }
+    kit.field(mut v, k, key, text, f) { move typed => done(move typed) }
+}
+
+/// The revision of a field whose text only changes from outside or by its own message.
+pub fn revision_of(text: str) -> u64 {
+    let hash: u64 = 5381
+    for i in 0..text.len() { hash = (hash * 33 + text.byte(i).to_u64()) % 4294967291 }
+    hash
+}
+
+/// The hex of a colour, bare, for a `color_bar`. `done` gets what's typed, for `hex_parse`.
+@inline
+pub fn hex_input<M: kit.Host + std.Clone>(mut v: ui.View<M>, k: kit.State, key: str, color: design.Color, name: str, scope: u64, done: |move str| -> M) {
+    let text = hex_text(color)
+    kit.field(mut v, k, key, text, kit.Field { style: .Bare, pad: 0.0, label: name.clone(), text: kit.Text { variant: .Compact }, height: ROW_H, revision: revision_of(text), scope }) { move typed => done(move typed) }
+}
+
+/// The opacity of a colour, bare, at the end of a `color_bar`. `done` gets what's typed, for `alpha_parse`.
+@inline
+pub fn alpha_input<M: kit.Host + std.Clone>(mut v: ui.View<M>, k: kit.State, key: str, alpha: u8, scope: u64, done: |move str| -> M) {
+    let text = alpha_text(alpha)
+    let f = kit.Field { style: .Bare, pad: 0.0, align_right: true, label: "Opacity", text: kit.Text { variant: .Compact }, width: pt(44.0), height: ROW_H, revision: revision_of(text), scope }
+    kit.field(mut v, k, key, text, f) { move typed => done(move typed) }
+}
+
+/// The filled row a colour's swatch and fields go in, with a line around while its picker is `open`.
+@inline
+pub fn color_bar<M>(mut v: ui.View<M>, key: str, open: bool, body: |mut ui.View<M>| -> ()) {
+    let style = v.style(ui.Style { radius: theme.RADIUS_MD, bg: .Some(kit.ink(theme.SURFACE_RAISED)), border_w: if open { 1.0 } else { 0.0 }, border: .Some(kit.ink(theme.ACCENT)) })
+    v.row(key, ui.Box { gap: 8.0, pad: ui.Insets { left: 6.0, right: 8.0 }, style, ..line_box(ROW_H) }) { mut v => body(mut v) }
+}
+
+/// The swatch at the start of a `color_bar`, which opens the colour picker on `target`. Off for what isn't one colour.
+pub fn color_swatch<M: Host>(mut v: ui.View<M>, key: str, target: Target, title: str, color: design.Color, enabled: bool) {
+    swatch(mut v, key, color, 16.0)
+    if !enabled { return }
+    v.describe(0, "Pick ${design.lower(title)} color")
+    // The picker opens level with the bar.
+    on_press(mut v) { rect =>
+        let anchor = ui.Rect.new(rect.x - 6.0, rect.y - (ROW_H - 16.0) / 2.0, core.PANEL_W - 24.0, ROW_H)
+        Host.from_pickers<M>(.OpenColor(ColorAsk { target: target.clone(), title: title.clone(), color, anchor }))
+    }
+}
+
+/// Opens or closes the colour picker on `target` as the box just closed is pressed.
+pub fn opens_color<M: Host>(mut v: ui.View<M>, target: Target, title: str, color: design.Color) {
+    on_press(mut v) { rect => Host.from_pickers<M>(.OpenColor(ColorAsk { target: target.clone(), title: title.clone(), color, anchor: rect })) }
+}
+
+/// Opens or closes the font picker on `target` as the box just closed is pressed.
+pub fn opens_font<M: Host>(mut v: ui.View<M>, target: FontTarget, family: str, weight: i64) {
+    on_press(mut v) { rect => Host.from_pickers<M>(.OpenFont(FontAsk { target: target.clone(), family: family.clone(), weight, anchor: rect })) }
+}
+
+/// A colour in a square, over checks that show when it's translucent. 14 points in rows, 16 in bars.
+pub fn swatch<M>(mut v: ui.View<M>, key: str, color: design.Color, size: f32) {
+    let radius = theme.RADIUS_SM
+    let line = v.style(ui.Style { radius, border_w: 1.0, border: .Some(kit.ink(theme.LINE)) })
+    let box: ui.Box = ui.Box { w: pt(size), h: pt(size) }
+    if color.a == 255 {
+        let fill = v.style(ui.Style { radius, bg: .Some(kit.ink(color)), border_w: 1.0, border: .Some(kit.ink(theme.LINE)) })
+        v.stack(key, ui.Box { style: fill, ..box }) { mut _ => }
+        return
+    }
+    let clip = v.style(ui.Style { radius, bg: .Some(kit.ink(theme.CANVAS)), clip_children: true })
+    v.stack(key, box) { mut v =>
+        v.stack("checks", ui.Box { style: clip, ..box }) { mut v =>
+            v.canvas_static("cells", ui.Size { w: size, h: size }) { mut c => paint_checks(mut c, size, color) }
+        }
+        v.rect("line", ui.Box { style: line, ..box })
+    }
+}
+
+/// Checks of 5 points under `color`, blended here since `ui` blends translucent colours in another way.
+priv fn paint_checks(mut c: ui.canvas.Ctx, size: f32, color: design.Color) {
+    let cells = (size / 5.0 + 0.5).to_u64()
+    let dark = kit.ink_over(theme.CANVAS, color)
+    c.line(ui.canvas.Pt { x: 0.0, y: size / 2.0 }, ui.canvas.Pt { x: size, y: size / 2.0 }, ui.canvas.StrokeStyle { width: size, ink: dark })
+    let light = ui.canvas.StrokeStyle { width: 5.0, ink: kit.ink_over(theme.CHECKER, color) }
+    for column in 0..cells {
+        for row in 0..cells {
+            if (column + row) % 2 != 0 { continue }
+            let x = column.to_f32() * 5.0
+            let y = row.to_f32() * 5.0 + 2.5
+            c.line(ui.canvas.Pt { x, y }, ui.canvas.Pt { x: x + 5.0, y }, light)
+        }
+    }
+}

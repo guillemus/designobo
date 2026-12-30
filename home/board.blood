@@ -1,0 +1,724 @@
+namespace home
+
+// The dashboard: the top bar with the search, Projects and Themes with their sort, favourites that are dragged into
+// order above everything else, and the cards.
+
+@derive(Copy, Eq, Show)
+pub enum Tab { Projects, Themes }
+
+/// A card by what it's of. Presets go by their place among the app's.
+@derive(Copy, Eq, Show)
+pub enum Card { Project(i64), Theme(i64), Preset(u64) }
+
+const SEARCH_W: f32 = 440.0
+const CARD_MIN: f32 = 220.0
+const GAP: f32 = 20.0
+const CONTENT_MAX: f32 = 1360.0
+const CONTENT_SIDE: f32 = 40.0
+const CONTENT_TOP: f32 = 32.0
+const CAPTION_H: f32 = 49.0
+const LOGO_SIZE: f32 = 32.0
+/// More than the banner under the tabs may take.
+const BANNER_ROOM: f32 = 80.0
+
+const SCROLL: str = "home"
+const FAVORITES: str = "home-favorites"
+const SORT_MENU: str = "home-sort"
+
+const LIFT_S: f64 = 0.15
+
+struct ThemeItem {
+    card: Card
+    name: str
+    vars: Option<design.Theme>
+    uses: i64 = 0
+    favorite: bool = false
+    look: ThemeLook
+}
+
+struct Board {
+    tab: Tab = .Projects
+    shown: bool = false
+    /// In the order they were dragged into.
+    favorites: Vec<db.Project> = []
+    themes: Vec<ThemeItem> = []
+    theme_favorites: Vec<ThemeItem> = []
+    presets: Vec<ThemeItem> = []
+    /// What the lists were read along with, to know when to read them again.
+    seen: Vec<ProjectSeen> = []
+    version: i64 = 0
+    /// How many times they were read, to know when to draw them again.
+    loads: u64 = 0
+    editing: bool = false
+
+    cols: u64 = 1
+    content_w: f32 = 0.0
+    card_w: f32 = 0.0
+    thumb_h: f32 = 0.0
+    now: i64 = 0
+    /// The favourite being dragged, since when, and how far it's lifted, from 0 to 1.
+    dragged: Option<Card> = .None
+    lifted_at: f64 = 0.0
+    lift: f32 = 0.0
+}
+
+/// What the dashboard shows of a project, which leaves out its rules and description: they may be long.
+struct ProjectSeen {
+    id: i64
+    updated_at: i64
+    page: i64
+    frames: i64
+    cover: i64
+    cover_frame: Option<i64>
+    theme: Option<i64>
+    favorite: bool
+    name: str
+}
+
+fn projects_seen(projects: [db.Project]) -> Vec<ProjectSeen> {
+    [ProjectSeen {
+        id: p.row.id
+        updated_at: p.row.updated_at
+        page: p.row.page
+        frames: p.frames
+        cover: p.cover
+        cover_frame: p.row.cover_frame
+        theme: p.row.theme
+        favorite: p.favorite
+        name: p.row.name.clone()
+    } for p in projects]
+}
+
+/// Whether these are the projects seen, in the same order. It's asked each turn, so it copies nothing.
+fn projects_same(seen: [ProjectSeen], projects: [db.Project]) -> bool {
+    if seen.len() != projects.len() { return false }
+    for i in 0..seen.len() {
+        let was = seen[i]
+        let is_now = projects[i]
+        if was.id != is_now.row.id || was.updated_at != is_now.row.updated_at || was.page != is_now.row.page { return false }
+        if was.frames != is_now.frames || was.cover != is_now.cover || was.favorite != is_now.favorite { return false }
+        if was.cover_frame != is_now.row.cover_frame || was.theme != is_now.row.theme || was.name != is_now.row.name { return false }
+    }
+    true
+}
+
+fn Board.card_h(b: Board) -> f32 { b.thumb_h + CAPTION_H }
+
+fn board_leave(mut s: State) {
+    s.board.shown = false
+    if s.sheet.cells.len() > 0 { s.sheet = Sheet {} }
+}
+
+fn board_tick(mut s: State, mut a: core.App, k: kit.State) needs { core.Host, library.Native } {
+    if s.board.presets.len() == 0 { s.board.presets = presets_read() }
+    let edited = s.board.editing && !a.over.theme_editor
+    s.board.editing = a.over.theme_editor
+    if !s.board.shown || edited || s.board.version != a.db_version || !projects_same(s.board.seen, a.projects) {
+        s.board.shown = true
+        s.board.version = a.db_version
+        board_load(mut s, mut a)
+    }
+    board_measure(mut s.board, a.window.w)
+    s.board.now = db.now_unix()
+    a.cursor = .Default
+
+    let dragged: Option<Card> = match k.dragged(FAVORITES) { .Some(i) => favorite_at(s.board, i), .None => .None }
+    if dragged != s.board.dragged {
+        s.board.dragged = dragged
+        s.board.lifted_at = a.clock.time
+    }
+    if dragged.is_some() {
+        let t = std.f64.min((a.clock.time - s.board.lifted_at) / LIFT_S, 1.0).to_f32()
+        s.board.lift = anim.bezier(anim.EASE_STANDARD, t)
+        if t < 1.0 { a.clock.animating = true }
+    }
+    sheet_fill(mut s.sheet, cards_wanted(s, a, k.scroll_y(SCROLL)), s.board.card_w, s.board.thumb_h, a.window.density)
+    sheet_ghost(mut s.sheet, dragged.is_some(), s.board.card_h())
+}
+
+fn board_load(mut s: State, mut a: core.App) needs { core.Host } {
+    s.board.loads += 1
+    s.board.seen = projects_seen(a.projects)
+    s.board.favorites = db.project_list(mut a.db, .Edited, true) ?? []
+    s.board.themes = [theme_of(mut a.db, row) for row in db.theme_list(mut a.db, a.sort) ?? []]
+    s.board.theme_favorites = [theme_of(mut a.db, row) for row in db.theme_list(mut a.db, a.sort, true) ?? []]
+    s.board.presets.sort_by { x, y => if a.sort is .Name { x.name.cmp(y.name) } else { preset_at(x).cmp(preset_at(y)) } }
+}
+
+priv fn preset_at(item: ThemeItem) -> u64 { if item.card is .Preset(i) { i } else { 0 } }
+
+priv fn theme_of(mut c: db.Conn, row: db.Theme) -> ThemeItem needs { core.Host } {
+    let vars = Option.Some(themes.stored_theme(mut c, row.row))
+    ThemeItem { card: .Theme(row.row.id), name: row.row.name.clone(), look: theme_look(vars), vars: move vars, uses: row.projects, favorite: row.favorite }
+}
+
+priv fn presets_read() -> Vec<ThemeItem> needs { embed.Assets } {
+    let presets: Vec<ThemeItem> = []
+    for preset in library.theme_presets() {
+        let vars = Option.Some(design.Theme { name: preset.0.clone(), vars: themes.css_vars(preset.1) })
+        presets.push(ThemeItem { card: .Preset(presets.len()), name: preset.0.clone(), look: theme_look(vars), vars: move vars })
+    }
+    presets
+}
+
+fn board_measure(mut b: Board, window_w: f32) {
+    b.content_w = CONTENT_MAX.min(window_w - CONTENT_SIDE * 2.0)
+    b.cols = ((b.content_w + GAP) / (CARD_MIN + GAP)).max(1.0).to_u64()
+    b.card_w = (b.content_w - GAP * (b.cols - 1).to_f32()) / b.cols.to_f32()
+    b.thumb_h = b.card_w * 10.0 / 16.0
+}
+
+fn theme_item(b: Board, card: Card) -> Option<ThemeItem> {
+    for item in b.themes { if item.card == card { return .Some(item.clone()) } }
+    for item in b.presets { if item.card == card { return .Some(item.clone()) } }
+    .None
+}
+
+/// How a theme's card looks, without copying the theme: it's asked for each card painted.
+fn look_of(b: Board, card: Card) -> Option<ThemeLook> {
+    for item in b.themes { if item.card == card { return .Some(item.look.clone()) } }
+    for item in b.presets { if item.card == card { return .Some(item.look.clone()) } }
+    .None
+}
+
+fn project_of(a: core.App, id: i64) -> Option<db.Project> {
+    for project in a.projects { if project.row.id == id { return .Some(project.clone()) } }
+    .None
+}
+
+priv fn favorite_count(b: Board) -> u64 { if b.tab == .Themes { b.theme_favorites.len() } else { b.favorites.len() } }
+
+fn favorite_at(b: Board, i: u64) -> Option<Card> {
+    if i >= favorite_count(b) { return .None }
+    .Some(if b.tab == .Themes { b.theme_favorites[i].card } else { .Project(b.favorites[i].row.id) })
+}
+
+/// The cards drawn by the renderer in the rows that show, and one more above and below.
+fn cards_wanted(s: State, a: core.App, scroll_y: f32) -> Vec<Card> {
+    let b = s.board
+    let pitch = b.card_h() + GAP
+    let seen: [f32; 2] = [scroll_y - pitch - BANNER_ROOM, scroll_y + a.window.h + pitch]
+    let wanted: Vec<Card> = []
+    if b.dragged is .Some(card) { wanted.push(card) }
+    let y = CONTENT_TOP + 36.0 + 24.0
+    let title: f32 = 24.0 + 12.0
+    let pinned = favorite_count(b)
+    if b.tab == .Themes {
+        if pinned > 0 { y = grid_wanted(b, pinned, 0, y + title, seen, mut wanted) { i => b.theme_favorites[i].card } + 24.0 + 12.0 }
+        y = grid_wanted(b, b.themes.len(), 1, y + title, seen, mut wanted) { i => b.themes[i].card }
+        let _ = grid_wanted(b, b.presets.len(), 0, y + 24.0 + 12.0 + title, seen, mut wanted) { i => b.presets[i].card }
+    } else {
+        if pinned > 0 { y = grid_wanted(b, pinned, 0, y + title, seen, mut wanted) { i => Card.Project(b.favorites[i].row.id) } + 24.0 + 12.0 + title }
+        let _ = grid_wanted(b, a.projects.len(), 1, y, seen, mut wanted) { i => Card.Project(a.projects[i].row.id) }
+    }
+    [card for card in wanted if !(card is .Project(id) && a.c.frame_slot("cover$id").is_none())]
+}
+
+/// Adds the cards of a grid that starts at top, after `skip` others, whose rows are among those seen. Says where it ends.
+fn grid_wanted(b: Board, count: u64, skip: u64, top: f32, seen: [f32; 2], mut wanted: Vec<Card>, card_at: |u64| -> Card) -> f32 {
+    let pitch = b.card_h() + GAP
+    let rows = (count + skip + b.cols - 1) / b.cols
+    for row in 0..rows {
+        let y = top + row.to_f32() * pitch
+        if !(y >= seen[0] && y <= seen[1]) { continue }
+        for place in std.num.max(row * b.cols, skip)..std.num.min((row + 1) * b.cols, count + skip) {
+            let card = card_at(place - skip)
+            if !wanted.contains(card) { wanted.push(card) }
+        }
+    }
+    top + rows.to_f32() * pitch - GAP
+}
+
+// What it does.
+
+fn sort_set(mut a: core.App, sort: db.ProjectSort) needs { core.Host } {
+    a.sort = sort
+    let _ = saved(mut a, try db.pref_set(mut a.db, "sort", if sort is .Name { "name" } else { "" }), "Can't save sort order")
+    core.open_dashboard(mut a)
+}
+
+fn project_new(mut a: core.App) needs { core.Host } {
+    match try db.project_create(mut a.db, "Untitled project") {
+        .Ok(made) => {
+            a.projects = db.project_list(mut a.db, a.sort) ?? []
+            core.open_project(mut a, made.0)
+        }
+        .Err(e) => core.toast_failed(mut a, e, "Can't create the project")
+    }
+}
+
+fn theme_new(s: State, mut a: core.App) needs { core.Host } {
+    let neutral = theme_item(s.board, .Preset(0)) ?? { return }
+    theme_copy(mut a, neutral, "New theme")
+}
+
+/// The theme editor on a new theme with the values of another.
+priv fn theme_copy(mut a: core.App, item: ThemeItem, name: str) needs { core.Host } {
+    let from = item.vars.clone() ?? { return }
+    core.ask(mut a, .NewTheme { from, name: themes.free_theme_name(mut a.db, name), guidelines: themes.PRESET_GUIDELINES })
+}
+
+fn card_open(s: State, mut a: core.App, card: Card) needs { core.Host } {
+    match card {
+        .Project(id) => core.open_project(mut a, id)
+        .Theme(id) => core.ask(mut a, .EditTheme(id))
+        .Preset(_) => if theme_item(s.board, card) is .Some(item) { theme_copy(mut a, item, "${item.name} copy") }
+    }
+}
+
+/// What a project's card is called while it's pressed, before its id.
+priv const PRESS_PROJECT: str = "project-"
+
+/// A control was pressed, but not let go of yet: a project's card starts reading what it would open.
+pub fn pressed(mut a: core.App, name: str) needs { core.Host } {
+    if !name.starts_with(PRESS_PROJECT) { return }
+    core.project_ahead(mut a, std.num.parse_i64(name[PRESS_PROJECT.len()..name.len()]) ?? { return })
+}
+
+fn card_star(mut s: State, mut a: core.App, card: Card) needs { core.Host } {
+    match card {
+        .Project(id) => {
+            let project = project_of(a, id) ?? { return }
+            if saved(mut a, try db.project_set_favorite(mut a.db, id, !project.favorite), "Can't update favorite") {
+                for i in 0..a.projects.len() { if a.projects[i].row.id == id { a.projects[i].favorite = !project.favorite } }
+            }
+        }
+        .Theme(id) => {
+            let item = theme_item(s.board, card) ?? { return }
+            let _ = saved(mut a, try db.theme_set_favorite(mut a.db, id, !item.favorite), "Can't update favorite")
+        }
+        .Preset(_) => return
+    }
+    board_load(mut s, mut a)
+}
+
+fn favorite_move(mut s: State, mut a: core.App, from: u64, to: u64) needs { core.Host } {
+    let card = favorite_at(s.board, from) ?? { return }
+    let _ = match card {
+        .Project(id) => saved(mut a, try db.project_move_favorite(mut a.db, id, to.cast_signed()), "Can't move favorite")
+        .Theme(id) => saved(mut a, try db.theme_move_favorite(mut a.db, id, to.cast_signed()), "Can't move favorite")
+        .Preset(_) => true
+    }
+    board_load(mut s, mut a)
+}
+
+/// Opens the dialog that renames or deletes what a card is of.
+fn card_ask(mut s: State, mut a: core.App, card: Card, rename: bool) needs { core.Host } {
+    match card {
+        .Project(id) => {
+            let project = project_of(a, id) ?? { return }
+            dialog_open(mut s, mut a, core.Dialog { kind: if rename { .Rename } else { .Delete }, id, name: project.row.name })
+        }
+        .Theme(id) => {
+            let item = theme_item(s.board, card) ?? { return }
+            dialog_open(mut s, mut a, core.Dialog { kind: if rename { .RenameTheme } else { .DeleteTheme }, id, name: item.name, uses: std.num.max(item.uses, 0).to_u64() })
+        }
+        .Preset(_) => {}
+    }
+}
+
+fn card_duplicate(mut s: State, mut a: core.App, card: Card) needs { core.Host } {
+    if card is .Project(id) {
+        let problem = project_duplicate(mut a, id)
+        if problem != "" { core.toast(mut a, problem) }
+        core.open_dashboard(mut a)
+        return
+    }
+    let item = theme_item(s.board, card) ?? { return }
+    let vars = item.vars.clone() ?? { return }
+    let guidelines = themes.PRESET_GUIDELINES
+    if card is .Theme(id) { guidelines = if (try db.theme_get(mut a.db, id)) is .Ok(row) { row.guidelines.clone() } else { "" } }
+    let name = themes.free_theme_name(mut a.db, "${item.name} copy")
+    match try db.theme_create(mut a.db, name, themes.theme_db_vars(vars.vars), guidelines) {
+        .Ok(_) => {
+            core.open_dashboard(mut a)
+            board_load(mut s, mut a)
+        }
+        .Err(e) => core.toast_failed(mut a, e, "Can't duplicate theme")
+    }
+}
+
+/// Copies a project with its pages and frames. Says what went wrong, "" for nothing.
+fn project_duplicate(mut a: core.App, id: i64) -> str needs { core.Host } {
+    if (try db.begin(mut a.db)) is .Err(e) { return "Can't duplicate project: ${library.cli_db_error(a.db, e)}" }
+    let problem = try {
+        let made = db.project_copy(mut a.db, id)?
+        library.copy_designs(mut a.db, a.env, id, made.0, made.1)?
+        db.commit(mut a.db)?
+        ""
+    } catch {
+        design.Error { message } => "Can't duplicate: $message",
+        e => "Can't duplicate project: ${library.cli_db_error(a.db, e)}",
+    }
+    if problem != "" { let _ = try db.rollback(mut a.db) }
+    problem
+}
+
+/// "today", "yesterday", "3 weeks ago": in calendar days.
+fn relative_date(now: i64, time: i64) -> str {
+    let days = now / 86400 - time / 86400
+    if days <= 0 { return "today" }
+    if days == 1 { return "yesterday" }
+    let (count, unit) = if days >= 365 { (days / 365, "year") } else if days >= 30 { (days / 30, "month") } else if days >= 7 { (days / 7, "week") } else { (days, "day") }
+    "$count $unit${if count == 1 { "" } else { "s" }} ago"
+}
+
+// How it looks.
+
+/// What a card shows.
+struct CardLook {
+    card: Card
+    name: str
+    meta: str
+    favorite: bool = false
+    /// Under the picture, and all there is until it's painted.
+    fill: design.Color = theme.CANVAS
+    image: ui.ImageId = ui.ImageId.none()
+    /// A project with nothing to show yet.
+    empty: bool = false
+}
+
+priv fn cover_of(s: State, card: Card) -> ui.ImageId {
+    let at = sheet_find(s.sheet, card) ?? { return ui.ImageId.none() }
+    if at < s.covers.len() { s.covers[at] } else { ui.ImageId.none() }
+}
+
+priv fn project_look(s: State, a: core.App, project: db.Project) -> CardLook {
+    let card = Card.Project(project.row.id)
+    CardLook {
+        card
+        name: if project.row.name == "" { "Untitled project" } else { project.row.name.clone() }
+        meta: "Design · edited ${relative_date(s.board.now, project.row.updated_at)}"
+        favorite: project.favorite
+        image: cover_of(s, card)
+        empty: a.c.frame_slot("cover${project.row.id}").is_none()
+    }
+}
+
+priv fn theme_card(s: State, item: ThemeItem) -> CardLook {
+    let meta = if item.card is .Preset(_) { "Preset" } else if item.uses == 1 { "Used in 1 project" } else { "Used in ${item.uses} projects" }
+    CardLook { card: item.card, name: item.name.clone(), meta, favorite: item.favorite, fill: item.look.background, image: cover_of(s, item.card) }
+}
+
+priv fn favorite_look(s: State, a: core.App, i: u64) -> Option<CardLook> {
+    if i >= favorite_count(s.board) { return .None }
+    .Some(if s.board.tab == .Themes { theme_card(s, s.board.theme_favorites[i]) } else { project_look(s, a, s.board.favorites[i]) })
+}
+
+fn board_draw<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>, top: |mut ui.View<M>| -> (), banner: |mut ui.View<M>| -> ()) {
+    let style = v.style(ui.Style { bg: .Some(kit.ink(theme.SURFACE)) })
+    v.col("home", ui.Box { w: pt(a.window.w), h: pt(a.window.h), style }) { mut v =>
+        top_bar(s, a, mut v, top)
+        kit.scroll(mut v, k, SCROLL, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: (a.window.w - s.board.content_w) / 2.0, top: CONTENT_TOP, bottom: 80.0 } }) { mut v =>
+            v.col("content", ui.Box { w: pt(s.board.content_w), h: .Hug, gap: 24.0 }) { mut v =>
+                header(s, a, mut v)
+                banner(mut v)
+                sections(s, a, k, mut v)
+            }
+        }
+    }
+}
+
+/// The room at each side of the top bar's search.
+priv fn top_side(s: State, a: core.App) -> f32 { ((a.window.w - s.leading - 32.0 - SEARCH_W) / 2.0).max(0.0) }
+
+/// How wide `draw_with`'s `top` may be: beside the settings button.
+pub fn top_room(s: State, a: core.App) -> f32 { (top_side(s, a) - 46.0).max(0.0) }
+
+priv fn top_bar<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, mut v: ui.View<M>, top: |mut ui.View<M>| -> ()) {
+    let left = s.leading + 16.0
+    let side = top_side(s, a)
+    let fill = v.style(ui.Style { bg: .Some(kit.ink(theme.CANVAS)) })
+    v.col("top", ui.Box { w: .Fill, h: pt(core.TITLE_H), style: fill }) { mut v =>
+        v.row("bar", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left, right: 16.0 }, align: .Center }) { mut v =>
+            v.row("left", ui.Box { w: pt(side), h: .Hug, gap: 17.0, align: .Center }) { mut v =>
+                kit.icon(mut v, .Logo, LOGO_SIZE, theme.WHITE)
+                kit.label(mut v, "designobo", kit.Text { weight: .Heading })
+            }
+            search_button(a, mut v)
+            v.row("right", ui.Box { w: pt(side), h: .Hug, gap: 10.0, align: .Center, justify: .End }) { mut v =>
+                top(mut v)
+                settings_button(a, mut v)
+            }
+        }
+        kit.rule(mut v, theme.LINE_SUBTLE)
+    }
+}
+
+/// Opens the palette, which finds projects and pages.
+priv fn search_button<M: Host + kit.Host + std.Clone + std.Storable>(a: core.App, mut v: ui.View<M>) {
+    let style = v.style(ui.Style {
+        radius: theme.RADIUS_MD
+        bg: .Some(kit.ink(theme.CANVAS))
+        hover_bg: .Some(kit.ink(theme.SURFACE_RAISED))
+        border_w: 1.0
+        border: .Some(kit.ink(theme.LINE))
+        hover_border: .Some(kit.ink(theme.LINE_STRONG))
+    })
+    v.row("search", ui.Box { w: pt(SEARCH_W), h: pt(36.0), pad: ui.Insets { left: 12.0, right: 8.0 }, gap: 8.0, align: .Center, style }) { mut v =>
+        kit.icon(mut v, .Search, 16.0, theme.MUTED)
+        kit.label(mut v, "Search projects, pages and notes", kit.Text { tone: .Muted, width: .Fill })
+        let keys = core.shortcut_text(a, .Search)
+        if keys != "" { kit.kbd(mut v, keys) }
+    }
+    on_press(mut v, Host.from_home<M>(.Search))
+    kit.role(mut v, "button", "Search")
+}
+
+priv fn settings_button<M: Host + kit.Host + std.Clone + std.Storable>(a: core.App, mut v: ui.View<M>) {
+    let style = v.style(ui.Style {
+        radius: theme.RADIUS_MD
+        bg: .Some(kit.ink(theme.SURFACE))
+        hover_bg: .Some(kit.ink(theme.SURFACE_RAISED))
+        border_w: 1.0
+        border: .Some(kit.ink(theme.LINE))
+    })
+    v.row("settings", ui.Box { w: pt(36.0), h: pt(36.0), align: .Center, justify: .Center, style }) { mut v => icon_lit(mut v, .Settings, 16.0, theme.INK_SECONDARY, theme.INK) }
+    v.on_click(Host.from_home<M>(.Settings))
+    kit.tip(mut v, core.shortcut_tip(a, "Settings", .Settings))
+    kit.role(mut v, "button", "Settings")
+}
+
+priv fn header<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, mut v: ui.View<M>) {
+    v.row("header", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        v.row("tabs", ui.Box { w: .Fill, h: .Hug, gap: 24.0 }) { mut v =>
+            tab(s, mut v, .Projects, "Projects")
+            tab(s, mut v, .Themes, "Themes")
+        }
+        kit.menu_button(mut v, "sort", if a.sort is .Name { "Name" } else { "Last edited" }, kit.Button { chevron: true }, SORT_MENU)
+    }
+}
+
+priv fn tab<M: Host + kit.Host + std.Clone + std.Storable>(s: State, mut v: ui.View<M>, tab: Tab, text: str) {
+    let on = s.board.tab == tab
+    let look = kit.Text { size: 15.0, weight: .Semibold, color: if on { theme.WHITE } else { theme.MUTED } }
+    let under = v.style(ui.Style { radius: 1.0, bg: if on { .Some(kit.ink(theme.INK)) } else { .None } })
+    v.col(text, ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+        kit.label_hover(mut v, text, look, if on { theme.WHITE } else { theme.INK_SECONDARY })
+        v.rect("under", ui.Box { w: .Fill, h: pt(2.0), style: under })
+    }
+    on_press(mut v, Host.from_home<M>(.ShowTab(tab)))
+    v.describe(if on { ui.SELECTED } else { 0 }, "")
+    kit.role(mut v, "tab", text)
+}
+
+priv fn sections<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    let favorites = favorite_count(s.board) > 0
+    let themes_on = s.board.tab == .Themes
+    let more: f32 = if favorites { 12.0 } else { 0.0 }
+    if favorites { section(mut v, "favorites", "Favorites", 0.0) { mut v => favorites_grid(s, a, k, mut v) } }
+    if themes_on {
+        section(mut v, "themes", "Your themes", more) { mut v =>
+            grid(s, mut v, s.board.themes.len() + 1) { mut v, i =>
+                if i == 0 { new_card(s, mut v, "New theme", "Start from Neutral", .NewTheme) } else { card(s, k, mut v, theme_card(s, s.board.themes[i - 1]), false) }
+            }
+        }
+        section(mut v, "presets", "Presets", 12.0) { mut v =>
+            grid(s, mut v, s.board.presets.len()) { mut v, i => card(s, k, mut v, theme_card(s, s.board.presets[i]), false) }
+        }
+        return
+    }
+    section(mut v, "projects", if favorites { "All projects" } else { "" }, more) { mut v =>
+        grid(s, mut v, a.projects.len() + 1) { mut v, i =>
+            if i == 0 { new_card(s, mut v, "New project", "A blank design", .NewProject) } else { card(s, k, mut v, project_look(s, a, a.projects[i - 1]), false) }
+        }
+    }
+}
+
+priv fn section<M: std.Clone>(mut v: ui.View<M>, key: str, title: str, top: f32, body: |mut ui.View<M>| -> ()) {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets { top } }) { mut v =>
+        if title != "" { kit.label(mut v, title, kit.Text { weight: .Semibold, line: 24.0 }) }
+        body(mut v)
+    }
+}
+
+/// Lays out every card, also those far from the screen: Tab goes through them all, a favourite is dragged among them, and scripts
+/// press cards by their name wherever they are. Their pictures, which cost the most, are only painted near it: see `cards_wanted`.
+priv fn grid<M>(s: State, mut v: ui.View<M>, count: u64, item: |mut ui.View<M>, u64| -> ()) {
+    let cols = s.board.cols
+    let rows = (count + cols - 1) / cols
+    let grid_group = v.open_col("grid", ui.Box { w: .Fill, h: .Hug, gap: GAP })
+    for y in 0..rows {
+        let row_group = v.open_row_ix(y, ui.Box { w: .Fill, h: .Hug, gap: GAP })
+        for i in y * cols..std.num.min((y + 1) * cols, count) {
+            let cell_group = v.open_stack_ix(i, ui.Box { w: .Hug, h: .Hug })
+            item(mut v, i)
+            v.end(move cell_group)
+        }
+        v.end(move row_group)
+    }
+    v.end(move grid_group)
+}
+
+priv fn favorites_grid<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    let order = kit.Order { gap: GAP, cols: s.board.cols, threshold: 6.0, free: true, cancel_outside: true, slot: true }
+    kit.reorder(mut v, k, FAVORITES, order, favorite_count(s.board), { from, to => Host.from_home<M>(.MoveFavorite { from, to }) }) { mut v, i =>
+        if favorite_look(s, a, i) is .Some(look) { card(s, k, mut v, look, true) }
+    }
+}
+
+priv fn new_card<M: Host + std.Clone + std.Storable>(s: State, mut v: ui.View<M>, title: str, meta: str, move msg: Msg) {
+    let w = s.board.card_w
+    let h = s.board.thumb_h
+    let fill = v.style(ui.Style { radius: COVER_RADIUS, bg: .Some(kit.ink(theme.CANVAS)) })
+    let plain = v.style(ui.Style { hover_opacity: .Some(0.0), inherit_hover: true })
+    let lit = v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true })
+    v.col("card", ui.Box { w: pt(w), h: pt(s.board.card_h()) }) { mut v =>
+        v.stack("thumb", ui.Box { w: pt(w), h: pt(h), style: fill }) { mut v =>
+            v.canvas_static_styled("line", ui.Size { w, h }, plain) { mut c => kit.paint_dashed(mut c, ui.Rect.new(0.0, 0.0, w, h), theme.LINE, COVER_RADIUS, 1.5) }
+            v.canvas_static_styled("line-lit", ui.Size { w, h }, lit) { mut c => kit.paint_dashed(mut c, ui.Rect.new(0.0, 0.0, w, h), theme.LINE_STRONG, COVER_RADIUS, 1.5) }
+            v.row("plus", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => icon_lit(mut v, .Plus, 24.0, theme.MUTED, theme.INK) }
+        }
+        caption(mut v, title, meta)
+    }
+    v.on_click(Host.from_home<M>(move msg))
+    kit.role(mut v, "card", title)
+}
+
+priv fn caption<M: std.Clone>(mut v: ui.View<M>, name: str, meta: str) {
+    v.col("caption", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { top: 10.0 } }) { mut v =>
+        kit.label(mut v, name, kit.Text { weight: .Semibold, width: .Fill })
+        kit.label(mut v, meta, kit.Text { variant: .Label, tone: .Muted, width: .Fill })
+    }
+}
+
+/// A card's picture with its outline. `lit`: the outline is stronger under the pointer.
+priv fn thumb<M: std.Clone + std.Storable>(s: State, mut v: ui.View<M>, c: CardLook, lit: bool, lift: ui.Style, over: |mut ui.View<M>| -> ()) {
+    let w = s.board.card_w
+    let h = s.board.thumb_h
+    let fill = v.style(ui.Style { radius: COVER_RADIUS, bg: .Some(kit.ink(c.fill)), ..lift })
+    let line = v.style(ui.Style {
+        radius: COVER_RADIUS
+        border_w: 1.0
+        border: .Some(kit.ink(theme.LINE))
+        hover_border: if lit { .Some(kit.ink(theme.LINE_STRONG)) } else { .None }
+        inherit_hover: lit
+    })
+    v.stack("thumb", ui.Box { w: pt(w), h: pt(h), style: fill }) { mut v =>
+        if c.empty {
+            v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { top: h / 2.0 - 22.0 } }) { mut v =>
+                kit.icon(mut v, .Image, 16.0, theme.MUTED)
+                gap(mut v, "gap", 5.0)
+                kit.label(mut v, "No preview yet", kit.Text { variant: .Label, tone: .Muted })
+            }
+        } else if c.image != ui.ImageId.none() { v.image("cover", ui.Size { w, h }, c.image) }
+        v.rect("line", ui.Box { w: .Fill, h: .Fill, style: line })
+        over(mut v)
+    }
+}
+
+priv fn menu_name(card: Card, favorite: bool, context: bool) -> str {
+    let which = match card { .Project(id) => "p$id", .Theme(id) => "t$id", .Preset(i) => "s$i" }
+    "home-${if context { "context" } else { "options" }}-$which${if favorite { "-favorite" } else { "" }}"
+}
+
+/// One card. Its buttons show under the pointer, while a menu of it is open, and the star on favourites always.
+priv fn card<M: Host + kit.Host + std.Clone + std.Storable>(s: State, k: kit.State, mut v: ui.View<M>, c: CardLook, favorite: bool) {
+    let dragging = s.board.dragged.is_some()
+    let options = menu_name(c.card, favorite, false)
+    let context = menu_name(c.card, favorite, true)
+    let open = k.is_open(options) || k.is_open(context)
+    let hidden = v.style(ui.Style { opacity: 0.0, hover_opacity: if dragging { .None } else { .Some(1.0) }, inherit_hover: true })
+    let glide = v.style(ui.Style { animate: favorite && dragging })
+    v.col("card", ui.Box { w: pt(s.board.card_w), h: pt(s.board.card_h()), style: glide }) { mut v =>
+        thumb(s, mut v, c, !dragging, ui.Style {}) { mut v =>
+            if c.card is .Project(id) { kit.press_name(mut v, "$PRESS_PROJECT$id") }
+            v.row("buttons", ui.Box { w: .Fill, h: pt(48.0), pad: ui.Insets.all(8.0) }) { mut v =>
+                if !(c.card is .Preset(_)) {
+                    v.stack("star", ui.Box { w: .Hug, h: .Hug, style: if c.favorite || open { ui.StyleId.none() } else { hidden } }) { mut v => star_button(mut v, c) }
+                }
+                v.spacer("between", .Fill, pt(1.0))
+                v.stack("options", ui.Box { w: .Hug, h: .Hug, style: if open { ui.StyleId.none() } else { hidden } }) { mut v => options_button(mut v, open, options, c.name) }
+            }
+        }
+        caption(mut v, c.name, c.meta)
+    }
+    v.on_click(Host.from_home<M>(.Open(c.card)))
+    kit.context_menu(mut v, context)
+    kit.role(mut v, if c.card is .Project(_) { "project" } else { "theme" }, c.name)
+}
+
+/// The canvas's colour at 217 of 255, right over a white cover: ui blends in linear light.
+priv fn button_fill() -> ui.Color { ui.Color.srgb(theme.CANVAS.r, theme.CANVAS.g, theme.CANVAS.b, 0.967) }
+
+priv fn button_box(style: ui.StyleId) -> ui.Box { ui.Box { w: pt(32.0), h: pt(32.0), align: .Center, justify: .Center, style } }
+
+priv fn star_button<M: Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, c: CardLook) {
+    let style = v.style(ui.Style {
+        radius: theme.RADIUS_MD
+        bg: .Some(if c.favorite { kit.ink(theme.SURFACE_RAISED) } else { button_fill() })
+        hover_bg: .Some(kit.ink(theme.SURFACE_RAISED))
+    })
+    v.row("button", button_box(style)) { mut v =>
+        if c.favorite { kit.icon(mut v, .StarFilled, 16.0, theme.WARNING) } else { icon_lit(mut v, .Star, 16.0, theme.MUTED, theme.INK) }
+    }
+    v.on_click(Host.from_home<M>(.Star(c.card)))
+    kit.tip(mut v, if c.favorite { "Remove from favorites" } else { "Add to favorites" })
+    kit.role(mut v, "button", "${if c.favorite { "Unstar" } else { "Star" }} ${c.name}")
+}
+
+priv fn options_button<M: Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, on: bool, menu: str, name: str) {
+    let style = v.style(ui.Style {
+        radius: theme.RADIUS_MD
+        bg: .Some(if on { kit.ink(theme.SURFACE_RAISED) } else { button_fill() })
+        hover_bg: .Some(kit.ink(theme.SURFACE_RAISED))
+    })
+    v.row("button", button_box(style)) { mut v => icon_lit(mut v, .More, 16.0, if on { theme.INK } else { theme.MUTED }, theme.INK) }
+    kit.opens(mut v, menu)
+    kit.role(mut v, "button", "Options $name")
+}
+
+fn board_over<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    kit.menu(mut v, k, SORT_MENU, kit.MenuBox { width: 176.0, align: .End }) { mut m =>
+        m.item("Last edited", kit.Item { checked: .Some(a.sort is .Edited) }, Host.from_home<M>(.Sort(.Edited)))
+        m.item("Name", kit.Item { checked: .Some(a.sort is .Name) }, Host.from_home<M>(.Sort(.Name)))
+    }
+    if k.any_open() {
+        for i in 0..favorite_count(s.board) { if favorite_at(s.board, i) is .Some(card) { card_menus(k, mut v, card, true) } }
+        if s.board.tab == .Themes {
+            for item in s.board.themes { card_menus(k, mut v, item.card, false) }
+            for item in s.board.presets { card_menus(k, mut v, item.card, false) }
+        } else { for project in a.projects { card_menus(k, mut v, Card.Project(project.row.id), false) } }
+    }
+    ghost(s, k, mut v)
+}
+
+priv fn card_menus<M: Host + kit.Host + std.Clone + std.Storable>(k: kit.State, mut v: ui.View<M>, card: Card, favorite: bool) {
+    for context in [false, true] {
+        let name = menu_name(card, favorite, context)
+        if !k.is_open(name) { continue }
+        kit.menu(mut v, k, name, kit.MenuBox { width: 176.0, align: if context { .Start } else { .End } }) { mut m =>
+            if card is .Project(_) {
+                m.item("Rename project", kit.Item {}, Host.from_home<M>(.Rename(card)))
+                m.item("Duplicate project", kit.Item {}, Host.from_home<M>(.Duplicate(card)))
+                m.item("Delete project", kit.Item { danger: true }, Host.from_home<M>(.Delete(card)))
+            } else {
+                let own = card is .Theme(_)
+                if own { m.item("Edit theme", kit.Item {}, Host.from_home<M>(.Open(card))) }
+                m.item("Duplicate", kit.Item {}, Host.from_home<M>(.Duplicate(card)))
+                if own {
+                    m.item("Rename", kit.Item {}, Host.from_home<M>(.Rename(card)))
+                    m.item("Delete…", kit.Item { danger: true }, Host.from_home<M>(.Delete(card)))
+                }
+            }
+        }
+    }
+}
+
+const NO_SHADOW: theme.Shadow = theme.Shadow { offset: [0.0, 0.0], blur: 0.0, color: kit.CLEAR }
+
+/// What the dragged favourite's card shows.
+fn dragged_look(s: State, a: core.App) -> Option<CardLook> {
+    let card = s.board.dragged ?? { return .None }
+    for i in 0..favorite_count(s.board) { if favorite_at(s.board, i) == .Some(card) { return favorite_look(s, a, i) } }
+    .None
+}
+
+/// The favourite under the pointer, which the sheet has tilted and a little bigger.
+priv fn ghost<M: Host + kit.Host + std.Clone + std.Storable>(s: State, k: kit.State, mut v: ui.View<M>) {
+    kit.drag_preview(mut v, k, FAVORITES, kit.Preview { shadow: NO_SHADOW }) { mut v, _ =>
+        if ghost_image(s) is .Some(shown) {
+            v.col("ghost", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => v.image("card", shown.1, shown.0) }
+        }
+    }
+}

@@ -1,0 +1,249 @@
+namespace core
+
+// A theme's changes that aren't saved yet, kept until Save writes them or Discard drops them, even while another
+// project is open. The canvas draws the saved theme with them on top.
+
+pub struct ThemeEdit { pub light: Option<str> = .None, pub dark: Option<str> = .None }
+
+pub fn theme_overlay(saved: design.ThemeVar, edit: ThemeEdit) -> design.ThemeVar {
+    design.ThemeVar { light: edit.light.clone() ?? saved.light.clone(), dark: edit.dark.clone() ?? saved.dark.clone() }
+}
+
+pub struct ThemeDraft {
+    pub changes: Map<str, ThemeEdit> = Map.new()
+    guidelines_base: str = ""
+    guidelines: str = ""
+    guidelines_edited: bool = false
+    rev: i64 = 0
+    /// The saved theme's when `rev` was given.
+    saved_rev: i64 = 0
+}
+
+pub struct ThemeDrafts {
+    /// By the theme's id.
+    pub by_theme: Map<i64, ThemeDraft> = Map.new()
+    /// A draft's rev is negative, so nothing drawn with it is taken for the saved theme's.
+    revs: i64 = 0
+    /// Frames of the open page still drawn with the theme as it was, the longest waiting first.
+    stale: Vec<i64> = []
+    /// The open project's theme as saved, and its rev.
+    pub saved: Option<design.Theme> = .None
+    saved_rev: i64 = 0
+}
+
+priv const LENGTH_FONT_SIZE: f64 = 16.0
+
+pub fn theme_drafted(a: App) -> bool { a.designs.env.theme.is_some() && a.designs.theme_rev < 0 }
+
+pub fn theme_draft(a: App) -> Option<ThemeDraft> { if a.designs.env.theme.is_none() { .None } else { a.theme.by_theme.lookup(a.designs.theme_id) } }
+
+/// Takes the theme just loaded as the saved one, and puts the draft's changes on top.
+fn theme_draft_apply(mut a: App) {
+    a.theme.saved = a.designs.env.theme.clone()
+    a.theme.saved_rev = a.designs.theme_rev
+    theme_draft_show(mut a)
+}
+
+priv fn theme_draft_show(mut a: App) {
+    a.designs.env.theme = a.theme.saved.clone()
+    a.designs.theme_rev = a.theme.saved_rev
+    let id = a.designs.theme_id
+    let draft = a.theme.by_theme.lookup(id) ?? { return }
+    let edited = a.theme.saved.clone() ?? { return }
+    if draft.changes.len() == 0 { return }
+
+    for change in draft.changes.entries() {
+        let saved = edited.vars.lookup(change.0) ?? design.ThemeVar {}
+        edited.vars.insert(change.0.clone(), theme_overlay(saved, change.1))
+    }
+    if draft.rev == 0 || draft.saved_rev != a.theme.saved_rev {
+        a.theme.revs -= 1
+        draft.rev = a.theme.revs
+        draft.saved_rev = a.theme.saved_rev
+    }
+    a.designs.env.theme = .Some(move edited)
+    a.designs.theme_rev = draft.rev
+    a.theme.by_theme.insert(id, move draft)
+}
+
+pub fn is_mode_free(name: str) -> bool { !is_color_token(name) && name != "shadow-color" }
+
+pub fn is_color_token(name: str) -> bool { token_groups().find_index({ group => group.tokens.contains(name) }).is_some() }
+
+/// Sets a value of the draft, in the mode the panel shows.
+pub fn theme_draft_set(mut a: App, name: str, value: str, in_dark: bool) {
+    if a.designs.env.theme.is_none() { return }
+    let next = theme_var(a.designs.env.theme, name) ?? design.ThemeVar {}
+    let is_color = design.theme_color(a.designs.env.theme, name, in_dark).is_some()
+    let dark = in_dark && (next.dark != "" || is_color || !is_mode_free(name))
+
+    let saved = theme_var(a.theme.saved, name)
+    let same = if saved is .Some(own) { same_theme_value(if dark { own.dark } else { own.light }, value) } else { false }
+    let id = a.designs.theme_id
+    let draft = a.theme.by_theme.lookup(id) ?? ThemeDraft {}
+    let edit = draft.changes.lookup(name) ?? ThemeEdit {}
+    let own: Option<str> = if same { .None } else { .Some(value.clone()) }
+    if dark { edit.dark = move own } else { edit.light = move own }
+    if edit.light.is_none() && edit.dark.is_none() { let _ = draft.changes.shift_remove(name) } else { draft.changes.insert(name.clone(), move edit) }
+    draft.rev = 0
+    a.theme.by_theme.insert(id, move draft)
+    theme_draft_show(mut a)
+    theme_stale_mark(mut a)
+}
+
+priv fn theme_var(theme: Option<design.Theme>, name: str) -> Option<design.ThemeVar> { if theme is .Some(own) { own.vars.lookup(name) } else { .None } }
+
+/// Whether two values are the same color or length, however they're written.
+priv fn same_theme_value(one: str, other: str) -> bool {
+    if one == other { return true }
+    if design.parse_color(one) is .Some(x) { if design.parse_color(other) is .Some(y) { return x == y } }
+    let lengths = design.Lengths { font_size: LENGTH_FONT_SIZE }
+    if design.lengths_px(lengths, one) is .Some(x) { if design.lengths_px(lengths, other) is .Some(y) { return (x - y).abs() < 0.001 } }
+    false
+}
+
+pub fn theme_guidelines(a: App) -> str {
+    if theme_draft(a) is .Some(draft) { if draft.guidelines_edited { return draft.guidelines.clone() } }
+    a.designs.theme_guidelines.clone()
+}
+
+pub fn theme_guidelines_set(mut a: App, text: str) {
+    let id = a.designs.theme_id
+    let draft = a.theme.by_theme.lookup(id) ?? ThemeDraft {}
+    if !draft.guidelines_edited { draft.guidelines_base = a.designs.theme_guidelines.clone() }
+    draft.guidelines = text.clone()
+    draft.guidelines_edited = guideline_lines(text) != guideline_lines(a.designs.theme_guidelines)
+    a.theme.by_theme.insert(id, move draft)
+}
+
+/// The lines with words of a theme's guidelines.
+pub fn guideline_lines(text: str) -> str {
+    std.text.join([design.trim_text(line).to_owned() for line in design.split_on(text, '\n') if design.trim_text(line) != ""], "\n")
+}
+
+/// Whether the value shown for `name` isn't the saved one.
+pub fn theme_value_changed(a: App, name: str, dark: bool) -> bool {
+    let draft = theme_draft(a) ?? { return false }
+    if !draft.changes.contains(name) { return false }
+    let saved = design.theme_value(a.theme.saved, name, dark) ?? { return true }
+    (design.theme_value(a.designs.env.theme, name, dark) ?? "") != saved
+}
+
+/// How many values the draft changes. The shadows count as one: they're set together.
+pub fn theme_change_count(a: App) -> u64 {
+    let draft = theme_draft(a) ?? { return 0 }
+    let count: u64 = if draft.guidelines_edited { 1 } else { 0 }
+    let shadows = false
+    for name in draft.changes.keys() { if name.starts_with("shadow") { shadows = true } else { count += 1 } }
+    if shadows { count + 1 } else { count }
+}
+
+/// Writes the draft to the database, and says whether it could.
+pub fn theme_draft_save(mut a: App) -> bool needs { Host } {
+    let draft = theme_draft(a) ?? { return true }
+    let id = a.designs.theme_id
+    let project = a.project.id
+    let saved = theme_save(mut a, id, draft.changes, draft.guidelines_edited, draft.guidelines_base, guideline_lines(draft.guidelines), project)
+    if saved { theme_draft_drop(mut a) }
+    saved
+}
+
+/// Writes changes of a theme in one go: only the modes the user edited are replaced. `project` is marked as
+/// edited, unless 0.
+pub fn theme_save(mut a: App, id: i64, changes: Map<str, ThemeEdit>, edit_guidelines: bool, base: str, guidelines: str, project: i64) -> bool needs { Host } {
+    if (try db.begin(mut a.db)) is .Err(e) {
+        toast_failed(mut a, e, "Can't save theme")
+        return false
+    }
+    let written = try {
+        let ok = theme_write(mut a, id, changes, edit_guidelines, base, guidelines)?
+        if ok {
+            if project != 0 { db.project_touch(mut a.db, project)? }
+            db.commit(mut a.db)?
+        }
+        ok
+    } catch {
+        e => {
+            toast_failed(mut a, e, "Can't save theme")
+            false
+        },
+    }
+    if !written { rollback(mut a) }
+    written
+}
+
+priv fn theme_write(mut a: App, id: i64, changes: Map<str, ThemeEdit>, edit_guidelines: bool, base: str, guidelines: str) -> bool needs { Host } fails { db.Error } {
+    let row = db.theme_get(mut a.db, id)?
+    if edit_guidelines && row.guidelines != base {
+        toast(mut a, "Guidelines changed elsewhere. Copy your edits before reloading the theme.")
+        return false
+    }
+    if changes.len() > 0 {
+        let current: Map<str, design.ThemeVar> = Map.new()
+        for value in db.theme_vars(mut a.db, id)? { current.insert(value.name.clone(), design.ThemeVar { light: value.light.clone(), dark: value.dark.clone() }) }
+        for change in changes.entries() {
+            let value = theme_overlay(current.lookup(change.0) ?? design.ThemeVar {}, change.1)
+            db.theme_set_var(mut a.db, id, db.ThemeVar { name: change.0.clone(), light: value.light.clone(), dark: value.dark.clone() })?
+        }
+    }
+    if edit_guidelines { db.theme_set_guidelines(mut a.db, id, guidelines)? }
+    true
+}
+
+/// Goes back to the theme in the database.
+pub fn theme_draft_drop(mut a: App) needs { Host } {
+    let _ = a.theme.by_theme.shift_remove(a.designs.theme_id)
+    library.load_theme(mut a.designs, mut a.db)
+    theme_draft_apply(mut a)
+    theme_stale_mark(mut a)
+}
+
+priv fn theme_stale_mark(mut a: App) { for id in a.frames { if !a.theme.stale.contains(id) { a.theme.stale.push(id) } } }
+
+/// Draws the frames waiting for the theme, the ones in view first, while the app's frame has room. The rest wait
+/// for the next ones.
+fn theme_stale_draw(mut a: App) needs { Host } {
+    while a.theme.stale.len() > 0 {
+        if !gfx.sched_room(mut a.c.p.gpu.sched, a.unit_full, FULL_DRAW_WEIGHT) {
+            a.clock.busy = true
+            return
+        }
+        let next = a.theme.stale.find_index({ id => if a.c.frame_slot(frame_key(id)) is .Some(slot) { frame_on_canvas(a, slot) } else { false } }) ?? 0
+        let id = a.theme.stale.remove(next) ?? 0
+        if !on_page(a, id) { continue }
+        gfx.sched_unit_begin(mut a.c.p.gpu.sched, a.unit_full)
+        theme_stale_draw_frame(mut a, id)
+        gfx.sched_unit_end(mut a.c.p.gpu.sched, FULL_DRAW_WEIGHT)
+    }
+}
+
+priv fn theme_stale_draw_frame(mut a: App, id: i64) needs { Host } {
+    let slot = a.c.frame_slot(frame_key(id)) ?? {
+        draw_in_full(mut a, id, true)
+        return
+    }
+    if a.c.is_stub(slot) {
+        draw_in_full(mut a, id, true)
+        return
+    }
+    let lazy = a.c.frames[slot].lazy
+    draw_frame(mut a, id)
+    if a.c.frame_slot(frame_key(id)) is .Some(now) { render.frame_set_lazy(mut a.c, now, lazy) }
+}
+
+pub struct TokenGroup { pub name: str, pub tokens: Vec<str> }
+
+pub fn token_groups() -> Vec<TokenGroup> {
+    let groups: Vec<TokenGroup> = []
+    for group in TOKEN_GROUPS { groups.push(TokenGroup { name: group.0.clone(), tokens: [token.to_owned() for token in design.fields(group.1)] }) }
+    groups
+}
+
+priv const TOKEN_GROUPS: [(str, str); 6] = [
+    ("Brand", "primary primary-foreground secondary secondary-foreground accent accent-foreground"),
+    ("Surfaces", "background foreground card card-foreground popover popover-foreground muted muted-foreground"),
+    ("Lines", "border input ring"),
+    ("Feedback", "destructive destructive-foreground"),
+    ("Charts", "chart-1 chart-2 chart-3 chart-4 chart-5"),
+    ("Sidebar", "sidebar sidebar-foreground sidebar-primary sidebar-primary-foreground sidebar-accent sidebar-accent-foreground sidebar-border sidebar-ring"),
+]

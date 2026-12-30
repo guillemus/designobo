@@ -1,0 +1,157 @@
+namespace cli
+
+/// What an argument of a command can name with a reference.
+@derive(Copy, Eq)
+priv enum ReferenceWant { None, Project, Page, Items }
+
+priv const REFERENCE_FLAGS: [str; 17] = [
+    "right-of", "left-of", "below", "above", "in", "add", "remove", "only", "root", "from", "to", "node", "into", "before",
+    "after", "replace", "frame",
+]
+
+/// `designobo REFERENCE`: a project's pages, a page's frames or a frame's layers.
+priv fn cli_reference(mut s: Session, asked: library.Reference) needs { App } fails { design.Error } {
+    let reference = asked.clone()
+    library.reference_resolve(mut reference, mut s.c)?
+    if reference.items.len() == 0 {
+        if reference.page == 0 { cli_project_view(mut s, reference.project)? } else { cli_ls(mut s, reference.project, reference.page)? }
+        return
+    }
+
+    for item in reference.items {
+        let (designs, at) = library.designs_of_frame(mut s.c, s.env, library.reference_item_frame(item) ?? 0)?
+        let args = CliArgs {}
+        if library.reference_is_layer(item) { args.flags.insert("node", item.clone()) }
+        cli_frame_cmd_said(mut s, "tree", mut designs, at, args)?
+    }
+}
+
+priv fn cli_frame_cmd_said(mut s: Session, command: str, mut designs: library.Designs, at: u64, args: CliArgs) needs { App } fails { design.Error } {
+    try { cli_frame_cmd(mut s, command, mut designs, at, args)? } catch {
+        design.Error { message } => { fail bad(message) },
+        e => { fail bad(library.cli_db_error(s.c, e)) },
+    }
+}
+
+/// Puts ids in place of the references among a command's arguments. What each argument takes comes from
+/// the command's usage.
+priv fn cli_take_references(mut s: Session, command: str, mut args: CliArgs) needs { App } fails { design.Error } {
+    let on_page = args.has("page")
+    if on_page {
+        let page = reference_ids(mut s, args.flag("page"), .Page)?
+        args.flags.insert("page", page)
+    }
+    for flag in REFERENCE_FLAGS {
+        if !args.has(flag) { continue }
+        let ids = reference_ids(mut s, args.flag(flag), .Items)?
+        args.flags.insert(flag.clone(), ids)
+    }
+
+    let listed = cli_cmd(command) ?? { return }
+    if args.positional.len() == 0 { return }
+    if listed.args.contains("| -page PAGE") {
+        // With -page, the words are the text.
+        if on_page || reference_names_page(mut s, mut args)? { return }
+    }
+    if command == "open" && args.positional.len() == 1 && reference_opens_frames(mut s, mut args)? { return }
+
+    let (wants, last_repeats) = usage_wants(listed.args)
+    for i in 0..args.positional.len() {
+        let want: ReferenceWant = if i < wants.len() { wants[i] } else if last_repeats { wants[wants.len() - 1] } else { .None }
+        let word = args.positional[i].clone()
+        let ids = reference_ids(mut s, word, want)?
+        if ids == word { continue }
+        args.positional[i] = ids.clone()
+        if i == 0 && library.reference_is_layer(ids) { layer_split(command, mut args, ids) }
+    }
+}
+
+/// `designobo describe designobo:7:28 TEXT` is about the page, not its project.
+priv fn reference_names_page(mut s: Session, mut args: CliArgs) -> bool needs { App } fails { design.Error } {
+    let word = args.positional[0].clone()
+    let reference = library.reference_parse(word) ?? { return false }
+    if reference.page == 0 && reference.items.len() == 0 { return false }
+    let page = reference_ids(mut s, word, .Page)?
+    args.flags.insert("page", page)
+    let _ = args.positional.remove(0) ?? { return true }
+    true
+}
+
+/// `designobo open designobo:7:28` opens the page too, and `designobo:7:28:412` the frame. Whether it
+/// names frames.
+priv fn reference_opens_frames(mut s: Session, mut args: CliArgs) -> bool needs { App } fails { design.Error } {
+    let word = args.positional[0].clone()
+    let reference = library.reference_parse(word) ?? { return false }
+    if reference.items.len() > 0 {
+        let ids = reference_ids(mut s, word, .Items)?
+        args.flags.insert("frame", ids)
+        args.positional.clear()
+        return true
+    }
+    if reference.page != 0 { args.positional.push(word) }
+    false
+}
+
+/// These take the frame, and the layer on its own.
+priv fn layer_split(command: str, mut args: CliArgs, ids: str) {
+    let frame = ids[0..ids.find("-") ?? ids.len()].clone()
+    match command {
+        "tree" | "html" => {
+            if ids.contains(",") { return }
+            if !args.has("node") { args.flags.insert("node", ids.clone()) }
+            args.positional[0] = frame
+        }
+        "styles" | "text" | "rename" => { args.positional[0] = frame }
+        _ => {}
+    }
+}
+
+/// What each argument of a usage takes, and whether the last goes on.
+priv fn usage_wants(usage: str) -> (Vec<ReferenceWant>, bool) {
+    let wants: Vec<ReferenceWant> = []
+    let last_repeats = false
+    for field in design.fields(usage) {
+        let word = field.to_owned()
+        if word == "|" || word.starts_with("[-") { break }
+        wants.push(reference_want(word))
+        last_repeats = word.contains("...")
+    }
+    (wants, last_repeats)
+}
+
+priv fn reference_want(usage_word: str) -> ReferenceWant {
+    let word = usage_word.replace("[", " ").replace("]", " ").trim()
+    if word == "PROJECT" { return .Project }
+    if word == "PAGE" { return .Page }
+    let b: [u8] = word
+    let end: u64 = 0
+    while end < b.len() && !(b[end] is ' ' | ',' | '-') { end += 1 }
+    match word[0..end] {
+        "FRAME" | "ID" | "FROM" | "TO" | "NOTE" | "SECTION" => .Items,
+        _ => .None,
+    }
+}
+
+/// The ids a text's references name, or the text.
+priv fn reference_ids(mut s: Session, text: str, want: ReferenceWant) -> str needs { App } fails { design.Error } {
+    if want == .None || !text.contains(library.REFERENCE_PREFIX) { return text.clone() }
+    if want == .Items {
+        let ids: Vec<str> = []
+        for part in text.split(",") {
+            let reference = library.reference_parse(part) ?? {
+                ids.push(part.clone())
+                continue
+            }
+            if reference.items.len() == 0 { fail bad("$part names no frame (designobo:PROJECT:PAGE:FRAME)") }
+            library.reference_resolve(mut reference, mut s.c)?
+            for item in reference.items { ids.push(item.clone()) }
+        }
+        return std.text.join(ids, ",")
+    }
+
+    let reference = library.reference_parse(text) ?? { return text.clone() }
+    library.reference_resolve(mut reference, mut s.c)?
+    if want == .Project { return "${reference.project}" }
+    if reference.page == 0 { fail bad("$text names no page (designobo:PROJECT:PAGE)") }
+    "${reference.page}"
+}

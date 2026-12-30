@@ -1,0 +1,280 @@
+namespace themes
+
+// The theme's tab in the inspector's panel: the project's theme and its values. What's changed stays in a draft until
+// the bar under the panel saves it.
+
+/// How tall the bar that saves the draft is.
+pub const SAVE_BAR_H: f32 = 52.0
+
+const TABS_H: f32 = 48.0
+/// The scope of the theme name's field, for `themes.theme_name_finish`.
+const NAME_SCOPE: u64 = 0x7468656d65
+priv const COMPACT: kit.Text = kit.Text { variant: .Compact }
+priv const ROW_BOX: ui.Box = ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 10.0, pad: ui.Insets { left: 8.0, right: 8.0 }, align: .Center }
+
+/// The room the bar takes from the panel: none when nothing waits to be saved.
+pub fn save_bar_h(s: State, a: core.App) -> f32 { if s.tab && core.theme_change_count(a) > 0 { SAVE_BAR_H } else { 0.0 } }
+
+/// How many values changed, and the buttons that save or drop them. It goes under what scrolls.
+pub fn save_bar<M: Host + std.Clone + std.Storable>(a: core.App, mut v: ui.View<M>) {
+    let count = core.theme_change_count(a)
+    let text = if count == 1 { "1 change" } else { "$count changes" }
+    let style = v.style(ui.Style { bg: .Some(kit.ink(theme.SURFACE_RAISED)) })
+    v.stack("theme-save", ui.Box { w: .Fill, h: .Fixed { pt: SAVE_BAR_H }, style }) { mut v =>
+        v.row("bar", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets { left: 20.0, right: 12.0 }, align: .Center }) { mut v =>
+            kit.label(mut v, text, kit.Text { tone: .Secondary, width: .Fill, ..COMPACT })
+            kit.button(mut v, "discard", "Discard", kit.Button { kind: .Ghost, height: 28.0 }, Host.from_themes<M>(.Discard))
+            kit.button(mut v, "save", "Save", kit.Button { kind: .Inverse, height: 28.0 }, Host.from_themes<M>(.Save))
+        }
+        kit.rule(mut v, theme.LINE)
+    }
+}
+
+/// The rows of the tab, for what scrolls in the panel.
+pub fn draw_tab<M: Host + pickers.Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, p: pickers.State, k: kit.State, mut v: ui.View<M>) {
+    let own = a.designs.env.theme
+    v.col("theme", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        if own is .Some(vars) && s.naming != .No { name_field(mut v, k, own, vars.name) } else { theme_choice(mut v, k, own) }
+        if own.is_some() {
+            kit.segmented(mut v, "mode", ["Light", "Dark"], if s.dark { 1 } else { 0 }) { i => Host.from_themes<M>(.Dark(i == 1)) }
+        }
+    }
+    let .Some(vars) = own else { return }
+
+    for group in core.token_groups() {
+        let names = [name.clone() for name in group.tokens if vars.vars.contains(name)]
+        if names.len() == 0 { continue }
+        pickers.token_section(mut v, group.name, group.name, false) { mut v =>
+            if group.name == "Charts" { chart_strip(mut v, s, a, p, names) } else {
+                for name in names { color_row(mut v, s, a, p, name) }
+            }
+        }
+    }
+
+    let names = [name.clone() for name in design.theme_names(vars) if !core.is_color_token(name) && !is_shadow_setting(name)]
+    for group in ["Fonts", "Corners", "Shadows", "Spacing and letters", "Other"] {
+        let rows = [name.clone() for name in names if other_group(name) == group]
+        if rows.len() == 0 { continue }
+        pickers.token_section(mut v, group, group, group == "Shadows" && shadows_changed(s, a)) { mut v =>
+            if group == "Shadows" { shadow_strip(mut v, s, p, own) } else {
+                for name in rows {
+                    if design.theme_color(own, name, s.dark).is_some() { color_row(mut v, s, a, p, name) } else { value_row(mut v, s, a, p, name) }
+                }
+            }
+        }
+    }
+
+    pickers.token_section(mut v, "guidelines", "Guidelines for agents", false) { mut v =>
+        let text = core.theme_guidelines(a)
+        let f = kit.Field {
+            style: .Filled
+            rows: 3
+            max_rows: 12
+            pad: 10.0
+            label: "Guidelines for agents"
+            placeholder: "One guideline per line."
+            text: COMPACT
+            revision: pickers.revision_of("${a.designs.theme_id} ${a.designs.theme_guidelines}")
+        }
+        kit.text_area(mut v, k, "guidelines", text, f) { move typed => Host.from_themes<M>(.Guidelines(move typed)) }
+    }
+}
+
+fn other_group(name: str) -> str {
+    if name.starts_with("font-") { "Fonts" }
+    else if name.starts_with("radius") { "Corners" }
+    else if name.starts_with("shadow") { "Shadows" }
+    else if name.starts_with("spacing") || name.starts_with("tracking") { "Spacing and letters" }
+    else { "Other" }
+}
+
+/// What the shadows are made of isn't listed.
+fn is_shadow_setting(name: str) -> bool { name == "shadow-color" || name == "shadow-strength" || name == "shadow-softness" }
+
+priv fn shadows_changed(s: State, a: core.App) -> bool {
+    for i in 0..SHADOW_LEVELS.len() { if core.theme_value_changed(a, SHADOW_LEVELS[i].0, s.dark) { return true } }
+    core.theme_value_changed(a, "shadow-color", s.dark)
+}
+
+priv const CHOICE_BOX: ui.Box = ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 8.0, pad: ui.Insets { left: 8.0, right: 8.0 }, align: .Center }
+
+priv fn choice_look(line: design.Color, hover: design.Color) -> ui.Style {
+    ui.Style { radius: theme.RADIUS_MD, bg: .Some(kit.ink(theme.SURFACE_RAISED)), border_w: 1.0, border: .Some(kit.ink(line)), hover_border: .Some(kit.ink(hover)) }
+}
+
+priv fn theme_choice<M: kit.Host + std.Clone>(mut v: ui.View<M>, k: kit.State, own: Option<design.Theme>) {
+    let style = v.style(choice_look(if k.is_open(THEME_MENU) { theme.LINE } else { kit.CLEAR }, theme.LINE))
+    v.row("choice", ui.Box { style, ..CHOICE_BOX }) { mut v =>
+        if own is .Some(vars) {
+            kit.dots(mut v, theme_dots(own, false))
+            kit.label(mut v, vars.name, kit.Text { weight: .Semibold, width: .Fill, ..COMPACT })
+        } else { kit.label(mut v, "No theme", kit.Text { tone: .Muted, width: .Fill, ..COMPACT }) }
+        kit.icon(mut v, .ChevronDown, 12.0, theme.MUTED)
+    }
+    v.describe(0, "Choose theme")
+    kit.opens(mut v, THEME_MENU)
+}
+
+priv fn name_field<M: Host + kit.Host + std.Clone>(mut v: ui.View<M>, k: kit.State, own: Option<design.Theme>, name: str) {
+    let style = v.style(choice_look(theme.ACCENT, theme.ACCENT))
+    v.row("naming", ui.Box { style, ..CHOICE_BOX }) { mut v =>
+        kit.dots(mut v, theme_dots(own, false))
+        let f = kit.Field { style: .Bare, pad: 0.0, height: 28.0, label: "Theme name", text: kit.Text { weight: .Semibold, ..COMPACT }, autofocus: true, revision: pickers.revision_of(name), scope: NAME_SCOPE }
+        kit.field(mut v, k, "name", name, f) { move typed => Host.from_themes<M>(.Renamed(move typed)) }
+    }
+}
+
+fn theme_menu<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    kit.menu(mut v, k, THEME_MENU, kit.MenuBox { width: 268.0 }) { mut m =>
+        let own = a.designs.theme_id
+        m.label("Your themes")
+        for i in 0..s.choices.len() {
+            let choice = s.choices[i]
+            if choice.id != 0 { m.item(choice.name, choice_item(choice, choice.id == own), Host.from_themes<M>(.Choose(i))) }
+        }
+        m.label("Presets")
+        for i in 0..s.choices.len() {
+            if s.choices[i].id == 0 { m.item(s.choices[i].name, choice_item(s.choices[i], false), Host.from_themes<M>(.Choose(i))) }
+        }
+        m.separator()
+        if a.designs.env.theme is .Some(vars) {
+            m.item("Rename ${vars.name}", kit.Item { icon: .Pencil }, Host.from_themes<M>(.Rename))
+            m.item("Duplicate ${vars.name}", kit.Item { icon: .Copy }, Host.from_themes<M>(.Duplicate))
+        }
+        m.item("New theme", kit.Item { icon: .Plus }, Host.from_themes<M>(.New))
+        m.item("Paste CSS variables", kit.Item { icon: .Clipboard }, Host.from_themes<M>(.Paste))
+    }
+}
+
+priv fn choice_item(choice: Choice, on: bool) -> kit.Item { kit.Item { dots: choice.dots.clone(), checked: .Some(on) } }
+
+/// A row that opens something: lit under the pointer, and blue while that's open.
+priv fn row_look(on: bool) -> ui.Style {
+    ui.Style {
+        radius: theme.RADIUS_MD
+        border_w: 1.0
+        border: .Some(kit.ink(if on { theme.ACCENT } else { kit.CLEAR }))
+        bg: if on { .Some(ink_on(theme.SURFACE, theme.ACCENT_SOFT)) } else { .None }
+        hover_bg: .Some(if on { ink_on(theme.SURFACE, theme.ACCENT_SOFT) } else { kit.ink(theme.SURFACE_RAISED) })
+    }
+}
+
+/// The same for a box with a colour of its own.
+priv fn filled_look(on: bool, fill: design.Color, radius: f32) -> ui.Style {
+    ui.Style {
+        radius
+        border_w: 1.0
+        border: .Some(kit.ink(if on { theme.ACCENT } else { kit.CLEAR }))
+        hover_border: .Some(kit.ink(if on { theme.ACCENT } else { theme.MUTED }))
+        bg: .Some(ink_on(theme.SURFACE, fill))
+    }
+}
+
+priv fn mono(p: pickers.State) -> kit.Text { kit.Text { variant: .Label, tone: .Muted, face: pickers.face(p, pickers.MONO_FONT, 400) } }
+
+priv fn color_row<M: pickers.Host + std.Clone>(mut v: ui.View<M>, s: State, a: core.App, p: pickers.State, name: str) {
+    let color = theme_tone(a.designs.env.theme, name, s.dark)
+    let target = pickers.Target.ThemeVar(name.clone())
+    let style = v.style(row_look(pickers.color_open(p, target)))
+    v.row(name, ui.Box { style, ..ROW_BOX }) { mut v =>
+        pickers.swatch(mut v, "swatch", color, 14.0)
+        kit.label(mut v, name, kit.Text { width: .Fill, ..COMPACT })
+        if core.theme_value_changed(a, name, s.dark) { pickers.changed_dot(mut v) }
+        kit.label(mut v, pickers.color_text(color), mono(p))
+    }
+    v.describe(0, "Change $name")
+    pickers.opens_color(mut v, target, name, color)
+}
+
+/// The popover a value is edited in, and the value it sets: a radius made from the theme's sets that.
+fn pop_for(name: str, value: str) -> (PopKind, str) {
+    if name.starts_with("radius") { return (.Corners, if value.contains("var(--radius)") { "radius" } else { name.clone() }) }
+    (match name { "spacing" => .Spacing, "tracking-normal" => .Tracking, _ => .Text }, name.clone())
+}
+
+priv fn value_row<M: Host + pickers.Host + std.Clone>(mut v: ui.View<M>, s: State, a: core.App, p: pickers.State, name: str) {
+    let own = a.designs.env.theme
+    let value = design.theme_value(own, name, s.dark) ?? ""
+    let is_font = name.starts_with("font-")
+    let family = font_family_of(value)
+    let shown = if is_font { family.clone() } else { value.clone() }
+    if name == "radius" { if resolved(own, name, s.dark) is .Some(text) { if design.lengths_px(design.Lengths { font_size: ROOT_FONT_SIZE }, text) is .Some(px) { shown = "${pickers.format_num(px)}px" } } }
+    let target = pop_for(name, value)
+    let on = if is_font { pickers.font_open(p, .ThemeVar(name.clone())) } else { s.pop is .Some(pop) && pop.kind == target.0 && pop.name == name }
+
+    let style = v.style(row_look(on))
+    v.row(name, ui.Box { style, ..ROW_BOX }) { mut v =>
+        value_icon(mut v, p, name, family)
+        kit.label(mut v, name, kit.Text { width: .Fill, ..COMPACT })
+        if core.theme_value_changed(a, name, s.dark) { pickers.changed_dot(mut v) }
+        kit.label(mut v, shown, mono(p))
+    }
+    v.describe(0, "Change $name")
+    if is_font {
+        pickers.opens_font(mut v, .ThemeVar(name.clone()), family, 400)
+    } else {
+        pickers.on_press(mut v) { at => Host.from_themes<M>(.Pop { kind: pop_for(name, value).0, name: pop_for(name, value).1, anchor: at }) }
+    }
+}
+
+priv fn value_icon<M: std.Clone>(mut v: ui.View<M>, p: pickers.State, name: str, family: str) {
+    let cell: ui.Box = ui.Box { w: .Fixed { pt: 28.0 }, h: .Hug, align: .Center, justify: .Center }
+    if name.starts_with("font-") {
+        let chip = v.style(ui.Style { radius: 5.0, bg: .Some(kit.ink(theme.SURFACE_RAISED)) })
+        v.col("icon", ui.Box { h: .Fixed { pt: 22.0 }, style: chip, ..cell }) { mut v => kit.label(mut v, "Aa", kit.Text { face: pickers.face(p, family, 400), ..COMPACT }) }
+    } else if name == "radius" {
+        v.col("icon", cell) { mut v => kit.icon(mut v, .Radius, 16.0, theme.INK_SECONDARY) }
+    } else if name.starts_with("spacing") {
+        v.col("icon", cell) { mut v => kit.icon(mut v, .MoveHorizontal, 16.0, theme.MUTED) }
+    } else if name.starts_with("tracking") {
+        v.col("icon", cell) { mut v => kit.label(mut v, "Aa", kit.Text { tone: .Muted, ..COMPACT }) }
+    }
+}
+
+priv fn chart_strip<M: pickers.Host + std.Clone>(mut v: ui.View<M>, s: State, a: core.App, p: pickers.State, names: Vec<str>) {
+    v.row("charts", ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets { left: 4.0, top: 4.0, right: 4.0, bottom: 2.0 } }) { mut v =>
+        for name in names {
+            v.col("of:$name", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                let color = theme_tone(a.designs.env.theme, name, s.dark)
+                let target = pickers.Target.ThemeVar(name.clone())
+                let style = v.style(filled_look(pickers.color_open(p, target), color, 5.0))
+                v.rect("bar", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, style })
+                v.describe(0, "Change $name")
+                pickers.opens_color(mut v, target, name, color)
+                v.row("number", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    kit.label(mut v, name[6..name.len()], mono(p))
+                    if core.theme_value_changed(a, name, s.dark) { pickers.changed_dot(mut v) }
+                }
+            }
+        }
+    }
+}
+
+priv fn shadow_strip<M: Host + std.Clone>(mut v: ui.View<M>, s: State, p: pickers.State, own: Option<design.Theme>) {
+    let backdrop = theme_tone(own, "muted", s.dark)
+    let card = theme_tone(own, "card", s.dark)
+    let style = v.style(filled_look(pop_is(s, .Shadows), backdrop, 8.0))
+    v.row("shadows", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 10.0, top: 10.0, right: 10.0, bottom: 6.0 }, style }) { mut v =>
+        for i in 0..SHADOW_LEVELS.len() {
+            v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                let look = ShadowLook { shadows: theme_shadow(own, SHADOW_LEVELS[i].0, s.dark), fill: card, radius: 4.0, under: color_over(backdrop, theme.SURFACE) }
+                shadow_box(mut v, "box", ui.Size { w: 22.0, h: 18.0 }, look) { mut _ => }
+                kit.label(mut v, SHADOW_LEVELS[i].1, kit.Text { size: 10.0, ..mono(p) })
+            }
+        }
+    }
+    v.describe(0, "Change shadows")
+    pickers.on_press(mut v) { at => Host.from_themes<M>(.Pop { kind: .Shadows, name: "shadow", anchor: at }) }
+}
+
+/// A frame's mode, light or dark, for the panel of a frame. Nothing in a project without a theme.
+pub fn frame_theme_section<M: Host + std.Clone + std.Storable>(a: core.App, frame: i64, mut v: ui.View<M>) {
+    if a.designs.env.theme.is_none() { return }
+    let .Some(at) = core.design_at(a, frame) else { return }
+    let dark = a.designs.doc(at).dark
+    pickers.section(mut v, "frame-theme", "Mode") { mut v =>
+        v.row("mode", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            kit.segmented(mut v, "modes", ["Light", "Dark"], if dark { 1 } else { 0 }) { i => Host.from_themes<M>(.FrameMode { frame, dark: i == 1 }) }
+        }
+    }
+}

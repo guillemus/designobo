@@ -4,7 +4,7 @@ use lib.nu *
 const usage = "A recorded session of the app, driven by an agent or by hand, to see what happened afterwards:
 
   tools/session.nu start [name]   the app, hidden, on a fresh copy of the test designs, recording
-  tools/session.nu do STEP...     drive it (src/script.odin's steps: snapshot, click:@Focus, ...)
+  tools/session.nu do STEP...     drive it (drive/script.blood's steps: snapshot, click:@Focus, ...)
   tools/session.nu cli ARGS...    designobo (the CLI) on the session's database, noted in the log and video
   tools/session.nu shot           save what the app shows now and print the png's path
   tools/session.nu stop           finish: prints the video, its contact sheet and the logs
@@ -14,11 +14,18 @@ what it said, at its time in the video) and app.log; its database is tmp/session
 (SESSION_DB to change it). Idle time between commands is cut from the video, and it records
 faster than it plays. SESSION_VIDEO=0 drives it without recording."
 
-def app [] { $env.DESIGNOBO_BIN? | default ./build/designobo-fast }
+def app [] { $env.DESIGNOBO_BIN? | default ./build/designobo-test }
 
 def sessions-root [] { $env.SESSION_ROOT? | default build/sessions }
 
 def current [] { $"(sessions-root)/current" }
+
+def ctl-flags [] {
+    let db = open --raw $"((dir))/db" | str trim
+    let size = $env.SESSION_SIZE? | default 1440x900
+    let control = $env.SESSION_CONTROL? | default 1
+    [--db $db --size $size --control $control]
+}
 
 def dir [] {
     if not (current | path exists) {
@@ -69,22 +76,19 @@ def "main start" [name?: string] {
     rm-db $db
     mkdir $session_dir ($db | path dirname)
     $db | save --force $"($session_dir)/db"
-    need (with-env {DESIGNOBO_DB: $db} { ^(app) seed | complete })
+    need (^(app) --db $db seed | complete)
 
-    let vars = {
-        DESIGNOBO_DB: $db
-        DESIGNOBO_SIZE: ($env.DESIGNOBO_SIZE? | default 1440x900)
-        DESIGNOBO_CONTROL: ($env.DESIGNOBO_CONTROL? | default 1)
-    }
-    let pid = with-env $vars { detach $"($session_dir)/app.log" (app) app }
+    let size = $env.SESSION_SIZE? | default 1440x900
+    let control = $env.SESSION_CONTROL? | default 1
+    let pid = detach $"($session_dir)/app.log" (app) --db $db --size $size --control $control app
     $pid | save --force $"($session_dir)/pid"
     $session_dir | save --force (current)
 
     let video = $env.SESSION_VIDEO? | default "1"
     if $video == "0" {
-        need (^(app) ctl idle | complete)
+        need (^(app) --db $db --control $control ctl idle | complete)
     } else {
-        let ran = ^(app) ctl idle $"record:($session_dir)/video.mp4" | complete
+        let ran = ^(app) --db $db --control $control ctl idle $"record:($session_dir)/video.mp4" | complete
         need $ran
         say ($ran.stdout | without-done)
     }
@@ -92,7 +96,7 @@ def "main start" [name?: string] {
 
 def --wrapped "main do" [...steps: string] {
     cd $repo
-    let result = ^(app) ctl ...$steps | complete
+    let result = ^(app) ...(ctl-flags) ctl ...$steps | complete
     print --no-newline $result.stdout
     print --no-newline --stderr $result.stderr
     exit $result.exit_code
@@ -101,15 +105,15 @@ def --wrapped "main do" [...steps: string] {
 def --wrapped "main cli" [...args: string] {
     cd $repo
     let session_dir = dir
-    need (^(app) ctl (one-step $"note:$ designobo ($args | str join ' ')") | complete)
+    need (^(app) ...(ctl-flags) ctl (one-step $"note:$ designobo ($args | str join ' ')") | complete)
 
     let db = open --raw $"($session_dir)/db" | str trim
-    let result = with-env {DESIGNOBO_DB: $db} { ^(app) ...$args o+e>| complete }
+    let result = ^(app) --db $db ...$args o+e>| complete
     print --no-newline $result.stdout
 
     let shown_lines = $result.stdout | lines | first 20 | where { $in != "" }
     for line in $shown_lines {
-        need (^(app) ctl (one-step $"log:  ($line)") | complete)
+        need (^(app) ...(ctl-flags) ctl (one-step $"log:  ($line)") | complete)
     }
     exit $result.exit_code
 }
@@ -121,7 +125,7 @@ def "main shot" [] {
     let next = ($shots | length) + 1
     let png = $"($session_dir)/shot-($next).png"
 
-    need (^(app) ctl idle $"shot:($png)" | complete)
+    need (^(app) ...(ctl-flags) ctl idle $"shot:($png)" | complete)
     print $png
 }
 
@@ -132,7 +136,7 @@ def "main stop" [] {
 
 def stop [--quiet] {
     let session_dir = dir
-    let stopped = ^(app) ctl caption: record-stop quit | complete
+    let stopped = ^(app) ...(ctl-flags) ctl caption: record-stop quit | complete
     let said = $stopped.stdout | without-done
     if not $quiet { say $said }
 

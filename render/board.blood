@@ -1,0 +1,216 @@
+namespace render
+
+// The board: a page's screens as a map, with arrows between them, which the app lays out and draws here.
+
+priv const ARROW_PX: f32 = 1.5
+priv const ARROW_HEAD_PX: f32 = 9.0
+priv const ARROW_HEAD_HALF_PX: f32 = 4.5
+priv const ARROW_HEAD_PULL: f32 = 0.8
+priv const ARROW_DOT_RADIUS_PX: f32 = 3.5
+priv const ARROW_DASH_PX: f32 = 6.0
+priv const ARROW_GAP_PX: f32 = 4.0
+priv const ARROW_LABEL_PX: f32 = 12.0
+priv const ARROW_LABEL_H: f32 = 18.0
+priv const ARROW_LABEL_PAD_PX: f32 = 6.0
+/// Bytes of a line of an arrow's label, and px between two.
+priv const ARROW_LABEL_WRAP: u64 = 20
+priv const ARROW_LABEL_LINE: f32 = 16.0
+priv const LIGHT_CANVAS_LUMA: f32 = 140.0
+
+pub struct ArrowDraw {
+    /// In the world.
+    pub points: Vec<[f64; 2]> = []
+    pub color: design.Color = design.Color {}
+    pub dashed: bool = false
+    pub head_start: bool = false
+    pub head_end: bool = false
+    pub dot_end: bool = false
+}
+
+pub fn draw_arrow(mut c: Canvas, arrow: ArrowDraw) {
+    let count = arrow.points.len()
+    if count < 2 { return }
+
+    let points: Vec<[f32; 2]> = []
+    for point in arrow.points { points.push([c.device_x(point[0]), c.device_y(point[1])]) }
+    let pull = ARROW_HEAD_PX * c.p.pixel_ratio * ARROW_HEAD_PULL
+    if arrow.head_end { points[count - 1] = pull_back(points[count - 2], points[count - 1], pull) }
+    if arrow.head_start { points[0] = pull_back(points[1], points[0], pull) }
+
+    let carry: f32 = 0.0
+    for i in 0..count - 1 { carry = arrow_segment(mut c, points[i], points[i + 1], arrow, carry) }
+
+    if arrow.head_end { arrow_head(mut c, arrow.points[count - 2], arrow.points[count - 1], arrow.color) }
+    if arrow.head_start { arrow_head(mut c, arrow.points[1], arrow.points[0], arrow.color) }
+    if arrow.dot_end {
+        let radius = ARROW_DOT_RADIUS_PX * c.p.pixel_ratio
+        let at = arrow.points[count - 1]
+        fill_rect(mut c, Rect { x: c.device_x(at[0]) - radius, y: c.device_y(at[1]) - radius, w: 2.0 * radius, h: 2.0 * radius }, arrow.color, radius)
+    }
+}
+
+priv fn pull_back(from: [f32; 2], to: [f32; 2], by: f32) -> [f32; 2] {
+    let x = to[0] - from[0]
+    let y = to[1] - from[1]
+    let distance = (x * x + y * y).sqrt()
+    if distance <= by { from } else { [to[0] - x / distance * by, to[1] - y / distance * by] }
+}
+
+/// Draws a segment, its dashes going on from the last one's: returns how far into a dash it ends.
+priv fn arrow_segment(mut c: Canvas, a: [f32; 2], b: [f32; 2], arrow: ArrowDraw, carry: f32) -> f32 {
+    let across = (b[1] - a[1]).abs() < (b[0] - a[0]).abs()
+    let length = if across { (b[0] - a[0]).abs() } else { (b[1] - a[1]).abs() }
+    if !arrow.dashed {
+        arrow_piece(mut c, a, b, across, 0.0, length, arrow.color)
+        return 0.0
+    }
+
+    let dash = ARROW_DASH_PX * c.p.pixel_ratio
+    let period = dash + ARROW_GAP_PX * c.p.pixel_ratio
+    let at = -carry
+    while at < length {
+        let from = at.max(0.0)
+        let to = (at + dash).min(length)
+        if to > from { arrow_piece(mut c, a, b, across, from, to, arrow.color) }
+        at += period
+    }
+    (carry + length) % period
+}
+
+priv fn arrow_piece(mut c: Canvas, a: [f32; 2], b: [f32; 2], across: bool, from: f32, to: f32, color: design.Color) {
+    let w = (ARROW_PX * c.p.pixel_ratio).max(1.0)
+    let axis: u64 = if across { 0 } else { 1 }
+    let dir: f32 = if b[axis] >= a[axis] { 1.0 } else { -1.0 }
+    let x = a[axis] + dir * from
+    let y = a[axis] + dir * to
+    let low = x.min(y) - w * 0.5
+    let size = (y - x).abs() + w
+    let rect = if across { Rect { x: low, y: a[1] - w * 0.5, w: size, h: w } } else { Rect { x: a[0] - w * 0.5, y: low, w, h: size } }
+    fill_gapped(mut c, rect, across, color, 0)
+}
+
+priv fn arrow_head(mut c: Canvas, from: [f64; 2], to: [f64; 2], color: design.Color) {
+    let ratio = c.p.pixel_ratio
+    let x = c.device_x(to[0])
+    let y = c.device_y(to[1])
+    let dx = (to[0] - from[0]).to_f32()
+    let dy = (to[1] - from[1]).to_f32()
+    let length = ARROW_HEAD_PX * ratio
+    let step = (ratio * 0.5).max(0.5)
+    let across = dx.abs() >= dy.abs()
+    let dir: f32 = if (if across { dx } else { dy }) >= 0.0 { 1.0 } else { -1.0 }
+    let t: f32 = 0.0
+    while t < length {
+        let half = ARROW_HEAD_HALF_PX * ratio * t / length
+        let rect = if across {
+            Rect { x: x - dir * t - step * 0.5, y: y - half, w: step + 0.5, h: 2.0 * half }
+        } else {
+            Rect { x: x - half, y: y - dir * t - step * 0.5, w: 2.0 * half, h: step + 0.5 }
+        }
+        fill_rect(mut c, rect, color, 0.0)
+        t += step
+    }
+}
+
+// Leaving labels free
+
+/// Has the arrows drawn from now on leave out the frames' labels.
+pub fn arrow_gaps_begin(mut c: Canvas) needs { text.TextLib } {
+    c.label_gaps.clear()
+    let ratio = c.p.pixel_ratio
+    let pad = 6.0 * ratio
+    let device = c.device()
+    for slot in 0..c.frames.len() {
+        let band = label_box(mut c, slot) ?? { continue }
+        let x0 = c.device_x(band.x0) - pad
+        let x1 = c.device_x(band.x1) + pad
+        let bottom = c.device_y(band.y1) - 6.0 * ratio
+        let top = bottom - (LABEL_PX + 6.0) * ratio
+        if x1 < 0.0 || x0 > device.w || bottom < 0.0 || top > device.h || !label_clear(mut c, slot, band) { continue }
+
+        c.label_gaps.push(Rect { x: x0, y: top, w: x1 - x0, h: bottom - top })
+    }
+}
+
+/// Fills a line's rect around the labels, from one of them on.
+priv fn fill_gapped(mut c: Canvas, rect: Rect, across: bool, color: design.Color, first: u64) {
+    for i in first..c.label_gaps.len() {
+        let gap = c.label_gaps[i]
+        if !rect_overlaps(gap, rect) { continue }
+
+        let right = gap.x + gap.w
+        let bottom = gap.y + gap.h
+        if across {
+            if gap.x > rect.x { fill_gapped(mut c, Rect { w: gap.x - rect.x, ..rect }, across, color, i + 1) }
+            if right < rect.x + rect.w { fill_gapped(mut c, Rect { x: right, w: rect.x + rect.w - right, ..rect }, across, color, i + 1) }
+        } else {
+            if gap.y > rect.y { fill_gapped(mut c, Rect { h: gap.y - rect.y, ..rect }, across, color, i + 1) }
+            if bottom < rect.y + rect.h { fill_gapped(mut c, Rect { y: bottom, h: rect.y + rect.h - bottom, ..rect }, across, color, i + 1) }
+        }
+        return
+    }
+    fill_rect(mut c, rect, color, 0.0)
+}
+
+// Arrows' labels
+
+priv fn label_lines(label: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    let line = ""
+    for word in label.split_whitespace() {
+        if !line.is_empty() && line.len() + 1 + word.len() > ARROW_LABEL_WRAP { lines.push(std.mem.replace(mut line, "")) }
+        if !line.is_empty() { line.push(" ") }
+        line.push(word)
+    }
+    if !line.is_empty() { lines.push(line) }
+    move lines
+}
+
+/// Where a label centered on (x, y) goes, in device px.
+pub fn arrow_label_rect(mut c: Canvas, label: str, x: f32, y: f32) -> Rect needs { text.TextLib } {
+    let ratio = c.p.pixel_ratio
+    let lines = label_lines(label)
+    let width: f32 = 0.0
+    for line in lines { width = width.max(ui_text_width(mut c, line, ARROW_LABEL_PX * ratio)) }
+    let h = ARROW_LABEL_H * ratio + ARROW_LABEL_LINE * ratio * (lines.len().to_f32() - 1.0)
+    let pad = ARROW_LABEL_PAD_PX * ratio
+    Rect { x: x - width * 0.5 - pad, y: y - h * 0.5, w: width + 2.0 * pad, h }
+}
+
+/// Has the arrows leave out the label too.
+pub fn arrow_label_gap(mut c: Canvas, label: str, x: f32, y: f32) needs { text.TextLib } {
+    if !text.font_drawable(mut c.p.text.fonts, c.ui_font) { return }
+    let rect = arrow_label_rect(mut c, label, x, y)
+    c.label_gaps.push(rect)
+}
+
+pub fn arrow_label(mut c: Canvas, label: str, x: f32, y: f32, color: design.Color) needs { gfx.Metal, text.TextLib } {
+    if !text.font_drawable(mut c.p.text.fonts, c.ui_font) { return }
+
+    let ratio = c.p.pixel_ratio
+    let px = ARROW_LABEL_PX * ratio
+    let baseline = arrow_label_rect(mut c, label, x, y).y + ARROW_LABEL_H * ratio * 0.5 + px * 0.36
+    let i: f32 = 0.0
+    for line in label_lines(label) {
+        let width = ui_text_width(mut c, line, px)
+        draw_ui_text(mut c, line, (x - width * 0.5).round(), (baseline + ARROW_LABEL_LINE * ratio * i).round(), px, color)
+        i += 1.0
+    }
+}
+
+/// The size of a label, in CSS px.
+pub fn arrow_label_size(mut c: Canvas, label: str) -> [f64; 2] needs { text.TextLib } {
+    let lines = label_lines(label)
+    let h = (ARROW_LABEL_H + ARROW_LABEL_LINE * ((if lines.len() == 0 { 1.0f32 } else { lines.len().to_f32() }) - 1.0)).to_f64()
+    if label.is_empty() || !text.font_drawable(mut c.p.text.fonts, c.ui_font) { return [0.0, h] }
+
+    let widest: f32 = 0.0
+    for line in lines { widest = widest.max(ui_text_width(mut c, line, ARROW_LABEL_PX)) }
+    [(widest + 2.0 * ARROW_LABEL_PAD_PX).to_f64(), h]
+}
+
+/// Whether what's drawn on the canvas has to be dark.
+pub fn canvas_light(p: Painter) -> bool {
+    let color = p.background
+    0.299 * color.r.to_f32() + 0.587 * color.g.to_f32() + 0.114 * color.b.to_f32() > LIGHT_CANVAS_LUMA
+}

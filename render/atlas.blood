@@ -1,0 +1,451 @@
+namespace render
+
+// The glyph atlas. Glyphs are rasterised by FreeType at the on-screen size, quantised into buckets:
+// half-pixel steps up to 48px, then 2^(1/12) steps up to RASTER_CAP. Above the cap a bitmap is magnified
+// and sharpened in the shader.
+
+pub const ATLAS_SIZE: u64 = 2048
+/// 8 R8 pages = 32 MiB of GPU memory at most.
+priv const MAX_PAGES: u64 = 8
+priv const MAX_ENTRIES: u64 = 100_000
+
+priv const BUCKET_LINEAR_MAX: f32 = 48.0
+priv const RASTER_CAP: f32 = 1024.0
+/// Horizontal subpixel variants only where they are visible.
+priv const SUBPIXEL_MAX: f32 = 48.0
+priv const SUBPIXEL_BINS: u64 = 4
+/// While the zoom is moving, a cached raster within this scale of the wanted size is drawn scaled
+/// instead of rasterising a new one; the exact size follows once the zoom settles.
+priv const ZOOM_REUSE: f32 = 1.5
+
+@derive(Copy)
+priv struct Shelf {
+    y: u64
+    h: u64
+    x: u64
+}
+
+/// A texture filled with shelf packing. Glyph and SVG atlases evict whole pages (LRU), never a page used
+/// by the current frame because its cells are already in the batch.
+pub struct ShelfPage {
+    pub texture: u32 = 0
+    pub gen: u32 = 0
+    priv shelves: Vec<Shelf> = []
+    priv shelf_y: u64 = 0
+    pub last_frame: u64 = 0
+    /// Glyph pages keep their pixels in memory (rasterised straight into them) and upload the rows that
+    /// changed once per frame.
+    pub data: Vec<u8> = []
+    pub dirty_y0: u64 = std.u64.MAX
+    pub dirty_y1: u64 = 0
+}
+
+pub struct ShelfPages {
+    pub pages: Vec<ShelfPage> = []
+    pub max_pages: u64 = 0
+    pub size: u64 = 0
+    pub format: gfx.TextureFormat = .Rgba8
+    /// Pages hold a CPU copy of their pixels.
+    pub mirror: bool = false
+}
+
+@derive(Copy)
+priv struct ShelfPlace {
+    page: u64
+    x: u64
+    y: u64
+    /// What the page held is gone.
+    recycled: bool = false
+}
+
+priv fn page_alloc(mut page: ShelfPage, size: u64, w: u64, h: u64) -> Option<[u64; 2]> {
+    for i in 0..page.shelves.len() {
+        let shelf = page.shelves[i]
+        if h <= shelf.h && h + h / 4 + 8 >= shelf.h && shelf.x + w <= size {
+            page.shelves[i].x += w + 1
+            return .Some([shelf.x, shelf.y])
+        }
+    }
+
+    let shelf_h = (h + 7) / 8 * 8
+    if page.shelf_y + shelf_h > size { return .None }
+
+    let y = page.shelf_y
+    page.shelves.push(Shelf { y, h: shelf_h, x: w + 1 })
+    page.shelf_y += shelf_h + 1
+    .Some([0, y])
+}
+
+priv fn page_reset(mut page: ShelfPage, mut g: gfx.Renderer) {
+    page.shelves.clear()
+    page.shelf_y = 0
+    page.gen += 1
+    gfx.texture_bump(mut g, page.texture)
+}
+
+priv fn shelf_pages_reset(mut shelf: ShelfPages, mut g: gfx.Renderer) { for i in 0..shelf.pages.len() { page_reset(mut shelf.pages[i], mut g) } }
+
+/// Finds room for a w*h cell, growing to max_pages and then evicting the least recently used page that
+/// the current frame has not touched.
+priv fn shelf_alloc(mut shelf: ShelfPages, mut g: gfx.Renderer, frame: u64, w: u64, h: u64) -> Option<ShelfPlace> needs { gfx.Metal } {
+    let size = shelf.size
+    for page in 0..shelf.pages.len() {
+        if page_alloc(mut shelf.pages[page], size, w, h) is .Some(at) { return .Some(ShelfPlace { page, x: at[0], y: at[1] }) }
+    }
+
+    if shelf.pages.len() < shelf.max_pages {
+        let page = shelf.pages.len()
+        let made = ShelfPage { texture: gfx.texture_create(mut g, size, size, shelf.format) }
+        if shelf.mirror { made.data.resize_u8(size * size, 0) }
+        shelf.pages.push(move made)
+        let at = page_alloc(mut shelf.pages[page], size, w, h) ?? { return .None }
+        return .Some(ShelfPlace { page, x: at[0], y: at[1] })
+    }
+
+    let oldest: Option<u64> = .None
+    let oldest_frame = frame
+    for page in 0..shelf.pages.len() {
+        if shelf.pages[page].last_frame < oldest_frame {
+            oldest = .Some(page)
+            oldest_frame = shelf.pages[page].last_frame
+        }
+    }
+    let page = oldest ?? { return .None }
+    page_reset(mut shelf.pages[page], mut g)
+    let at = page_alloc(mut shelf.pages[page], size, w, h) ?? { return .None }
+    .Some(ShelfPlace { page, x: at[0], y: at[1], recycled: true })
+}
+
+/// Which page of an atlas has a glyph that draws nothing: it has no outline.
+priv const NO_CELL: u16 = 0xFFFF
+
+@derive(Copy)
+priv struct GlyphEntry {
+    page: u16 = 0
+    x: u16 = 0
+    y: u16 = 0
+    w: u16 = 0
+    h: u16 = 0
+    /// Of the cell's top left from the pen at the baseline, in bucket px.
+    offset_x: i16 = 0
+    offset_y: i16 = 0
+    gen: u32 = 0
+    /// The em size the cell was rasterised at.
+    size: f32 = 0.0
+}
+
+// Direct-mapped front for Atlas.entries: the key's low bits (bucket and bin) and glyph bits spread
+// through a multiply; empty slots have key 0 (real keys are never 0, bucket >= 16).
+priv const GLYPH_CACHE_BITS: u64 = 12
+
+@derive(Copy)
+priv struct GlyphSlot {
+    key: u64 = 0
+    entry: GlyphEntry = GlyphEntry {}
+}
+
+pub struct Atlas {
+    pub shelf: ShelfPages = ShelfPages { max_pages: MAX_PAGES, size: ATLAS_SIZE, format: .R8, mirror: true }
+    priv entries: Map<u64, GlyphEntry> = Map.new()
+    /// From font and glyph to the key of the newest raster, used while over budget.
+    priv latest: Map<u64, u64> = Map.new()
+    priv cache: Vec<GlyphSlot> = []
+    priv outline: text.Outline = text.Outline {}
+}
+
+@inline
+priv fn glyph_cache_slot(key: u64) -> u64 { key.wrapping_mul(0x9E3779B97F4A7C15) >> (64 - GLYPH_CACHE_BITS) }
+
+/// The em size a glyph is rasterised at for `em` device px, and its number.
+priv fn glyph_bucket(em: f32) -> (f32, u64) {
+    let size: f32 = if em <= BUCKET_LINEAR_MAX {
+        ((em * 2.0).round() / 2.0).max(1.0)
+    } else {
+        let steps = (std.f32.log2(em / BUCKET_LINEAR_MAX) * 12.0).round()
+        (BUCKET_LINEAR_MAX * 2.0f32.pow(steps / 12.0)).min(RASTER_CAP)
+    }
+    (size, (size * 16.0 + 0.5).to_u64())
+}
+
+priv fn note_cell(mut p: Painter, em: f32, size: f32) {
+    if !p.recording { return }
+    let (want, _) = glyph_bucket(em)
+    p.cell_magnification = p.cell_magnification.max(want / size)
+}
+
+priv fn zoom_reuse(p: Painter, want: f32, have: f32) -> bool {
+    let most = if p.recording { LIVE_MAGNIFY } else { ZOOM_REUSE }
+    p.zooming && !p.picturing && want <= have * most && have <= want * ZOOM_REUSE
+}
+
+priv fn atlas_begin_frame(mut p: Painter) {
+    if p.atlas.cache.len() == 0 { for _ in 0..1u64 << GLYPH_CACHE_BITS { p.atlas.cache.push(GlyphSlot {}) } }
+    if p.atlas.entries.len() <= MAX_ENTRIES { return }
+
+    p.atlas.entries.clear()
+    p.atlas.latest.clear()
+    for i in 0..p.atlas.cache.len() { p.atlas.cache[i] = GlyphSlot {} }
+    shelf_pages_reset(mut p.atlas.shelf, mut p.gpu)
+    p.resource_gen += p.atlas.shelf.pages.len()
+}
+
+/// Rasters are deferrable: without room in the frame, callers draw what they already have and a frame is
+/// asked.
+priv fn raster_budget_spent(mut p: Painter, kind: gfx.UnitKind) -> bool {
+    if gfx.sched_room(mut p.gpu.sched, kind, 1) { return false }
+
+    p.glyph_budget_hit = true
+    p.more_frames = true
+    p.partial = true
+    true
+}
+
+/// The cell for a glyph at `em` device px, rasterising it if needed. While over the per-frame budget it
+/// is the newest cell of any size (the caller scales it) and another frame is asked, so zooming stays
+/// smooth and sharpens progressively.
+priv fn atlas_glyph(mut p: Painter, font: u16, glyph: u32, em: f32, bin: u64) -> Option<GlyphEntry> needs { gfx.Metal, text.TextLib } {
+    let (size, bucket) = glyph_bucket(em)
+    let key = font.to_u64() << 48 | glyph.to_u64() << 32 | bucket << 2 | bin
+    let slot = glyph_cache_slot(key)
+    let frame = p.frame_index
+
+    let cached: Option<GlyphEntry> = if p.atlas.cache[slot].key == key {
+        .Some(p.atlas.cache[slot].entry)
+    } else {
+        p.atlas.entries.lookup(key)
+    }
+    if cached is .Some(entry) {
+        if entry.page == NO_CELL { return .None }
+
+        let page = entry.page.to_u64()
+        if p.atlas.shelf.pages[page].gen == entry.gen {
+            p.atlas.shelf.pages[page].last_frame = frame
+            p.atlas.cache[slot] = GlyphSlot { key, entry }
+            return .Some(entry)
+        }
+    }
+
+    let font_glyph = font.to_u64() << 32 | glyph.to_u64()
+    let latest: Option<GlyphEntry> = .None
+    if p.atlas.latest.lookup(font_glyph) is .Some(latest_key) {
+        if p.atlas.entries.lookup(latest_key) is .Some(entry) {
+            if entry.page != NO_CELL && p.atlas.shelf.pages[entry.page.to_u64()].gen == entry.gen { latest = .Some(entry) }
+        }
+    }
+    if latest is .Some(entry) {
+        if zoom_reuse(p, size, entry.size) {
+            p.atlas.shelf.pages[entry.page.to_u64()].last_frame = frame
+            p.more_frames = true
+            return latest
+        }
+    }
+    if !p.ui_text && raster_budget_spent(mut p, gfx.UNIT_GLYPH) {
+        if latest is .Some(entry) { p.atlas.shelf.pages[entry.page.to_u64()].last_frame = frame } else { p.cell_gap = true }
+        return latest
+    }
+
+    if p.text.fonts.fonts[font.to_u64()].state != .Ready { return .None }
+
+    let started = gfx.real_ms()
+    gfx.sched_unit_begin(mut p.gpu.sched, gfx.UNIT_GLYPH)
+    let made = atlas_raster(mut p, font, glyph, size, bin)
+    gfx.sched_unit_end(mut p.gpu.sched, 1)
+    p.stats.raster_us += ((gfx.real_ms() - started) * 1000.0).to_u64()
+
+    let .Some(entry) = made else { return .None }
+    p.atlas.entries.insert(key, entry)
+    p.atlas.cache[slot] = GlyphSlot { key, entry }
+    if entry.page == NO_CELL { return .None }
+    p.atlas.latest.insert(font_glyph, key)
+    .Some(entry)
+}
+
+/// Draws a glyph into a page: a cell of NO_CELL when it draws nothing, none without room.
+priv fn atlas_raster(mut p: Painter, font: u16, glyph: u32, size: f32, bin: u64) -> Option<GlyphEntry> needs { gfx.Metal, text.TextLib } {
+    let blank = GlyphEntry { page: NO_CELL }
+    if !text.glyph_outline(p.text.fonts, font, glyph, mut p.atlas.outline) { return .Some(blank) }
+
+    let scale = size * p.text.fonts.fonts[font.to_u64()].em_per_unit
+    let shift_x = bin.to_f32() / SUBPIXEL_BINS.to_f32()
+    let box = text.outline_box(p.atlas.outline, scale, shift_x)
+    let w = std.num.min(box.x1 - box.x0, ATLAS_SIZE.to_i32())
+    let h = std.num.min(box.y1 - box.y0, ATLAS_SIZE.to_i32())
+    if w <= 0 || h <= 0 { return .Some(blank) }
+
+    let place = shelf_alloc(mut p.atlas.shelf, mut p.gpu, p.frame_index, w.to_u64(), h.to_u64()) ?? { return .None }
+    if place.recycled { p.resource_gen += 1 }
+
+    let index = place.page
+    text.raster_outline(p.text.fonts, font, scale, shift_x, [box.x0, box.y0, w, h], place.y * ATLAS_SIZE + place.x, ATLAS_SIZE.to_u32(), mut p.atlas.shelf.pages[index].data)
+    page_drawn(mut p.atlas.shelf.pages[index], place.y, h.to_u64(), p.frame_index)
+    let gen = p.atlas.shelf.pages[index].gen
+
+    p.stats.glyphs_rastered += 1
+    p.stats.raster_px += (w * h).to_u64()
+    p.stats.max_glyph_px = std.num.max(p.stats.max_glyph_px, size.to_u64())
+    .Some(GlyphEntry {
+        page: place.page.to_u16()
+        gen
+        x: place.x.to_u16()
+        y: place.y.to_u16()
+        w: w.to_u16()
+        h: h.to_u16()
+        offset_x: box.x0.to_i16()
+        offset_y: box.y0.to_i16()
+        size
+    })
+}
+
+/// Uploads the rows of every glyph page that were rasterised into since the last call.
+priv fn atlas_upload(mut p: Painter) needs { gfx.Metal } {
+    for i in 0..p.atlas.shelf.pages.len() {
+        let from = p.atlas.shelf.pages[i].dirty_y0
+        let to = p.atlas.shelf.pages[i].dirty_y1
+        if from >= to { continue }
+
+        let texture = p.atlas.shelf.pages[i].texture
+        gfx.texture_upload(mut p.gpu, texture, 0, from, ATLAS_SIZE, to - from, p.atlas.shelf.pages[i].data[from * ATLAS_SIZE..to * ATLAS_SIZE])
+        p.atlas.shelf.pages[i].dirty_y0 = std.u64.MAX
+        p.atlas.shelf.pages[i].dirty_y1 = 0
+    }
+}
+
+// Small color glyphs are drawn once into RGBA atlas cells by the same shader (an offscreen pass per page,
+// color_atlas_render) and then drawn as textured quads: a flag's coat of arms is ~1,000 tiny layers, which
+// per pixel and per frame would cost milliseconds of GPU. Cells are keyed by font, glyph and size bucket
+// like the glyph atlas; from COLOR_CELL_MAX_EM up, and while a frame has no room left for deferrable work,
+// the program runs on screen directly (the same pixels). Color glyphs sit on whole device pixels on both
+// paths, so the switch moves nothing.
+priv const COLOR_CELL_MAX_EM: f32 = 128.0
+pub const COLOR_PAGE_SIZE: u64 = 1024
+/// 32 MiB of GPU memory at most.
+priv const COLOR_MAX_PAGES: u64 = 8
+priv const COLOR_MAX_ENTRIES: u64 = 20_000
+
+@derive(Copy)
+priv struct ColorJob {
+    page: u64
+    instance: gfx.Instance
+}
+
+pub struct ColorAtlas {
+    pub shelf: ShelfPages = ShelfPages { max_pages: COLOR_MAX_PAGES, size: COLOR_PAGE_SIZE, format: .Target }
+    priv entries: Map<u64, GlyphEntry> = Map.new()
+    /// From font and glyph to the key of the newest cell, reused while zooming.
+    priv latest: Map<u64, u64> = Map.new()
+    priv jobs: Vec<ColorJob> = []
+    priv batch: gfx.Batch = gfx.Batch {}
+}
+
+priv fn color_atlas_begin_frame(mut p: Painter) {
+    if p.colors.entries.len() <= COLOR_MAX_ENTRIES { return }
+
+    p.colors.entries.clear()
+    p.colors.latest.clear()
+    shelf_pages_reset(mut p.colors.shelf, mut p.gpu)
+    p.resource_gen += p.colors.shelf.pages.len()
+}
+
+priv fn color_atlas_forget_font(mut p: Painter, font: u64) {
+    for key in p.colors.entries.keys() { if key >> 48 == font { let _ = p.colors.entries.remove(key) } }
+    for key in p.colors.latest.keys() { if key >> 32 == font { let _ = p.colors.latest.remove(key) } }
+}
+
+/// The cell for the glyph at `em` device px, queued for drawing when new. None when the caller should
+/// run the program on screen instead (no room, or this frame's quota is used).
+priv fn color_cell(mut p: Painter, font: u16, glyph: u32, program: text.VectorGlyph, em: f32, color: design.Color) -> Option<GlyphEntry> needs { gfx.Metal } {
+    let (size, bucket) = glyph_bucket(em)
+    let key = font.to_u64() << 48 | glyph.to_u64() << 24 | bucket
+    // Foreground layers bake the text color in.
+    if program.uses_text_color {
+        key = key ^ (color.r.to_u64() << 40 ^ color.g.to_u64() << 32 ^ color.b.to_u64() << 24 ^ 1u64 << 63)
+    }
+
+    if p.colors.entries.lookup(key) is .Some(entry) {
+        let page = entry.page.to_u64()
+        if p.colors.shelf.pages[page].gen == entry.gen {
+            p.colors.shelf.pages[page].last_frame = p.frame_index
+            return .Some(entry)
+        }
+    }
+
+    let font_glyph = font.to_u64() << 32 | glyph.to_u64()
+    if p.zooming {
+        if p.colors.entries.lookup(p.colors.latest.lookup(font_glyph) ?? 0) is .Some(latest) {
+            let page = latest.page.to_u64()
+            if p.colors.shelf.pages[page].gen == latest.gen && zoom_reuse(p, size, latest.size) {
+                p.colors.shelf.pages[page].last_frame = p.frame_index
+                p.more_frames = true
+                return .Some(latest)
+            }
+        }
+    }
+    if raster_budget_spent(mut p, gfx.UNIT_COLOR) { return .None }
+
+    gfx.sched_unit_begin(mut p.gpu.sched, gfx.UNIT_COLOR)
+    let bbox = program.bbox
+    let x0 = (bbox[0] * size).floor() - 1.0
+    let x1 = std.f32.ceil(bbox[2] * size) + 1.0
+    let y0 = (-bbox[3] * size).floor() - 1.0
+    let y1 = std.f32.ceil(-bbox[1] * size) + 1.0
+    let w = (x1 - x0).to_u64()
+    let h = (y1 - y0).to_u64()
+    let placed = shelf_alloc(mut p.colors.shelf, mut p.gpu, p.frame_index, w, h)
+    gfx.sched_unit_end(mut p.gpu.sched, 1)
+    let .Some(place) = placed else { return .None }
+
+    if place.recycled { p.resource_gen += 1 }
+    p.colors.shelf.pages[place.page].last_frame = p.frame_index
+    p.colors.jobs.push(ColorJob {
+        page: place.page
+        instance: gfx.Instance {
+            rect: [place.x.to_f32(), place.y.to_f32(), x1 - x0, y1 - y0]
+            clip: gfx.NO_CLIP
+            uv: [x0 / size, -y0 / size, x1 / size, -y1 / size]
+            color0: [color.r, color.g, color.b, 255]
+            params: [0.0, 0.0, 0.0, 1.0]
+            meta: [gfx.InstanceKind.Color.code(), 0, 0, 0]
+            extra: at_words(program.base)
+            xform: MAT2_IDENTITY
+            clip_xform: MAT2_IDENTITY
+            outer: gfx.NO_CLIP
+        }
+    })
+
+    let entry = GlyphEntry {
+        page: place.page.to_u16()
+        gen: p.colors.shelf.pages[place.page].gen
+        x: place.x.to_u16()
+        y: place.y.to_u16()
+        w: w.to_u16()
+        h: h.to_u16()
+        offset_x: x0.to_i16()
+        offset_y: y0.to_i16()
+        size
+    }
+    p.colors.entries.insert(key, entry)
+    p.colors.latest.insert(font_glyph, key)
+    .Some(entry)
+}
+
+/// Draws the cells queued this frame into their pages, before the pass that samples them.
+priv fn color_atlas_render(mut p: Painter) needs { gfx.Metal } {
+    if p.colors.jobs.len() == 0 { return }
+
+    let own = p.own()
+    for page in 0..p.colors.shelf.pages.len() {
+        gfx.batch_begin(mut p.colors.batch)
+        for job in p.colors.jobs { if job.page == page { p.colors.batch.instances.push(job.instance) } }
+        if p.colors.batch.instances.len() > 0 {
+            gfx.draw_batch(mut p.gpu, mut p.colors.batch, p.colors.shelf.pages[page].texture, gfx.PassOptions { own, replace: true })
+        }
+    }
+    p.colors.jobs.clear()
+}
+
+/// Notes rows of a page drawn in this frame, to upload.
+priv fn page_drawn(mut page: ShelfPage, y: u64, h: u64, frame: u64) {
+    page.dirty_y0 = std.num.min(page.dirty_y0, y)
+    page.dirty_y1 = std.num.max(page.dirty_y1, y + h)
+    page.last_frame = frame
+}

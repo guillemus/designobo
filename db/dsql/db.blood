@@ -1,0 +1,361 @@
+namespace db.dsql
+
+// libs/dsql in Blood, with the parts the database uses: SQL with ? parameters in order, and rows read
+// into structs by column name (read.blood).
+
+/// One connection and its compiled statements. Use it from one thread at a time: give each thread
+/// its own.
+pub struct Db {
+    priv handle: Database
+    /// Where each SQL's statement is in `kept`.
+    priv statements: Map<str, u64>
+    priv kept: Vec<Cached> = []
+    priv clock: u64 = 0
+}
+
+priv struct Cached {
+    sql: str
+    statement: Statement
+    last_used: u64
+    /// One for each type its rows were read into.
+    plans: Vec<Plan> = []
+}
+
+/// Compiled statements kept for reuse.
+priv const CACHE_SIZE: u64 = 256
+
+/// A value for a ? in the SQL.
+@derive(Copy)
+pub enum Arg {
+    Null
+    Int(i64)
+    Real(f64)
+    Bool(bool)
+    Text(view str)
+    Bytes([u8])
+}
+
+@derive(Copy)
+pub struct OpenOptions { read_only: bool = false, busy_ms: i32 = 2000 }
+
+/// Opens or creates the database at `path` (":memory:" keeps nothing). Pragmas such as
+/// journal_mode and foreign_keys are the caller's: run them with `exec`.
+pub fn open(path: str, options: OpenOptions = .{}) -> Db needs { Sqlite, std.Log } fails { db.Error } {
+    let mode = if options.read_only { OPEN_READONLY } else { OPEN_READWRITE_CREATE }
+    let handle = Database { raw: 0 }
+    let code = provide { std.mem.Arena } {
+        try { Sqlite.open(std.ffi.CStr.from_str(path)?, mut handle.raw, mode | OPEN_URI, .None) } catch { std.Malformed { .. } => fail .Io }
+    }
+    if code != OK {
+        let message = if handle.raw == 0 { "out of memory" } else { message_text(Sqlite.errmsg(handle)) }
+        std.Log.error("dsql: can't open ${path}: ${message}")
+        if handle.raw != 0 { let _ = Sqlite.close_v2(handle) }
+        fail error_from_code(code)
+    }
+    let _ = Sqlite.extended_result_codes(handle, 1)
+    if options.busy_ms > 0 { let _ = Sqlite.busy_timeout(handle, options.busy_ms) }
+    Db { handle, statements: Map.new() }
+}
+
+/// Finalizes the cached statements and closes the connection.
+pub fn Db.close(move db: Db) needs { Sqlite, std.Log } fails { db.Error } {
+    for cached in db.kept { let _ = Sqlite.finalize(cached.statement) }
+    let code = Sqlite.close(db.handle)
+    let error: Option<db.Error> = if code == OK { .None } else { .Some(error_report(db, code, "")) }
+    if code != OK { let _ = Sqlite.close_v2(db.handle) }
+    let Db { .. } = move db
+    if error is .Some(e) { fail e }
+}
+
+/// How long a call waits for another connection's lock before it fails with `.Busy`; 0 doesn't wait.
+pub fn Db.busy_timeout_set(db: Db, ms: i32) needs { Sqlite } { let _ = Sqlite.busy_timeout(db.handle, ms) }
+
+/// True between a BEGIN and its COMMIT or ROLLBACK.
+pub fn Db.transaction_active(db: Db) -> bool needs { Sqlite } { Sqlite.get_autocommit(db.handle) == 0 }
+
+/// Whether the linked SQLite lets each thread use a connection of its own.
+pub fn thread_safe() -> bool needs { Sqlite } { Sqlite.threadsafe() != 0 }
+
+/// The first row; `.NoRows` when there's none.
+pub fn Db.get<T: Read>(mut db: Db, sql: str, args: [Arg]) -> T from {} needs { Sqlite, std.Log } fails { db.Error } {
+    let at = statement_get(mut db, sql)?
+    let statement = db.kept[at].statement
+    defer statement_release(statement)
+    bind(statement, args)
+    if !step(db, statement, sql)? { fail .NoRows }
+    let plan = plan_get<T>(mut db, at, sql)?
+    let row = Row { values: [] }
+    row_read<T>(statement, db.kept[at].plans[plan], mut row, sql)?
+}
+
+/// Every row.
+pub fn Db.select<T: Read>(mut db: Db, sql: str, args: [Arg]) -> Vec<T> needs { Sqlite, std.Log } fails { db.Error } {
+    let at = statement_get(mut db, sql)?
+    let statement = db.kept[at].statement
+    defer statement_release(statement)
+    bind(statement, args)
+    let out: Vec<T> = []
+    if !step(db, statement, sql)? { return out }
+    let plan = plan_get<T>(mut db, at, sql)?
+    let row = Row { values: [] }
+    while true {
+        out.push(row_read<T>(statement, db.kept[at].plans[plan], mut row, sql)?)
+        if !step(db, statement, sql)? { break }
+    }
+    move out
+}
+
+/// Calls `visit` with each row as it's read, for results too big to hold at once.
+pub fn Db.each<T: Read + std.Storable>(mut db: Db, sql: str, args: [Arg], visit: (move T) -> ()) needs { Sqlite, std.Log } fails { db.Error } {
+    let at = statement_get(mut db, sql)?
+    let statement = db.kept[at].statement
+    defer statement_release(statement)
+    bind(statement, args)
+    if !step(db, statement, sql)? { return }
+    let plan = plan_get<T>(mut db, at, sql)?
+    let row = Row { values: [] }
+    while true {
+        visit(row_read<T>(statement, db.kept[at].plans[plan], mut row, sql)?)
+        if !step(db, statement, sql)? { return }
+    }
+}
+
+/// Runs one statement. Rows it returns, as with RETURNING, are skipped.
+pub fn Db.exec(mut db: Db, sql: str, args: [Arg]) needs { Sqlite, std.Log } fails { db.Error } {
+    let at = statement_get(mut db, sql)?
+    let statement = db.kept[at].statement
+    defer statement_release(statement)
+    bind(statement, args)
+    while step(db, statement, sql)? {}
+}
+
+/// `exec`, then the new row's rowid.
+pub fn Db.insert(mut db: Db, sql: str, args: [Arg]) -> i64 needs { Sqlite, std.Log } fails { db.Error } {
+    db.exec(sql, args)?
+    Sqlite.last_insert_rowid(db.handle)
+}
+
+/// Runs several statements separated by semicolons, without arguments: a schema, a migration. It
+/// stops at the first that fails; wrap it in a transaction to keep all or none.
+pub fn Db.exec_script(mut db: Db, sql: str) needs { Sqlite, std.Log } fails { db.Error } {
+    let code = provide { std.mem.Arena } {
+        try { Sqlite.exec(db.handle, std.ffi.CStr.from_str(sql)?, .None, .None, .None) } catch { std.Malformed { .. } => fail .Sql }
+    }
+    if code != OK { fail error_report(db, code, "") }
+}
+
+/// Reads up to `max_bytes` of one text or blob cell, without loading the rest of it: the head of a
+/// big value. `.NoRows` when the row isn't there.
+pub fn Db.blob_read(db: Db, table: std.ffi.CStr, column: std.ffi.CStr, row: i64, max_bytes: u64) -> Vec<u8> needs { Sqlite, std.Log } fails { db.Error } {
+    let blob = Blob { raw: 0 }
+    let code = Sqlite.blob_open(db.handle, c"main", table, column, row, 0, mut blob.raw)
+    if code != OK {
+        // SQLite reports a missing row as SQLITE_ERROR, like a missing table: tell them apart.
+        let missing_row = error_message(db).starts_with("no such rowid")
+        if missing_row { fail .NoRows }
+        fail error_report(db, code, "blob_read, row ${row}")
+    }
+    defer { let _ = Sqlite.blob_close(blob) }
+
+    let size = std.num.min(Sqlite.blob_bytes(blob).to_u64(), max_bytes)
+    let bytes = Vec.filled<u8>(size, 0)
+    let read_code = Sqlite.blob_read(blob, mut bytes, size.to_i32(), 0)
+    if read_code != OK { fail error_report(db, read_code, "blob_read, row ${row}") }
+    move bytes
+}
+
+/// Where the kept statement for `sql` is in `kept`, compiling it the first time. No other call can be
+/// stepping it: a call that steps holds the connection until it's done.
+priv fn statement_get(mut db: Db, sql: str) -> u64 needs { Sqlite, std.Log } fails { db.Error } {
+    db.clock += 1
+    if db.statements.lookup_str(sql) is .Some(at) {
+        db.kept[at].last_used = db.clock
+        return at
+    }
+
+    if sql.len() == 0 { bug("dsql: the SQL is empty") }
+    let statement = Statement { raw: 0 }
+    let used: u64 = 0
+    let code = provide { std.mem.Arena } {
+        try {
+            let text = std.ffi.CStr.from_str(sql)?
+            let base = std.ffi.CStr.as_ptr(text)
+            let result = Sqlite.prepare(db.handle, text, sql.len().to_i32(), PREPARE_PERSISTENT, mut statement.raw, mut used)
+            used -= base
+            result
+        } catch { std.Malformed { .. } => fail .Sql }
+    }
+    if code != OK { fail error_report(db, code, sql) }
+    if statement.raw == 0 { bug("dsql: the SQL holds no statement\n${sql}") }
+    if sql[used..sql.len()].trim_view() != "" { bug("dsql: one statement per call; run several with exec_script\n${sql}") }
+
+    let cached = Cached { sql: sql.clone(), statement, last_used: db.clock }
+    let at = db.kept.len()
+    if at >= CACHE_SIZE {
+        at = cached_oldest(db)
+        let _ = db.statements.remove(db.kept[at].sql)
+        let _ = Sqlite.finalize(db.kept[at].statement)
+        db.kept[at] = move cached
+    } else {
+        db.kept.push(move cached)
+    }
+    db.statements.insert(sql.clone(), at)
+    at
+}
+
+/// Rewinds a kept statement for its next use.
+priv fn statement_release(statement: Statement) needs { Sqlite } {
+    let _ = Sqlite.reset(statement)
+    let _ = Sqlite.clear_bindings(statement)
+}
+
+priv fn cached_oldest(db: Db) -> u64 {
+    let oldest: u64 = 0
+    for i in 1..db.kept.len() { if db.kept[i].last_used < db.kept[oldest].last_used { oldest = i } }
+    oldest
+}
+
+/// Moves to the next row: false at the end.
+priv fn step(db: Db, statement: Statement, sql: str) -> bool needs { Sqlite, std.Log } fails { db.Error } {
+    let code = Sqlite.step(statement)
+    if code == ROW { return true }
+    if code != DONE { fail error_report(db, code, sql) }
+    false
+}
+
+/// Binds `args` to the SQL's ? parameters, in order (?NNN takes argument NNN).
+priv fn bind(statement: Statement, args: [Arg]) needs { Sqlite, std.Log } {
+    let count = Sqlite.bind_parameter_count(statement).to_u64()
+    if count != args.len() { bug("dsql: the SQL takes ${count} arguments but got ${args.len()}") }
+
+    for i in 0..args.len() {
+        let index = (i + 1).to_i32()
+        let _ = match args[i] {
+            .Null => Sqlite.bind_null(statement, index),
+            .Int(v) => Sqlite.bind_int64(statement, index, v),
+            .Real(v) => Sqlite.bind_double(statement, index, v),
+            .Bool(v) => Sqlite.bind_int64(statement, index, if v { 1 } else { 0 }),
+            .Text(v) => bind_text(statement, index, v),
+            .Bytes(v) => bind_blob(statement, index, v),
+        }
+    }
+}
+
+priv fn bind_text(statement: Statement, index: i32, text: [u8]) -> i32 needs { Sqlite } {
+    if text.len() == 0 {
+        let empty: [u8] = [0]
+        return Sqlite.bind_text(statement, index, empty, 0, TRANSIENT)
+    }
+    Sqlite.bind_text(statement, index, text, text.len().to_i32(), TRANSIENT)
+}
+
+priv fn bind_blob(statement: Statement, index: i32, bytes: [u8]) -> i32 needs { Sqlite } {
+    if bytes.len() == 0 {
+        let empty: [u8] = [0]
+        return Sqlite.bind_blob(statement, index, empty, 0, TRANSIENT)
+    }
+    Sqlite.bind_blob(statement, index, bytes, bytes.len().to_i32(), TRANSIENT)
+}
+
+/// Which column each field of a row takes.
+priv struct Plan {
+    fields: Vec<Field>
+    columns: Vec<i32>
+    /// How many times SQLite had compiled the statement again by then: a schema change can give it other columns.
+    recompiled: i32 = 0
+}
+
+/// Where the plan of the statement at `at` for a `T` is in its `plans`, making it the first time. Call it once
+/// the statement was stepped, which is when SQLite compiles it again.
+priv fn plan_get<T: Read>(mut db: Db, at: u64, sql: str) -> u64 needs { Sqlite, std.Log } fails { db.Error } {
+    let statement = db.kept[at].statement
+    let recompiled = Sqlite.stmt_status(statement, STATUS_REPREPARE, 0)
+    if db.kept[at].plans.any({ plan => plan.recompiled != recompiled }) { db.kept[at].plans.clear() }
+
+    let fields = fields_of<T>()
+    if db.kept[at].plans.find_index({ plan => plan.fields == fields }) is .Some(known) { return known }
+
+    let plan = plan_make(statement, move fields, sql)?
+    plan.recompiled = recompiled
+    db.kept[at].plans.push(move plan)
+    db.kept[at].plans.len() - 1
+}
+
+priv fn plan_make(statement: Statement, move fields: Vec<Field>, sql: str) -> Plan needs { Sqlite, std.Log } fails { db.Error } {
+    let count = Sqlite.column_count(statement)
+    if fields.len() == 1 && fields[0].name == "" {
+        if count != 1 { fail scan_fail(sql, "a single value takes one column but the query returns ${count}") }
+        return Plan { fields, columns: [0] }
+    }
+
+    let names: Vec<str> = []
+    for i in 0..count {
+        let name = message_text(Sqlite.column_name(statement, i))
+        if names.contains(name) { fail scan_fail(sql, "two columns are named \"${name}\"; name them apart with AS") }
+        if !fields.any({ f => f.name == name }) { fail scan_fail(sql, "column \"${name}\" has no field") }
+        names.push(move name)
+    }
+    let columns: Vec<i32> = []
+    for f in fields {
+        let at = names.index_of(f.name) ?? names.len()
+        if at == names.len() { fail scan_fail(sql, "field ${f.name} has no column") }
+        columns.push(at.to_i32())
+    }
+    Plan { fields, columns }
+}
+
+/// Reads the current row, through `row`, whose memory it uses again: `.Scan` when a value doesn't fit its field.
+priv fn row_read<T: Read>(statement: Statement, plan: Plan, mut row: Row, sql: str) -> T from {} needs { Sqlite, std.Log } fails { db.Error } {
+    row.values.clear()
+    row.at = 0
+    for i in 0..plan.fields.len() {
+        let column = plan.columns[i]
+        let field = plan.fields[i]
+        let stored = Sqlite.column_type(statement, column)
+        if stored == NULL && field.nullable { row.values.push(.Null); continue }
+
+        let fits = match field.kind {
+            .Int | .Bool => stored == INTEGER,
+            .Real => stored == REAL || stored == INTEGER,
+            .Text => stored == TEXT,
+            .Bytes => stored == BLOB || stored == TEXT,
+        }
+        if !fits {
+            let name = message_text(Sqlite.column_name(statement, column))
+            fail scan_fail(sql, "column \"${name}\" holds ${storage_name(stored)} but its field is ${field.kind}")
+        }
+        row.values.push(match field.kind {
+            .Int | .Bool => .Int(Sqlite.column_int64(statement, column)),
+            .Real => .Real(Sqlite.column_double(statement, column)),
+            .Text => .Text(text_of(column_bytes(statement, column))),
+            .Bytes => .Bytes(column_bytes(statement, column)),
+        })
+    }
+    Read.take(mut row)
+}
+
+priv fn column_bytes(statement: Statement, column: i32) -> Vec<u8> needs { Sqlite } {
+    let bytes = Vec.filled<u8>(Sqlite.column_bytes(statement, column).to_u64(), 0)
+    column_copy(statement, column, mut bytes)
+    move bytes
+}
+
+priv fn column_copy(statement: Statement, column: i32, mut out: Vec<u8>) needs { Sqlite } {
+    if out.len() == 0 { return }
+    let .Some(source) = Sqlite.column_blob(statement, column) else { return }
+    let length = out.len()
+    Sqlite.memcpy(mut out, source, std.ffi.CSize.from_u64(length))
+}
+
+/// A `str` is always UTF-8, which SQLite doesn't check: what isn't reads as U+FFFD.
+pub fn text_of(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
+
+priv fn storage_name(stored: i32) -> str {
+    match stored {
+        INTEGER => "an INTEGER",
+        REAL => "a REAL",
+        TEXT => "TEXT",
+        BLOB => "a BLOB",
+        _ => "NULL",
+    }
+}

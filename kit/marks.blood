@@ -1,0 +1,84 @@
+namespace kit
+
+// Widgets leave notes for `State.after_step` in the value that `describe` gives a node, behind a
+// letter nobody sees or hears.
+
+const TIP_BELOW: str = "\u{200b}"
+const TIP_ABOVE: str = "\u{200c}"
+// The Tab key passes over what has this before its value.
+const NO_FOCUS: str = "\u{2061}"
+const FIELD_MARK: str = "\u{2063}"
+const KEEP_OPEN: str = "\u{2060}"
+const SCROLL_MARK: str = "\u{2064}"
+const LIST_MARK: str = "\u{2062}"
+const DRAG_MARK: str = "\u{206a}"
+const DROP_MARK: str = "\u{206b}"
+const SPIN_MARK: str = "\u{206c}"
+const HOST_MARK: str = "\u{206d}"
+const THUMB_MARK: str = "\u{206e}"
+const PRESS_MARK: str = "\u{206f}"
+const ROLE_MARK: str = "\u{200d}"
+
+/// Says what the last widget is, such as "tab", and how it's called, to the scripts that drive the app. After its other notes.
+pub fn role<Msg: std.Clone>(mut v: ui.View<Msg>, role: str, name: str) { v.describe(0, "$ROLE_MARK$role $name") }
+
+struct Marked {
+    node: u64
+    /// What comes after the mark.
+    text: str
+}
+
+fn marked<Msg>(w: ui.Scene<Msg>, mark: str) -> Vec<Marked> {
+    let out: Vec<Marked> = []
+    let d = w.slab.v.decl
+    let a = mark.byte(0)
+    let b = mark.byte(1)
+    let c = mark.byte(2)
+    for m in d.marks {
+        let at = m.value_at.to_u64()
+        if m.value_len < 3 || d.bytes[at] != a || d.bytes[at + 1] != b || d.bytes[at + 2] != c { continue }
+        out.push(Marked { node: m.node.to_u64(), text: bytes_text(d.bytes.view_of(), m.value_at + 3, m.value_len - 3) })
+    }
+    out
+}
+
+/// An unseen child without size that carries a note about the box it's in. For stacks.
+fn note<Msg: std.Clone>(mut v: ui.View<Msg>, mark: str, text: str) {
+    v.spacer("note", .Fixed { pt: 0.0 }, .Fixed { pt: 0.0 })
+    v.describe(0, "$mark$text")
+    v.decorative()
+}
+
+/// Names the control the box is in, for `pressed_name`. For stacks.
+pub fn press_name<Msg: std.Clone>(mut v: ui.View<Msg>, name: str) { note(mut v, PRESS_MARK, name) }
+
+/// What `press_name` calls the control being pressed, before the press becomes a click.
+pub fn pressed_name<Msg>(w: ui.Scene<Msg>) -> Option<str> {
+    let on = w.rect_of(w.pressed()) ?? { return .None }
+    for m in marked(w, PRESS_MARK) {
+        let box = w.slab.shown.presented[w.slab.v.decl.parent[m.node].to_u64()]
+        if inside(on, box.x + box.w / 2.0, box.y + box.h / 2.0) { return .Some(m.text.clone()) }
+    }
+    .None
+}
+
+fn bytes_text(bytes: [u8], at: u32, len: u32) -> str {
+    let from = at.to_u64()
+    std.text.from_utf8_lossy(bytes[from..from + len.to_u64()])
+}
+
+/// The word at the start of `text`, and the rest.
+fn cut_word(text: str) -> (str, str) {
+    let at = std.text.find(text, " ") ?? return (text.clone(), "")
+    (text[0..at].clone(), text[at + 1..text.len()].clone())
+}
+
+fn cut_float(text: str) -> (f32, str) {
+    let (word, rest) = cut_word(text)
+    (std.num.parse_f32(word) ?? 0.0, rest)
+}
+
+fn cut_number(text: str) -> (u64, str) {
+    let (word, rest) = cut_word(text)
+    (std.text.parse_u64(word) ?? 0, rest)
+}

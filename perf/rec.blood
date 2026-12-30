@@ -1,0 +1,391 @@
+namespace perf
+
+// The recorder of perf traces, in dev builds: ⌃⌘R starts and stops one. The window's thread writes down frames and
+// inputs and hands over pictures of the canvas; `rec_work`, on others, encodes the video, samples the process and writes
+// the files. tools/PROFILING.md says what each is.
+//
+// The window's loop makes a `Recorder`, runs `rec_work` with it in a fork of its scope, calls `rec_quit` when it ends,
+// then `rec_close`, joins the fork and gives the recorder to `recorder_free`.
+
+pub const REC_ROOT: str = "/tmp/designobo/perf-traces"
+priv const REC_FPS: u64 = 30
+priv const REC_PERIOD_NS: u64 = 1_000_000_000 / 30
+priv const REC_MAX_W: u32 = 1920
+priv const REC_SAMPLE_MS: i64 = 50
+
+@derive(Copy, Eq, Show)
+pub enum InputKind { Key, Text, Click, Release, RightClick, MiddleClick, Nav, Wheel, Pinch, Resize, Screen }
+
+/// Times are in milliseconds since the recording started.
+pub struct RecInput {
+    pub time: f64
+    pub kind: InputKind
+    pub position: [f32; 2] = [0.0, 0.0]
+    pub value: [f64; 2] = [0.0, 0.0]
+    pub text: str = ""
+}
+
+@derive(Copy)
+pub struct RecFrame {
+    pub time: f64 = 0.0
+    pub step_ms: f64 = 0.0
+    pub ms: f64 = 0.0
+    pub wait_ms: f64 = 0.0
+    pub mouse: [f32; 2] = [0.0, 0.0]
+    pub down: bool = false
+    pub screen: core.Screen = .Welcome
+    /// Input arrived or the camera moved: the user was waiting on this frame.
+    pub active: bool = false
+    pub stats: render.Stats = render.Stats {}
+    pub scene: RecScene = RecScene {}
+}
+
+/// What the canvas held.
+@derive(Copy)
+pub struct RecScene {
+    pub frames: u64 = 0
+    pub nodes: u64 = 0
+    pub texts: u64 = 0
+    pub image_bytes: u64 = 0
+    pub images_evicted: u64 = 0
+    pub atlas_pages: u64 = 0
+    pub svg_pages: u64 = 0
+}
+
+/// A recording, as the window's thread sees it.
+pub struct Session {
+    pub dir: str = ""
+    pub stamp: str = ""
+    pub start_ns: u64 = 0
+    pub end_ms: f64 = 0.0
+    pub main_thread: u64 = 0
+    pub pid: i32 = 0
+    pub period_ms: f64 = 16.7
+    pub density: f32 = 2.0
+    pub size: [f32; 2] = [0.0, 0.0]
+    pub frames: Vec<RecFrame> = []
+    pub inputs: Vec<RecInput> = []
+    pub mem_start: Vec<render.MemLine> = []
+    pub mem_end: Vec<render.MemLine> = []
+    /// "" when there's none, and then no video.
+    pub ffmpeg: str = ""
+    pub video: [u32; 2] = [0, 0]
+    pub video_scale: f32 = 0.0
+    pub captured: u64 = 0
+}
+
+@derive(Copy, Eq, Show)
+priv enum RecState { Off, On, Saving }
+
+priv struct Rec {
+    state: RecState = .Off
+    /// Its key was pressed.
+    asked: bool = false
+    session: Session = Session {}
+    down: bool = false
+    screen: core.Screen = .Welcome
+    project: i64 = 0
+    window: [f32; 2] = [0.0, 0.0]
+    /// The drawing the video has.
+    drawn: u64 = 0
+}
+
+/// What the threads need to start: a session without frames.
+pub struct RecStart { dir: str, ffmpeg: str, video: [u32; 2], video_scale: f32, density: f32, start_ns: u64 }
+
+/// What the window and the recorder's threads share.
+pub struct Recorder {
+    starts: std.sync.Channel<RecStart>
+    stops: std.sync.Channel<Session>
+    pictures: std.sync.Channel<render.VideoFrame>
+    /// The folder of a recording that was saved.
+    saved: std.sync.Channel<str>
+    /// When the recording ended, 0 while it goes on.
+    ended_ns: std.sync.Atomic<u64>
+}
+
+pub fn recorder_new() -> Recorder {
+    Recorder {
+        starts: std.sync.Channel.unbounded<RecStart>(),
+        stops: std.sync.Channel.unbounded<Session>(),
+        pictures: std.sync.Channel.unbounded<render.VideoFrame>(),
+        saved: std.sync.Channel.unbounded<str>(),
+        ended_ns: std.sync.Atomic.new(0u64),
+    }
+}
+
+/// Ends `rec_work`.
+pub fn rec_close(r: Recorder) { r.starts.close() }
+
+pub fn recorder_free(move r: Recorder) {
+    let Recorder { starts, stops, pictures, saved, ended_ns: _ } = move r
+    std.sync.Channel.release(move starts)
+    std.sync.Channel.release(move stops)
+    std.sync.Channel.release(move pictures)
+    std.sync.Channel.release(move saved)
+}
+
+// On the window's thread.
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? {} }
+
+/// Starts or stops, if it was asked to, and tells of a recording that was saved.
+priv fn rec_step(mut s: State, mut a: core.App, r: Recorder, target: u32, size: [u64; 2]) needs { core.Host, prof.Prof, shell.Native, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if s.rec.state == .Saving { if r.saved.try_recv() is .Ok(dir) { rec_done(mut s.rec, mut a, dir) } }
+    if !std.mem.replace(mut s.rec.asked, false) { return }
+    match s.rec.state {
+        .Off => rec_start(mut s.rec, mut a, r, target, size)
+        .On => rec_stop(mut s.rec, mut a, r, target)
+        .Saving => core.toast(mut a, "Still saving the last perf trace")
+    }
+}
+
+/// Before the app ends: saves a recording that's going on, and waits for it.
+pub fn rec_quit(mut s: State, mut a: core.App, r: Recorder, target: u32) needs { core.Host, prof.Prof, shell.Native, std.sys.Stdio } {
+    if !a.config.dev { return }
+    if s.rec.state == .On { rec_stop(mut s.rec, mut a, r, target) }
+    if s.rec.state != .Saving { return }
+    say("designobo: saving the perf trace…")
+    if (try r.saved.recv()) is .Ok(dir) { rec_done(mut s.rec, mut a, dir) }
+}
+
+priv fn rec_done(mut rec: Rec, mut a: core.App, dir: str) needs { shell.Native, std.sys.Stdio } {
+    say("designobo: perf trace in $dir")
+    let _ = shell.clipboard_write_text("Here's a performance recording of the designobo desktop app, start with its report.md: $dir", "")
+    core.toast(mut a, "Perf recording saved to $dir, copied to clipboard")
+    rec.state = .Off
+}
+
+/// `size`: the target's, which there's none of after a rest.
+priv fn rec_start(mut rec: Rec, mut a: core.App, r: Recorder, target: u32, size: [u64; 2]) needs { core.Host, prof.Prof, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if a.c.video.on {
+        core.toast(mut a, "Can't record a perf trace while a script records")
+        return
+    }
+    let stamp = rec_folder() ?? {
+        core.toast(mut a, "Can't record a perf trace: no folder in $REC_ROOT")
+        return
+    }
+    let session = Session {
+        dir: "$REC_ROOT/$stamp"
+        stamp: stamp.clone()
+        start_ns: std.perf.now_ns()
+        main_thread: prof.thread_id()
+        pid: std.sys.Process.pid().to_i32()
+        period_ms: gfx.frame_timing(a.c.p.gpu).period_ms
+        density: a.window.density
+        size: [a.window.w, a.window.h]
+        mem_start: memory_lines(a, target)
+        ffmpeg: find_ffmpeg(a.config.path)
+    }
+    if session.ffmpeg != "" {
+        session.video = render.video_start(mut a.c, [size[0].to_u32(), size[1].to_u32()], REC_MAX_W)
+        session.video_scale = a.c.video.scale
+    } else { core.toast(mut a, "No ffmpeg found, recording the perf trace without video") }
+
+    prof.start()
+    while r.pictures.try_recv() is .Ok(_) {}
+    r.ended_ns.store(0u64, .Release)
+    let _ = r.starts.send(RecStart {
+        dir: session.dir.clone()
+        ffmpeg: session.ffmpeg.clone()
+        video: session.video
+        video_scale: session.video_scale
+        density: session.density
+        start_ns: session.start_ns
+    })
+    say("designobo: recording a perf trace into ${session.dir}")
+    rec = Rec { state: .On, session: move session, screen: a.screen, project: a.project.id, window: [a.window.w, a.window.h] }
+}
+
+/// Makes the recording's folder and gives its name, the time it is.
+priv fn rec_folder() -> Option<str> needs { std.sys.Clock, std.sys.Fs } {
+    for dir in ["/tmp/designobo", REC_ROOT] { std.sys.Fs.create_dir(dir) ?? {} }
+    let now = std.time.Timestamp { ns: std.time.wall_ns() }
+    let time = std.time.format_civil(std.time.local(now) ?? std.time.utc(now), "%Y-%m-%d_%H-%M-%S")
+    for i in 1..100u64 {
+        let stamp = if i == 1 { time.clone() } else { "$time-$i" }
+        if (try std.sys.Fs.create_dir("$REC_ROOT/$stamp")) is .Ok(_) { return .Some(stamp) }
+    }
+    .None
+}
+
+/// Homebrew's folders come first: an app opened from the Dock or Finder has a PATH without them.
+priv fn find_ffmpeg(path: str) -> str needs { std.sys.Fs } {
+    for dir in "/opt/homebrew/bin:/usr/local/bin:$path".split(":") {
+        if dir != "" && library.file_there("$dir/ffmpeg") { return "$dir/ffmpeg" }
+    }
+    ""
+}
+
+priv fn rec_stop(mut rec: Rec, mut a: core.App, r: Recorder, target: u32) needs { core.Host, prof.Prof } {
+    let session = std.mem.replace(mut rec.session, Session {})
+    let now = std.perf.now_ns()
+    session.end_ms = (now - session.start_ns).to_f64() / 1e6
+    prof.stop()
+    render.video_stop(mut a.c)
+    session.captured += pictures_give(mut a, r)
+    session.mem_end = memory_lines(a, target)
+    r.ended_ns.store(now, .Release)
+    let _ = r.stops.send(move session)
+    rec.state = .Saving
+}
+
+/// Hands the pictures that came over to the thread that encodes them; how many.
+priv fn pictures_give(mut a: core.App, r: Recorder) -> u64 {
+    let count: u64 = 0
+    for picture in move render.video_take(mut a.c) {
+        let _ = r.pictures.send(move picture)
+        count += 1
+    }
+    count
+}
+
+/// Takes the canvas for the video when it's time, never waiting for the GPU.
+priv fn rec_video(mut rec: Rec, mut a: core.App, r: Recorder, target: u32, version: u64) needs { gfx.Metal, prof.Prof } {
+    if rec.state != .On || rec.session.ffmpeg == "" { return }
+    let started = prof.zone_begin()
+    a.c.video.mouse = [a.pointer[0], a.pointer[1], if rec.down { 1.0 } else { 0.0 }]
+    if version != rec.drawn {
+        rec.drawn = version
+        let size = gfx.texture_size(a.c.p.gpu, target)
+        render.video_blit(mut a.c, target, [size[0].to_u32(), size[1].to_u32()])
+    }
+    if render.video_tick(mut a.c) is .Some(seconds) { core.wake_in(mut a, seconds) }
+    rec.session.captured += pictures_give(mut a, r)
+    prof.zone_end("video capture", started)
+}
+
+priv fn rec_frame(mut rec: Rec, a: core.App, frame: Frame) {
+    let time = frame.began - rec.session.start_ns.to_f64() / 1e6
+    if rec.state != .On || time < 0.0 { return }
+    let scene = RecScene {
+        frames: a.c.frames.len()
+        image_bytes: image_bytes(a.c)
+        images_evicted: a.c.p.images.cache.evicted
+        atlas_pages: a.c.p.atlas.shelf.pages.len()
+        svg_pages: a.c.p.svgs.shelf.pages.len()
+    }
+    for drawn in a.c.frames {
+        scene.nodes += drawn.nodes.len()
+        scene.texts += drawn.texts.len()
+    }
+    rec.session.frames.push(RecFrame { time, step_ms: frame.step_ms, ms: frame.work_ms, wait_ms: frame.wait_ms, mouse: a.pointer, down: rec.down, screen: a.screen, active: frame.active, stats: a.c.p.stats, scene })
+}
+
+/// The inputs of a turn. The wheel's and the trackpad's steps are added up.
+priv fn rec_inputs(mut rec: Rec, a: core.App, events: [shell.Event], began: f64) {
+    if rec.state != .On { return }
+    let time = began - rec.session.start_ns.to_f64() / 1e6
+    let position = a.pointer
+    let wheel: [f64; 2] = [0.0, 0.0]
+    let pinch: f64 = 1.0
+    for event in events {
+        match event {
+            .Down { x: _, y: _, button, clicks, mods: _, over: _, first_mouse: _ } => {
+                match button {
+                    .Left => {
+                        rec.down = true
+                        rec.session.inputs.push(RecInput { time, kind: .Click, position, value: [clicks.to_f64(), 0.0] })
+                    }
+                    .Right => rec.session.inputs.push(RecInput { time, kind: .RightClick, position })
+                    .Middle => rec.session.inputs.push(RecInput { time, kind: .MiddleClick, position })
+                    .Back => rec.session.inputs.push(RecInput { time, kind: .Nav, position, text: "back" })
+                    .Forward => rec.session.inputs.push(RecInput { time, kind: .Nav, position, text: "forward" })
+                }
+            }
+            .Up { x: _, y: _, button: .Left, clicks: _, mods: _, over: _, cancelled: _ } => {
+                rec.down = false
+                rec.session.inputs.push(RecInput { time, kind: .Release, position })
+            }
+            .Wheel { x: _, y: _, dx, dy, precise, momentum: _, phase: _, mods: _, over: _ } => {
+                let step: f64 = if precise { 1.0 } else { WHEEL_NOTCH }
+                wheel = [wheel[0] + dx.to_f64() * step, wheel[1] + dy.to_f64() * step]
+            }
+            .Pinch { x: _, y: _, amount, phase: _, mods: _, over: _ } => pinch *= 1.0 + amount.to_f64()
+            .KeyDown { key, code: _, mods, repeat, taken: _ } => {
+                if !repeat { rec.session.inputs.push(RecInput { time, kind: .Key, position, text: key_label(key, mods) }) }
+            }
+            .Text { text, composed: _ } => rec.session.inputs.push(RecInput { time, kind: .Text, position, text: text.clone() })
+            _ => {}
+        }
+    }
+    if wheel != [0.0f64, 0.0] { rec.session.inputs.push(RecInput { time, kind: .Wheel, position, value: wheel }) }
+    if pinch != 1.0 { rec.session.inputs.push(RecInput { time, kind: .Pinch, position, value: [pinch, 0.0] }) }
+    let window = [a.window.w, a.window.h]
+    if window != rec.window {
+        rec.window = window
+        rec.session.inputs.push(RecInput { time, kind: .Resize, position, value: [window[0].to_f64(), window[1].to_f64()] })
+    }
+    if a.screen != rec.screen || a.project.id != rec.project {
+        rec.screen = a.screen
+        rec.project = a.project.id
+        let text = if a.screen == .Editor { "editor: ${a.project.name}" } else { "dashboard" }
+        rec.session.inputs.push(RecInput { time, kind: .Screen, position, text })
+    }
+}
+
+/// How far a notch of a mouse's wheel goes on the canvas, in points.
+priv const WHEEL_NOTCH: f64 = 40.0
+
+/// "Ctrl+Shift+A".
+pub fn key_label(key: ui.KeyIn, mods: ui.Mods) -> str {
+    let label = ""
+    if mods.ctrl { label.push("Ctrl+") }
+    if mods.opt { label.push("Alt+") }
+    if mods.shift { label.push("Shift+") }
+    if mods.cmd { label.push("Cmd+") }
+    label.push(match key {
+        .Tab => "Tab"
+        .Enter => "Return"
+        .Escape => "Escape"
+        .Backspace => "Backspace"
+        .Space => "Space"
+        .Insert => "Insert"
+        .Delete => "Delete"
+        .Home => "Home"
+        .End => "End"
+        .PageUp => "PageUp"
+        .PageDown => "PageDown"
+        .Left => "Left"
+        .Right => "Right"
+        .Up => "Up"
+        .Down => "Down"
+        .F { n } => "F$n"
+        .Char { ch } => char_label(ch)
+        _ => "?"
+    })
+    label
+}
+
+priv fn char_label(ch: u32) -> str {
+    let shown = if ch >= 97 && ch <= 122 { ch - 32 } else { ch }
+    let out = std.text.Builder.new()
+    let _ = out.push_scalar(shown)
+    out.finish()
+}
+
+/// Says that it records, at the top right.
+priv fn rec_pill<M: std.Clone + std.Storable>(rec: Rec, mut v: ui.View<M>) {
+    if rec.state == .Off { return }
+    let on = rec.state == .On
+    let place = v.style(ui.Style { overlay: true, blocks_input: false })
+    let style = v.style(ui.Style {
+        overlay: true
+        blocks_input: false
+        bg: .Some(hud())
+        border: .Some(kit.ink(theme.LINE))
+        border_w: 1.0
+        radius: 12.0
+        shadow_dy: 4.0
+        shadow_blur: 12.0
+        shadow_alpha: 0.31
+    })
+    let dot = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(kit.ink(if on { theme.PRESENCE_RED } else { theme.WARNING })), radius: 4.0 })
+    v.col("recording", ui.Box { w: .Fill, h: .Fill, align: .End, pad: ui.Insets { top: 10.0, right: 12.0 }, style: place }) { mut v =>
+        v.row("pill", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, gap: 6.0, align: .Center, pad: ui.Insets { left: 11.0, right: 12.0 }, style }) { mut v =>
+            v.row("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot }) { mut _ => }
+            kit.label(mut v, if on { "Recording perf" } else { "Saving perf trace…" }, kit.Text { variant: .Label, weight: .Medium })
+        }
+    }
+}

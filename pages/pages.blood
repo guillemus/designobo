@@ -1,0 +1,180 @@
+namespace pages
+
+// pages/testdata/pages.tsv holds the same of a page from the golden fixtures.
+
+priv const FIRST_COMPONENT_FILE: i64 = 100
+priv const EDITED_LAYERS: u64 = 28
+priv const EDITS: u64 = 14
+
+/// Everything the design engine says of a test page: `<!-- 360x160 -->`, the components it places,
+/// then its HTML.
+pub fn page_transcript(env: design.Env, html: str) -> str {
+    let out = std.text.Builder.new()
+    try { write_page(mut out, env, html)? } catch { design.Error { message } => { out.push_str("error: $message\n") } }
+    move out.finish()
+}
+
+/// The page as the renderer takes it: read, stored, read back and expanded.
+pub fn page_drawn(env: design.Env, html: str) -> design.Document fails { design.Error } { page_drawn_as(env, html, 1)? }
+
+/// The page as the frame of a file, whose number its layers' ids start with.
+pub fn page_drawn_as(env: design.Env, html: str, file: i64) -> design.Document fails { design.Error } {
+    let (w, h, rest) = page_size(html)
+    let library = design.Library.new()
+    let out = std.text.Builder.new()
+    let body = take_components(mut out, env, mut library, rest)?
+    let made = design.new_document(env, library, file, "Frame", [("width", "${w}px"), ("height", "${h}px")])?
+    let written = design.insert_html(env, library, made.doc, .Into(made.doc.root.base.id.clone(), .None), body)?
+    let doc = design.load_stored(env, library, design.store_frame(env, library, written.doc)?)?
+    design.expand_frame(env, library, doc)
+}
+
+priv fn write_page(mut out: std.text.Builder, env: design.Env, html: str) fails { design.Error } {
+    let (w, h, rest) = page_size(html)
+    let library = design.Library.new()
+    let body = take_components(mut out, env, mut library, rest)?
+    let made = design.new_document(env, library, 1, "Frame", [("width", "${w}px"), ("height", "${h}px")])?
+    let root_id = made.doc.root.base.id.clone()
+    let written = design.insert_html(env, library, made.doc, .Into(root_id.clone(), .None), body)?
+    out.push_str("ids ${std.text.join(written.ids, " ")}\n")
+    say_warnings(mut out, written.warnings)
+    out.push_str("== source\n${written.doc.source}\n")
+
+    let doc = design.load_stored(env, library, design.store_frame(env, library, written.doc)?)?
+    out.push_str("== tree\n${dump_node(doc.root)}")
+    let bare = doc.clone()
+    bare.source = ""
+    out.push_str("== written\n${design.write_html(env, library, bare, root_id, true)?}\n")
+    out.push_str("== bare\n${design.write_html(env, library, bare, root_id, false)?}\n")
+    out.push_str("== drawn\n${dump_node(design.expand_frame(env, library, doc).root)}")
+    out.push_str("== summary\n${design.summary_string(design.tree_summary(env, library, doc, root_id, 10)?)}")
+    out.push_str("fonts ${std.text.join(["${face.family} ${face.weight} ${face.italic}" for face in design.fonts(doc)], ", ")}\n")
+    out.push_str("images ${std.text.join(design.image_urls(doc), " ")}\n")
+    out.push_str("== scaled\n${design.lengths_scaled(body, 16.0, 20.0)}\n")
+    let dark = design.set_mode(env, library, doc, true)?
+    out.push_str("dark ${dark.dark} ${std.hash.fnv1a(dump_node(dark.root))}\n")
+
+    out.push_str("uses ${std.text.join(["$file" for file in design.uses(doc)], " ")} at ${std.text.join(design.instances(doc, 100), " ")} depth ${design.nesting_depth(library, 100, 1)}\n")
+    let components: Map<i64, i64> = Map.new()
+    components.insert(100, 200)
+    out.push_str("== moved\n${design.with_file_id(env, library, doc, 7, components)?.source}\n")
+    let retagged = try { if design.retag_instances(env, library, doc, 100, "Renamed card")? is .Some(next) { next.source.clone() } else { "same" } } catch { design.Error { message } => "error: $message" }
+    out.push_str("== retagged\n$retagged\n")
+    let relinked = try { if design.video_relink(env, library, doc, "/a.mp4", "/b \"c\".mp4")? is .Some(next) { next.source.clone() } else { "same" } } catch { design.Error { message } => "error: $message" }
+    out.push_str("== relinked\n$relinked\n")
+    let card = design.frame_card(doc.source)
+    out.push_str("card ${design.css_format_float(card.size.w)} ${design.css_format_float(card.size.h)} ${card.background}\n")
+    for layer in design.all_nodes(design.expand_frame(env, library, doc).root) {
+        if !layer.base.id.contains("/") { continue }
+        // Most layers hold no text to set, and those are left out.
+        let set: Option<str> = try { .Some(design.set_instance_text(env, library, doc, layer.base.id, "Set \"text\"")?.source) } catch { design.Error { .. } => .None }
+        if set is .Some(source) && !source.is_empty() { out.push_str("== text ${layer.base.id}\n$source\n") }
+    }
+
+    let layers = [layer.base.id.clone() for layer in design.all_nodes(doc.root)]
+    for i in 1..std.num.min(layers.len(), EDITED_LAYERS + 1) {
+        out.push_str("== edit ${i % EDITS} ${layers[i]}\n")
+        out.push_str(try { edited(env, library, doc, layers[i], i % EDITS)? } catch { design.Error { message } => "error: $message\n" })
+    }
+    for layer in design.all_nodes(doc.root) {
+        let is_instance = layer.kind is .Instance(_)
+        if !is_instance { continue }
+        out.push_str("== detach ${layer.base.id}\n")
+        out.push_str(try { detached(env, library, doc, layer.base.id)? } catch { design.Error { message } => "error: $message\n" })
+    }
+}
+
+priv fn edited(env: design.Env, library: design.Library, doc: design.Document, id: str, op: u64) -> str fails { design.Error } {
+    let root = doc.root.base.id
+    match op {
+        0 => "${design.rename(env, library, doc, id, "New \"name\"")?.source}\n",
+        1 => { let made = design.update_styles(env, library, doc, [id.clone()], [("padding", "7px 3%"), ("color", "red"), ("border-bottom", "2px solid")])?; "${warnings_said(made.warnings)}${made.doc.source}\n" },
+        2 => { let made = design.duplicate(env, library, doc, id, .None)?; "${made.id}\n${made.doc.source}\n" },
+        3 => "${design.delete_nodes(env, library, doc, [id.clone()])?.doc.source}\n",
+        4 => "${design.move_node(env, library, doc, id, .Into(root.clone(), .Some(0)))?.source}\n",
+        5 => { let made = design.set_text(env, library, doc, id, "a <b>b</b> &amp; c")?; "${warnings_said(made.warnings)}${made.doc.source}\n" },
+        6 => said(design.replace_html(env, library, doc, id, "<p>new <i>x</i></p>")?),
+        7 => said(design.insert_html(env, library, doc, .Before(id.clone()), "<div style=\"display:flex\">hi<span>there</span></div>")?),
+        9 => "${design.edit_text(env, library, doc, id, text_of(doc, id), "New <text> &  more", .None)?.source}\n",
+        10 => {
+            let spans: Vec<design.Span> = [
+                design.Span { text: "Bold ", font_weight: .Some(700) },
+                design.Span { text: "plain" },
+                design.Span { text: "red\nline", color: .Some(design.Color { r: 255, g: 0, b: 0, a: 255 }), link: "https://a.b/?c&d" },
+            ]
+            "${design.edit_text(env, library, doc, id, text_of(doc, id), "Bold plainred\nline", .Some(move spans))?.source}\n"
+        },
+        11 => said(design.insert_html(env, library, doc, .After(id.clone()), "<b>After</b>")?),
+        12 => "${design.move_node(env, library, doc, id, .Before(doc.root.children[0].base.id.clone()))?.source}\n",
+        13 => {
+            let other = design.new_document(env, library, 2, "Other", [])?.doc
+            let moved = design.move_to(env, library, doc, other, id, .Into("2-0", .None))?
+            "${moved.0.source}\n${moved.1.id}\n${moved.1.doc.source}\n"
+        },
+        _ => { let made = design.update_styles(env, library, doc, [id.clone()], [("display", "grid"), ("width", "50%"), ("margin", ""), ("bogus", "1")])?; "${warnings_said(made.warnings)}${made.doc.source}\n" },
+    }
+}
+
+priv fn text_of(doc: design.Document, id: str) -> str {
+    for layer in design.all_nodes(doc.root) { if layer.base.id == id { if layer.kind is .Text(text) { return design.plain_text(text) } } }
+    ""
+}
+
+priv fn said(written: design.Written) -> str { "ids ${std.text.join(written.ids, " ")}\n${warnings_said(written.warnings)}${written.doc.source}\n" }
+
+priv fn detached(env: design.Env, library: design.Library, doc: design.Document, id: str) -> str fails { design.Error } {
+    let made = design.detach(env, library, doc, id)?
+    let ids = design.sorted_keys(made.ids)
+    let map = std.text.join(["$old=${made.ids.get_cloned(old) ?? ""}" for old in ids], " ")
+    "${made.doc.source}\n$map\n"
+}
+
+priv fn warnings_said(warnings: [design.Warning]) -> str {
+    let out = ""
+    for warning in warnings { out.push("warning ${design.warning_string(warning)}\n") }
+    out
+}
+
+priv fn say_warnings(mut out: std.text.Builder, warnings: [design.Warning]) { out.push_str(warnings_said(warnings)) }
+
+priv fn page_size(html: str) -> (str, str, str) {
+    if html.starts_with("<!-- ") {
+        let end = html.find(" -->") ?? 0
+        if end > 0 {
+            let written: str = html[5..end].clone()
+            let size = written.split("x")
+            if size.len() == 2 { return (size[0].clone(), size[1].clone(), std.text.trim_start(html[end + 4..html.len()])) }
+        }
+    }
+    ("800", "600", html.clone())
+}
+
+/// Reads the components html starts with, and gives the rest of it.
+priv fn take_components(mut out: std.text.Builder, env: design.Env, mut library: design.Library, html: str) -> str fails { design.Error } {
+    let open = "<template data-component=\""
+    let rest = html.clone()
+    while rest.starts_with(open) {
+        let style_start = rest.find("\" style=\"") ?? { break }
+        let tag_end = rest.find("\">") ?? { break }
+        let close = rest.find("</template>") ?? { break }
+        if tag_end < style_start || close < tag_end { break }
+        let name: str = rest[open.len()..style_start].clone()
+        let style: str = rest[style_start + 9..tag_end].clone()
+        let content: str = rest[tag_end + 2..close].clone()
+        rest = std.text.trim_start(rest[close + 11..rest.len()])
+
+        let file = FIRST_COMPONENT_FILE + library.frames.len().to_i64()
+        let loaded = design.load_source(env, design.Library {}, "<div id=\"$file-0\" data-name=\"$name\" style=\"$style\"></div>", 1)?
+        say_warnings(mut out, loaded.warnings)
+        let doc = loaded.doc.clone()
+        if !content.trim_view().is_empty() {
+            let written = design.insert_html(env, library, doc, .Into(doc.root.base.id.clone(), .None), content)?
+            say_warnings(mut out, written.warnings)
+            doc = written.doc.clone()
+        }
+        out.push_str("component ${design.signature_string(design.signature_of(doc), name)}\n")
+        library.add(file, name)
+        library.components.insert(file, design.Component { file, name: name.clone(), doc: move doc })
+    }
+    rest
+}

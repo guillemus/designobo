@@ -1,0 +1,20 @@
+screens 100
+put 1 tests/bench/designs/article.html 0 0 lazy
+made 2 tests/bench/designs/charts.html 1400 0 lazy
+made 3 tests/bench/designs/effects.html 2800 0 lazy
+camera -100 -100 0.1
+settle
+tints
+card 7 f1 0 1200
+card 8 f2 1400 1200
+card 9 f9 0 0
+cardhtml 4 1200 800 #336699 2800 1200
+cardhtml 5 0 800 #336699 2800 1200
+settle
+card 6 f7 0 2400
+tints
+settle
+memory
+camera -100 -100 1
+settle
+memory

@@ -1,0 +1,187 @@
+namespace desktop
+
+// The window's events as the canvas takes them.
+
+/// What stays between frames.
+struct InputState {
+    mouse: [f32; 2] = [0.0, 0.0]
+    inside: bool = false
+    mods: core.Mods = core.NO_MODS
+    held: core.Buttons = core.Buttons {}
+    /// Held anywhere, on widgets too.
+    down: core.Buttons = core.Buttons {}
+    /// One went down in the last turn.
+    went_down: bool = false
+    space: bool = false
+    clicks: u64 = 0
+    /// Something happened in the last turn.
+    any: bool = false
+}
+
+/// How far a notch of a mouse's wheel goes, in points.
+const NOTCH: f32 = 40.0
+
+/// Reads a turn's events. What isn't about the canvas is left for the rest of the app. `through` says which points of
+/// widgets leave the wheel and pinches to the canvas.
+fn input_read(mut s: InputState, events: [shell.Event], through: |f32, f32| -> bool) -> core.CanvasInput {
+    let input = core.CanvasInput {}
+    s.any = false
+    s.went_down = false
+    for event in events {
+        s.any = true
+        match event {
+            .Down { x, y, button, clicks, mods, over, first_mouse: _ } => {
+                input_at(mut s, x, y, mods, over)
+                s.went_down = true
+                input_button(mut s.down, button, true)
+                if !over { continue }
+                s.clicks = clicks.to_u64()
+                input_button(mut input.pressed, button, true)
+                input_button(mut s.held, button, true)
+            }
+            .Up { x, y, button, clicks: _, mods, over, cancelled: _ } => {
+                input_at(mut s, x, y, mods, over)
+                input_button(mut input.released, button, true)
+                input_button(mut s.held, button, false)
+                input_button(mut s.down, button, false)
+            }
+            .Move { x, y, mods, over } => input_at(mut s, x, y, mods, over)
+            .Leave => s.inside = false
+            .Wheel { x, y, dx, dy, precise, momentum: _, phase: _, mods, over } => {
+                input_at(mut s, x, y, mods, over)
+                if !over && !through(x, y) { continue }
+                let step = if precise { 1.0f32 } else { NOTCH }
+                input.wheel = [input.wheel[0] + dx * step, input.wheel[1] + dy * step]
+            }
+            .Pinch { x, y, amount, phase: _, mods, over } => {
+                input_at(mut s, x, y, mods, over)
+                if over || through(x, y) { input.pinch *= 1.0 + amount.to_f64() }
+            }
+            .KeyDown { key, code: _, mods, repeat, taken } => {
+                s.mods = mods_of(mods)
+                if key is .Space { s.space = true }
+                if taken { continue }
+                let pressed = key_of(key)
+                // Holding ⌘W closes one thing.
+                if repeat && pressed == .W && s.mods.cmd { continue }
+                if pressed == .Escape { input.escape = true }
+                if pressed != .None { input.keys.push(core.shortcut_of(s.mods, pressed)) }
+            }
+            .KeyUp { key, code: _, mods } => {
+                s.mods = mods_of(mods)
+                if key is .Space { s.space = false }
+            }
+            .Mods { mods } => s.mods = mods_of(mods)
+            .Focus { on } => if !on {
+                s.space = false
+                s.mods = core.NO_MODS
+            }
+            _ => {}
+        }
+    }
+    input.mouse = s.mouse
+    input.inside = s.inside
+    input.mods = s.mods
+    input.held = s.held
+    input.clicks = s.clicks
+    input.space = s.space
+    input
+}
+
+/// What was typed on the canvas, with the bytes of the edited text each piece takes the place of. `at` is what's
+/// composed or selected before the first.
+fn typed_of(events: [shell.Event], at: [u64; 2]) -> Vec<core.Typed> {
+    let typed: Vec<core.Typed> = []
+    let from = std.num.min(at[0], at[1])
+    let to = std.num.max(at[0], at[1])
+    for event in events {
+        match event {
+            .Text { text, composed: _ } => {
+                typed.push(.Insert { text: text.clone(), from, to })
+                from += text.len()
+                to = from
+            }
+            .Marked { text, from_byte, to_byte } => {
+                if text == "" { typed.push(.Unmark) } else { typed.push(.Mark { text: text.clone(), from, to, selected: [from_byte.to_u64(), to_byte.to_u64()] }) }
+                to = from + text.len()
+            }
+            _ => {}
+        }
+    }
+    typed
+}
+
+fn input_at(mut s: InputState, x: f32, y: f32, mods: ui.Mods, over: bool) {
+    s.mouse = [x, y]
+    s.inside = over
+    s.mods = mods_of(mods)
+}
+
+fn input_button(mut b: core.Buttons, button: shell.Button, on: bool) {
+    match button {
+        .Left => b.left = on
+        .Right => b.right = on
+        .Middle => b.middle = on
+        _ => {}
+    }
+}
+
+pub fn mods_of(m: ui.Mods) -> core.Mods { core.Mods { cmd: m.cmd, shift: m.shift, alt: m.opt, ctrl: m.ctrl } }
+
+const LETTERS: [core.Key; 26] = [.A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V, .W, .X, .Y, .Z]
+const DIGITS: [core.Key; 10] = [.N0, .N1, .N2, .N3, .N4, .N5, .N6, .N7, .N8, .N9]
+
+pub fn key_of(key: ui.KeyIn) -> core.Key {
+    match key {
+        .Tab => .Tab
+        .Enter => .Enter
+        .Escape => .Escape
+        .Backspace => .Backspace
+        .Space => .Space
+        .Insert => .Insert
+        .Delete => .Delete
+        .Home => .Home
+        .End => .End
+        .PageUp => .PageUp
+        .PageDown => .PageDown
+        .Left => .Left
+        .Right => .Right
+        .Up => .Up
+        .Down => .Down
+        .F { n: 2 } => .F2
+        .F { n: 6 } => .F6
+        .F { n: 10 } => .F10
+        .Char { ch } => key_char(ch)
+        _ => .None
+    }
+}
+
+priv fn key_char(ch: u32) -> core.Key {
+    if ch >= 97 && ch <= 122 { return LETTERS[(ch - 97).to_u64()] }
+    if ch >= 65 && ch <= 90 { return LETTERS[(ch - 65).to_u64()] }
+    if ch >= 48 && ch <= 57 { return DIGITS[(ch - 48).to_u64()] }
+    match ch {
+        44 => .Comma
+        46 => .Period
+        47 => .Slash
+        45 => .Minus
+        61 => .Equals
+        91 => .LeftBracket
+        93 => .RightBracket
+        _ => .None
+    }
+}
+
+fn cursor_of(c: core.Cursor) -> shell.Cursor {
+    match c {
+        .Default => .Default
+        .Pointer => .Pointer
+        .Text => .Text
+        .Grab => .Grab
+        .Grabbing => .Grabbing
+        .ResizeEw => .ResizeEW
+        .ResizeNs => .ResizeNS
+        .ResizeNwse => .ResizeNWSE
+        .ResizeNesw => .ResizeNESW
+    }
+}

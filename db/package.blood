@@ -1,0 +1,23 @@
+/// The app's SQLite database. All SQL lives here.
+Package {
+    name: "db"
+    deps: [
+        Dep { name: "embed", source: .Path { path: "../embed" }, allow_ffi: true },
+    ]
+    ffi: Ffi {
+        symbols: ["sqlite3_*", "memcpy"]
+        common: Link {
+            c_sources: ["c/sqlite3.c"]
+            include_dirs: ["c"]
+            c_flags: [
+                "-O2",
+                "-DSQLITE_THREADSAFE=2",
+                "-DSQLITE_DQS=0",
+                "-DSQLITE_DEFAULT_MEMSTATUS=0",
+                "-DSQLITE_OMIT_LOAD_EXTENSION",
+                "-DSQLITE_OMIT_DEPRECATED",
+                "-DSQLITE_OMIT_SHARED_CACHE",
+            ]
+        }
+    }
+}

@@ -1,0 +1,792 @@
+namespace render
+
+// Editing geometry and overlays: picking at Figma's selection depth, keyboard navigation of the tree, the
+// layers panel's rows, marquee, snapping, resizing, and the selection, measurement and guide overlays. The
+// app runs the gestures and keeps the selection.
+
+priv const MEASURE_COLOR: design.Color = design.Color { r: 242, g: 72, b: 34, a: 255 }
+priv const BADGE_TEXT: design.Color = design.Color { r: 255, g: 255, b: 255, a: 255 }
+/// CSS px side of a corner's resize handle, and extra ones around it, and on each side of an edge, that
+/// still grab it.
+priv const HANDLE_PX: f64 = 7.0
+priv const HANDLE_SLOP: f64 = 3.0
+/// Nodes this faint are skipped by picking, the layers panel and the marquee.
+priv const VISIBLE_OPACITY: f32 = 0.002
+/// World units within which two edges count as lined up.
+priv const SAME_POSITION: f64 = 0.01
+/// Measured gaps narrower than this (world units) draw nothing.
+priv const MIN_MEASURED_GAP: f64 = 0.05
+
+pub struct Editor {
+    /// CSS px of the canvas; empty when none.
+    pub marquee: Rect = Rect {}
+    /// Alt held: distances from the selection.
+    pub measure: bool = false
+    /// Snap guides as world segments x0, y0, x1, y1.
+    pub guides: Vec<[f64; 4]> = []
+    /// What the last step of a drag could snap to, kept for its room.
+    priv around: Vec<Span4> = []
+}
+
+/// What a press grabs.
+@derive(Eq, Show)
+pub enum Pick {
+    None
+    /// The node to select.
+    Node { id: str }
+    /// A frame's name label.
+    Label { id: str }
+    /// A resize handle of the selected node: 0 to 7 from the top left corner, clockwise.
+    Handle { handle: u64, id: str }
+    /// The empty area of a frame with layers: a click there selects nothing.
+    Body { id: str }
+}
+
+@derive(Copy, Eq, Show)
+pub enum PickDepth {
+    /// Stays at the depth reached.
+    Same
+    /// The deepest node under the point.
+    Deep
+    /// One level into the selected node, toward the point (double-click).
+    Descend
+}
+
+@derive(Copy, Eq, Show)
+pub enum Nav {
+    Parent
+    FirstChild
+    Next
+    Previous
+}
+
+/// Snap edges of a rectangle: moving drags them all together.
+@derive(Copy, Eq, Show)
+pub struct SnapEdges {
+    pub left: bool = false
+    pub right: bool = false
+    pub top: bool = false
+    pub bottom: bool = false
+    pub moved: bool = false
+}
+
+// What's under a point
+
+@inline
+priv fn frame_root_contains(frame: Frame, x: f32, y: f32) -> bool { bounds_contain(frame, 0, x, y) }
+
+/// Topmost painted node of the frame under (x, y) in frame units, the last one in paint order; None outside
+/// the frame.
+pub fn leaf_at(frame: Frame, x: f32, y: f32) -> Option<u64> { if frame_root_contains(frame, x, y) { leaf_at_inside(frame, x, y) } else { .None } }
+
+/// Paint positions of a clip the point is outside of, where only fixed nodes it doesn't hold can be hit, or
+/// of a fixed subtree in them, where the rest can again.
+@derive(Copy)
+priv struct PaintRange {
+    end: u64
+    /// The clipping node of a blocked range.
+    clip: Option<u64> = .None
+}
+
+priv fn leaf_at_inside(frame: Frame, x: f32, y: f32) -> Option<u64> {
+    let ranges: Vec<PaintRange> = []
+    let hit: Option<u64> = .None
+    let position: u64 = 0
+    while position < frame.nodes.len() {
+        let idx = paint_node(frame, position)
+        let node = frame.nodes[idx]
+        let span = paint_span(frame, idx)
+        while ranges.len() > 0 {
+            if ranges[ranges.len() - 1].end > position { break }
+            ranges.truncate(ranges.len() - 1)
+        }
+
+        let blocked = false
+        if ranges.len() > 0 { blocked = ranges[ranges.len() - 1].clip.is_some() }
+        if blocked && node.fixed && fixed_free(ranges, node.anchor) {
+            ranges.push(PaintRange { end: position + span })
+            blocked = false
+        }
+
+        if node.opacity <= VISIBLE_OPACITY || !bounds_contain(frame, idx, x, y) || escaped(frame, idx, position, x, y) {
+            position += span
+            continue
+        }
+
+        let inside = !blocked && node_contains(frame, idx, x, y)
+        if !blocked && node.clip && node.clip_axis == .Both && !inside { ranges.push(PaintRange { end: position + span, clip: .Some(idx) }) }
+        if inside && node.marker == .None && !node.part { hit = .Some(idx) }
+        position += 1
+    }
+    hit
+}
+
+/// Whether no clip at or above a fixed node's containing block is what blocks it.
+priv fn fixed_free(ranges: Vec<PaintRange>, anchor: u64) -> bool {
+    let i = ranges.len()
+    while i > 0 {
+        i -= 1
+        let clip = ranges[i].clip ?? { return true }
+        if clip <= anchor { return false }
+    }
+    true
+}
+
+/// Whether paint order lifts the node out of its parent's subtree, past a clip of an ancestor that the point
+/// is outside of.
+priv fn escaped(frame: Frame, idx: u64, position: u64, x: f32, y: f32) -> bool {
+    if frame.paint.is_empty() || idx == 0 { return false }
+
+    let parent = frame.nodes[idx].parent
+    let parent_position = paint_index(frame, parent)
+    if position > parent_position && position < parent_position + paint_span(frame, parent) { return false }
+    clips_out(frame, idx, x, y)
+}
+
+/// Whether a clip that holds the node leaves the point out: its ancestors', but for those between a fixed
+/// node and its containing block.
+priv fn clips_out(frame: Frame, idx: u64, x: f32, y: f32) -> bool {
+    let ancestor = holder(frame.nodes[idx])
+    while ancestor > 0 {
+        let node = frame.nodes[ancestor]
+        if node.clip && node.clip_axis == .Both && !node_contains(frame, ancestor, x, y) { return true }
+        ancestor = holder(node)
+    }
+    false
+}
+
+@inline
+priv fn holder(node: Node) -> u64 { if node.fixed { node.anchor } else { node.parent } }
+
+// Handles
+
+/// The selection when it is exactly one frame or layer: it shows resize handles.
+pub fn Canvas.selected_one(c: Canvas) -> Option<NodeRef> { if c.marks.selection.len() == 1 && !c.options.readonly { c.node_ref(c.marks.selection[0]) } else { .None } }
+
+/// Handle centers in CSS px: nw, n, ne, e, se, s, sw, w. Only the corners draw; the edges are invisible grab
+/// zones along the sides.
+pub fn handle_points(camera: Camera, span: Span4) -> [[f64; 2]; 8] {
+    let x0 = (span.x0 - camera.x) * camera.zoom
+    let y0 = (span.y0 - camera.y) * camera.zoom
+    let x1 = (span.x1 - camera.x) * camera.zoom
+    let y1 = (span.y1 - camera.y) * camera.zoom
+    let x = (x0 + x1) * 0.5
+    let y = (y0 + y1) * 0.5
+    [[x0, y0], [x, y0], [x1, y0], [x1, y], [x1, y1], [x, y1], [x0, y1], [x0, y]]
+}
+
+/// The handle of a node's box at a point in CSS px.
+priv fn handle_at(camera: Camera, span: Span4, x: f64, y: f64) -> Option<u64> {
+    let points = handle_points(camera, span)
+    let grab = HANDLE_PX * 0.5 + HANDLE_SLOP
+    for corner in [0u64, 2, 4, 6] {
+        if (x - points[corner][0]).abs() <= grab && (y - points[corner][1]).abs() <= grab { return .Some(corner) }
+    }
+
+    let x0 = points[0][0]
+    let y0 = points[0][1]
+    let x1 = points[4][0]
+    let y1 = points[4][1]
+    let near_left = (x - x0).abs() <= HANDLE_SLOP
+    let near_right = (x - x1).abs() <= HANDLE_SLOP
+
+    // Too short for all its edges, such as a line of text from afar, a node still has its sides.
+    let wide = x1 - x0 >= 4.0 * HANDLE_PX
+    let tall = y1 - y0 >= 4.0 * HANDLE_PX
+    if !tall && y1 - y0 >= HANDLE_PX && wide && (y - points[3][1]).abs() <= (y1 - y0) / 4.0 {
+        if near_right { return .Some(3) }
+        if near_left { return .Some(7) }
+    }
+
+    // On nodes too small on screen the edges can't be told from the corners.
+    if (span.x1 - span.x0) * camera.zoom < 4.0 * HANDLE_PX || (span.y1 - span.y0) * camera.zoom < 4.0 * HANDLE_PX { return .None }
+    let between_x = x > x0 && x < x1
+    let between_y = y > y0 && y < y1
+    if between_x && (y - y0).abs() <= HANDLE_SLOP { return .Some(1) }
+    if between_y && near_right { return .Some(3) }
+    if between_x && (y - y1).abs() <= HANDLE_SLOP { return .Some(5) }
+    if between_y && near_left { return .Some(7) }
+    .None
+}
+
+// Picking
+
+priv fn is_inside(frame: Frame, outer: u64, idx: u64) -> bool { outer < idx && idx < frame.nodes[outer].end }
+
+/// The child of top that leaf is in.
+priv fn toward(frame: Frame, top: u64, leaf: u64) -> u64 {
+    let at = leaf
+    while at > top && frame.nodes[at].parent != top { at = frame.nodes[at].parent }
+    at
+}
+
+/// What a press at (x, y) CSS px grabs: a resize handle of the selected frame, a frame's name label, or the
+/// node to select given the selected node `from`. A click outside the frame's layers selects the frame
+/// itself, and inside them stays at the depth reached: the child, toward the deepest node under the point, of
+/// the deepest container of `from` that holds that node. So it picks siblings of `from` and of its
+/// containers, and keeps `from` for a point inside it.
+pub fn pick(mut c: Canvas, x: f64, y: f64, from: str, depth: PickDepth) -> Pick needs { text.TextLib } {
+    layout_dirty_frames(mut c)
+    if depth != .Descend {
+        if c.selected_one() is .Some(ref) {
+            let span = node_span(c.frames[ref.frame], ref.node)
+            if handle_at(c.camera, span, x, y) is .Some(handle) { return .Handle { handle, id: c.frames[ref.frame].nodes[ref.node].id.clone() } }
+        }
+    }
+
+    let zoom = c.camera.zoom
+    let world_x = c.camera.x + x / zoom
+    let world_y = c.camera.y + y / zoom
+    let from_ref = c.node_ref(from)
+    frame_spans(mut c)
+
+    let zone_h = LABEL_ZONE_PX / zoom
+    let slot = c.frames.len()
+    while slot > 0 {
+        slot -= 1
+        let cover = c.spans.covers[slot]
+        let root = c.spans.roots[slot]
+        let covered = world_x >= cover.x0 && world_x <= cover.x1 && world_y >= cover.y0 && world_y <= cover.y1
+        let by_label = world_x >= root.x0 && world_x <= root.x1 && world_y >= root.y0 - zone_h && world_y < root.y0
+        if !covered && !by_label { continue }
+
+        if by_label && depth != .Descend {
+            if label_box(mut c, slot) is .Some(band) {
+                let on_label = world_x >= band.x0 && world_x <= band.x1 && world_y >= band.y0 && world_y < band.y1
+                if on_label && label_clear(mut c, slot, band) { return .Label { id: c.frames[slot].id().to_owned() } }
+            }
+        }
+
+        let frame = c.frames[slot]
+        let leaf_x = (world_x - frame.x).to_f32()
+        let leaf_y = (world_y - frame.y).to_f32()
+        let leaf = leaf_at(frame, leaf_x, leaf_y) ?? { continue }
+
+        // The selected node, when it is of this frame.
+        let selected: Option<u64> = if from_ref is .Some(ref) { if ref.frame == slot { .Some(ref.node) } else { .None } } else { .None }
+        if depth == .Descend {
+            let node = selected ?? { return .None }
+            if !is_inside(frame, node, leaf) { return .None }
+            return pick_deep(mut c, slot, toward(frame, node, leaf))
+        }
+        if depth == .Deep { return pick_deep(mut c, slot, leaf) }
+
+        // The first click takes the whole frame, so it can be moved or copied; a double click goes in.
+        let node = selected ?? 0
+        if node == 0 { return .Node { id: frame.id().to_owned() } }
+        if leaf == 0 { return if frame.nodes[0].end > 1 { Pick.Body { id: frame.id().to_owned() } } else { Pick.Node { id: frame.id().to_owned() } } }
+
+        let top = frame.nodes[node].parent
+        while top > 0 && !is_inside(frame, top, leaf) { top = frame.nodes[top].parent }
+        return .Node { id: frame.nodes[toward(frame, top, leaf)].id.clone() }
+    }
+    .None
+}
+
+/// Picks a node inside a frame, which from now on stays in full.
+priv fn pick_deep(mut c: Canvas, slot: u64, node: u64) -> Pick {
+    let id = c.frames[slot].nodes[node].id.clone()
+    frame_set_lazy(mut c, slot, false)
+    .Node { id }
+}
+
+// The tree
+
+/// The children of a node, in the document's order. With parts, those drawn from a control's state too.
+priv fn kids(frame: Frame, parent: u64, parts: bool) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let child = parent + 1
+    while child < frame.nodes[parent].end {
+        let node = frame.nodes[child]
+        if parts || (node.marker == .None && !node.part) { out.push(child) }
+        child = node.end
+    }
+    move out
+}
+
+/// The ids of a node's children: the layers a selection key moves to (Enter).
+pub fn node_children(mut c: Canvas, id: str) -> Vec<str> needs { text.TextLib } {
+    let ref = c.node_ref(id) ?? { return [] }
+    layout_dirty_frames(mut c)
+    let ids: Vec<str> = []
+    for child in kids(c.frames[ref.frame], ref.node, true) { ids.push(c.frames[ref.frame].nodes[child].id.clone()) }
+    move ids
+}
+
+/// The node a selection key moves to: the parent, the first child, or the next or previous sibling (frames
+/// cycle through the page's frames). Empty for none.
+pub fn node_nav(mut c: Canvas, id: str, to: Nav) -> str needs { text.TextLib } {
+    let ref = c.node_ref(id) ?? { return "" }
+    layout_dirty_frames(mut c)
+    let frame = c.frames[ref.frame]
+    let node = frame.nodes[ref.node]
+    match to {
+        .Parent => return if ref.node == 0 { "" } else { frame.nodes[node.parent].id.clone() },
+        .FirstChild => return if node.end > ref.node + 1 { frame.nodes[ref.node + 1].id.clone() } else { "" },
+        .Next | .Previous => {},
+    }
+
+    if ref.node == 0 {
+        let count = c.frames.len()
+        return c.frames[(ref.frame + (if to == .Next { 1 } else { count - 1 })) % count].id().to_owned()
+    }
+    let siblings = kids(frame, node.parent, true)
+    let count = siblings.len()
+    let at: u64 = 0
+    for i in 0..count { if siblings[i] == ref.node { at = i } }
+    frame.nodes[siblings[(at + (if to == .Next { 1 } else { count - 1 })) % count]].id.clone()
+}
+
+/// A row of the layers panel.
+@derive(Eq, Show)
+pub struct LayerRow {
+    pub id: str
+    pub name: str
+    pub icon: str
+    pub depth: u64
+    pub children: bool
+    pub visible: bool
+}
+
+/// A layer's icon name.
+pub fn layer_icon(frame: Frame, idx: u64) -> str {
+    let node = frame.nodes[idx]
+    if idx == 0 { return "frame" }
+    if !node.video.is_empty() { return "video" }
+    if node.kind != .Box { return node.kind.name() }
+    if is_instance(frame, idx) { return "instance" }
+    if node.layout == .Row { "row" } else { "column" }
+}
+
+/// A placed component: its expanded layers have ids under its own, as in 857-2/856-1.
+priv fn is_instance(frame: Frame, idx: u64) -> bool {
+    if frame.nodes[idx].end <= idx + 1 { return false }
+    frame.nodes[idx + 1].id.starts_with("${frame.nodes[idx].id}/")
+}
+
+/// Text on one line.
+priv fn one_line(s: str) -> str { s.replace("\t", " ").replace("\n", " ").replace("\r", " ") }
+
+priv fn layer_name(node: Node) -> str { if node.name.is_empty() { node.kind.name() } else { one_line(node.name) } }
+
+/// A frame's layers for the layers panel, the way Figma lists them: depth first, the topmost layer first.
+pub fn layer_rows(c: Canvas, root: str) -> Vec<LayerRow> {
+    let rows: Vec<LayerRow> = []
+    if c.frame_slot(root) is .Some(slot) { layer_rows_of(c.frames[slot], 0, 1, mut rows) }
+    move rows
+}
+
+priv fn layer_rows_of(frame: Frame, parent: u64, depth: u64, mut rows: Vec<LayerRow>) {
+    let children = kids(frame, parent, false)
+    let i = children.len()
+    while i > 0 {
+        i -= 1
+        let child = children[i]
+        let node = frame.nodes[child]
+        rows.push(LayerRow {
+            id: node.id.clone()
+            name: layer_name(node)
+            icon: layer_icon(frame, child)
+            depth
+            children: node.end > child + 1
+            visible: node.opacity > VISIBLE_OPACITY
+        })
+        layer_rows_of(frame, child, depth + 1, mut rows)
+    }
+}
+
+// Marquee
+
+pub fn marquee_set(mut c: Canvas, x0: f32, y0: f32, x1: f32, y1: f32) {
+    let marquee = Rect { x: x0.min(x1), y: y0.min(y1), w: (x1 - x0).abs(), h: (y1 - y0).abs() }
+    if marquee == c.editor.marquee { return }
+    c.editor.marquee = marquee
+    scene_marked(mut c)
+}
+
+/// The ids of what the marquee touches: frames, or the children of `scope` when given.
+pub fn marquee_pick(mut c: Canvas, scope: str) -> Vec<str> needs { text.TextLib } {
+    layout_dirty_frames(mut c)
+    let marquee = c.editor.marquee
+    let zoom = c.camera.zoom
+    let area = Span4 {
+        x0: c.camera.x + marquee.x.to_f64() / zoom
+        y0: c.camera.y + marquee.y.to_f64() / zoom
+        x1: c.camera.x + (marquee.x + marquee.w).to_f64() / zoom
+        y1: c.camera.y + (marquee.y + marquee.h).to_f64() / zoom
+    }
+
+    let ids: Vec<str> = []
+    if scope.is_empty() {
+        for frame in c.frames { if span_touches(node_span(frame, 0), area) { ids.push(frame.id().to_owned()) } }
+        return move ids
+    }
+
+    let ref = c.node_ref(scope) ?? { return move ids }
+    let frame = c.frames[ref.frame]
+    for child in kids(frame, ref.node, true) {
+        let node = frame.nodes[child]
+        if node.opacity <= VISIBLE_OPACITY || node.part { continue }
+        if span_touches(node_span(frame, child), area) { ids.push(node.id.clone()) }
+    }
+    move ids
+}
+
+priv fn span_touches(a: Span4, b: Span4) -> bool { a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1 }
+
+// Moving and resizing
+
+/// Snapping ignores the dragged frame and the others moving with it (the selection and, in a move, the
+/// raised frames, children included).
+priv fn snap_skips(c: Canvas, slot: u64, id: str) -> bool { c.frames[slot].id() == id || c.frames[slot].raised || c.marks.selected.contains(c.frames[slot].id()) }
+
+/// The low edge, the middle and the high edge of a span along an axis.
+priv fn span_lines(span: Span4, axis: u64) -> [f64; 3] {
+    if axis == 0 { [span.x0, (span.x0 + span.x1) * 0.5, span.x1] } else { [span.y0, (span.y0 + span.y1) * 0.5, span.y1] }
+}
+
+/// Snaps the edges of a moved or resized frame (world x, y, w, h) to the edges and centers of the other
+/// frames within threshold CSS px, and records guides where they line up.
+pub fn snap_rect(mut c: Canvas, id: str, rect: [f64; 4], edges: SnapEdges, threshold: f64) -> [f64; 4] needs { text.TextLib } {
+    layout_dirty_frames(mut c)
+    scene_moved(mut c)
+    snap_guided(mut c, id, rect, edges, threshold)
+}
+
+/// `snap_rect` for each step of a drag: the scene stays as it is while the guides do.
+pub fn snap_drag(mut c: Canvas, id: str, rect: [f64; 4], edges: SnapEdges, threshold: f64) -> [f64; 4] needs { text.TextLib } {
+    layout_dirty_frames(mut c)
+    let before = std.mem.take(mut c.editor.guides)
+    let snapped = snap_guided(mut c, id, rect, edges, threshold)
+    if c.editor.guides != before { scene_marked(mut c) }
+    snapped
+}
+
+/// Snaps a rect to the frames, laid out, and sets the guides.
+priv fn snap_guided(mut c: Canvas, id: str, rect: [f64; 4], edges: SnapEdges, threshold: f64) -> [f64; 4] {
+    c.editor.guides.clear()
+    let none = SnapEdges {}
+    if edges == none { return rect }
+
+    let others = std.mem.take(mut c.editor.around)
+    others.clear()
+    for slot in 0..c.frames.len() { if !snap_skips(c, slot, id) { others.push(node_span(c.frames[slot], 0)) } }
+
+    let out = rect
+    for axis in 0..2u64 {
+        let pos = out[axis]
+        let size = out[axis + 2]
+        let low = if axis == 0 { edges.left } else { edges.top }
+        let high = if axis == 0 { edges.right } else { edges.bottom }
+        // The low edge, the middle and the high edge, and which of them snap.
+        let sources = [pos, pos + size * 0.5, pos + size]
+        let snaps = [edges.moved || low, edges.moved, edges.moved || high]
+        let best = threshold / c.camera.zoom
+        let delta: Option<f64> = .None
+        for other in others { for i in 0..3u64 {
+            if !snaps[i] { continue }
+            for line in span_lines(other, axis) {
+                let distance = line - sources[i]
+                if distance.abs() <= best {
+                    best = distance.abs()
+                    delta = .Some(distance)
+                }
+            }
+        } }
+
+        let by = delta ?? { continue }
+        if edges.moved {
+            out[axis] = pos + by
+        } else if low {
+            out[axis] = pos + by
+            out[axis + 2] = (size - by).max(1.0)
+        } else if high {
+            out[axis + 2] = (size + by).max(1.0)
+        }
+    }
+
+    // Guides wherever an edge or center of the result lines up with another frame's.
+    let result = Span4 { x0: out[0], y0: out[1], x1: out[0] + out[2], y1: out[1] + out[3] }
+    for other in others { for axis in 0..2u64 { for i in 0..3u64 {
+        if i == 1 && !edges.moved { continue }
+        for line in span_lines(other, axis) {
+            if (line - span_lines(result, axis)[i]).abs() > SAME_POSITION { continue }
+            c.editor.guides.push(if axis == 0 { [line, result.y0.min(other.y0), line, result.y1.max(other.y1)] } else { [result.x0.min(other.x0), line, result.x1.max(other.x1), line] })
+        }
+    } } }
+    c.editor.around = move others
+    out
+}
+
+/// Moves and resizes a frame's root box live, while its handles are dragged.
+pub fn resize_frame(mut c: Canvas, id: str, rect: [f64; 4]) -> bool {
+    let slot = c.frame_slot(id) ?? { return false }
+    if c.frames[slot].nodes.len() == 0 { return false }
+    let w = rect[2].max(1.0).to_f32()
+    let h = rect[3].max(1.0).to_f32()
+    let root = c.frames[slot].nodes[0]
+    let sized = root.w == w && root.h == h && root.w_mode == .Fixed && root.h_mode == .Fixed && root.percents.is_none()
+    if sized && c.frames[slot].x == rect[0] && c.frames[slot].y == rect[1] { return true }
+    c.frames[slot].x = rect[0]
+    c.frames[slot].y = rect[1]
+    node_set_size(mut c.frames[slot], 0, 0, w)
+    node_set_size(mut c.frames[slot], 0, 1, h)
+    c.frames[slot].nodes[0].w_mode = .Fixed
+    c.frames[slot].nodes[0].h_mode = .Fixed
+    c.frames[slot].dirty = true
+    scene_moved(mut c)
+    true
+}
+
+/// Resizes a layer live while its handles are dragged: a fixed width or height for the axes the edges move,
+/// to the world rect (x, y, w, h), with the left or top of an absolutely positioned one. A preview on the
+/// canvas's copy: the app sends the change on release, and the document that comes back replaces it.
+pub fn resize_node(mut c: Canvas, id: str, rect: [f64; 4], edges: SnapEdges) -> bool needs { text.TextLib } {
+    let ref = c.node_ref(id) ?? { return false }
+    if ref.node == 0 { return false }
+
+    layout_dirty_frames(mut c)
+    let slot = ref.frame
+    let idx = ref.node
+    let node = c.frames[slot].nodes[idx]
+    let absolute = node.absolute
+    let parent_box = c.frames[slot].nodes[node.parent].box
+    let x = (rect[0] - c.frames[slot].x).to_f32() - parent_box.x
+    let y = (rect[1] - c.frames[slot].y).to_f32() - parent_box.y
+
+    if edges.left || edges.right {
+        node_set_size(mut c.frames[slot], idx, 0, rect[2].max(1.0).to_f32())
+        c.frames[slot].nodes[idx].w_mode = .Fixed
+        c.frames[slot].nodes[idx].percent_w = 0.0
+        if absolute {
+            node_set_start(mut c.frames[slot], idx, 0, x)
+            c.frames[slot].nodes[idx].anchors.left = true
+        }
+    }
+    if edges.top || edges.bottom {
+        node_set_size(mut c.frames[slot], idx, 1, rect[3].max(1.0).to_f32())
+        c.frames[slot].nodes[idx].h_mode = .Fixed
+        c.frames[slot].nodes[idx].percent_h = 0.0
+        if absolute {
+            node_set_start(mut c.frames[slot], idx, 1, y)
+            c.frames[slot].nodes[idx].anchors.top = true
+        }
+    }
+
+    c.frames[slot].dirty = true
+    scene_changed(mut c)
+    true
+}
+
+/// Gives a node a width (axis 0) or a height (1) that the next layout keeps: one with percentages starts each
+/// layout from the sizes kept with them.
+priv fn node_set_size(mut frame: Frame, idx: u64, axis: u64, size: f32) {
+    if axis == 0 { frame.nodes[idx].w = size } else { frame.nodes[idx].h = size }
+    let at = frame.nodes[idx].percents ?? { return }
+
+    let percents = frame.percents[at]
+    let kept = size
+    if percents.inner {
+        let padding = frame.nodes[idx].padding
+        let a: u64 = if axis == 0 { 1 } else { 0 }
+        kept -= padding[a] - percents.padding_px[a] + (padding[a + 2] - percents.padding_px[a + 2])
+    }
+    if axis == 0 { frame.percents[at].w_px = kept } else { frame.percents[at].h_px = kept }
+}
+
+/// Gives an absolute node its left (axis 0) or its top (1), likewise.
+priv fn node_set_start(mut frame: Frame, idx: u64, axis: u64, start: f32) {
+    if axis == 0 { frame.nodes[idx].x = start } else { frame.nodes[idx].y = start }
+    let at = frame.nodes[idx].percents ?? { return }
+
+    let side: u64 = if axis == 0 { 3 } else { 0 }
+    frame.percents[at].inset_px[side] = start
+    frame.percents[at].inset[side] = 0.0
+}
+
+// Overlays
+
+/// Lengths in frame px: whole numbers, else one decimal.
+pub fn format_px(value: f64) -> str {
+    let tenths = (value.abs() * 10.0).round().to_u64()
+    if tenths % 10 == 0 { "${tenths / 10}" } else { "${tenths / 10}.${tenths % 10}" }
+}
+
+priv fn fill_rect(mut c: Canvas, rect: Rect, color: design.Color, radius: f32) {
+    gfx.batch_push(mut c.p.batch, gfx.Instance { radii: [radius; 4], ..flat_quad(rect, color) })
+}
+
+priv fn stroke_rect(mut c: Canvas, rect: Rect, color: design.Color) {
+    let width = c.p.pixel_ratio
+    gfx.batch_push(mut c.p.batch, ring(rect_array(rect), [0.0; 4], width, color, .Center))
+}
+
+/// One CSS px wide lines, centered on whole pixels so they stay crisp.
+priv fn hline(mut c: Canvas, x0: f32, x1: f32, y: f32, color: design.Color) {
+    let h = c.p.pixel_ratio.max(1.0)
+    fill_rect(mut c, Rect { x: x0.min(x1), y: (y - h * 0.5).round(), w: (x1 - x0).abs(), h }, color, 0.0)
+}
+
+priv fn vline(mut c: Canvas, x: f32, y0: f32, y1: f32, color: design.Color) {
+    let w = c.p.pixel_ratio.max(1.0)
+    fill_rect(mut c, Rect { x: (x - w * 0.5).round(), y: y0.min(y1), w, h: (y1 - y0).abs() }, color, 0.0)
+}
+
+/// A dashed line along an axis, only the dashes on screen: zoomed in, a frame's edge is many screens long.
+priv fn dashed(mut c: Canvas, x0: f32, y0: f32, x1: f32, y1: f32, color: design.Color) {
+    let dash = 4.0 * c.p.pixel_ratio
+    let period = dash + 3.0 * c.p.pixel_ratio
+    let device = c.device()
+    let across = y0 == y1
+    let beside = if across { y0 } else { x0 }
+    let room = if across { device.h } else { device.w }
+    if beside < -dash || beside > room + dash { return }
+
+    let low = if across { x0.min(x1) } else { y0.min(y1) }
+    let high = if across { x0.max(x1) } else { y0.max(y1) }
+    let at = low
+    if at < -period { at += ((-period - at) / period).floor() * period }
+    let end = high.min((if across { device.w } else { device.h }) + period)
+    while at < end {
+        let to = (at + dash).min(high)
+        if across { hline(mut c, at, to, y0, color) } else { vline(mut c, x0, at, to, color) }
+        at += period
+    }
+}
+
+/// A pill with a short left-to-right text, centered on (x, y) device px.
+priv fn draw_pill(mut c: Canvas, line: str, x: f32, y: f32, background: design.Color) needs { gfx.Metal, text.TextLib } {
+    if !text.font_drawable(mut c.p.text.fonts, c.ui_font) { return }
+
+    let ratio = c.p.pixel_ratio
+    let px = LABEL_PX * ratio
+    let text_w = ui_text_width(mut c, line, px)
+    let h = 16.0 * ratio
+    let pad = 4.0 * ratio
+    let left = (x - text_w * 0.5 - pad).round()
+    fill_rect(mut c, Rect { x: left, y: (y - h * 0.5).round(), w: (text_w + 2.0 * pad).round(), h }, background, 2.0 * ratio)
+    draw_ui_text(mut c, line, left + pad, (y + px * 0.36).round(), px, BADGE_TEXT)
+}
+
+priv fn draw_editor(mut c: Canvas) needs { gfx.Metal, text.TextLib } {
+    let box: Option<Span4> = .None
+    let first = ""
+    let count: u64 = 0
+    for id in c.marks.selection {
+        let span = c.id_span(id) ?? { continue }
+        if count == 0 { first = id.clone() }
+        box = .Some(if box is .Some(all) { span_union(all, span) } else { span })
+        count += 1
+    }
+    if box is .Some(span) { draw_selection(mut c, span, first, count) }
+
+    for guide in c.editor.guides.clone() {
+        let x = c.device_x(guide[0])
+        let y = c.device_y(guide[1])
+        if guide[0] == guide[2] { vline(mut c, x, y, c.device_y(guide[3]), MEASURE_COLOR) } else { hline(mut c, x, c.device_x(guide[2]), y, MEASURE_COLOR) }
+    }
+
+    let marquee = c.editor.marquee
+    if marquee.w > 0.0 || marquee.h > 0.0 {
+        let rect = array_rect(scaled(rect_array(marquee), c.p.pixel_ratio))
+        fill_rect(mut c, rect, with_alpha(SELECT_COLOR, 0.08), 0.0)
+        stroke_rect(mut c, rect, SELECT_COLOR)
+    }
+}
+
+priv fn draw_selection(mut c: Canvas, span: Span4, first: str, count: u64) needs { gfx.Metal, text.TextLib } {
+    let ratio = c.p.pixel_ratio
+    let rect = c.device_rect(span)
+    if count > 1 { stroke_rect(mut c, rect, SELECT_COLOR) }
+
+    if !c.text_edit.active {
+        // The selection's parent, dashed.
+        let parent = node_nav(mut c, first, .Parent)
+        if c.id_span(parent) is .Some(around) {
+            let box = c.device_rect(around)
+            let color = with_alpha(SELECT_COLOR, 0.7)
+            let right = box.x + box.w
+            let bottom = box.y + box.h
+            dashed(mut c, box.x, box.y, right, box.y, color)
+            dashed(mut c, box.x, bottom, right, bottom, color)
+            dashed(mut c, box.x, box.y, box.x, bottom, color)
+            dashed(mut c, right, box.y, right, bottom, color)
+        }
+        let size = "${format_px(span.x1 - span.x0)} × ${format_px(span.y1 - span.y0)}"
+        draw_pill(mut c, size, rect.x + rect.w * 0.5, rect.y + rect.h + 14.0 * ratio, SELECT_COLOR)
+    }
+
+    if c.selected_one() is .Some(ref) {
+        let points = handle_points(c.camera, node_span(c.frames[ref.frame], ref.node))
+        let side = HANDLE_PX.to_f32() * ratio
+        for corner in [0u64, 2, 4, 6] {
+            let x = (points[corner][0].to_f32() * ratio - side * 0.5).round()
+            let y = (points[corner][1].to_f32() * ratio - side * 0.5).round()
+            gfx.batch_push(mut c.p.batch, gfx.Instance {
+                rect: [x, y, side, side]
+                clip: gfx.NO_CLIP
+                color0: rgba(BADGE_TEXT)
+                color1: rgba(SELECT_COLOR)
+                params: [ratio + 1.0, ratio, 0.0, 1.0]
+                meta: [gfx.InstanceKind.Rect.code(), FILL_SOLID, 0, stroke_align_code(.Inside)]
+            })
+        }
+    }
+
+    if c.editor.measure { draw_measure(mut c, span, first) }
+}
+
+/// Alt held: red distances from the selection to the hovered node, or to the edges of the selection's parent
+/// when nothing else is hovered.
+priv fn draw_measure(mut c: Canvas, selected: Span4, first: str) needs { gfx.Metal, text.TextLib } {
+    let target = ""
+    if c.marks.hover.len() == 1 && !c.marks.selected.contains(c.marks.hover[0]) { target = c.marks.hover[0].clone() }
+    if target.is_empty() { target = node_nav(mut c, first, .Parent) }
+    let to = c.id_span(target) ?? { return }
+    stroke_rect(mut c, c.device_rect(to), MEASURE_COLOR)
+
+    for axis in 0..2u64 {
+        let along = if axis == 0 { [selected.x0, selected.x1, to.x0, to.x1] } else { [selected.y0, selected.y1, to.y0, to.y1] }
+        let across = if axis == 0 { [selected.y0, selected.y1, to.y0, to.y1] } else { [selected.x0, selected.x1, to.x0, to.x1] }
+        // Lines run through the middle of the shared span, else through the selection's middle.
+        let low = across[0].max(across[2])
+        let high = across[1].min(across[3])
+        let shared = low < high
+        let mid = if shared { (low + high) * 0.5 } else { (across[0] + across[1]) * 0.5 }
+
+        if along[3] <= along[0] {
+            draw_gap(mut c, axis, along[3], along[0], mid, to)
+        } else if along[2] >= along[1] {
+            draw_gap(mut c, axis, along[1], along[2], mid, to)
+        } else if shared {
+            draw_gap(mut c, axis, along[0], along[2], mid, to)
+            draw_gap(mut c, axis, along[1], along[3], mid, to)
+        }
+    }
+}
+
+/// A measured gap along an axis, at `at` across it.
+priv fn draw_gap(mut c: Canvas, axis: u64, from: f64, end: f64, at: f64, to: Span4) needs { gfx.Metal, text.TextLib } {
+    if (end - from).abs() < MIN_MEASURED_GAP { return }
+
+    let across = axis == 0
+    let line = if across { c.device_y(at) } else { c.device_x(at) }
+    let a = if across { c.device_x(from) } else { c.device_y(from) }
+    let b = if across { c.device_x(end) } else { c.device_y(end) }
+    if across { hline(mut c, a, b, line, MEASURE_COLOR) } else { vline(mut c, line, a, b, MEASURE_COLOR) }
+
+    // The target does not reach the line: a dashed extension of its edge does.
+    let sides = if across { [to.x0, to.x1, to.y0, to.y1] } else { [to.y0, to.y1, to.x0, to.x1] }
+    let edge = if (from - sides[1]).abs() < SAME_POSITION || (from - sides[0]).abs() < SAME_POSITION { a } else { b }
+    if across {
+        if at < sides[2] { dashed(mut c, edge, line, edge, c.device_y(sides[2]), MEASURE_COLOR) }
+        if at > sides[3] { dashed(mut c, edge, c.device_y(sides[3]), edge, line, MEASURE_COLOR) }
+    } else {
+        if at < sides[2] { dashed(mut c, line, edge, c.device_x(sides[2]), edge, MEASURE_COLOR) }
+        if at > sides[3] { dashed(mut c, c.device_x(sides[3]), edge, line, edge, MEASURE_COLOR) }
+    }
+
+    let middle = (a + b) * 0.5
+    let label = format_px(end - from)
+    if across { draw_pill(mut c, label, middle, line, MEASURE_COLOR) } else { draw_pill(mut c, label, line, middle, MEASURE_COLOR) }
+}

@@ -1,0 +1,413 @@
+namespace gfx
+
+// The scenes of the golden fixtures, drawn here and compared with what dui drew. Keep both the same.
+
+priv const SIZE: u64 = 64
+priv const RED: [u8; 4] = [230, 40, 30, 255]
+priv const GREEN: [u8; 4] = [30, 180, 70, 255]
+priv const BLUE: [u8; 4] = [40, 80, 220, 160]
+priv const WHITE: [u8; 4] = [255, 255, 255, 255]
+priv const CLEAR: [u8; 4] = [0, 0, 0, 0]
+
+priv fn solid(rect: [f32; 4], color: [u8; 4], radii: [f32; 4]) -> Instance {
+    Instance {
+        rect
+        radii
+        clip: NO_CLIP
+        color0: color
+        params: [1.0, 0.0, 0.0, 1.0]
+        meta: [InstanceKind.Rect.code(), InstanceFill.Solid.code(), 0, 0]
+    }
+}
+
+priv fn composite(mut batch: Batch, texture: u32, rect: [f32; 4], sigma: f32, axis: f32, opacity: f32) {
+    let slot = batch_slot(mut batch, texture)
+    batch_push(mut batch, Instance {
+        rect
+        clip: NO_CLIP
+        uv: [0.0, 0.0, rect[2], rect[3]]
+        color0: WHITE
+        params: [0.0, sigma, axis, opacity]
+        meta: [InstanceKind.Layer.code(), 0, slot, 0]
+    })
+}
+
+priv fn square(r: f32) -> [f32; 4] { [r, r, r, r] }
+
+priv struct Scene { r: Renderer, batch: Batch, target: u32 }
+
+priv fn scene_begin(size: u64) -> Scene needs { Metal } {
+    let r = offscreen_init() ?? Renderer {}
+    assert r.device != 0
+    let target = target_create(mut r, size, size)
+    offscreen_frame(mut r)
+    Scene { r: move r, batch: Batch {}, target }
+}
+
+/// Compares every channel with dui's picture.
+priv fn scene_end(move s: Scene, name: str) needs { Metal, std.sys.Fs } fails { std.sys.IoError } {
+    let pixels: Vec<u8> = []
+    let size = texture_read(mut s.r, s.target, mut pixels)
+    offscreen_destroy(move s.r)
+    assert size == .Some([SIZE, SIZE])
+
+    let expected = std.sys.Fs.read_regular_bounded("gpu/testdata/${name}.rgba", 1 << 20)?
+    let actual = std.bytes.Bytes.from_vec(move pixels)
+    let off: u64 = 0
+    let worst: u32 = 0
+    for i in 0..actual.len() {
+        let a = actual.byte(i).to_u32()
+        let b = expected.byte(i).to_u32()
+        if a != b { off += 1 }
+        worst = std.num.max(worst, if a > b { a - b } else { b - a })
+    }
+    assert expected.len() == actual.len()
+    assert [off, worst.to_u64()] == [0u64, 0]
+}
+
+test "a solid box" {
+    provide { std.sys.Host, Metal } {
+        let s = scene_begin(SIZE)
+        batch_push(mut s.batch, solid([8.5, 8.0, 30.0, 20.25], RED, square(0.0)))
+        batch_push(mut s.batch, solid([20.0, 40.0, 40.0, 16.0], GREEN, square(0.0)))
+        draw_batch(mut s.r, mut s.batch, s.target, .{ clear: .Some(CLEAR) })
+        scene_end(move s, "box")?
+    }
+}
+
+test "rounded and elliptical corners" {
+    provide { std.sys.Host, Metal } {
+        let s = scene_begin(SIZE)
+        batch_push(mut s.batch, solid([4.0, 4.0, 40.0, 30.0], RED, [0.0, 6.0, 12.0, 15.0]))
+        let ellipse = solid([30.0, 30.0, 30.0, 30.0], BLUE, [15.0, 4.0, 10.0, 2.0])
+        ellipse.radii_y = [8.0, 12.0, 3.0, 9.0]
+        batch_push(mut s.batch, ellipse)
+        draw_batch(mut s.r, mut s.batch, s.target, .{ clear: .Some(WHITE) })
+        scene_end(move s, "rounded")?
+    }
+}
+
+test "strokes, on each side of the edge and one per side" {
+    provide { std.sys.Host, Metal } {
+        let s = scene_begin(SIZE)
+        for align in [StrokeAlign.Inside, StrokeAlign.Center, StrokeAlign.Outside] {
+            let ring = solid([6.0 + align.code().to_f32() * 19.0, 8.0, 14.0, 18.0], GREEN, square(4.0))
+            ring.color1 = RED
+            ring.params = [4.0, 3.0, 0.0, 1.0]
+            ring.meta[3] = align.code()
+            batch_push(mut s.batch, ring)
+        }
+        let sides = solid([8.0, 36.0, 48.0, 22.0], WHITE, square(6.0))
+        sides.color1 = BLUE
+        sides.params[1] = 1.0
+        sides.uv = [1.0, 4.0, 6.0, 2.0]
+        sides.meta[3] = StrokeAlign.Sides.code()
+        batch_push(mut s.batch, sides)
+        draw_batch(mut s.r, mut s.batch, s.target, .{ clear: .Some(CLEAR) })
+        scene_end(move s, "stroke")?
+    }
+}
+
+test "a rounded clip, and one in device pixels" {
+    provide { std.sys.Host, Metal } {
+        let s = scene_begin(SIZE)
+        let inside = solid([0.0, 0.0, 64.0, 64.0], RED, square(0.0))
+        inside.clip = [10.5, 6.0, 30.0, 40.0]
+        inside.clip_radii = [12.0, 0.0, 5.0, 9.0]
+        inside.clip_radii_y = [6.0, 0.0, 5.0, 0.0]
+        batch_push(mut s.batch, inside)
+        s.batch.space.outer = [30.0, 30.0, 20.5, 25.0]
+        batch_push(mut s.batch, solid([0.0, 0.0, 64.0, 64.0], BLUE, square(0.0)))
+        draw_batch(mut s.r, mut s.batch, s.target, .{ clear: .Some(WHITE) })
+        scene_end(move s, "clip")?
+    }
+}
+
+test "translucent colors blend" {
+    provide { std.sys.Host, Metal } {
+        let s = scene_begin(SIZE)
+        batch_push(mut s.batch, solid([6.0, 6.0, 36.0, 36.0], [230, 40, 30, 128], square(0.0)))
+        batch_push(mut s.batch, solid([22.0, 22.0, 36.0, 36.0], [30, 180, 70, 90], square(0.0)))
+        let faint = solid([14.0, 30.0, 40.0, 10.0], BLUE, square(0.0))
+        faint.params[3] = 0.35
+        batch_push(mut s.batch, faint)
+        draw_batch(mut s.r, mut s.batch, s.target, .{ clear: .Some([60, 60, 60, 120]) })
+        scene_end(move s, "blend")?
+    }
+}
+
+test "a gradient from a ramp of the caller's" {
+    provide { std.sys.Host, Metal } {
+        let s = scene_begin(SIZE)
+        let ramp = texture_create(mut s.r, 256, 1024, .Rgba8)
+        let row: Vec<u8> = []
+        for i in 0..256u64 { row.append_copy([i.to_u8(), (255 - i).to_u8(), 40, 255]) }
+        texture_upload(mut s.r, ramp, 0, 3, 256, 1, row)
+        let filled = solid([4.0, 4.0, 56.0, 56.0], WHITE, square(10.0))
+        filled.uv = [0.0, 0.0, 56.0, 30.0]
+        filled.meta[1] = InstanceFill.Gradient.code()
+        filled.extra[0] = 3
+        batch_push(mut s.batch, filled)
+        draw_batch(mut s.r, mut s.batch, s.target, .{ clear: .Some(CLEAR), own: PassOwn { ramp } })
+        scene_end(move s, "gradient")?
+    }
+}
+
+test "a shadow" {
+    provide { std.sys.Host, Metal } {
+        let s = scene_begin(SIZE)
+        batch_push(mut s.batch, Instance {
+            rect: [16.0, 18.0, 32.0, 28.0]
+            radii: square(6.0)
+            clip: NO_CLIP
+            uv: [16.0, 14.0, 32.0, 28.0]
+            color0: [0, 0, 0, 200]
+            params: [13.0, 0.0, 4.0, 1.0]
+            meta: [InstanceKind.Shadow.code(), 0, 0, 0]
+        })
+        draw_batch(mut s.r, mut s.batch, s.target, .{ clear: .Some(WHITE) })
+        scene_end(move s, "shadow")?
+    }
+}
+
+test "a rotated space" {
+    provide { std.sys.Host, Metal } {
+        let s = scene_begin(SIZE)
+        s.batch.space = Space {
+            xform: [0.8, 0.6, -0.6, 0.8]
+            clip_xform: [0.8, -0.6, 0.6, 0.8]
+            outer: [0.0, 0.0, 60.0, 50.0]
+            shift: [30.0, -8.0]
+        }
+        assert batch_rotated(s.batch)
+        let turned = solid([4.0, 4.0, 36.0, 24.0], RED, square(5.0))
+        turned.clip = [4.0, 8.0, 30.0, 40.0]
+        batch_push(mut s.batch, turned)
+        draw_batch(mut s.r, mut s.batch, s.target, .{ clear: .Some(CLEAR) })
+        scene_end(move s, "rotated")?
+    }
+}
+
+/// Two shapes that overlap, faded as one, with a layer blurred in both axes inside.
+priv fn layer_scene(mut s: Scene) needs { Metal } {
+    let outer = layer_texture(mut s.r, 0, 48, 48)
+    let first = layer_texture(mut s.r, 1, 40, 40)
+    let second = layer_texture(mut s.r, 2, 40, 40)
+    let small: [f32; 4] = [16.0, 16.0, 40.0, 40.0]
+    let big: [f32; 4] = [8.0, 8.0, 48.0, 48.0]
+    batch_push(mut s.batch, solid([0.0, 28.0, 64.0, 8.0], GREEN, square(0.0)))
+    batch_layer(mut s.batch, 1, .{ rect: big })
+    batch_push(mut s.batch, solid([10.0, 10.0, 28.0, 28.0], RED, square(0.0)))
+    batch_push(mut s.batch, solid([24.0, 24.0, 28.0, 28.0], [40, 80, 220, 255], square(8.0)))
+    s.batch.reach = 9.0
+    batch_layer(mut s.batch, 2, .{ rect: small })
+    batch_push(mut s.batch, solid([28.0, 28.0, 12.0, 12.0], WHITE, square(0.0)))
+    batch_layer(mut s.batch, -1, .{})
+    batch_layer(mut s.batch, 3, .{ rect: small })
+    composite(mut s.batch, first, small, 3.0, 1.0, 1.0)
+    batch_layer(mut s.batch, -1, .{})
+    composite(mut s.batch, second, small, 3.0, 2.0, 1.0)
+    batch_layer(mut s.batch, -1, .{})
+    composite(mut s.batch, outer, big, 0.0, 0.0, 0.5)
+}
+
+test "an opacity layer, with a blurred one inside" {
+    provide { std.sys.Host, Metal } {
+        let s = scene_begin(SIZE)
+        layer_scene(mut s)
+        draw_batch(mut s.r, mut s.batch, s.target, .{ clear: .Some(WHITE) })
+        scene_end(move s, "layer")?
+    }
+}
+
+test "layers draw only what a scissor shows" {
+    provide { std.sys.Host, Metal } {
+        let s = scene_begin(SIZE)
+        layer_scene(mut s)
+        batch_close(mut s.batch)
+        let buffer = GpuBuffer {}
+        buffer_write(mut s.r, mut buffer, s.batch.instances)
+        assert pass_begin(mut s.r, s.target, .{ clear: .Some(WHITE) })
+        assert pass_scissor(mut s.r, [12.0, 20.0, 30.0, 25.0])
+        draw_buffer(mut s.r, buffer, CAMERA_NONE, s.batch.commands)
+        pass_end(mut s.r)
+        scene_end(move s, "layer_scissor")?
+    }
+}
+
+test "a blurred backdrop, partly outside the target" {
+    provide { std.sys.Host, Metal } {
+        let s = scene_begin(SIZE)
+        let under = layer_texture(mut s.r, 0, 40, 40)
+        batch_push(mut s.batch, solid([0.0, 0.0, 20.0, 64.0], RED, square(0.0)))
+        batch_push(mut s.batch, solid([34.0, 10.0, 10.0, 40.0], GREEN, square(5.0)))
+        batch_backdrop(mut s.batch, 0, [-6.0, 20.0, 40.0, 30.0])
+        composite(mut s.batch, under, [-6.0, 20.0, 40.0, 30.0], 4.0, 1.0, 1.0)
+        draw_batch(mut s.r, mut s.batch, s.target, .{ clear: .Some(WHITE) })
+        scene_end(move s, "backdrop")?
+    }
+}
+
+priv fn checker(w: u64, h: u64) -> Vec<u8> {
+    let pixels: Vec<u8> = []
+    for y in 0..h {
+        for x in 0..w { pixels.append_copy([(x * 30).to_u8(), (y * 30).to_u8(), ((x + y) % 2 * 200).to_u8(), 255]) }
+    }
+    move pixels
+}
+
+priv fn image(mut batch: Batch, texture: u32, rect: [f32; 4]) {
+    let drawn = solid(rect, WHITE, square(4.0))
+    drawn.uv = [0.0, 0.0, 1.0, 1.0]
+    drawn.meta[1] = InstanceFill.Image.code()
+    drawn.meta[2] = batch_slot(mut batch, texture)
+    batch_push(mut batch, drawn)
+}
+
+test "an uploaded texture, scaled and 1:1" {
+    provide { std.sys.Host, Metal } {
+        let s = scene_begin(SIZE)
+        let texture = texture_create(mut s.r, 8, 8, .Rgba8)
+        texture_upload(mut s.r, texture, 0, 0, 8, 8, checker(8, 8))
+        texture_upload(mut s.r, texture, 2, 3, 2, 1, [255, 0, 0, 255, 0, 0, 128, 128])
+        image(mut s.batch, texture, [4.0, 4.0, 40.0, 40.0])
+        image(mut s.batch, texture, [50.0, 50.0, 8.0, 8.0])
+        draw_batch(mut s.r, mut s.batch, s.target, .{ clear: .Some(CLEAR) })
+        scene_end(move s, "upload")?
+    }
+}
+
+test "a glyph from an uploaded R8 texture" {
+    provide { std.sys.Host, Metal } {
+        let s = scene_begin(SIZE)
+        let texture = texture_create(mut s.r, 7, 5, .R8)
+        let cover: Vec<u8> = []
+        for i in 0..35u64 { cover.push((i * 7).to_u8()) }
+        texture_upload(mut s.r, texture, 0, 0, 7, 5, cover)
+        let glyph = solid([6.0, 10.0, 49.0, 35.0], [20, 20, 90, 255], square(0.0))
+        glyph.uv = [0.0, 0.0, 1.0, 1.0]
+        glyph.meta = [InstanceKind.Glyph.code(), 0, batch_slot(mut s.batch, texture), 0]
+        batch_push(mut s.batch, glyph)
+        draw_batch(mut s.r, mut s.batch, s.target, .{ clear: .Some(WHITE) })
+        scene_end(move s, "upload_r8")?
+    }
+}
+
+test "a target drawn in another" {
+    provide { std.sys.Host, Metal } {
+        let s = scene_begin(SIZE)
+        let inner = target_create(mut s.r, 32, 32)
+        batch_push(mut s.batch, solid([2.0, 2.0, 28.0, 28.0], BLUE, square(9.0)))
+        draw_batch(mut s.r, mut s.batch, inner, .{ clear: .Some(CLEAR) })
+        batch_begin(mut s.batch)
+        record_begin(mut s.r, mut s.batch)
+        push_texture(mut s.r, inner, [5.0, 5.0, 40.0, 50.0], [0.0, 0.0, 1.0, 1.0], 6.0, 0.8, [0.0, 0.0, 40.0, 64.0])
+        record_end(mut s.r, mut s.batch)
+        draw_batch(mut s.r, mut s.batch, s.target, .{ clear: .Some(WHITE) })
+        scene_end(move s, "recorded")?
+    }
+}
+
+test "a kept buffer, with two cameras" {
+    provide { std.sys.Host, Metal } {
+        let s = scene_begin(SIZE)
+        let buffer = GpuBuffer {}
+        batch_push(mut s.batch, solid([0.0, 0.0, 10.0, 10.0], RED, square(3.0)))
+        batch_push(mut s.batch, solid([12.0, 4.0, 10.0, 10.0], GREEN, square(0.0)))
+        batch_close(mut s.batch)
+        buffer_write(mut s.r, mut buffer, s.batch.instances)
+        assert pass_begin(mut s.r, s.target, .{ clear: .Some(WHITE) })
+        draw_buffer(mut s.r, buffer, Camera { scale: 1.0, offset: [3.0, 3.0] }, s.batch.commands)
+        draw_buffer(mut s.r, buffer, Camera { scale: 2.5, offset: [4.0, 24.5] }, s.batch.commands)
+        pass_end(mut s.r)
+        scene_end(move s, "kept")?
+    }
+}
+
+test "replacing instead of blending, inside a scissor" {
+    provide { std.sys.Host, Metal } {
+        let s = scene_begin(SIZE)
+        batch_push(mut s.batch, solid([0.0, 0.0, 64.0, 40.0], RED, square(0.0)))
+        batch_push(mut s.batch, solid([10.0, 10.0, 30.0, 44.0], BLUE, square(0.0)))
+        batch_close(mut s.batch)
+        let buffer = GpuBuffer {}
+        buffer_write(mut s.r, mut buffer, s.batch.instances)
+        assert pass_begin(mut s.r, s.target, .{ clear: .Some(GREEN), buffer: buffer.handle })
+        assert pass_scissor(mut s.r, [4.0, 4.0, 50.0, 46.0])
+        pass_replace(mut s.r, true)
+        draw_commands(mut s.r, s.batch.commands)
+        pass_replace(mut s.r, false)
+        assert pass_scissor(mut s.r, [30.0, 0.0, 100.0, 100.0])
+        draw_commands(mut s.r, s.batch.commands)
+        pass_end(mut s.r)
+        scene_end(move s, "replace")?
+    }
+}
+
+test "1:1 copies, in a batch and in a pass" {
+    provide { std.sys.Host, Metal } {
+        let s = scene_begin(SIZE)
+        let inner = target_create(mut s.r, 24, 24)
+        batch_push(mut s.batch, solid([0.0, 0.0, 24.0, 24.0], BLUE, square(7.0)))
+        draw_batch(mut s.r, mut s.batch, inner, .{ clear: .Some(CLEAR) })
+        batch_begin(mut s.batch)
+        batch_push(mut s.batch, solid([0.0, 20.0, 64.0, 20.0], GREEN, square(0.0)))
+        batch_copy(mut s.batch, inner, [30.0, 10.0, 24.0, 24.0], [0.0, 0.0, 50.0, 30.0], 0.6)
+        draw_batch(mut s.r, mut s.batch, s.target, .{ clear: .Some(WHITE) })
+        assert pass_begin(mut s.r, s.target, .{})
+        pass_copy(mut s.r, inner, [-4.0, 36.0], [0.0, 0.0, 64.0, 64.0], 1.0)
+        pass_end(mut s.r)
+        scene_end(move s, "copies")?
+    }
+}
+
+test "a paint record in the bands storage" {
+    provide { std.sys.Host, Metal } {
+        let s = scene_begin(SIZE)
+        let words: [u32; 25] = [
+            2 | 3 << 16, float_bits(48.0), float_bits(48.0), 0, 0, 0, 0,
+            float_bits(1.0), 0, 0, float_bits(1.0), 0, 0,
+            0, 0, float_bits(1.0 / 48.0), 0, 0, 0,
+            0, 0xff2010e0, float_bits(0.4), 0xff20c040, float_bits(1.0), 0x80f04020,
+        ]
+        let record = std.bytes.Bytes.new()
+        for word in words { record.push_u32_le(word) }
+        let bands = Storage {}
+        storage_upload(mut s.r, mut bands, 16, record.view_of(), 512)
+        let painted = solid([8.0, 8.0, 48.0, 48.0], [4, 0, 0, 0], square(8.0))
+        painted.meta[1] = InstanceFill.Paint.code()
+        batch_push(mut s.batch, painted)
+        draw_batch(mut s.r, mut s.batch, s.target, .{ clear: .Some(CLEAR), own: PassOwn { bands } })
+        scene_end(move s, "paint")?
+    }
+}
+
+priv fn float_bits(v: f32) -> u32 { std.f32.to_bits(v) }
+
+test "a layer that grows in a frame, and a target of another size" {
+    provide { std.sys.Host, Metal } {
+        let s = scene_begin(24)
+        let texture = layer_texture(mut s.r, 5, 10, 10)
+        batch_layer(mut s.batch, 6, .{ rect: [2.0, 2.0, 10.0, 10.0] })
+        batch_push(mut s.batch, solid([2.0, 2.0, 10.0, 10.0], RED, square(3.0)))
+        batch_layer(mut s.batch, -1, .{})
+        composite(mut s.batch, texture, [2.0, 2.0, 10.0, 10.0], 0.0, 0.0, 0.7)
+        draw_batch(mut s.r, mut s.batch, s.target, .{ clear: .Some(WHITE) })
+
+        let small = s.target
+        s.target = target_create(mut s.r, SIZE, SIZE)
+        let gen = texture_gen(s.r, texture)
+        assert layer_texture(mut s.r, 5, 300, 300) == texture
+        assert texture_gen(s.r, texture) == gen + 1
+        assert texture_size(s.r, texture) == [512, 512]
+        batch_begin(mut s.batch)
+        batch_layer(mut s.batch, 6, .{ rect: [0.0, 0.0, 300.0, 300.0] })
+        batch_push(mut s.batch, solid([6.0, 6.0, 280.0, 40.0], GREEN, square(12.0)))
+        batch_layer(mut s.batch, -1, .{})
+        composite(mut s.batch, texture, [0.0, 0.0, 300.0, 300.0], 0.0, 0.0, 0.7)
+        batch_copy(mut s.batch, small, [38.0, 38.0, 24.0, 24.0], [0.0, 0.0, 64.0, 64.0], 1.0)
+        draw_batch(mut s.r, mut s.batch, s.target, .{ clear: .Some(CLEAR) })
+        texture_destroy(mut s.r, small)
+        scene_end(move s, "resize")?
+    }
+}

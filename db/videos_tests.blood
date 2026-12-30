@@ -1,0 +1,76 @@
+namespace db
+
+priv const CLIP: str = r#"<div><video src="/a &amp; b/c.mp4" poster="image:x"></video></div>"#
+
+priv const CLIP_PATH: str = "/a & b/c.mp4"
+
+test "video paths" {
+    let rest = r#"<video style="width: 10px" muted src='/two.mov' ></video><video src="/two.mov"></video><video poster="/p.png"><source type="video/mp4" src="/three.mp4"></video><video></video><img src="/no.png"><videos src="/no.mp4"><p>&lt;video src="/no.mp4"</p>"#
+    let html = "${CLIP}${rest}"
+    assert video_paths(html) == [CLIP_PATH, "/two.mov", "/three.mp4"]
+
+    let tags = video_tags(html)
+    assert tags.len() == 5
+    let .Some(poster) = tags[3].poster else { assert false; return }
+    assert html[poster.start..poster.end] == "/p.png"
+    assert tags[1].poster is .None
+}
+
+priv fn still_length(mut c: Conn, path: str) -> i64 needs { Sql } fails { Error } {
+    try { video_still(mut c, path)?.len().to_i64() } catch { Error.NoRows => -1, _ => ? }
+}
+
+test "video goes with its last use" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_at(":memory:")?
+        defer close(move c)?
+        let (_, page) = project_create(mut c, "p")?
+        let one = frame_insert(mut c, page, "F", 0.0, 0.0)?
+        let two = frame_insert(mut c, page, "G", 0.0, 0.0)?
+        let file = VideoFile { bookmark: [1, 2], size: 10, modified: 20 }
+        video_hold(mut c, CLIP_PATH, file, [1, 2, 3])?
+        let _ = frame_write(mut c, one, CLIP)?
+        let _ = frame_write(mut c, two, "<p>x</p>${CLIP}")?
+        videos_loose_clear(mut c, [])?
+
+        let known = video_file(mut c, CLIP_PATH)?
+        assert known.bookmark.len() == 2
+        assert known.modified == 20
+
+        // A new version of the file is one for all its frames.
+        video_hold(mut c, CLIP_PATH, file, [1, 2, 3, 4])?
+        videos_loose_clear(mut c, [])?
+        assert still_length(mut c, CLIP_PATH)? == 4
+
+        frame_delete(mut c, one.id)?
+        videos_loose_clear(mut c, [])?
+        assert still_length(mut c, CLIP_PATH)? == 4
+
+        // Let go, undo may still bring it back, until its history goes.
+        let _ = frame_write(mut c, two, "<p>x</p>")?
+        let _ = frame_write(mut c, two, CLIP)?
+        videos_loose_clear(mut c, [])?
+        assert still_length(mut c, CLIP_PATH)? == 4
+
+        let _ = frame_write(mut c, two, "<p>x</p>")?
+        videos_loose_clear(mut c, [])?
+        assert still_length(mut c, CLIP_PATH)? == -1
+    }
+}
+
+test "rollback keeps videos" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_at(":memory:")?
+        defer close(move c)?
+        let (_, page) = project_create(mut c, "p")?
+        let frame = frame_insert(mut c, page, "F", 0.0, 0.0)?
+        video_hold(mut c, CLIP_PATH, VideoFile { bookmark: [1] }, [1, 2, 3])?
+        let _ = frame_write(mut c, frame, CLIP)?
+        videos_loose_clear(mut c, [])?
+
+        begin(mut c)?
+        frame_delete(mut c, frame.id)?
+        rollback(mut c)?
+        assert still_length(mut c, CLIP_PATH)? == 3
+    }
+}

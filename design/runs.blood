@@ -1,0 +1,282 @@
+namespace design
+
+// The content of a text: runs of characters with the style each inherits, turned into the text's
+// own format and its spans.
+
+/// A piece of text with the style it inherits.
+pub struct Run {
+    pub text: str
+    pub inherited: Inherited
+    /// a <br>
+    pub hard: bool = false
+    /// an atomic inline, which the text holds as a child
+    pub atom: Option<Box<Node>> = .None
+    /// 1 + the inline box of the text it is in, 0 for none
+    pub box: i64 = 0
+}
+
+pub fn preserves_space(white_space: str) -> bool { white_space is "pre" | "pre-wrap" | "break-spaces" }
+
+/// Whether line breaks show under a white-space instead of collapsing.
+pub fn breaks_show(white_space: str) -> bool { preserves_space(white_space) || white_space == "pre-line" }
+
+pub fn plain_text(text: TextNode) -> str {
+    if text.spans.len() == 0 { return text.text.clone() }
+    let out = ""
+    for span in text.spans { out.push(span.text) }
+    out
+}
+
+/// Whether the text of all the runs stays on one line.
+pub fn runs_nowrap(runs: [Run]) -> bool {
+    let nowrap = false
+    for run in runs {
+        if run.atom.is_none() && trim_css(run.text).is_empty() { continue }
+        if !run.inherited.nowrap { return false }
+        nowrap = true
+    }
+    nowrap
+}
+
+pub fn trim_css(s: view str) -> view str {
+    let b: [u8] = s
+    let start: u64 = 0
+    let end = b.len()
+    while start < end && css_is_space(b[start]) { start += 1 }
+    while end > start && css_is_space(b[end - 1]) { end -= 1 }
+    trim_in(s, start, end)
+}
+
+/// Gives a text its content, collapsing white space like CSS. The atomic inlines go to `atoms`.
+pub fn set_runs(mut text: TextNode, mut atoms: Vec<Node>, move runs: Vec<Run>) {
+    let keeps_end = if runs.len() == 0 { false } else { preserves_space(runs[runs.len() - 1].inherited.white_space) }
+    let spans: Vec<Span> = Vec.with_capacity(runs.len())
+    let ranges: Vec<(u64, u64)> = []
+    let content: Vec<u8> = []
+    let after_space = true
+    atoms.clear()
+
+    for run in move runs {
+        let Run { text: written, inherited, hard, atom, box } = move run
+        if hard {
+            trim_last_span(mut content, mut ranges)
+            after_space = true
+        }
+        let start = content.len()
+        if atom.is_some() {
+            content.push_str(OBJECT_STRING)
+            after_space = false
+            match move atom {
+                .Some(node) => atoms.push(node.take())
+                .None => {}
+            }
+        } else if hard {
+            content.push_str(written)
+        } else {
+            let shown = if written.contains(OBJECT_STRING) { written.replace(OBJECT_STRING, "") } else { move written }
+            // The node's own transform is kept as a property; a part that differs is baked in.
+            if inherited.transform != text.transform {
+                let part: Vec<u8> = []
+                collapse_space(mut part, shown, inherited.white_space, mut after_space)
+                content.push_str(apply_transform(utf8_str(part), inherited.transform))
+            } else {
+                collapse_space(mut content, shown, inherited.white_space, mut after_space)
+            }
+        }
+        if content.len() == start { continue }
+
+        let span = run_span(text, inherited)
+        span.box = box
+        let count = spans.len()
+        if count > 0 {
+            if same_format(spans[count - 1], span) {
+                ranges[count - 1].1 = content.len()
+                continue
+            }
+        }
+        spans.push(move span)
+        ranges.push((start, content.len()))
+    }
+    if !keeps_end { trim_last_span(mut content, mut ranges) }
+
+    text.text = ""
+    text.spans = []
+    text.folded = .None
+    let all = utf8_str(content)
+    let kept: Vec<Span> = Vec.with_capacity(spans.len())
+    let i: u64 = 0
+    for span in move spans {
+        let range = ranges[i]
+        i += 1
+        if range.0 == range.1 { continue }
+        span.text = all[range.0..range.1].clone()
+        kept.push(move span)
+    }
+    if kept.len() == 0 { return }
+
+    // Formatting shared by all of the text belongs to the node, as Paper does, except what the node
+    // cannot take: a vertical-align keyword, and a font size or line height, which would set the
+    // line's strut.
+    let shared = kept[0].clone()
+    let keep_spans = shared.align.is_some() || shared.font_size.is_some() || shared.line_height.is_some() || shared.box != 0
+    for span in kept { if !same_format(shared, span) { keep_spans = true } }
+    if keep_spans {
+        text.spans = move kept
+        return
+    }
+
+    shared.text = ""
+    let plain = Span {}
+    if shared != plain { text.folded = .Some(Box.new(FoldedFormat { base: text.typography.clone(), span: shared.clone() })) }
+    apply_span_format(mut text, shared)
+    text.text = move all
+}
+
+pub fn utf8_str(bytes: Vec<u8>) -> str { bytes.to_str() ?? std.text.from_utf8_lossy(bytes) }
+
+/// Drops the spaces that end the text, which belong to its last span.
+priv fn trim_last_span(mut content: Vec<u8>, mut ranges: Vec<(u64, u64)>) {
+    if ranges.len() == 0 { return }
+    let last = ranges.len() - 1
+    let end = content.len()
+    while end > ranges[last].0 && content[end - 1] == ' ' { end -= 1 }
+    content.truncate(end)
+    ranges[last].1 = end
+}
+
+/// The format of a run of text inheriting `inherited`.
+pub fn run_span(text: TextNode, inherited: Inherited) -> Span {
+    let span = span_for("", inherited_typography(inherited), text.typography)
+    if inherited.shift != 0.0 { span.shift = .Some(round2(inherited.shift)) }
+    span.align = inherited.align
+    if inherited.link != text.link { span.link = inherited.link.clone() }
+    span
+}
+
+/// Moves a span's formatting onto the text, which then owns it.
+pub fn apply_span_format(mut text: TextNode, span: Span) {
+    if span.font_family is .Some(value) { text.typography.font_family = value.clone(); text.own = with_prop(text.own, .FontFamily) }
+    if span.font_weight is .Some(value) { text.typography.font_weight = value; text.own = with_prop(text.own, .FontWeight) }
+    if span.italic is .Some(value) { text.typography.italic = value; text.own = with_prop(text.own, .Italic) }
+    if span.color is .Some(value) { text.typography.color = value; text.own = with_prop(text.own, .Color) }
+    if span.decoration is .Some(value) { text.typography.decoration = value; text.own = with_prop(text.own, .Decoration) }
+    if span.font_features is .Some(value) { text.typography.font_features = value.clone(); text.own = with_prop(text.own, .FontFeatures) }
+    if span.font_size is .Some(value) { text.typography.font_size = value; text.own = with_prop(text.own, .FontSize) }
+    if span.letter_spacing is .Some(value) { text.typography.letter_spacing = value; text.own = with_prop(text.own, .LetterSpacing) }
+    if span.word_spacing is .Some(value) { text.typography.word_spacing = value; text.own = with_prop(text.own, .WordSpacing) }
+    if span.shadows is .Some(value) { text.typography.shadows = value; text.own = with_prop(text.own, .Shadows) }
+    if span.stroke is .Some(value) { text.typography.stroke = value; text.own = with_prop(text.own, .Stroke) }
+    if span.weight_axis is .Some(value) { text.typography.weight_axis = value; text.own = with_prop(text.own, .WeightAxis) }
+}
+
+/// Text styled as `typography` inside a text styled as `base`.
+pub fn span_for(text: str, typography: Typography, base: Typography) -> Span {
+    let span = Span { text: text.clone() }
+    if typography.font_family != base.font_family { span.font_family = .Some(typography.font_family.clone()) }
+    if typography.font_weight != base.font_weight { span.font_weight = .Some(typography.font_weight) }
+    if typography.italic != base.italic { span.italic = .Some(typography.italic) }
+    if typography.color != base.color { span.color = .Some(typography.color) }
+    if typography.decoration != base.decoration { span.decoration = .Some(typography.decoration) }
+    if typography.font_features != base.font_features { span.font_features = .Some(typography.font_features.clone()) }
+    if typography.font_size != base.font_size { span.font_size = .Some(typography.font_size) }
+    if typography.letter_spacing != base.letter_spacing { span.letter_spacing = .Some(typography.letter_spacing) }
+    if typography.word_spacing != base.word_spacing { span.word_spacing = .Some(typography.word_spacing) }
+    if typography.shadows != base.shadows { span.shadows = .Some(typography.shadows) }
+    if typography.stroke != base.stroke { span.stroke = .Some(typography.stroke) }
+    if typography.weight_axis != base.weight_axis { span.weight_axis = .Some(typography.weight_axis) }
+    let line_height = line_height_of(typography)
+    if line_height != line_height_of(base) { span.line_height = .Some(line_height) }
+    span
+}
+
+/// A typography's line height as it was written, which a span of another size inherits.
+pub fn line_height_of(typography: Typography) -> LineHeight {
+    if typography.line_height == 0.0 || !typography.line_height_px { return LineHeight { value: round4(typography.line_height) } }
+    LineHeight { value: round2(typography.line_height * typography.font_size), px: true }
+}
+
+/// Whether two spans differ only in their text.
+pub fn same_format(a: Span, b: Span) -> bool {
+    a.font_family == b.font_family && a.font_weight == b.font_weight && a.italic == b.italic && a.color == b.color
+        && a.decoration == b.decoration && a.font_features == b.font_features && a.font_size == b.font_size
+        && a.line_height == b.line_height && a.letter_spacing == b.letter_spacing && a.word_spacing == b.word_spacing
+        && a.shadows == b.shadows && a.stroke == b.stroke && a.weight_axis == b.weight_axis && a.shift == b.shift
+        && a.align == b.align && a.link == b.link && a.box == b.box
+}
+
+/// Applies CSS white-space processing to one piece of a text, appending it to `out`. `after_space`
+/// tracks, across pieces, whether the text so far ends a line or a collapsible space.
+pub fn collapse_space(mut out: Vec<u8>, text: str, white_space: str, mut after_space: bool) {
+    let b: [u8] = text
+    if preserves_space(white_space) {
+        for i in 0..b.len() {
+            if b[i] == '\r' && i + 1 < b.len() { if b[i + 1] == '\n' { continue } }
+            out.push(b[i])
+        }
+        if b.len() > 0 { after_space = b[b.len() - 1] == '\n' }
+        return
+    }
+
+    let start = out.len()
+    let keep_breaks = white_space == "pre-line"
+    for c in b {
+        if keep_breaks && c == '\n' {
+            let end = out.len()
+            while end > start && out[end - 1] == ' ' { end -= 1 }
+            out.truncate(end)
+            out.push('\n')
+            after_space = true
+        } else if css_is_space(c) {
+            if !after_space {
+                out.push(' ')
+                after_space = true
+            }
+        } else {
+            out.push(c)
+            after_space = false
+        }
+    }
+}
+
+pub fn apply_transform(text: str, transform: TextTransform) -> str {
+    if transform == .None { return text.clone() }
+    let out = std.text.Builder.with_capacity(text.len())
+    let starts_word = true
+    for c in text.chars() {
+        let shown = match transform {
+            .Uppercase => std.text.upper_char(c),
+            .Lowercase => std.text.lower_char(c),
+            _ => if starts_word { title_char(c) } else { c },
+        }
+        out.push_char(shown)
+        starts_word = !is_letter_or_digit(c) && c != 39
+    }
+    move out.finish()
+}
+
+/// The capital a word starts with: the upper case but for the letters made of two (Dž) and Georgian,
+/// which has none for that.
+priv fn title_char(c: std.text.Char) -> std.text.Char {
+    if c >= 0x1C4 && c <= 0x1CC { return std.text.Char(c - (c - 0x1C4) % 3 + 1) }
+    if c >= 0x1F1 && c <= 0x1F3 { return std.text.Char(0x1F2) }
+    if c >= 0x10D0 && c <= 0x10FF { return c }
+    std.text.upper_char(c)
+}
+
+/// A text's layer name, made from what it says.
+pub fn text_name(text: str) -> str {
+    let shown = text.replace(OBJECT_STRING, " ")
+    let name = preview(trim_text(shown), 40)
+    if name.is_empty() { "Text" } else { name }
+}
+
+/// Whether a text holds atomic inlines and no characters: its layers are theirs.
+pub fn only_atoms(text: TextNode, atoms: [Node]) -> bool {
+    if atoms.len() == 0 { return false }
+    let shown = plain_text(text).replace(OBJECT_STRING, "")
+    trim_text(shown).is_empty()
+}
+
+/// Whether a text is still named after its own text, which no one chose by hand: the name is made
+/// from the text, so comparing the two needs no stored flag.
+pub fn has_derived_name(name: str, text: TextNode) -> bool { name == text_name(plain_text(text)) }

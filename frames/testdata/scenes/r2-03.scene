@@ -1,0 +1,123 @@
+put 7 tests/css/hunt/clip-07-overflow-y-only-row-min-zero.html 2800 1100
+put 4 tests/css/elements/forms-radio.html 2457 1100
+put 2 tests/bench/designs/effects.html 1400 -389.5
+put 5 tests/bench/designs/effects.html 2800 1035.5
+settle
+camera 279 1338 0.5
+settle
+hover @5.30,@5.40,@4.17,@5.15
+frame
+frame
+tints
+resize f5 0 1100 1332 179
+settle
+run @2.40 828 447
+marquee 895 406 703 0
+inmarquee -
+inmarquee @5.6
+frame
+marquee 0 0 0 0
+settle
+solo -
+frame
+zoom 0.890 788 462
+time 16
+frame
+frame
+zoom 0.901 617 456
+time 16
+frame
+zoom 1.124 518 359
+time 16
+frame
+zoom 1.047 823 270
+time 16
+frame
+frame
+pan 12.352312608146 36
+time 16
+frame
+frame
+rect @2.13
+around f4,@5.15
+frame
+pick 178 635 @4.22 same
+clear
+closed
+put 2 tests/css/hunt/flexmain-13-row-auto-margins-overflow-start.html 2800 1271.5
+frame
+marquee 558 344 567 839
+inmarquee -
+inmarquee @2.49
+frame
+marquee 0 0 0 0
+settle
+arrow dseo go_to_the_other_screen_and_back 909 1728 751 1728 751 2796 79 2796
+frame
+solo -
+frame
+opts -
+frame
+select -
+frame
+pan 46 -43
+time 16
+frame
+pan 18 60
+time 16
+frame
+pan 0 -53
+time 16
+frame
+pan -30 -58
+time 16
+frame
+pan 0 2
+time 16
+frame
+frame
+pick 534 898 @2.10 deep
+pan -13.865620928225262 -13
+time 16
+frame
+pan -1.2363988755680175 -30
+time 16
+frame
+pan 5.844354089572072 22
+time 16
+frame
+settle
+broken f2 2
+frame
+hover @2.3,@2.41,@2.43,@2.38
+frame
+time 16
+frame
+opts h
+settle
+pick 640 488 - deep
+fitbox 938 980 1827 2459 40
+settle
+move f1 2800 1100
+settle
+resizenode @2.29 1400 1100 64 537 r
+frame
+move f2 2800 245.5
+frame
+children f2
+resizenode @2.20 2518 1100 618 151 l
+settle
+put 2 tests/bench/designs/chat.html 2394 1100
+frame
+remove f7
+settle
+remove f2
+frame
+run @1.16 614 311
+marquee 115 671 138 753
+inmarquee -
+inmarquee @1.11
+frame
+marquee 0 0 0 0
+frame
+settle

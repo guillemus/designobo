@@ -1,0 +1,252 @@
+namespace design
+
+// The renderer rasterises svg markup with resvg, as a standalone document. These lists are what it
+// draws the way a browser does; everything else is dropped here so markup never depends on features
+// that would render differently (or not at all) on the canvas.
+
+pub fn is_svg_element(tag: str) -> bool {
+    match tag {
+        "svg" | "g" | "defs" | "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" => true,
+        "linearGradient" | "radialGradient" | "stop" | "clipPath" | "mask" | "use" | "symbol" | "marker" | "pattern" => true,
+        "text" | "tspan" => true,
+        _ => false,
+    }
+}
+
+/// Dropped without a warning: they draw nothing.
+pub fn is_svg_silent(tag: str) -> bool {
+    match tag { "script" | "title" | "desc" | "metadata" => true, _ => false }
+}
+
+pub fn is_svg_attr(key: str) -> bool {
+    match key {
+        "id" | "href" | "transform" | "viewBox" | "preserveAspectRatio" | "d" | "x" | "y" | "width" | "height" | "rx" | "ry" => true,
+        "cx" | "cy" | "r" | "fx" | "fy" | "fr" | "x1" | "y1" | "x2" | "y2" | "points" | "pathLength" | "offset" => true,
+        "gradientUnits" | "gradientTransform" | "spreadMethod" | "clipPathUnits" | "maskUnits" | "maskContentUnits" => true,
+        "patternUnits" | "patternContentUnits" | "patternTransform" => true,
+        "markerWidth" | "markerHeight" | "refX" | "refY" | "orient" | "markerUnits" | "dx" | "dy" => true,
+        _ => false,
+    }
+}
+
+/// SVG presentation properties, as attributes or in a child's style="".
+pub fn is_svg_presentation(prop: str) -> bool {
+    match prop {
+        "fill" | "fill-opacity" | "fill-rule" | "stroke" | "stroke-width" | "stroke-linecap" | "stroke-linejoin" => true,
+        "stroke-miterlimit" | "stroke-dasharray" | "stroke-dashoffset" | "stroke-opacity" => true,
+        "opacity" | "stop-color" | "stop-opacity" | "color" | "display" | "visibility" => true,
+        "clip-path" | "clip-rule" | "mask" | "mask-type" | "marker-start" | "marker-mid" | "marker-end" => true,
+        "paint-order" | "shape-rendering" | "mix-blend-mode" | "isolation" => true,
+        "font-family" | "font-size" | "font-weight" | "font-style" | "letter-spacing" | "text-anchor" | "dominant-baseline" => true,
+        _ => false,
+    }
+}
+
+pub fn is_svg_color_prop(prop: str) -> bool {
+    match prop { "fill" | "stroke" | "stop-color" | "color" => true, _ => false }
+}
+
+pub fn is_svg_ref_prop(prop: str) -> bool {
+    match prop { "clip-path" | "mask" | "marker-start" | "marker-mid" | "marker-end" => true, _ => false }
+}
+
+/// On the svg element itself these are SVG presentation properties, kept as attributes.
+pub fn is_svg_paint_prop(prop: str) -> bool {
+    match prop { "fill" | "stroke" | "stroke-width" | "stroke-linecap" | "stroke-linejoin" => true, _ => false }
+}
+
+/// A sanitised copy of an svg being made, and what its var()s read.
+priv struct SvgCopy {
+    env: view Env
+    dark: bool
+    out: HtmlTree = HtmlTree {}
+    warned: Vec<str> = []
+}
+
+priv fn SvgCopy.warn(mut c: SvgCopy, mut scope: Scope, tag: str, problem: str, suggestion: str) {
+    if c.warned.contains(tag) { return }
+    c.warned.push(tag.clone())
+    warn(mut scope, "", "", problem, suggestion)
+}
+
+/// Renders the svg `element` standalone at its node size: only the allowed elements and attributes,
+/// styles as attributes, var() from the theme, colours as hex, and the svg's own paint properties on
+/// the root.
+pub fn svg_markup(env: Env, tree: HtmlTree, element: u64, decls: [Decl], width: f64, height: f64, inherit: Inherited, mut scope: Scope) -> str fails { Error } {
+    let svg = tree.nodes[element]
+    let c = SvgCopy { env, dark: inherit.dark }
+    let root = html_add(mut c.out, HtmlNode { data: "svg", r#namespace: svg.namespace.clone() })
+    c.out.nodes[root].attrs.push(HtmlAttr { key: "xmlns", value: "http://www.w3.org/2000/svg" })
+
+    for attr in svg.attrs {
+        let on_root = attr.key == "viewBox" || attr.key == "preserveAspectRatio" || is_svg_presentation(attr.key)
+        if attr.namespace.is_empty() && on_root && attr.key != "color" { c.set_attr(mut scope, root, attr.key, attr.value) }
+    }
+    for decl in decls { if is_svg_paint_prop(decl.prop) { c.set_attr(mut scope, root, decl.prop, decl.value) } }
+    set_attr(mut c.out.nodes[root].attrs, "width", css_format_number(width))
+    set_attr(mut c.out.nodes[root].attrs, "height", css_format_number(height))
+
+    c.copy_children(mut scope, tree, element, root)
+
+    let labels = svg_labels(c.out, root)
+    if labels.len() > 0 {
+        // Text inherits the page's font like in a browser, as the standalone markup has no page.
+        svg_inherit(mut c.out.nodes[root], "font-family", inherit.typo.font_family.clone())
+        svg_inherit(mut c.out.nodes[root], "font-size", css_format_number(inherit.typo.font_size))
+        svg_inherit(mut c.out.nodes[root], "font-weight", css_format_number(inherit.typo.font_weight.to_f64()))
+        svg_inherit(mut c.out.nodes[root], "font-style", if inherit.typo.italic { "italic" } else { "normal" })
+        if labels.find_index({ label => label.skewed }).is_some() {
+            warn(mut scope, "", "", "svg text is drawn without rotation or skew", "rotate the whole svg with a CSS transform")
+        }
+    }
+
+    let out = std.text.Builder.new()
+    try { html_render(mut out, c.out, root)? } catch { Error { message } => fail Error { message: "render svg: $message" } }
+    if out.len() > MAX_SVG_BYTES {
+        fail limit_error("an svg is ${out.len() >> 10} KiB, over the limit of ${MAX_SVG_BYTES >> 10} KiB; simplify its paths or use an img")
+    }
+    move out.finish()
+}
+
+priv fn svg_inherit(mut node: HtmlNode, key: str, move value: str) {
+    if html_attr(node, key).is_none() && !value.is_empty() { set_attr(mut node.attrs, key, move value) }
+}
+
+priv fn SvgCopy.copy_children(mut c: SvgCopy, mut scope: Scope, tree: HtmlTree, from: u64, to: u64) {
+    let holds_text = tree.nodes[from].data == "text" || tree.nodes[from].data == "tspan"
+    let at = tree.nodes[from].first_child
+    while at is .Some(id) {
+        let child = tree.nodes[id]
+        at = child.next_sibling
+        if child.type == .Text && holds_text {
+            let text = html_add(mut c.out, HtmlNode { type: .Text, data: child.data.clone() })
+            html_append_child(mut c.out, to, text)
+            continue
+        }
+        if child.type != .Element || is_svg_silent(child.data) { continue }
+        if !is_svg_element(child.data) {
+            c.warn_element(mut scope, child.data)
+            continue
+        }
+
+        let clone = html_add(mut c.out, HtmlNode { data: child.data.clone(), r#namespace: child.namespace.clone() })
+        for attr in child.attrs {
+            if !attr.namespace.is_empty() && !(attr.namespace == "xlink" && attr.key == "href") { continue }
+            if !is_svg_attr(attr.key) && !is_svg_presentation(attr.key) { continue }
+            if attr.key == "href" && !attr.value.trim_view().starts_with("#") { continue }
+            c.set_attr(mut scope, clone, attr.key, attr.value)
+        }
+        // Like CSS, style="" wins over the presentation attributes.
+        if html_attr(child, "style") is .Some(style) {
+            for decl in parse_style_attr(style) { if is_svg_presentation(decl.prop) { c.set_attr(mut scope, clone, decl.prop, decl.value) } }
+        }
+        html_append_child(mut c.out, to, clone)
+        c.copy_children(mut scope, tree, id, clone)
+    }
+}
+
+priv fn SvgCopy.warn_element(mut c: SvgCopy, mut scope: Scope, tag: str) {
+    match tag {
+        "style" => { c.warn(mut scope, tag, "<style> is not supported inside an svg", "set fill, stroke and the other properties as attributes") }
+        "textPath" => { c.warn(mut scope, tag, "<textPath> is not supported inside an svg", "place the text with x and y on a <text>") }
+        "image" => { c.warn(mut scope, tag, "<image> is not supported inside an svg", "use an <img> next to the svg") }
+        "foreignObject" => { c.warn(mut scope, tag, "<foreignObject> is not supported inside an svg", "draw it with svg shapes") }
+        _ => {
+            if tag == "filter" || tag.starts_with("fe") {
+                c.warn(mut scope, "filter", "svg filters are not supported", "draw the effect with shapes, gradients and opacity")
+            } else {
+                c.warn(mut scope, tag, "<$tag> is not supported inside an svg", "use paths, basic shapes, groups, gradients, patterns, clipPath, mask and use")
+            }
+        }
+    }
+}
+
+pub fn set_attr(mut attrs: Vec<HtmlAttr>, key: str, move value: str) {
+    for i in 0..attrs.len() {
+        if attrs[i].key == key && attrs[i].namespace.is_empty() {
+            attrs[i].value = move value
+            return
+        }
+    }
+    attrs.push(HtmlAttr { key: key.clone(), value: move value })
+}
+
+/// Sets a normalised attribute, or leaves it out when its value is not one the renderer reads the
+/// way a browser does.
+priv fn SvgCopy.set_attr(mut c: SvgCopy, mut scope: Scope, node: u64, key: str, written: str) {
+    let value = written.trim_view().to_owned()
+    if value.contains("var(") {
+        let resolved = resolve_decl_vars(c.env, Decl { prop: key.clone(), value: move value }, c.dark, mut scope) ?? { return }
+        value = resolved.trim_view().to_owned()
+    }
+    if is_svg_color_prop(key) { value = svg_paint(value, key == "fill" || key == "stroke") ?? { return } }
+    if is_svg_ref_prop(key) && value != "none" && !local_url(value) { return }
+    set_attr(mut c.out.nodes[node].attrs, key, move value)
+}
+
+/// Normalises a colour to hex, which every svg renderer reads the same way.
+pub fn svg_paint(value: str, allow_url: bool) -> Option<str> {
+    let low = lower(value)
+    if low == "none" { return .Some("none") }
+    if low == "currentcolor" { return .Some("currentColor") }
+    if allow_url && low.starts_with("url(") {
+        let close = index_byte(value, ')') ?? { return .None }
+        let ref: view str = value[0..close + 1]
+        if !local_url(ref) { return .None }
+        if svg_paint(trim_in(value, close + 1, value.len()), false) is .Some(fallback) { return .Some("$ref $fallback") }
+        return .Some(ref.to_owned())
+    }
+    parse_color(value).map { move color => color_hex(color) }
+}
+
+/// Whether `value` is a url() of something in the same document.
+pub fn local_url(value: str) -> bool {
+    let .Some(rest) = cut_prefix(value, "url(") else { return false }
+    let b: [u8] = rest
+    let i: u64 = 0
+    while i < b.len() && css_is_space(b[i]) { i += 1 }
+    while i < b.len() && (b[i] == ' ' || b[i] == '"' || b[i] == '\'') { i += 1 }
+    i < b.len() && b[i] == '#'
+}
+
+pub const SVG_FALLBACK_SIZE: f64 = 24.0
+
+/// Reads a width or height attribute in px.
+pub fn attr_length(node: HtmlNode, name: str) -> Option<f64> {
+    let value = html_attr(node, name) ?? { return .None }
+    let trimmed = value.trim_view()
+    let length = css_number(cut_suffix(trimmed, "px") ?? trimmed) ?? { return .None }
+    if length <= 0.0 || !in_range(length) { .None } else { .Some(round2(length)) }
+}
+
+/// The size an svg asks for: its attributes', or its viewBox's.
+pub fn svg_natural(node: HtmlNode) -> Dimensions {
+    let w = attr_length(node, "width")
+    let h = attr_length(node, "height")
+    if view_box(node) is .Some(size) {
+        match (w, h) {
+            (.None, .None) => {
+                w = .Some(size.w)
+                h = .Some(size.h)
+            }
+            (.Some(width), .None) => { h = .Some(round2(width * size.h / size.w)) }
+            (.None, .Some(height)) => { w = .Some(round2(height * size.w / size.h)) }
+            _ => {}
+        }
+    }
+    Dimensions { w: w ?? SVG_FALLBACK_SIZE, h: h ?? SVG_FALLBACK_SIZE }
+}
+
+pub fn view_box(node: HtmlNode) -> Option<Dimensions> {
+    if html_attr(node, "viewBox") is .Some(value) { view_box_size(value) } else { .None }
+}
+
+/// The size a viewBox's value gives.
+pub fn view_box_size(value: str) -> Option<Dimensions> {
+    let parts = list_fields(value)
+    if parts.len() != 4 { return .None }
+    let w = css_number(parts[2]) ?? { return .None }
+    let h = css_number(parts[3]) ?? { return .None }
+    if w <= 0.0 || h <= 0.0 || !in_range(w) || !in_range(h) { return .None }
+    .Some(Dimensions { w, h })
+}

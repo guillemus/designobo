@@ -1,0 +1,135 @@
+namespace cli
+
+// The renderer of a command, off screen. It measures frames, those that fit their content above all, and
+// with a GPU it draws them. Fonts and images are loaded as it asks for them, so nothing is ever on its way.
+
+priv const PICTURE_DENSITY: f64 = 2.0
+priv const DEFAULT_CANVAS: i64 = 0x191a1d
+priv const BUNDLED_FONTS: u64 = 4
+
+pub struct Stage {
+    c: render.Canvas
+    drawing: bool = false
+    /// The fonts the app comes with, read when first asked for.
+    bundled: Vec<std.bytes.Bytes> = []
+    /// The keys of the other font files, whose ids follow the bundled ones'.
+    keys: Vec<str> = []
+}
+
+/// One that measures.
+priv fn stage_new() -> Stage needs { text.TextLib } { Stage { c: render.canvas_new(render.painter_new(gfx.Renderer {}, PICTURE_DENSITY.to_f32()), 1.0, 1.0) } }
+
+/// Has the stage draw, which forgets what was put on it.
+priv fn stage_drawing(mut s: Session) needs { App } fails { design.Error } {
+    if s.stage.drawing { return }
+    let renderer = gfx.offscreen_init() ?? { fail bad("can't open the GPU") }
+    let c = render.canvas_new(render.painter_new(move renderer, PICTURE_DENSITY.to_f32()), 1.0, 1.0)
+    let pref = library.parse_hex(db.pref_get(mut s.c, "canvas_color") ?? "") ?? DEFAULT_CANVAS
+    c.p.background = pagemap.opaque(pref.to_u64())
+    s.stage = Stage { c: move c, drawing: true }
+}
+
+/// Loads what the renderer asked for; whether it had.
+priv fn stage_poll(mut s: Session) -> bool needs { App } {
+    let arrived = false
+    while s.stage.c.p.text.fonts.style_requests.len() > 0 || s.stage.c.p.text.fonts.file_requests.len() > 0 {
+        arrived = true
+        for request in std.mem.take(mut s.stage.c.p.text.fonts.style_requests) {
+            let source: Option<text.FamilyFile> = if text.family_has_source(request.family) { .Some(family_file(mut s, request)) } else { .None }
+            let words = text.families_resolve(request, source) ?? []
+            text.on_font_style(mut s.stage.c.p.text.fonts, request.style, words)
+        }
+        for file in std.mem.take(mut s.stage.c.p.text.fonts.file_requests) {
+            let bytes = font_bytes(mut s, file)
+            let _ = text.on_font_file(mut s.stage.c.p.text.fonts, file, bytes.view_of())
+        }
+    }
+    for job in std.mem.take(mut s.stage.c.p.images.cache.loads) {
+        arrived = true
+        let bytes = image_bytes(mut s, job.src) ?? []
+        let decoded = media.image_decode(bytes, job.max_px, true) ?? media.Decoded {}
+        decoded.image = job.image
+        decoded.ticket = job.ticket
+        if render.image_arrive(mut s.stage.c.p, decoded) { render.scene_moved(mut s.stage.c) }
+    }
+    if arrived { render.layout_dirty_frames(mut s.stage.c) }
+    arrived
+}
+
+priv fn font_bytes(mut s: Session, file: u64) -> std.bytes.Bytes needs { App } {
+    if file >= BUNDLED_FONTS { return std.bytes.Bytes.from_vec(library.font_file(mut s.c, s.stage.keys[file - BUNDLED_FONTS]) ?? []) }
+    if s.stage.bundled.is_empty() { s.stage.bundled = library.bundled_fonts() }
+    s.stage.bundled[file].clone()
+}
+
+/// The file of a family that isn't bundled, downloaded if need be.
+priv fn family_file(mut s: Session, request: text.FontRequest) -> text.FamilyFile needs { App } {
+    match library.font_source(mut s.fonts, s.env, mut s.c, request.family, request.weight.to_i64(), request.italic) {
+        .None => .Unknown,
+        .File { key, synth } => .File { id: font_file_id(mut s.stage, key), synth_italic: synth },
+        .Fetch { key, url, .. } => {
+            if s.config.fonts_offline || !font_fetch(mut s, key, url) { return .Unknown }
+            family_file(mut s, request)
+        }
+    }
+}
+
+priv fn font_fetch(mut s: Session, key: str, url: str) -> bool needs { App } {
+    if library.fonts_are_fake(s.config.fake_fonts) {
+        if s.config.fake_fonts == "stuck" { return false }
+        let bytes = library.font_fake(s.config.fake_fonts) ?? { return false }
+        return (try db.font_put(mut s.c, key, bytes)) is .Ok(_)
+    }
+    let http = library.http_open() ?? { return false }
+    let fetched = library.fetch_google_face(http, url)
+    library.http_close(move http)
+    let bytes = fetched ?? { return false }
+    (try db.font_put(mut s.c, key, bytes)) is .Ok(_)
+}
+
+priv fn font_file_id(mut stage: Stage, key: str) -> u32 {
+    let known = stage.keys.find_index({ kept => kept == key })
+    let at = known ?? stage.keys.len()
+    if known.is_none() { stage.keys.push(key.clone()) }
+    (BUNDLED_FONTS + at).to_u32()
+}
+
+priv fn image_bytes(mut s: Session, url: str) -> Option<Vec<u8>> needs { App } {
+    if url.starts_with("data:") { return library.data_url_bytes(url) }
+    if url.starts_with(db.VIDEO_PREFIX) { return .Some(db.video_still(mut s.c, url[db.VIDEO_PREFIX.len()..url.len()].clone()) ?? { return .None }) }
+    .Some(db.image_bytes(mut s.c, url) ?? { return .None })
+}
+
+/// A frame's design with its instances expanded and the stills of its videos up to date, to be drawn.
+priv fn drawn_doc(mut s: Session, designs: library.Designs, at: u64) -> design.Document needs { App } {
+    let doc = design.expand_frame(designs.env, designs.library, designs.doc(at))
+    let videos: Vec<str> = []
+    for node in design.all_nodes(doc.root) {
+        if node.kind is .Image(image) { if image.video != "" { videos.push(image.video.clone()) } }
+    }
+    for path in videos { let _ = library.video_still_check(mut s.c, path) }
+    doc
+}
+
+/// Puts a frame on the stage, to be measured or drawn.
+priv fn stage_put(mut s: Session, mut designs: library.Designs, at: u64) needs { App } {
+    if !library.read_design(mut designs, mut s.c, at) { return }
+    let doc = drawn_doc(mut s, designs, at)
+    let frame = designs.frames[at]
+    let root = render.FrameRoot { id: design.root_id(frame.id), name: frame.name.clone(), x: frame.x, y: frame.y }
+    let _ = render.put_frame(mut s.stage.c, doc, root)
+}
+
+/// Lays out what's on the stage, with the fonts it needs.
+priv fn stage_lay_out(mut s: Session) needs { App } {
+    render.layout_dirty_frames(mut s.stage.c)
+    while stage_poll(mut s) {}
+}
+
+/// Where a layer on the stage is, on the page.
+priv fn layer_area(mut s: Session, id: str) -> Option<pagemap.Area> needs { App } {
+    let rect = render.node_world_rect(mut s.stage.c, id)?
+    .Some(pagemap.Area { x: rect[0], y: rect[1], w: rect[2], h: rect[3] })
+}
+
+priv fn frame_area(mut s: Session, id: i64) -> Option<pagemap.Area> needs { App } { layer_area(mut s, design.root_id(id)) }

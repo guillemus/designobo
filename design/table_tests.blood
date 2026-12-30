@@ -1,0 +1,95 @@
+namespace design
+
+test "a table is written back as it was read" {
+    let lib = no_lib()
+    let src = r#"<div data-name="Page" style="display: flex; flex-direction: column">
+	  <table data-name="Prices" style="width: 300px; border-spacing: 0 4px; table-layout: fixed">
+	    <thead><tr data-name="Head"><th data-name="Item" colspan="2" style="vertical-align: top">Item</th></tr></thead>
+	    <tbody>
+	      <tr data-name="Row"><td data-name="A" rowspan="2">A</td><td data-name="B" style="text-align: right">1</td></tr>
+	      <tr><td>2</td></tr>
+	    </tbody>
+	  </table>
+	</div>"#
+    let doc = quietly_written(lib, src)?
+
+    let table = node_named(doc, "Prices")?
+    let prices = as_box(table)?
+    assert prices.layout == .Table && prices.table == .Table && prices.fixed_layout
+    assert prices.spacing == [0.0f64, 4.0]
+    assert table.children.len() == 3
+
+    let item = box_named(doc, "Item")?
+    assert item.table == .Cell && item.cell.col_span == 2 && item.cell.valign == .Top && item.cell.header
+    let a = box_named(doc, "A")?
+    assert a.cell.row_span == 2 && a.cell.valign == .Middle
+
+    let html = html_without_source(lib, doc, table.base.id)?
+    for want in ["<table", "<tbody>", "<th", r#"colspan="2""#, r#"rowspan="2""#, "vertical-align: top", "table-layout: fixed", "border-spacing: 0 4px"] { expect_has(html, want) }
+
+    let again = write_back(lib, doc, "Page")?
+    let reread = box_named(again, "Prices")?
+    assert reread.spacing == prices.spacing && reread.fixed_layout
+    assert node_named(again, "Prices")?.children.len() == 3
+    assert box_named(again, "Item")?.cell.col_span == 2
+    assert box_named(again, "A")?.cell.row_span == 2
+    assert box_named(again, "Item")?.cell.valign == .Top
+}
+
+test "a cell outside a table keeps its text" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r#"<div data-name="Page" style="display: flex; flex-direction: column">
+	  <div data-name="Loose" style="display: table-cell">x</div>
+	</div>"#)?
+    let _ = text_with(doc, "x")?
+}
+
+test "rows written right in a table are its rows" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r#"<div data-name="Page" style="display: flex; flex-direction: column"><table data-name="Direct"><tr data-name="R"><td>1</td></tr><tr><td>2</td></tr></table></div>"#)?
+    assert node_named(doc, "Direct")?.children.len() == 2
+}
+
+test "rows without a fill show their group's" {
+    let lib = no_lib()
+    let out = written(lib, r##"<div data-name="Page" style="display: flex; flex-direction: column"><table data-name="Groups"><tbody data-name="Group" style="background: #fde68a; border: 1px solid red"><tr data-name="Own" style="background: #bbf7d0"><td>1</td></tr><tr data-name="Plain"><td>2</td></tr></tbody></table></div>"##)?
+    expect_warnings(out.warnings, ["row group borders are not supported yet, so they were ignored"])
+    assert box_named(out.doc, "Own")?.paint.fill == .Solid(rgba(0xbb, 0xf7, 0xd0, 255))
+    assert box_named(out.doc, "Plain")?.paint.fill == .Solid(rgba(0xfd, 0xe6, 0x8a, 255))
+}
+
+test "cells take percentages, minimums and baselines" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r#"<div data-name="Page" style="display: flex; flex-direction: column"><table data-name="Sizes"><tr><td data-name="Wide" style="width: 50%">1</td><td data-name="Min" style="min-width: 40px; vertical-align: baseline">2</td></tr></table></div>"#)?
+    assert node_named(doc, "Wide")?.base.w.percent == 50.0
+    assert node_named(doc, "Min")?.base.min_w == .Some(40.0)
+    assert box_named(doc, "Min")?.cell.valign == .Baseline
+}
+
+test "a table's columns are written back as they were read" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r#"<div data-name="Page" style="display: flex; flex-direction: column"><table data-name="Cols"><colgroup style="width: 40px"><col span="2"><col style="width: 90px"></colgroup><tr><td data-name="A">1</td></tr></table><table data-name="Pct"><col style="width: 50%"><tr><td>2</td></tr></table></div>"#)?
+    let half = Col { span: 1, percent: 50.0 }
+    let wide = Col { span: 1, width: 90.0 }
+    assert box_named(doc, "Pct")?.cols[0] == half
+    let cols = box_named(doc, "Cols")?.cols
+    assert cols == [Col { span: 2, width: 40.0 }, wide]
+
+    let html = html_without_source(lib, doc, id_named(doc, "Cols")?)?
+    for want in [r#"<col span="2" style="width: 40px">"#, r#"<col span="1" style="width: 90px">"#] { expect_has(html, want) }
+    assert box_named(write_back(lib, doc, "Page")?, "Cols")?.cols[1] == wide
+}
+
+test "a table's caption comes first, wherever it was written" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r#"<div data-name="Page" style="display: flex; flex-direction: column"><table data-name="Captioned"><tbody><tr><td>1</td></tr></tbody><caption data-name="Title">Prices</caption></table></div>"#)?
+    let table = node_named(doc, "Captioned")?
+    assert table.children.len() == 2
+    assert as_box(table.children[0])?.table == .Caption
+    assert box_named(doc, "Title")?.table == .Caption
+
+    let html = html_without_source(lib, doc, table.base.id)?
+    assert html.find("<caption")? < html.find("<tbody>")?
+    let again = write_back(lib, doc, "Page")?
+    assert node_named(again, "Captioned")?.children.len() == 2
+}

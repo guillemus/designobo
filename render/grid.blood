@@ -1,0 +1,1148 @@
+namespace render
+
+// CSS grid (Layout.Grid) inside layout.blood's passes:
+//   measure_w: place the items for the grid's intrinsic column count and size the columns under
+//              max-content and min-content constraints
+//   resolve_w: expand auto-fill for the final width, place the items, size the columns and give each
+//              item the width of its cells
+//   measure_h: size the rows from the items' heights
+//   place:     size the rows for the final height and put each item in its cells
+// Tracks follow CSS's track sizing algorithm, simplified: fixed sizes first, intrinsic ones from their
+// items (spanning items spread what they lack equally), free space to the non-flexible tracks up to
+// their limit, fr tracks share what is left, and auto tracks stretch over the rest. Frame.grid holds a
+// grid's column sizes, row sizes, column offsets and row offsets.
+
+priv struct Sizing {
+    base: f32 = 0.0
+    /// Below 0 until an item sets it ("infinite").
+    limit: f32 = -1.0
+    min: TrackSize = TrackSize {}
+    max: TrackSize = TrackSize {}
+    frozen: bool = false
+}
+
+priv const MAX_GRID_TRACKS: u64 = 1000
+
+/// How many of an axis's repeated tracks auto-fit can leave out.
+priv const DROPPABLE_TRACKS: u64 = 128
+
+/// What an item asks of the tracks it spans, on the axis being sized.
+@derive(Copy)
+priv struct Collected {
+    min_content: f32 = 0.0
+    max_content: f32 = 0.0
+    minimum: f32 = 0.0
+    first: u64 = 0
+    span: u64 = 0
+}
+
+/// The size a grid's tracks are sized for.
+@derive(Copy)
+priv enum Room {
+    /// Its content box's.
+    Definite(f32)
+    MaxContent
+    MinContent
+}
+
+/// Whether a grid takes its tracks on an axis from the grid it is an item of.
+priv fn grid_is_sub(f: Frame, idx: u64, horizontal: bool) -> bool {
+    let node = f.nodes[idx]
+    if node.layout != .Grid || idx == 0 { return false }
+    let .Some(at) = node.grid else { return false }
+
+    let asked = if horizontal { f.grids[at].sub_columns } else { f.grids[at].sub_rows }
+    if !asked { return false }
+    let parent = f.nodes[node.parent]
+    parent.layout == .Grid && in_flow(parent, node)
+}
+
+@inline
+priv fn cell_of(f: Frame, idx: u64) -> [u64; 4] { if f.nodes[idx].grid is .Some(at) { f.grids[at].cell } else { [0; 4] } }
+
+/// A box's gap between the tracks of an axis.
+@inline
+priv fn track_gap(f: Frame, idx: u64, horizontal: bool) -> f32 {
+    if horizontal { return f.nodes[idx].gap }
+    if f.nodes[idx].grid is .Some(at) { f.grids[at].row_gap } else { 0.0 }
+}
+
+priv fn explicit_tracks(f: Frame, idx: u64, horizontal: bool) -> [Track] {
+    let range = TrackRange {}
+    if f.nodes[idx].grid is .Some(at) { range = if horizontal { f.grids[at].columns } else { f.grids[at].rows } }
+    f.tracks[range.first..range.first + range.count]
+}
+
+/// How often a grid's auto-repeat tracks repeat on an axis.
+priv fn repeats_of(f: Frame, idx: u64, horizontal: bool) -> u64 {
+    let .Some(at) = f.nodes[idx].grid else { return 0 }
+    if horizontal { f.grids[at].repeats[0] } else { f.grids[at].repeats[1] }
+}
+
+/// Where the tracks of repeat(auto-fill) or repeat(auto-fit) are in a list, and how many.
+priv fn auto_group(tracks: [Track]) -> (u64, u64) {
+    let first = tracks.len()
+    let count: u64 = 0
+    for i in 0..tracks.len() {
+        if tracks[i].repeat == .None { continue }
+        if i < first { first = i }
+        count += 1
+    }
+    (first, count)
+}
+
+/// The track `index` of a grid on an axis, its auto-repeat written out; one of grid-auto-columns or
+/// grid-auto-rows past the explicit grid.
+priv fn grid_track(f: Frame, idx: u64, horizontal: bool, index: u64) -> Track {
+    let .Some(at) = f.nodes[idx].grid else { return Track {} }
+
+    let info = f.grids[at]
+    let tracks = explicit_tracks(f, idx, horizontal)
+    let group = auto_group(tracks)
+    let i = index
+    if group.1 > 0 && i >= group.0 {
+        let dropped = if horizontal { info.dropped_columns.len() } else { info.dropped_rows.len() }
+        let repeated = group.1 * repeats_of(f, idx, horizontal) - dropped
+        if i < group.0 + repeated {
+            let step = i - group.0
+            // In order, so each one left out before it moves it on.
+            for k in 0..dropped {
+                let left_out = if horizontal { info.dropped_columns[k] } else { info.dropped_rows[k] }
+                if left_out <= step { step += 1 }
+            }
+            return tracks[group.0 + step % group.1]
+        }
+        i = i + group.1 - repeated
+    }
+    if i < tracks.len() { return tracks[i] }
+
+    let auto = if horizontal { info.auto_columns } else { info.auto_rows }
+    if auto.count == 0 { Track {} } else { f.tracks[auto.first + (i - tracks.len()) % auto.count] }
+}
+
+/// How many tracks a grid has on an axis before any it makes for its items.
+priv fn grid_explicit(f: Frame, idx: u64, horizontal: bool) -> u64 {
+    if grid_is_sub(f, idx, horizontal) { return std.num.max(cell_range(cell_of(f, idx), horizontal).1, 1) }
+
+    let tracks = explicit_tracks(f, idx, horizontal)
+    let group = auto_group(tracks)
+    tracks.len() - group.1 + group.1 * repeats_of(f, idx, horizontal)
+}
+
+/// A track size in px, of a content box `available` long, when it doesn't depend on content.
+priv fn track_px(size: TrackSize, available: f32) -> Option<f32> {
+    match size.unit {
+        .Px => .Some(size.value),
+        .Percent => .Some((size.value * available + size.offset).max(0.0)),
+        _ => .None,
+    }
+}
+
+/// A size auto-fill can count with: the max if it is fixed, else the min.
+priv fn fixed_track(track: Track, available: f32) -> f32 {
+    let min_px = track_px(track.min, available) ?? 0.0
+    if track_px(track.max, available) is .Some(max_px) { max_px.max(min_px) } else { min_px }
+}
+
+/// The height of an item's cells when their rows have one before their content.
+priv fn grid_known_h(f: Frame, idx: u64, item: u64) -> Option<f32> {
+    let cells = cell_range(cell_of(f, item), false)
+    if cells.1 == 0 { return .None }
+
+    let h = 0.0f32
+    for row in cells.0..cells.0 + cells.1 {
+        let track = grid_track(f, idx, false, row)
+        if track.min.unit != .Px || track.max.unit != .Px { return .None }
+        h += track.min.value.max(track.max.value)
+    }
+    .Some(h + (cells.1 - 1).to_f32() * track_gap(f, idx, false))
+}
+
+/// Gives the items with a ratio the widths their known heights make, once they have their cells.
+priv fn grid_ratio_widths(mut f: Frame, idx: u64) {
+    let next = idx + 1
+    while next < f.nodes[idx].end {
+        let at = next
+        next = f.nodes[at].end
+        if !in_flow(f.nodes[idx], f.nodes[at]) || ratio_of(f.nodes[at]) <= 0.0 { continue }
+        if known_h(f, at).is_none() { continue }
+
+        if f.nodes[at].natural[0] == 0.0 {
+            ratio_measure_w(mut f, at)
+        } else if f.nodes[at].w_mode == .Hug && f.nodes[at].percent_w == 0.0 {
+            let w = natural_w(f, at)
+            f.nodes[at].content_w = w
+            f.nodes[at].min_content = if compressible(f, f.nodes[at]) { padding_main(f.nodes[at], true) } else { w }
+        }
+    }
+}
+
+/// How many times the auto-repeat tracks repeat in a content box `available` long: as many as fit, at
+/// least one, and one when the size is not known yet.
+priv fn grid_reps(f: Frame, idx: u64, horizontal: bool, available: Option<f32>) -> u64 {
+    let tracks = explicit_tracks(f, idx, horizontal)
+    let count = auto_group(tracks).1
+    if count == 0 { return 0 }
+    let .Some(space) = available else { return 1 }
+
+    let others = 0.0f32
+    let group = 0.0f32
+    for track in tracks {
+        if track.repeat == .None { others += fixed_track(track, space) } else { group += fixed_track(track, space) }
+    }
+    group = group.max(1.0)
+
+    let gap = track_gap(f, idx, horizontal)
+    let room = space + gap - others - (tracks.len() - count).to_f32() * gap + 0.001
+    let fitting = (room / (group + count.to_f32() * gap)).to_i64()
+    std.num.clamp(fitting, 1, std.num.max(MAX_GRID_TRACKS / count, 1).to_i64()).to_u64()
+}
+
+/// How many times the auto-repeat rows repeat: as many as fit the grid's height, or its max-height, or
+/// as few as reach its min-height.
+priv fn grid_row_reps(f: Frame, idx: u64) -> u64 {
+    let node = f.nodes[idx]
+    let tracks = explicit_tracks(f, idx, false)
+    let group = auto_group(tracks).1
+    if group == 0 { return 0 }
+
+    let pad_y = padding_main(node, false)
+    let known = known_h(f, idx)
+    if known.is_none() && node.max_h < std.f32.MAX { known = .Some(node.max_h) }
+    if known is .Some(h) { return grid_reps(f, idx, false, .Some((h - pad_y).max(0.0))) }
+
+    let inner_min = node.min_h - pad_y
+    if inner_min <= 0.0 { return 1 }
+
+    let repeats = grid_reps(f, idx, false, .Some(inner_min))
+    let length = 0.0f32
+    for track in tracks {
+        let size = fixed_track(track, inner_min)
+        length += if track.repeat != .None { size * repeats.to_f32() } else { size }
+    }
+    let count = tracks.len() - group + group * repeats
+    length += (count - 1).to_f32() * track_gap(f, idx, false)
+    if length < inner_min - 0.001 { repeats + 1 } else { repeats }
+}
+
+/// Start track and span of a CSS grid-column or grid-row; not set for auto placement.
+@derive(Copy)
+priv struct LineRange {
+    start: u64 = 0
+    span: u64 = 1
+    set: bool = false
+}
+
+/// The track a grid line starts, counted from the end when negative.
+priv fn grid_line(line: i64, explicit: u64) -> u64 {
+    if line > 0 { return (line - 1).to_u64() }
+    std.num.max(explicit.to_i64() + 1 + line, 0).to_u64()
+}
+
+/// An item's tracks in a grid with `explicit` ones.
+priv fn line_range(placement: design.GridPlace, explicit: u64) -> LineRange {
+    let span = std.num.max(placement.span, 1).to_u64()
+    if placement.start != 0 && placement.end != 0 {
+        let a = grid_line(placement.start, explicit)
+        let b = grid_line(placement.end, explicit)
+        let start = std.num.min(a, b)
+        return LineRange { start, span: std.num.max(std.num.max(a, b) - start, 1), set: true }
+    }
+    if placement.start != 0 { return LineRange { start: grid_line(placement.start, explicit), span, set: true } }
+    if placement.end != 0 {
+        let end = grid_line(placement.end, explicit)
+        return LineRange { start: if end > span { end - span } else { 0 }, span, set: true }
+    }
+    LineRange { span }
+}
+
+/// Where an item's cell starts on an axis, in tracks, and how many tracks it spans.
+@inline
+priv fn cell_range(cell: [u64; 4], horizontal: bool) -> (u64, u64) {
+    if horizontal { (cell[0], cell[2]) } else { (cell[1], cell[3]) }
+}
+
+/// The cells items have taken, row by row.
+priv struct Occupied {
+    columns: u64 = 0
+    rows: u64 = 0
+    cells: Vec<bool> = []
+}
+
+priv fn cells_free(occupied: Occupied, row: u64, column: u64, row_span: u64, column_span: u64) -> bool {
+    for r in row..std.num.max(std.num.min(row + row_span, occupied.rows), row) {
+        for c in column..column + column_span { if occupied.cells[r * occupied.columns + c] { return false } }
+    }
+    true
+}
+
+priv fn cells_claim(mut occupied: Occupied, row: u64, column: u64, row_span: u64, column_span: u64) {
+    if row + row_span > occupied.rows {
+        occupied.rows = row + row_span
+        let size = occupied.columns * occupied.rows
+        if occupied.cells.len() < size {
+            occupied.cells.reserve(size - occupied.cells.len())
+            while occupied.cells.len() < size { occupied.cells.push(false) }
+        }
+    }
+    for r in row..row + row_span {
+        for c in column..column + column_span { occupied.cells[r * occupied.columns + c] = true }
+    }
+}
+
+/// Puts the items of the grid at `idx` in cells, as CSS auto placement does (rows first, sparse), and
+/// records the grid's size in tracks.
+priv fn grid_place_items(mut f: Frame, idx: u64) {
+    let info = grid_add(mut f, idx)
+    let end = f.nodes[idx].end
+    let explicit_cols = grid_explicit(f, idx, true)
+    let explicit_rows = grid_explicit(f, idx, false)
+    let bounded_cols = grid_is_sub(f, idx, true)
+    let bounded_rows = grid_is_sub(f, idx, false)
+
+    // Filling columns is filling rows with the axes swapped.
+    let flow_column = f.grids[info].flow_column
+    if flow_column {
+        explicit_cols = grid_explicit(f, idx, false)
+        explicit_rows = grid_explicit(f, idx, true)
+        bounded_cols = grid_is_sub(f, idx, false)
+        bounded_rows = grid_is_sub(f, idx, true)
+    }
+
+    let items: Vec<u64> = []
+    let next = idx + 1
+    while next < end {
+        let at = next
+        next = f.nodes[at].end
+        if in_flow(f.nodes[idx], f.nodes[at]) { items.push(at) }
+    }
+
+    let columns = std.num.max(explicit_cols, 1)
+    for at in items {
+        let item = grid_add(mut f, at)
+        let across = line_range(if flow_column { f.grids[item].row_place } else { f.grids[item].column_place }, explicit_cols)
+        columns = std.num.max(columns, if across.set { across.start + across.span } else { across.span })
+    }
+    columns = std.num.min(columns, MAX_GRID_TRACKS)
+    // A subgrid makes no tracks: what is past its last one goes there.
+    if bounded_cols { columns = std.num.max(explicit_cols, 1) }
+
+    let occupied = Occupied { columns }
+    // Items with a definite row first (CSS steps 1 and 2), then the rest behind one cursor.
+    for pass in 0..3 {
+        let cursor_row: u64 = 0
+        let cursor_column: u64 = 0
+        for at in items {
+            let item = grid_add(mut f, at)
+            let column_place = f.grids[item].column_place
+            let row_place = f.grids[item].row_place
+            let across = line_range(if flow_column { row_place } else { column_place }, explicit_cols)
+            let along = line_range(if flow_column { column_place } else { row_place }, explicit_rows)
+            let item_pass = if !along.set { 2 } else if across.set { 0 } else { 1 }
+            if pass != item_pass { continue }
+
+            let column_span = std.num.min(across.span, columns)
+            let column = std.num.min(across.start, columns - column_span)
+            let row_span = std.num.min(along.span, MAX_GRID_TRACKS)
+            let row = along.start
+            if f.grids[info].dense {
+                cursor_row = 0
+                cursor_column = 0
+            }
+
+            if pass == 1 {
+                column = 0
+                while column + column_span < columns && !cells_free(occupied, row, column, row_span, column_span) {
+                    column += 1
+                }
+            } else if pass == 2 && across.set {
+                if column < cursor_column { cursor_row += 1 }
+                cursor_column = column
+                while !cells_free(occupied, cursor_row, column, row_span, column_span) { cursor_row += 1 }
+                row = cursor_row
+            } else if pass == 2 {
+                while true {
+                    while cursor_column + column_span <= columns
+                        && !cells_free(occupied, cursor_row, cursor_column, row_span, column_span)
+                    {
+                        cursor_column += 1
+                    }
+                    if cursor_column + column_span <= columns { break }
+
+                    cursor_row += 1
+                    cursor_column = 0
+                }
+                row = cursor_row
+                column = cursor_column
+            }
+
+            if bounded_rows {
+                row_span = std.num.min(row_span, explicit_rows)
+                row = std.num.min(row, explicit_rows - row_span)
+            }
+            cells_claim(mut occupied, row, column, row_span, column_span)
+            f.grids[item].cell = if flow_column {
+                [row, column, row_span, column_span]
+            } else {
+                [column, row, column_span, row_span]
+            }
+        }
+    }
+
+    let rows = std.num.max(occupied.rows, explicit_rows)
+    f.grids[info].grid_columns = if flow_column { std.num.max(rows, 1) } else { columns }
+    f.grids[info].grid_rows = if flow_column { columns } else { rows }
+}
+
+/// Places the items for a content width, with auto-fit dropping the repeated tracks no item is in.
+priv fn grid_arrange(mut f: Frame, idx: u64, available: Option<f32>) {
+    let info = grid_add(mut f, idx)
+    f.grids[info].dropped_columns.clear()
+    f.grids[info].dropped_rows.clear()
+    let columns = grid_reps(f, idx, true, available)
+    f.grids[info].repeats[0] = columns
+    let rows = grid_row_reps(f, idx)
+    f.grids[info].repeats[1] = rows
+    grid_place_items(mut f, idx)
+    grid_drop_empty(mut f, idx, true)
+    grid_drop_empty(mut f, idx, false)
+
+    // The cells of a subgrid's items are of its own cells' tracks.
+    let next = idx + 1
+    while next < f.nodes[idx].end {
+        let at = next
+        next = f.nodes[at].end
+        if grid_is_sub(f, at, true) || grid_is_sub(f, at, false) { grid_arrange(mut f, at, .None) }
+    }
+}
+
+/// Collapses the repeated tracks of auto-fit without an item, with their gaps.
+priv fn grid_drop_empty(mut f: Frame, idx: u64, horizontal: bool) {
+    let info = grid_add(mut f, idx)
+    let tracks = explicit_tracks(f, idx, horizontal)
+    let group = auto_group(tracks)
+    if group.1 == 0 || tracks[group.0].repeat != .Fit { return }
+    if grid_is_sub(f, idx, horizontal) { return }
+
+    let repeated = std.num.min(group.1 * repeats_of(f, idx, horizontal), DROPPABLE_TRACKS)
+    let empty: Vec<bool> = []
+    for _ in 0..repeated { empty.push(true) }
+    let next = idx + 1
+    while next < f.nodes[idx].end {
+        let at = next
+        next = f.nodes[at].end
+        if !in_flow(f.nodes[idx], f.nodes[at]) { continue }
+
+        let cells = cell_range(cell_of(f, at), horizontal)
+        for track in cells.0..cells.0 + cells.1 {
+            if track >= group.0 && track - group.0 < repeated { empty[track - group.0] = false }
+        }
+    }
+
+    let dropped: Vec<u64> = []
+    for track in 0..repeated { if empty[track] { dropped.push(track) } }
+    if dropped.len() == 0 { return }
+
+    let axis: u64 = if horizontal { 0 } else { 1 }
+    next = idx + 1
+    while next < f.nodes[idx].end {
+        let at = next
+        next = f.nodes[at].end
+        if !in_flow(f.nodes[idx], f.nodes[at]) { continue }
+
+        let item = grid_add(mut f, at)
+        let before: u64 = 0
+        for track in dropped { if group.0 + track < f.grids[item].cell[axis] { before += 1 } }
+        f.grids[item].cell[axis] -= before
+    }
+    if horizontal {
+        f.grids[info].grid_columns = std.num.max(f.grids[info].grid_columns - dropped.len(), 1)
+        f.grids[info].dropped_columns = move dropped
+    } else {
+        f.grids[info].grid_rows -= dropped.len()
+        f.grids[info].dropped_rows = move dropped
+    }
+}
+
+/// What an item asks of its tracks on an axis: its min-content and max-content contributions and its
+/// minimum contribution (CSS min-width: auto of a grid item), margins included.
+priv fn contributions(item: Node, horizontal: bool) -> Collected {
+    let shrinks = item.scroller || (item.kind == .Text && item.line_clamped)
+    if !horizontal {
+        let height = preferred_h(item)
+        let minimum = height
+        if item.h_mode == .Fixed {
+            minimum = set_h(item)
+        } else if item.min_h_set {
+            minimum = item.min_h
+        } else if shrinks {
+            minimum = 0.0
+        }
+
+        let margins = margin_y(item)
+        return Collected {
+            min_content: height + margins,
+            max_content: height + margins,
+            minimum: clamp_h(item, minimum) + margins,
+        }
+    }
+
+    let minimum = item.min_content
+    if item.w_mode == .Fixed {
+        minimum = item.w
+    } else if item.min_w_set {
+        minimum = item.min_w
+    } else if shrinks {
+        minimum = 0.0
+    }
+
+    let margins = margin_x(item)
+    Collected {
+        min_content: min_contribution(item) + margins,
+        max_content: preferred_w(item) + margins,
+        minimum: clamp_w(item, minimum) + margins,
+    }
+}
+
+/// The part of the grid being sized that the items of a grid, it or a subgrid in it, are in: its first
+/// track and how many, and what the subgrid's edges add to the items that touch them.
+@derive(Copy)
+priv struct SubArea {
+    first: u64 = 0
+    count: u64 = std.u64.MAX
+    start_edge: f32 = 0.0
+    end_edge: f32 = 0.0
+}
+
+/// Lists what the items of a grid ask of the tracks of an axis, those of its subgrids included: each of
+/// these asks for its own tracks, with the subgrid's edges where it touches them.
+priv fn collect_items(f: Frame, idx: u64, horizontal: bool, gap: f32, area: SubArea, mut out: Vec<Collected>) {
+    let node = f.nodes[idx]
+    let own_gap = track_gap(f, idx, horizontal)
+    let next = idx + 1
+    while next < node.end {
+        let at = next
+        let child = f.nodes[at]
+        next = child.end
+        if !in_flow(node, child) { continue }
+
+        let cells = cell_range(cell_of(f, at), horizontal)
+        let first = cells.0
+        let span = cells.1
+        let before = if first == 0 { area.start_edge } else { (own_gap - gap) / 2.0 }
+        let after = if first + span >= area.count { area.end_edge } else { (own_gap - gap) / 2.0 }
+        if !grid_is_sub(f, at, horizontal) {
+            let item = contributions(child, horizontal)
+            item.min_content += before + after
+            item.max_content += before + after
+            item.minimum += before + after
+            item.first = area.first + first
+            item.span = span
+            out.push(item)
+            continue
+        }
+
+        let sides = axis_sides(horizontal)
+        before += child.margin[sides.0] + child.padding[sides.0]
+        after += child.margin[sides.1] + child.padding[sides.1]
+        let edges = before + after
+        out.push(Collected { min_content: edges, max_content: edges, minimum: edges, first: area.first + first, span })
+        let inside = SubArea { first: area.first + first, count: span, start_edge: before, end_edge: after }
+        collect_items(f, at, horizontal, gap, inside, mut out)
+    }
+}
+
+/// Whether a track is sized by its content.
+@inline
+priv fn intrinsic(unit: design.TrackUnit) -> bool {
+    unit == .Auto || unit == .MinContent || unit == .MaxContent || unit == .FitContent
+}
+
+@inline
+priv fn limit_room(track: Sizing) -> f32 { if track.limit < 0.0 { std.f32.MAX } else { (track.limit - track.base).max(0.0) } }
+
+/// Shares `extra` between the base sizes of the spanned tracks sized by content, like CSS's "distribute
+/// extra space": equally, each up to its growth limit, then what is left to those whose max is sized by
+/// content too (or all of them when none is).
+priv fn grow_bases(mut tracks: Vec<Sizing>, first: u64, last: u64, wanted: f32) {
+    let extra = wanted
+    for _ in first..last {
+        let open: u64 = 0
+        let step = std.f32.MAX
+        for i in first..last {
+            let room = limit_room(tracks[i])
+            if !intrinsic(tracks[i].min.unit) || room <= 0.0 { continue }
+            open += 1
+            step = step.min(room)
+        }
+        if open == 0 || extra <= 0.001 { break }
+
+        step = step.min(extra / open.to_f32())
+        for i in first..last {
+            if intrinsic(tracks[i].min.unit) && limit_room(tracks[i]) > 0.0 {
+                tracks[i].base += step
+                extra -= step
+            }
+        }
+    }
+    if extra <= 0.001 { return }
+
+    let targets: u64 = 0
+    for i in first..last { if intrinsic(tracks[i].min.unit) && intrinsic(tracks[i].max.unit) { targets += 1 } }
+    for i in first..last {
+        if !intrinsic(tracks[i].min.unit) { continue }
+        if targets == 0 {
+            tracks[i].base += extra / (last - first).to_f32()
+        } else if intrinsic(tracks[i].max.unit) {
+            tracks[i].base += extra / targets.to_f32()
+        }
+    }
+}
+
+priv const MIN_FREE_SPACE: f32 = 0.001
+
+/// The item's size its auto minimums take: its minimum contribution with a known size, else its content
+/// under the constraint.
+@inline
+priv fn auto_min(item: Collected, room: Room) -> f32 {
+    match room {
+        .Definite(_) => item.minimum,
+        .MinContent => item.min_content,
+        .MaxContent => item.max_content,
+    }
+}
+
+/// A percentage in px when the grid's size is known, else auto.
+priv fn track_resolved(size: TrackSize, room: Room) -> TrackSize {
+    if size.unit != .Percent { return size }
+    match room {
+        .Definite(available) => TrackSize { unit: .Px, value: (size.value * available + size.offset).max(0.0) },
+        _ => TrackSize {},
+    }
+}
+
+priv fn sizing_total(tracks: [Sizing], gaps: f32) -> f32 {
+    let total = gaps
+    for track in tracks { total += track.base }
+    total
+}
+
+/// Sizes `count` tracks of the grid at `idx` on one axis into Frame.grid from `out`.
+priv fn grid_size_tracks(mut f: Frame, idx: u64, horizontal: bool, room: Room, out: u64, count: u64) {
+    let tracks = tracks_sized(f, idx, horizontal, room, count)
+    for i in 0..count { f.grid[out + i] = tracks[i].base }
+}
+
+priv fn tracks_sized(f: Frame, idx: u64, horizontal: bool, room: Room, count: u64) -> Vec<Sizing> {
+    let gap = track_gap(f, idx, horizontal)
+    let min_content = room is .MinContent
+    let items: Vec<Collected> = []
+    collect_items(f, idx, horizontal, gap, SubArea {}, mut items)
+    if min_content { for item in mut items { item.max_content = item.min_content } }
+
+    let tracks: Vec<Sizing> = []
+    for i in 0..count {
+        let track = grid_track(f, idx, horizontal, i)
+        // A lone fr is minmax(auto, fr).
+        let least = if track.min.unit == .Fr { TrackSize {} } else { track_resolved(track.min, room) }
+        let sizing = Sizing { min: least, max: track_resolved(track.max, room) }
+        if sizing.min.unit == .Px { sizing.base = sizing.min.value }
+        if sizing.max.unit == .Px { sizing.limit = sizing.max.value.max(sizing.base) }
+        tracks.push(move sizing)
+    }
+
+    let widest_span: u64 = 1
+    for item in items {
+        if item.span != 1 || item.first >= count {
+            widest_span = std.num.max(widest_span, item.span)
+            continue
+        }
+
+        let base = tracks[item.first].base
+        match tracks[item.first].min.unit {
+            .Auto => base = base.max(auto_min(item, room)),
+            .MinContent => base = base.max(item.min_content),
+            .MaxContent => base = base.max(item.max_content),
+            _ => {},
+        }
+        tracks[item.first].base = base
+        let limit = tracks[item.first].limit
+        match tracks[item.first].max.unit {
+            .Auto | .MaxContent | .FitContent => limit = limit.max(item.max_content),
+            .MinContent => limit = limit.max(item.min_content),
+            _ => {},
+        }
+        tracks[item.first].limit = limit
+    }
+
+    // Items spanning several tracks, fewest first.
+    for span in 2..widest_span + 1 {
+        for item in items {
+            if item.span == span && item.first + span <= count { span_sized(mut tracks, item, room, gap) }
+        }
+    }
+
+    let flexible = false
+    for track in mut tracks {
+        if track.max.unit == .FitContent { track.limit = track.limit.min(track.max.value) }
+        track.limit = track.limit.max(track.base)
+        if track.max.unit == .Fr { flexible = true }
+    }
+
+    // Free space grows the tracks that are not fr up to their limit: all of it under a max-content
+    // constraint, none under min-content.
+    let gaps = gaps_of(count, gap)
+    match room {
+        .Definite(available) => {
+            tracks_grow(mut tracks, available - sizing_total(tracks, gaps))
+            if flexible { fr_definite(mut tracks, available - gaps) }
+        },
+        .MaxContent => {
+            for track in mut tracks { if track.max.unit != .Fr { track.base = track.limit } }
+            if flexible { fr_max_content(mut tracks, items, gap) }
+        },
+        .MinContent => {},
+    }
+
+    // justify-content and align-content normal stretch the auto tracks over what is left.
+    let stretch = if horizontal { f.nodes[idx].justify == .Start } else { f.nodes[idx].align_content.is_none() }
+    if stretch {
+        if room is .Definite(available) { tracks_stretch(mut tracks, available - sizing_total(tracks, gaps)) }
+    }
+    tracks
+}
+
+/// Sizes the tracks of an item that spans several: what they lack is shared equally between the ones
+/// sized by content, or by fr weight when they cross fr tracks.
+priv fn span_sized(mut tracks: Vec<Sizing>, item: Collected, room: Room, gap: f32) {
+    let first = item.first
+    let last = item.first + item.span
+    let gaps = (item.span - 1).to_f32() * gap
+    let bases = 0.0f32
+    let flex = 0.0f32
+    let intrinsic_mins: u64 = 0
+    let intrinsic_maxes: u64 = 0
+    for i in first..last {
+        bases += tracks[i].base
+        if tracks[i].max.unit == .Fr { flex += tracks[i].max.value }
+        if intrinsic(tracks[i].min.unit) { intrinsic_mins += 1 }
+        if intrinsic(tracks[i].max.unit) { intrinsic_maxes += 1 }
+    }
+
+    let base_missing = auto_min(item, room) - bases - gaps
+    if flex > 0.0 {
+        if base_missing <= 0.0 { return }
+        for i in first..last {
+            if tracks[i].max.unit == .Fr { tracks[i].base += base_missing * tracks[i].max.value / flex }
+        }
+        return
+    }
+
+    // Limits grow from where they were before the bases grew, at least the old base; an unset one from
+    // the new base.
+    let old_limits: Vec<f32> = []
+    for i in first..last {
+        let limit = tracks[i].limit
+        old_limits.push(if limit >= 0.0 { limit.max(tracks[i].base) } else { limit })
+    }
+    if base_missing > 0.0 && intrinsic_mins > 0 { grow_bases(mut tracks, first, last, base_missing) }
+
+    // An unset limit counts as the base, which the item may have just grown.
+    let limits = 0.0f32
+    // Tracks without a limit yet take it all.
+    let unlimited: u64 = 0
+    for i in first..last {
+        let old = old_limits[i - first]
+        limits += if old >= 0.0 { old } else { tracks[i].base }
+        if intrinsic(tracks[i].max.unit) && old < 0.0 { unlimited += 1 }
+    }
+    if unlimited > 0 { intrinsic_maxes = unlimited }
+
+    let limit_missing = item.max_content - limits - gaps
+    if limit_missing <= 0.0 || intrinsic_maxes == 0 { return }
+    for i in first..last {
+        let old = old_limits[i - first]
+        if !intrinsic(tracks[i].max.unit) || (unlimited > 0 && old >= 0.0) { continue }
+
+        let from = if old < 0.0 { tracks[i].base } else { old }
+        tracks[i].limit = from + limit_missing / intrinsic_maxes.to_f32()
+    }
+}
+
+/// Shares free space between the tracks that are not fr, up to their limits.
+priv fn tracks_grow(mut tracks: Vec<Sizing>, free_space: f32) {
+    let free = free_space
+    for _ in 0..tracks.len() {
+        let open: u64 = 0
+        for track in tracks { if track.max.unit != .Fr && track.limit > track.base { open += 1 } }
+        if free <= MIN_FREE_SPACE || open == 0 { return }
+
+        let share = free / open.to_f32()
+        for track in mut tracks {
+            if track.max.unit == .Fr || track.limit <= track.base { continue }
+            let grow = share.min(track.limit - track.base)
+            track.base += grow
+            free -= grow
+        }
+    }
+}
+
+/// CSS "find the size of an fr" in `available` without gaps: tracks whose share would be below their
+/// base keep it.
+priv fn fr_definite(mut tracks: Vec<Sizing>, available: f32) {
+    for track in mut tracks { track.frozen = track.max.unit != .Fr }
+
+    let fr = 0.0f32
+    for _ in 0..tracks.len() + 1 {
+        let space = available
+        let factors = 0.0f32
+        for track in tracks { if track.frozen { space -= track.base } else { factors += track.max.value } }
+
+        fr = space / factors.max(1.0)
+        let froze = false
+        for track in mut tracks {
+            if !track.frozen && fr * track.max.value < track.base {
+                track.frozen = true
+                froze = true
+            }
+        }
+        if !froze { break }
+    }
+    for track in mut tracks { if !track.frozen { track.base = track.base.max(fr * track.max.value) } }
+}
+
+/// Under max-content an fr is as big as the largest share its tracks' items need.
+priv fn fr_max_content(mut tracks: Vec<Sizing>, items: [Collected], gap: f32) {
+    let fr = 0.0f32
+    for track in tracks {
+        if track.max.unit != .Fr { continue }
+        fr = fr.max(if track.max.value > 1.0 { track.base / track.max.value } else { track.base })
+    }
+    for item in items {
+        if item.first + item.span > tracks.len() || item.span == 0 { continue }
+
+        let space = item.max_content - (item.span - 1).to_f32() * gap
+        let factors = 0.0f32
+        for i in item.first..item.first + item.span {
+            if tracks[i].max.unit == .Fr { factors += tracks[i].max.value } else { space -= tracks[i].base }
+        }
+        if factors > 0.0 { fr = fr.max(space / factors.max(1.0)) }
+    }
+    for track in mut tracks { if track.max.unit == .Fr { track.base = track.base.max(fr * track.max.value) } }
+}
+
+priv fn tracks_stretch(mut tracks: Vec<Sizing>, free: f32) {
+    let autos: u64 = 0
+    for track in tracks { if track.max.unit == .Auto { autos += 1 } }
+    if free <= 0.0 || autos == 0 { return }
+    for track in mut tracks { if track.max.unit == .Auto { track.base += layout_px(free / autos.to_f32()) } }
+}
+
+/// The length of tracks in Frame.grid, gaps between them.
+priv fn grid_total(f: Frame, first: u64, count: u64, gap: f32) -> f32 {
+    let total = gaps_of(count, gap)
+    for i in first..first + count { total += f.grid[i] }
+    total
+}
+
+/// measure_w of a grid: its max-content and min-content widths, padding excluded.
+priv fn grid_measure_w(mut f: Frame, idx: u64) -> (f32, f32) {
+    let node = f.nodes[idx]
+    let pad_x = padding_main(node, true)
+    let limit = if node.w_mode == .Fixed { node.w } else { node.max_w }
+    let available: Option<f32> = .None
+    if node.w_mode == .Fixed || node.max_w < std.f32.MAX { available = .Some((limit - pad_x).max(0.0)) }
+
+    grid_arrange(mut f, idx, available)
+    grid_ratio_widths(mut f, idx)
+    let count = if f.nodes[idx].grid is .Some(at) { f.grids[at].grid_columns } else { 0 }
+    let gaps = gaps_of(count, f.nodes[idx].gap)
+    let most = sizing_total(tracks_sized(f, idx, true, .MaxContent, count), gaps)
+    let least = sizing_total(tracks_sized(f, idx, true, .MinContent, count), gaps)
+    (most, least)
+}
+
+/// resolve_w of a grid `w` wide: sizes its columns, keeps room for its rows in Frame.grid, and resolves
+/// each item to the width of its cells.
+priv fn grid_resolve_w(mut f: Frame, mut t: text.Text, idx: u64, w: f32) needs { text.TextLib } {
+    let info = grid_add(mut f, idx)
+    let inner_w = (w - f.nodes[idx].padding[1] - f.nodes[idx].padding[3]).max(0.0)
+    grid_arrange(mut f, idx, .Some(inner_w))
+    grid_ratio_widths(mut f, idx)
+
+    let columns = f.grids[info].grid_columns
+    let first = f.grid.len()
+    f.grids[info].grid_first = first
+    for _ in 0..2 * (columns + f.grids[info].grid_rows) { f.grid.push(0.0) }
+    if grid_is_sub(f, idx, true) {
+        grid_sub_tracks(mut f, idx, true)
+    } else {
+        grid_size_tracks(mut f, idx, true, .Definite(inner_w), first, columns)
+        grid_offsets(mut f, idx, true, inner_w)
+    }
+
+    let next = idx + 1
+    while next < f.nodes[idx].end {
+        let at = next
+        next = f.nodes[at].end
+        if !in_flow(f.nodes[idx], f.nodes[at]) {
+            let outer_w = w
+            if grid_places_absolute(f, f.nodes[idx], f.nodes[at]) {
+                let area = grid_absolute_area(f, idx, true, at, w)
+                let inset = stroke_inset(f.nodes[idx])
+                grid_child_percents_w(mut f, at, area.1)
+                outer_w = area.1 + inset[1] + inset[3]
+            }
+            let child_w = absolute_w(f, f.nodes[idx], f.nodes[at], outer_w)
+            resolve_w(mut f, mut t, at, child_w)
+            continue
+        }
+
+        let area_w = grid_area(f, idx, true, at).1
+        grid_child_percents_w(mut f, at, area_w)
+        let child_w = grid_child_w(f, idx, at, area_w)
+        resolve_w(mut f, mut t, at, child_w)
+    }
+}
+
+/// The width of a grid's item in cells `area_w` wide.
+priv fn grid_child_w(f: Frame, idx: u64, at: u64, area_w: f32) -> f32 {
+    let node = f.nodes[idx]
+    let child = f.nodes[at]
+    let inner = (area_w - margin_x(child)).max(0.0)
+    if grid_is_sub(f, at, true) { return inner }
+    if child.w_mode == .Fill { return area_w }
+    if child.w_mode == .Fixed { return child.w }
+    if grid_justify(node, child) == .Stretch && auto_margins_x(child) == 0 { return ratio_stretched_w(f, node, at, inner) }
+    if grid_pending_ratio(f, node, at) { return inner }
+    if child.natural[0] > 0.0 || child.max_content_w { return child.content_w }
+    child.content_w.min(child.min_content.max(area_w - margin_x(child)))
+}
+
+/// Resolves an item's percentages of the width of its cells.
+priv fn grid_child_percents_w(mut f: Frame, at: u64, area_w: f32) {
+    percents_resolve_w(mut f, at, area_w)
+    if f.nodes[at].percent_w > 0.0 {
+        let size = percent_size(f, f.nodes[at], true, area_w)
+        f.nodes[at].w = size
+        f.nodes[at].w_mode = .Fixed
+    }
+    limits_resolve_w(mut f.nodes[at], area_w)
+}
+
+/// Whether an item takes its width from a percentage height that waits for its rows: until then it
+/// stretches as one without a height does.
+priv fn grid_pending_ratio(f: Frame, node: Node, at: u64) -> bool {
+    let child = f.nodes[at]
+    let at_start = child.justify_self is .Some(justify) && justify == .Start
+    let stretched = node.justify_items == .Stretch && at_start
+    if child.aspect <= 0.0 || child.natural[0] > 0.0 || child.percent_h == 0.0 || !stretched { return false }
+    known_h(f, at).is_none()
+}
+
+/// The content height of a grid, padding excluded, from its items' heights.
+priv fn grid_content_h(mut f: Frame, idx: u64) -> f32 {
+    let lines = grid_lines(f, idx, false)
+    grid_size_tracks(mut f, idx, false, .MaxContent, lines.sizes, lines.count)
+    grid_total(f, lines.sizes, lines.count, track_gap(f, idx, false))
+}
+
+/// place of a grid's items, inside its content box.
+priv fn grid_place(mut f: Frame, mut t: text.Text, idx: u64, content: Rect) needs { text.TextLib } {
+    if grid_is_sub(f, idx, false) {
+        grid_sub_tracks(mut f, idx, false)
+    } else {
+        let lines = grid_lines(f, idx, false)
+        grid_size_tracks(mut f, idx, false, .Definite(content.h), lines.sizes, lines.count)
+        grid_offsets(mut f, idx, false, content.h)
+    }
+
+    let next = idx + 1
+    while next < f.nodes[idx].end {
+        let at = next
+        next = f.nodes[at].end
+        if !in_flow(f.nodes[idx], f.nodes[at]) { continue }
+
+        let across = grid_area(f, idx, true, at)
+        let down = grid_area(f, idx, false, at)
+        let area_h = down.1
+        percents_resolve_h(mut f, at, area_h, true)
+        if f.nodes[at].percent_h > 0.0 {
+            let size = percent_size(f, f.nodes[at], false, area_h)
+            f.nodes[at].h = size
+            f.nodes[at].h_mode = .Fixed
+        }
+
+        let align = self_align(f.nodes[idx], f.nodes[at])
+        let child_h = cross_h(f.nodes[at], align, area_h)
+        if grid_is_sub(f, at, false) { child_h = (area_h - margin_y(f.nodes[at])).max(0.0) }
+
+        // A width that follows from the height by a ratio waited for the rows.
+        let is_image = f.nodes[at].natural[0] > 0.0
+        let sizes_w = f.nodes[at].percent_h > 0.0 || (is_image && f.nodes[at].percents.is_some())
+        if sizes_w && f.nodes[at].w_mode == .Hug && ratio_of(f.nodes[at]) > 0.0 {
+            let child = f.nodes[at]
+            let ratio_size = ratio_w(child, child_h)
+            if !is_image && !child.min_w_set && !child.scroller { ratio_size = ratio_size.max(child.min_content) }
+            let child_w = clamp_w(child, ratio_size)
+            if (child_w - child.box.w).abs() > 0.01 {
+                resolve_w(mut f, mut t, at, child_w)
+                measure_h(mut f, mut t, at)
+            }
+        }
+
+        let node = f.nodes[idx]
+        let child = f.nodes[at]
+        let safe_justify = if child.justify_self.is_none() { node.safe_justify_items } else { child.safe_justify_self }
+        let x = align_in(child, true, grid_justify(node, child), across.1, child.box.w, safe_justify)
+        let y = align_in(child, false, align, area_h, child_h, self_safe(node, child))
+        place(mut f, mut t, at, content.x + across.0 + x, content.y + down.0 + y, child_h)
+    }
+    grid_align_baselines(mut f, idx)
+}
+
+/// Whether an item of a grid lines up its baseline in `row`.
+priv fn on_row_baseline(f: Frame, idx: u64, at: u64, row: u64) -> bool {
+    let cells = cell_range(cell_of(f, at), false)
+    on_baseline(f, idx, at) && cells.0 == row && cells.1 == 1
+}
+
+/// CSS baseline alignment in a grid: the baseline-aligned items of a row, placed at its start, move down
+/// so their first baselines line up with the one furthest below its top.
+priv fn grid_align_baselines(mut f: Frame, idx: u64) {
+    let end = f.nodes[idx].end
+    for row in 0..grid_lines(f, idx, false).count {
+        let baseline = 0.0f32
+        let found = false
+        let next = idx + 1
+        while next < end {
+            let at = next
+            next = f.nodes[at].end
+            if on_row_baseline(f, idx, at, row) {
+                baseline = baseline.max(f.nodes[at].margin[0] + placed_ascent(f, at))
+                found = true
+            }
+        }
+        if !found { continue }
+
+        next = idx + 1
+        while next < end {
+            let at = next
+            next = f.nodes[at].end
+            if !on_row_baseline(f, idx, at, row) { continue }
+            let shift = baseline - f.nodes[at].margin[0] - placed_ascent(f, at)
+            for i in at..next { f.nodes[i].box.y += shift }
+        }
+    }
+}
+
+@inline
+priv fn grid_justify(parent: Node, child: Node) -> design.Align { child.justify_self ?? parent.justify_items }
+
+/// Works out the track offsets from the content box's start, after justify-content or align-content.
+priv fn grid_offsets(mut f: Frame, idx: u64, horizontal: bool, available: f32) {
+    let lines = grid_lines(f, idx, horizontal)
+    let gap = track_gap(f, idx, horizontal)
+    let node = f.nodes[idx]
+    let justify = if horizontal { node.justify } else { node.align_content ?? .Start }
+    let safe = if horizontal { node.safe_main } else { node.safe_lines }
+    let free = available - grid_total(f, lines.sizes, lines.count, gap)
+    let start = main_start(justify, safe, free, lines.count, gap)
+    let offset = start.0
+    for i in 0..lines.count {
+        f.grid[lines.offsets + i] = offset
+        offset += f.grid[lines.sizes + i] + start.1
+    }
+}
+
+/// Gives a subgrid the tracks of its cells: those at its edges lose its margin, border and padding, and
+/// a gap of its own is centered on its parent's.
+priv fn grid_sub_tracks(mut f: Frame, idx: u64, horizontal: bool) {
+    let parent = f.nodes[idx].parent
+    let lines = grid_lines(f, idx, horizontal)
+    let outer = grid_lines(f, parent, horizontal)
+    let first = cell_range(cell_of(f, idx), horizontal).0
+    if first + lines.count > outer.count || lines.count == 0 { return }
+
+    let sides = axis_sides(horizontal)
+    let half_gap = (track_gap(f, idx, horizontal) - track_gap(f, parent, horizontal)) / 2.0
+    let start_edge = f.nodes[idx].margin[sides.0] + f.nodes[idx].padding[sides.0]
+    let end_edge = f.nodes[idx].margin[sides.1] + f.nodes[idx].padding[sides.1]
+    let origin = f.grid[outer.offsets + first] + start_edge
+    for i in 0..lines.count {
+        let start = f.grid[outer.offsets + first + i]
+        let end = start + f.grid[outer.sizes + first + i]
+        start = if i == 0 { origin } else { start + half_gap }
+        end -= if i == lines.count - 1 { end_edge } else { half_gap }
+        f.grid[lines.sizes + i] = (end - start).max(0.0)
+        f.grid[lines.offsets + i] = start - origin
+    }
+}
+
+/// Where the sizes and offsets of a grid's tracks on an axis are in Frame.grid.
+@derive(Copy)
+priv struct GridLines {
+    sizes: u64 = 0
+    offsets: u64 = 0
+    count: u64 = 0
+}
+
+priv fn grid_lines(f: Frame, idx: u64, horizontal: bool) -> GridLines {
+    let .Some(at) = f.nodes[idx].grid else { return GridLines {} }
+
+    let first = f.grids[at].grid_first
+    let columns = f.grids[at].grid_columns
+    let rows = f.grids[at].grid_rows
+    if horizontal { return GridLines { sizes: first, offsets: first + columns + rows, count: columns } }
+    GridLines { sizes: first + columns, offsets: first + 2 * columns + rows, count: rows }
+}
+
+/// Whether an absolute child of a grid is placed against the cells its grid-column and grid-row name,
+/// instead of against the grid's padding box.
+priv fn grid_places_absolute(f: Frame, parent: Node, child: Node) -> bool {
+    if parent.layout != .Grid || child.fixed { return false }
+    let .Some(at) = child.grid else { return false }
+
+    let auto = design.GridPlace {}
+    f.grids[at].column_place != auto || f.grids[at].row_place != auto
+}
+
+/// What an absolute child is placed against on an axis, from the grid's border box `outer` long, and how
+/// long that is: its lines, and the grid's padding edge for one that is auto.
+priv fn grid_absolute_area(f: Frame, idx: u64, horizontal: bool, child: u64, outer: f32) -> (f32, f32) {
+    let node = f.nodes[idx]
+    let sides = axis_sides(horizontal)
+    let inset = stroke_inset(node)
+    let start = inset[sides.0]
+    let end = outer - inset[sides.1]
+    let placement = design.GridPlace {}
+    if f.nodes[child].grid is .Some(at) {
+        placement = if horizontal { f.grids[at].column_place } else { f.grids[at].row_place }
+    }
+    let range = line_range(placement, grid_explicit(f, idx, horizontal))
+    if !range.set { return (start, (end - start).max(0.0)) }
+
+    let lines = grid_lines(f, idx, horizontal)
+    let content = node.padding[sides.0]
+    let has_start = placement.start != 0 || (placement.end != 0 && placement.span > 0)
+    let has_end = placement.end != 0 || (placement.start != 0 && placement.span > 0)
+    let first = range.start
+    if has_start && first < lines.count { start = content + f.grid[lines.offsets + first] }
+    if has_start && first > 0 && first == lines.count {
+        start = content + f.grid[lines.offsets + first - 1] + f.grid[lines.sizes + first - 1]
+    }
+    let last = first + range.span - 1
+    if has_end && last < lines.count { end = content + f.grid[lines.offsets + last] + f.grid[lines.sizes + last] }
+    (start, (end - start).max(0.0))
+}
+
+/// Where an item's cells start on an axis, from the content box, and how long they are.
+priv fn grid_area(f: Frame, idx: u64, horizontal: bool, child: u64) -> (f32, f32) {
+    let lines = grid_lines(f, idx, horizontal)
+    let cells = cell_range(cell_of(f, child), horizontal)
+    let end = std.num.min(cells.0 + cells.1, lines.count)
+    if cells.0 >= lines.count || end <= cells.0 { return (0.0, 0.0) }
+
+    let start = f.grid[lines.offsets + cells.0]
+    (start, f.grid[lines.offsets + end - 1] + f.grid[lines.sizes + end - 1] - start)
+}

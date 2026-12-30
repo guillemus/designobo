@@ -1,0 +1,171 @@
+namespace library
+
+priv const CURL_GLOBAL_DEFAULT: i64 = 3
+priv const CONNECT_TIMEOUT_S: i64 = 10
+priv const TIMEOUT_S: i64 = 60
+
+priv const CURLOPT_TIMEOUT: i32 = 13
+priv const CURLOPT_FAILONERROR: i32 = 45
+priv const CURLOPT_FOLLOWLOCATION: i32 = 52
+priv const CURLOPT_POSTFIELDSIZE: i32 = 60
+priv const CURLOPT_CONNECTTIMEOUT: i32 = 78
+priv const CURLOPT_NOSIGNAL: i32 = 99
+priv const CURLOPT_WRITEDATA: i32 = 10001
+priv const CURLOPT_URL: i32 = 10002
+priv const CURLOPT_POSTFIELDS: i32 = 10015
+priv const CURLOPT_USERAGENT: i32 = 10018
+priv const CURLOPT_HTTPHEADER: i32 = 10023
+priv const CURLOPT_WRITEFUNCTION: i32 = 20011
+priv const CURLINFO_RESPONSE_CODE: i32 = 2097154
+
+/// Direct POSIX and libcurl calls.
+pub shareable extern service Native {
+    priv fn login_shell(mut out: [u8]) -> u64 = "dz_lib_login_shell"
+    priv fn curl_init() -> () = "dz_lib_curl_init"
+    priv fn gethostname(@ptr mut out: [u8], len: u64) -> i32 = "gethostname"
+    priv fn getppid() -> i32 = "getppid"
+    priv fn sysconf(name: i32) -> i64 = "sysconf"
+    priv fn curl_global_init(flags: i64) -> i32 = "curl_global_init"
+    priv fn curl_easy_init() -> u64 = "curl_easy_init"
+    priv fn curl_easy_reset(curl: u64) -> () = "curl_easy_reset"
+    priv fn curl_easy_cleanup(curl: u64) -> () = "curl_easy_cleanup"
+    priv fn curl_easy_perform(curl: u64) -> i32 = "curl_easy_perform"
+    priv fn curl_easy_setopt(curl: u64, opt: i32, ...val: i64) -> i32 = "curl_easy_setopt"
+    priv fn curl_easy_setopt_bytes(curl: u64, opt: i32, ...@ptr val: [u8]) -> i32 = "curl_easy_setopt"
+    priv fn curl_easy_getinfo_long(curl: u64, info: i32, ...mut out: i64) -> i32 = "curl_easy_getinfo"
+    priv fn curl_slist_append(list: u64, item: std.ffi.CStr) -> u64 = "curl_slist_append"
+    priv fn curl_slist_free_all(list: u64) -> () = "curl_slist_free_all"
+    @c_symbol("dz_lib_body_write")
+    priv fn body_write_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, u64, u64, u64) -> u64>
+}
+
+priv extern service LibHelpers {
+    fn memcpy(@ptr mut dst: [u8], src: std.ffi.Ptr<u8>, len: std.ffi.CSize) -> () = "memcpy"
+    fn getuid() -> u32 = "getuid"
+    fn getpwuid(uid: u32) -> Option<std.ffi.Ptr<u8>> = "getpwuid"
+}
+
+@c_fn("dz_lib_body_write")
+pub fn dz_lib_body_write(data: std.ffi.Ptr<u8>, size: u64, count: u64, user: u64) -> u64 {
+    let more = size * count
+    if more == 0 { return 0 }
+    provide { LibHelpers } {
+        std.hot.with_box_mut<Vec<u8>, u64>(user) { mut body =>
+            let chunk = Vec.filled<u8>(more, 0u8)
+            LibHelpers.memcpy(mut chunk, data, std.ffi.CSize.from_u64(more))
+            body.append_move(move chunk)
+            more
+        }
+    }
+}
+
+@export("dz_lib_login_shell")
+pub fn dz_lib_login_shell(mut out: [u8]) -> u64 {
+    provide { std.Unsafe } {
+        provide { LibHelpers } {
+            let .Some(pw) = LibHelpers.getpwuid(LibHelpers.getuid()) else { return 0 }
+            // struct passwd on macOS arm64: pw_shell is at byte offset 56.
+            let shell_raw = std.ffi.Ptr.from_raw<u64>(pw.raw() + 56u64).read()
+            if shell_raw == 0u64 { return 0 }
+            let p = std.ffi.Ptr.from_raw<u8>(shell_raw)
+            let len: u64 = 0
+            while len < out.len() {
+                let b = p.read_at(len)
+                if b == 0u8 { break }
+                out[len] = b
+                len += 1
+            }
+            len
+        }
+    }
+}
+
+/// A connection kept between calls, so they reuse it for the same host. A thread's own.
+pub linear struct Http { priv handle: u64 }
+
+pub struct HttpResponse { pub status: i64, pub body: Vec<u8> }
+
+@export("dz_lib_curl_init")
+pub fn dz_lib_curl_init() {
+    provide { mac.Runtime, Native } {
+        let key = mac.sel_static(std.ffi.cstr_static("dz.curl.started"))
+        if mac.state_get(key) != 0u64 { return }
+        mac.state_lock()
+        defer mac.state_unlock()
+        if mac.state_get(key) == 0u64 {
+            let _ = Native.curl_global_init(CURL_GLOBAL_DEFAULT)
+            mac.state_set(key, mac.sel_raw(key))
+        }
+    }
+}
+
+/// None when libcurl can't start.
+pub fn http_open() -> Option<Http> needs { Native } {
+    Native.curl_init()
+    let handle = Native.curl_easy_init()
+    if handle == 0 { return .None }
+    .Some(Http { handle })
+}
+
+pub fn http_close(move http: Http) needs { Native } {
+    let Http { handle } = move http
+    Native.curl_easy_cleanup(handle)
+}
+
+priv fn curl_perform(curl: u64, url: std.ffi.CStr) -> Option<HttpResponse> needs { Native } {
+    let box = std.hot.box_new<Vec<u8>>([])
+    let _ = Native.curl_easy_setopt(curl, CURLOPT_URL, url.as_ptr().to_i64())
+    let _ = Native.curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1)
+    let _ = Native.curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, CONNECT_TIMEOUT_S)
+    let _ = Native.curl_easy_setopt(curl, CURLOPT_TIMEOUT, TIMEOUT_S)
+    let _ = Native.curl_easy_setopt(curl, CURLOPT_USERAGENT, std.ffi.cstr_static("Designobo").as_ptr().to_i64())
+    let _ = Native.curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, Native.body_write_cb().raw().to_i64())
+    let _ = Native.curl_easy_setopt(curl, CURLOPT_WRITEDATA, box.to_i64())
+    let code = Native.curl_easy_perform(curl)
+    let body = std.hot.box_into_inner<Vec<u8>>(box)
+    if code != 0 { return .None }
+    let status: i64 = 0
+    let _ = Native.curl_easy_getinfo_long(curl, CURLINFO_RESPONSE_CODE, mut status)
+    .Some(HttpResponse { status, body: move body })
+}
+
+/// What's at `url`; None when the network or the server fails.
+pub fn http_get_on(http: Http, url: str) -> Option<Vec<u8>> needs { Native } {
+    Native.curl_easy_reset(http.handle)
+    let _ = Native.curl_easy_setopt(http.handle, CURLOPT_FOLLOWLOCATION, 1)
+    let _ = Native.curl_easy_setopt(http.handle, CURLOPT_FAILONERROR, 1)
+    let got: Option<HttpResponse> = provide { std.mem.Arena } {
+        try { curl_perform(http.handle, std.ffi.CStr.from_str(url)?) } catch { std.Malformed { .. } => .None }
+    }
+    match move got {
+        .Some(resp) => .Some(move resp.body)
+        .None => .None
+    }
+}
+
+pub fn http_get(url: str) -> Option<Vec<u8>> needs { Native } {
+    let http = http_open() ?? { return .None }
+    let body = http_get_on(http, url)
+    http_close(move http)
+    body
+}
+
+/// The server's answer, whatever its status; None when there's none.
+pub fn http_post_json(url: str, json: str) -> Option<HttpResponse> needs { Native } {
+    let http = http_open() ?? { return .None }
+    defer http_close(move http)
+    Native.curl_easy_reset(http.handle)
+    let headers = Native.curl_slist_append(0, std.ffi.cstr_static("Content-Type: application/json"))
+    headers = Native.curl_slist_append(headers, std.ffi.cstr_static("Accept: application/json"))
+    defer Native.curl_slist_free_all(headers)
+    let _ = Native.curl_easy_setopt(http.handle, CURLOPT_HTTPHEADER, headers.to_i64())
+    let payload = std.bytes.of_str(json)
+    let _ = Native.curl_easy_setopt_bytes(http.handle, CURLOPT_POSTFIELDS, payload)
+    let _ = Native.curl_easy_setopt(http.handle, CURLOPT_POSTFIELDSIZE, payload.len().to_i64())
+    let got: Option<HttpResponse> = provide { std.mem.Arena } {
+        try { curl_perform(http.handle, std.ffi.CStr.from_str(url)?) } catch { std.Malformed { .. } => .None }
+    }
+    // Keep payload alive until curl_easy_perform finishes.
+    let _ = payload.len()
+    move got
+}

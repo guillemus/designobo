@@ -1,0 +1,135 @@
+namespace core
+
+// A note has a width and the size of its text; its height is what the words take. Dragging its left or right side
+// wraps the text to a new width, and any other handle makes everything in it bigger or smaller. The canvas draws the
+// note as it would be, and the drop saves it.
+
+priv const NOTE_MIN_SIZE: f64 = 4.0
+priv const NOTE_MAX_SIZE: f64 = 1000.0
+/// A note is at least this many letters' size wide.
+priv const NOTE_MIN_WIDTH: f64 = 2.0
+
+@derive(std.Default)
+pub struct NoteDrag {
+    pub active: bool = false
+    frame: i64 = 0
+    /// As it was, like the ones below.
+    doc: design.Document = design.Document {}
+    edited: bool = false
+    rev: i64 = 0
+    x: f64 = 0.0
+    y: f64 = 0.0
+    /// Shown now.
+    size: f64 = 0.0
+    width: f64 = 0.0
+}
+
+/// Takes a press on a handle of layer `id`, if it's a note's.
+fn note_drag_start(mut a: App, id: str) needs { Host } {
+    let at = design_at(a, frame_of_node(a, id)) ?? { return }
+    if !library.note_has_shape(a.designs.frames[at]) || !library.read_design(mut a.designs, mut a.db, at) { return }
+    let size = library.note_size(a.designs.doc(at))
+    if size == 0.0 { return }
+
+    let frame = a.designs.frames[at].id
+    let key = frame_key(frame)
+    a.gesture.start_rect = render.node_world_rect(mut a.c, key) ?? NO_RECT
+    a.gesture.node = move key
+    a.note_drag = NoteDrag {
+        active: true,
+        frame,
+        doc: a.designs.frames[at].doc_cloned(),
+        edited: a.designs.frames[at].edited,
+        rev: a.designs.frames[at].rev,
+        x: a.designs.frames[at].x,
+        y: a.designs.frames[at].y,
+        size,
+        width: a.gesture.start_rect[2],
+    }
+}
+
+/// Follows the pointer, and says whether the drag is a note's.
+fn note_drag_step(mut a: App, by: [f64; 2]) -> bool needs { Host } {
+    if !a.note_drag.active { return false }
+    let id = a.note_drag.frame
+    let at = design_at(a, id) ?? {
+        a.note_drag.active = false
+        return true
+    }
+
+    let shape = note_drag_shape(mut a, by)
+    if shape != (a.note_drag.size, a.note_drag.width) {
+        if (try library.note_shaped(a.designs, at, a.note_drag.doc, shape.0, shape.1)) is .Ok(doc) {
+            a.note_drag.size = shape.0
+            a.note_drag.width = shape.1
+            library.set_doc(mut a.designs, at, move doc)
+            // No kept view is of a note being dragged.
+            a.designs.frames[at].rev = -1
+            draw_frame(mut a, id, true)
+        }
+    }
+
+    // The side across from the handle stays where it was.
+    let node = a.gesture.node.clone()
+    let rect = render.node_world_rect(mut a.c, node) ?? NO_RECT
+    let start = a.gesture.start_rect
+    let x = if a.gesture.edges.left { start[0] + start[2] - a.note_drag.width } else { a.note_drag.x }
+    let y = if a.gesture.edges.top { (start[1] + start[3] - rect[3]).round() } else { a.note_drag.y }
+    a.designs.frames[at].x = x
+    a.designs.frames[at].y = y
+    let _ = render.move_frame(mut a.c, node, x, y)
+    true
+}
+
+/// The size of the text and the width a drag asks for.
+priv fn note_drag_shape(mut a: App, by: [f64; 2]) -> (f64, f64) needs { Host } {
+    let edges = a.gesture.edges
+    let start = a.gesture.start_rect
+    let from = library.note_size(a.note_drag.doc)
+    let dx = if edges.left { -by[0] } else { by[0] }
+    let dy = if edges.top { -by[1] } else { by[1] }
+
+    if !edges.top && !edges.bottom {
+        let width = (start[2] + dx).max(from * NOTE_MIN_WIDTH)
+        let x = if edges.left { start[0] + start[2] - width } else { start[0] }
+        let node = a.gesture.node.clone()
+        let snapped = render.snap_drag(mut a.c, node, [x, start[1], width, start[3]], edges, SNAP_PX)
+        return (from, snapped[2].round().max(from * NOTE_MIN_WIDTH))
+    }
+
+    let factor = (start[3] + dy) / start[3].max(1.0)
+    if edges.left || edges.right { factor = factor.max((start[2] + dx) / start[2].max(1.0)) }
+    let size = std.f64.clamp((from * factor).round(), NOTE_MIN_SIZE, NOTE_MAX_SIZE)
+    (size, (start[2] * size / from).ceil().min(design.MAX_FRAME_SIDE.to_f64()))
+}
+
+/// Drops the handle: saves the note as shown, or puts it back if cancelled. False when the drag isn't a note's.
+fn note_drag_end(mut a: App, cancelled: bool) -> bool needs { Host } {
+    if !a.note_drag.active { return false }
+    let drag = std.mem.take(mut a.note_drag)
+    guides_clear(mut a, a.gesture.node.clone())
+    let at = design_at(a, drag.frame) ?? { return true }
+
+    let x = a.designs.frames[at].x
+    let y = a.designs.frames[at].y
+    let same = drag.size == library.note_size(drag.doc) && drag.width == a.gesture.start_rect[2]
+    library.set_doc(mut a.designs, at, drag.doc.clone())
+    a.designs.frames[at].edited = drag.edited
+    a.designs.frames[at].rev = drag.rev
+    a.designs.frames[at].x = drag.x
+    a.designs.frames[at].y = drag.y
+    if cancelled || same { draw_frame(mut a, drag.frame, true) } else { note_shape_set(mut a, drag.frame, x, y, drag.size, drag.width) }
+    true
+}
+
+/// Gives a note a size of text and a width, at a point.
+pub fn note_shape_set(mut a: App, id: i64, x: f64, y: f64, size: f64, width: f64) needs { Host } {
+    tx_begin(mut a)
+    if editing(mut a, id) is .Some(at) {
+        if edited(mut a, at, try library.note_shaped(a.designs, at, a.designs.doc(at), size, width)) {
+            a.designs.frames[at].x = x
+            a.designs.frames[at].y = y
+        }
+    }
+    tx_commit(mut a)
+}

@@ -1,0 +1,514 @@
+/// The app's window. Each turn of its loop:
+///
+///     let shell = shell.Shell.open(shell.Options { title: "Designobo" })?
+///     let scene = shell.scene<Msg>()
+///     while !state.quit {
+///         shell.turn(mut scene, mut state, draw, on, first) // waits, and gives ui its events
+///         for event in shell.events { .. }                // what the canvas and the app want to know
+///         tick(mut state)                                 // workers, camera, drawing the canvas
+///         state.canvas = shell.picture(CANVAS, gfx.surface_texture(r, mut surface, 0), surface.frame)
+///         shell.show(mut scene, state, draw, moving)      // steps ui and presents
+///     }
+///
+/// `turn` sleeps until something happens, unless the last `show` said that something moves.
+namespace shell
+
+pub struct Options {
+    pub title: str = ""
+    pub w: f32 = 1440.0
+    pub h: f32 = 900.0
+    pub min_w: f32 = 0.0
+    pub min_h: f32 = 0.0
+    /// As big as the screen allows without the menu bar and the Dock.
+    pub maximized: bool = false
+    /// The content goes up to the top, under the traffic lights: see `Shell.titlebar`.
+    pub custom_titlebar: bool = true
+    /// Never on the screen, in the Dock or in front: for tests and scripts.
+    pub hidden: bool = false
+    pub light: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Cursor { Default, Pointer, Text, Grab, Grabbing, ResizeEW, ResizeNS, ResizeNWSE, ResizeNESW, Crosshair, NotAllowed, Move }
+
+/// What the window says to something dragged over it.
+@derive(Copy, Eq, Show)
+pub enum Drop { None, Copy, Move }
+
+/// Where text is typed on the canvas, for the input method's list, and what's selected in it.
+@derive(Copy, Eq)
+pub struct Caret {
+    pub rect: ui.Rect
+    pub from_byte: u32 = 0
+    pub to_byte: u32 = 0
+}
+
+/// What the menu bar offers.
+pub struct Menus {
+    /// The Help menu's items.
+    pub help: Vec<str> = []
+    /// The commands the app answers.
+    pub handled: Vec<Command> = []
+    /// ⌘W and File > Close reach the app as ⌘W, instead of closing the window.
+    pub closes_tab: bool = false
+    /// What the Edit menu can do on the canvas. A field of ui with the focus has it for itself.
+    pub edit: Option<EditMenu> = .None
+}
+
+@derive(Copy, Eq)
+pub struct EditMenu {
+    pub undo: bool = false
+    pub redo: bool = false
+    pub selection: bool = false
+    pub editable: bool = false
+    /// There's something to select.
+    pub text: bool = false
+    /// "Undo Typing" instead of "Undo".
+    pub typing: bool = false
+}
+
+/// The window as of this turn.
+@derive(Copy, Eq, Show)
+pub struct Info {
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    /// Pixels per point.
+    pub density: f32 = 2.0
+    /// Where the title bar's content can start, after the traffic lights, and how tall it is.
+    pub titlebar: [f32; 2] = [0.0; 2]
+    pub full_screen: bool = false
+    pub focused: bool = false
+    /// Some of it can be seen.
+    pub seen: bool = false
+    /// The display's rate.
+    pub hz: f32 = 60.0
+}
+
+pub struct Shell {
+    pub window: ui.Window
+    /// What happened in the last `turn`.
+    pub events: Vec<Event> = []
+    pub info: Info = Info {}
+    /// The time of the turn: when its frame will show, or the script's clock.
+    pub now_ns: u64 = 0
+    /// The id of the canvas's image, for the events' `over`.
+    pub canvas: ui.Id
+    /// Set it each turn: it goes back to `Default` when a turn starts, which is `Text` over a field.
+    pub cursor: Cursor = .Default
+    /// The one the last `show` left.
+    pub cursor_shown: Cursor = .Default
+    /// Text is typed on the canvas: keys and text go to the app, not to ui.
+    pub caret: Option<Caret> = .None
+    /// Keys go to the app alone, such as space or tab while the canvas has the focus.
+    pub canvas_keys: bool = false
+    /// The answer to what's dragged over the window.
+    pub drop: Drop = .None
+    pub pictures: Pictures = Pictures {}
+    /// Whether the last `present` had anything new to show.
+    pub showed: bool = false
+    /// How long the last `turn` slept for.
+    pub slept_ns: u64 = 0
+    /// How long the next `turn` may sleep while a script has the clock, in ms of real time.
+    pub script_wait_ms: u64 = 0
+
+    priv host_events: Vec<ui.engine.HostEvent> = []
+    priv raw: Vec<NativeEvent> = []
+    priv taken: Vec<bool> = []
+    priv held: [Held; 5] = [Held.No; 5]
+    priv hidden: bool = false
+    priv clock: Option<u64> = .None
+    priv moving: bool = true
+    priv wake_at: Option<u64> = .None
+    priv caret_sent: Option<Caret> = .None
+    priv last: Presented = Presented {}
+    priv drawn: Drawn = Drawn {}
+    /// Something was laid out or moved since `titlebar`.
+    priv laid: bool = true
+}
+
+/// The last frame given to the window.
+@derive(Copy)
+priv struct Presented {
+    info: Info = Info {}
+    active: bool = true
+    /// Nothing was new in it, and the GPU was done with those before: ui has let go of what they held.
+    settled: bool = false
+}
+
+/// What ui had in the last frame, for `wants_draw`.
+@derive(Copy)
+struct Drawn {
+    hover: ui.Id = ui.Id.none()
+    focus: ui.Id = ui.Id.none()
+    press: ui.Id = ui.Id.none()
+    scrolls: u64 = 0
+}
+
+priv const HOST_EVENTS: u64 = 1024
+priv const SECOND: u64 = 1_000_000_000
+
+/// Opens the window. None if it can't, or if a shell is open already: the app has one.
+pub fn Shell.open(options: Options) -> Option<Shell> needs { ui.WindowHost, Native } {
+    if !Native.prepare(options.hidden) { return .None }
+    let theme = if options.light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }
+    // It opens hidden so it never shows before it's all set.
+    let window = ui.Window.open(options.w, options.h, options.title, theme, ui.SurfaceMode.Standard {
+        start_hidden: true, unified_toolbar: options.custom_titlebar, tabbed: true, min_w_pt: options.min_w, min_h_pt: options.min_h
+    })
+    if !window.is_open() { return .None }
+    if !Native.attach(window.host_handle(), options.custom_titlebar, options.maximized) {
+        window.close()
+        return .None
+    }
+    let s = Shell {
+        window: move window
+        canvas: ui.Id.none()
+        host_events: Vec.filled<ui.engine.HostEvent>(HOST_EVENTS, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+        raw: Vec.filled<NativeEvent>(HOST_EVENTS, NativeEvent {})
+        hidden: options.hidden
+    }
+    s.info = info_now()
+    s.now_ns = Native.now()
+    .Some(move s)
+}
+
+pub fn Shell.close(mut s: Shell) needs { ui.WindowHost, Native } {
+    Native.detach()
+    s.window.close()
+}
+
+/// A scene of the window's size.
+pub fn Shell.scene<Msg>(s: Shell) -> ui.Scene<Msg> { ui.Scene.new<Msg>(s.info.w, s.info.h) }
+
+priv fn info_now() -> Info needs { Native } {
+    let raw: [f32; 12] = [0.0; 12]
+    Native.info(mut raw)
+    Info {
+        w: raw[0], h: raw[1], density: raw[2], titlebar: [raw[3], raw[4]], full_screen: raw[5] != 0.0
+        focused: raw[6] != 0.0, seen: raw[7] != 0.0, hz: raw[8]
+    }
+}
+
+/// Starts a turn of the loop no later than this many seconds from now, though nothing happens.
+pub fn Shell.wake_in(mut s: Shell, seconds: f64) needs { Native } {
+    let at = Native.now() + (seconds.max(0.0) * 1e9).to_u64()
+    if s.wake_at is .Some(before) && before <= at { return }
+    s.wake_at = .Some(at)
+}
+
+/// How long the next turn may sleep, in ms.
+priv fn Shell.sleep_ms<Msg>(s: Shell, scene: ui.Scene<Msg>) -> u64 needs { Native } {
+    if s.clock is .Some(_) { return s.script_wait_ms }
+    // While something moves, the display's ticks end the wait. A window nobody sees gets none.
+    let longest: u64 = if s.moving { if s.hidden { 8 } else { 100 } } else { 3_600_000 }
+    std.num.min(longest, s.due_in_ms(scene))
+}
+
+/// When a turn has something to do though nothing moves or happens, in ms from now; an hour if never.
+pub fn Shell.due_in_ms<Msg>(s: Shell, scene: ui.Scene<Msg>) -> u64 needs { Native } {
+    let longest: u64 = 3_600_000
+    let now = Native.now()
+    for at in [s.wake_at, scene.next_deadline_ns()] {
+        if at is .Some(ns) { longest = std.num.min(longest, (ns.saturating_sub(now) + 999_999) / 1_000_000) }
+    }
+    longest
+}
+
+/// Waits for something to happen, gives ui its part of it and leaves the rest in `events`. `first` sees each event
+/// before ui and answers whether it used it up.
+@inline
+pub fn Shell.turn<A, Msg: std.Clone + std.Storable>(
+    mut s: Shell,
+    mut scene: ui.Scene<Msg>,
+    mut app: A,
+    draw: |A, mut ui.View<Msg>| -> () from { draw },
+    on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { scene, on },
+    first: |mut A, mut ui.Scene<Msg>, move ui.engine.HostEvent| -> bool from {},
+) needs { ui.WindowHost, Native } {
+    let count = s.poll_native(scene)
+    let encoded = s.window.core.presented
+    for i in 0..count {
+        let ev = s.host_events[i]
+        // A key goes to what the event before it put on the screen, such as a field just opened.
+        if scene.needs_routes_step() && ui.engine.ev_needs_routes(ev) { let _ = scene.step_host_with(app, mut s.window, draw) }
+        let used = first(mut app, mut scene, ev)
+        if !used { let _ = s.window.route_event_with(ev, mut scene, mut app, draw, on) }
+        if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT { s.taken.push(used || scene.key_handled || (typing(scene) && field_takes(ev))) }
+    }
+    // What an event needed on the screen at once was laid out here.
+    if s.window.core.presented != encoded { s.laid = true }
+    s.turn_end()
+}
+
+fn Shell.poll_native<Msg>(mut s: Shell, scene: ui.Scene<Msg>) -> u64 needs { Native } {
+    let wait = s.sleep_ms(scene)
+    let polled = std.perf.now_ns()
+    let count = Native.poll(wait, mut s.host_events[0..HOST_EVENTS - 1])
+    s.slept_ns = std.perf.now_ns() - polled
+    s.info = info_now()
+    s.events.clear()
+    s.taken.clear()
+    s.cursor = .Default
+    s.drop = .None
+    s.pictures.turn += 1
+
+    let now = Native.now()
+    let ticked = false
+    for i in 0..count {
+        if s.host_events[i].kind != ui.engine.EV_TICK { continue }
+        ticked = true
+        now = std.num.max(now, s.host_events[i].t_ns)
+    }
+    if s.wake_at is .Some(at) && at <= now { s.wake_at = .None }
+    // ui's clock only runs by ticks, which the display gives while something moves.
+    if !ticked {
+        s.host_events[count] = ui.engine.HostEvent { kind: ui.engine.EV_TICK, mods: 0, a: 0, b: 0, t_ns: now }
+        count += 1
+    }
+    s.now_ns = now
+
+    let raw_count = Native.events(mut s.raw)
+    s.raw_over(scene, raw_count)
+    count
+}
+
+/// Reads the events while the scene is still as the user saw it.
+priv fn Shell.raw_over<Msg>(mut s: Shell, scene: ui.Scene<Msg>, count: u64) needs { Native } {
+    for i in 0..count {
+        let e = s.raw[i]
+        let over = !s.canvas.is_none() && over_node(scene, s.canvas, e.x, e.y)
+        if event_of(e, over, mut s.held, false) is .Some(event) { s.events.push(move event) }
+    }
+}
+
+fn Shell.turn_end(mut s: Shell) {
+    let key: u64 = 0
+    for i in 0..s.events.len() {
+        if key >= s.taken.len() { break }
+        if s.events[i] is .KeyDown { key: name, code, mods, repeat, taken: _ } {
+            s.events[i] = .KeyDown { key: name, code, mods, repeat, taken: s.taken[key] }
+            key += 1
+        }
+    }
+}
+
+/// Lays out and draws ui, and shows the frame with the pictures bound this turn. moving: something
+/// of the app's moves, so there's another turn when the display wants its next frame.
+@inline
+pub fn Shell.show<A, Msg: std.Storable>(
+    mut s: Shell,
+    mut scene: ui.Scene<Msg>,
+    app: A,
+    draw: |A, mut ui.View<Msg>| -> () from { draw },
+    moving: bool,
+) needs { ui.WindowHost, ui.MacUnsafeHost, Native } {
+    let kind = s.lay(mut scene, app, draw)
+    s.present(mut scene, kind, moving)
+}
+
+/// The first half of `show`, for an app that touches up the scene before it's drawn: lays out and paints ui.
+@inline
+pub fn Shell.lay<A, Msg: std.Storable>(mut s: Shell, mut scene: ui.Scene<Msg>, app: A, draw: |A, mut ui.View<Msg>| -> () from { draw }) -> ui.engine.FrameKind needs { ui.WindowHost, ui.MacUnsafeHost } {
+    let kind = scene.step_host_with_deferred(app, mut s.window, draw)
+    if kind != .Idle { s.laid = true }
+    kind
+}
+
+/// Whether ui wants a frame that `draw` may have to run for. Not when it's only to show the pointer on something else, which ui
+/// paints by itself as `draw` never asks for the hover, or to tell what the pointer left. When in doubt, it is.
+pub fn Shell.wants_draw<Msg>(s: Shell, scene: ui.Scene<Msg>) -> bool { draw_due(scene, s.drawn) }
+
+fn draw_due<Msg>(scene: ui.Scene<Msg>, last: Drawn) -> bool {
+    if !scene.wants_frame_now() { return false }
+    let shown = scene.shown_ns
+    let moves = scene.scroll_moved || scene.eph.scroll_clock != last.scrolls || scene.eph.scroll_busy(shown) || scene.motion.busy(shown)
+        || ui.springing(scene) || scene.slab.v.decl.drifting()
+    if moves || scene.focused() != last.focus || scene.pressed() != last.press { return true }
+    match scene.pending {
+        .Idle => scene.input_pending_leave is .None
+        .Paint => scene.hovered() == last.hover
+        _ => true
+    }
+}
+
+fn drawn_now<Msg>(scene: ui.Scene<Msg>) -> Drawn {
+    Drawn { hover: scene.hovered(), focus: scene.focused(), press: scene.pressed(), scrolls: scene.eph.scroll_clock }
+}
+
+/// The second half of `show`. A frame like the last one isn't given to the window, unless something moves.
+pub fn Shell.present<Msg>(mut s: Shell, mut scene: ui.Scene<Msg>, kind: ui.engine.FrameKind, moving: bool) needs { ui.WindowHost, ui.MacUnsafeHost, Native } {
+    // A new picture in a slot shows without laying ui out again.
+    let kind = if kind == .Idle && s.pictures.stale { ui.engine.FrameKind.Paint } else { kind }
+    s.showed = kind != .Idle
+    s.drawn = drawn_now(scene)
+    if s.showed { s.window.encode(scene, kind) }
+    s.pictures.crop(mut s.window)
+    s.pictures.sweep(mut s.window)
+    let replanned = s.pictures.replan(mut s.window)
+    s.moving = moving || scene.wants_frame_now()
+    Native.active(s.moving)
+    s.cursor_shown = if s.cursor == .Default && is_field(scene, scene.hovered()) { Cursor.Text } else { s.cursor }
+    Native.cursor(cursor_code(s.cursor_shown))
+    Native.input(s.caret is .Some(_), s.canvas_keys, typing(scene))
+    Native.drop_answer(match s.drop { .None => 0, .Copy => 1, .Move => 2 })
+    let same = kind == .Idle && !replanned
+    if !same || !s.rests() {
+        // Presenting is also when ui gives back what the frames the GPU finished held, such as the canvas's images.
+        let settled = same && ui.WindowHost.gpu_fence(s.window.host_handle(), 0) == 0
+        if s.hidden {
+            let _ = s.window.present_offscreen(mut scene, kind, s.moving)
+        } else {
+            let _ = s.window.present(mut scene, kind, s.moving)
+        }
+        s.last = Presented { info: s.info, active: s.moving, settled }
+    }
+    // After ui's own, which it only sends when a field's changed.
+    if s.caret != s.caret_sent {
+        s.caret_sent = s.caret
+        let cursor = match s.caret {
+            .Some(at) => ui.ImeCursor.at(at.rect, at.from_byte, at.to_byte)
+            .None => ui.ImeCursor.inactive()
+        }
+        let _ = s.window.set_ime_cursor(cursor)
+    }
+}
+
+/// Whether presenting the frame the window has once more would do nothing: it asks for no display ticks, ui has
+/// nothing to send with it, and the window is as it was.
+priv fn Shell.rests(s: Shell) -> bool {
+    if s.moving || s.last.active || !s.last.settled || s.info != s.last.info { return false }
+    let core = s.window.core
+    let sending = if s.hidden { core.pending_offscreen.pending } else { core.pending_onscreen.pending }
+    !sending && !core.ime_dirty && !core.cancel_ime && !core.fullscreen && !s.window.a11y_dirty && !s.window.overlay_hits_dirty
+}
+
+priv fn cursor_code(cursor: Cursor) -> u32 {
+    match cursor {
+        .Default => 0
+        .Pointer => 1
+        .Text => 2
+        .Grab => 3
+        .Grabbing => 4
+        .ResizeEW => 5
+        .ResizeNS => 6
+        .ResizeNWSE => 7
+        .ResizeNESW => 8
+        .Crosshair => 9
+        .NotAllowed => 10
+        .Move => 11
+    }
+}
+
+/// Puts the window on the screen, once its first frame is drawn. Hidden ones stay so.
+pub fn Shell.reveal_window(mut s: Shell) needs { ui.WindowHost, Native } {
+    if s.hidden { return }
+    s.last.settled = false
+    s.window.set_visible(true)
+    Native.show()
+}
+
+/// What `node` alone moves the window with: its rect without the controls on it. Call it after
+/// `show`, each time the title bar changes. A double click on it does what macOS says.
+pub fn Shell.titlebar<Msg>(s: Shell, scene: ui.Scene<Msg>, nodes: [ui.Id]) needs { Native } {
+    let areas: Vec<NativeRect> = []
+    let holes: Vec<NativeRect> = []
+    for id in nodes {
+        if scene.rect_of(id) is .Some(r) { areas.push(NativeRect { x: r.x, y: r.y, w: r.w, h: r.h }) }
+    }
+    for hit in scene.slab.out.hits {
+        if (nodes.any({ id => id == hit.id })) { continue }
+        for area in areas {
+            let r = hit.at
+            if r.x >= area.x + area.w || r.y >= area.y + area.h || area.x >= r.x + r.w || area.y >= r.y + r.h { continue }
+            holes.push(NativeRect { x: r.x, y: r.y, w: r.w, h: r.h })
+            break
+        }
+    }
+    Native.drag_areas(areas, holes)
+}
+
+/// Whether ui was laid out since the last call, for `titlebar`: also in a `turn`, when an event needed it.
+pub fn Shell.laid_take(mut s: Shell) -> bool { std.mem.replace(mut s.laid, false) }
+
+/// Whether a text field of ui has the focus, so what's typed is its.
+pub fn typing<Msg>(scene: ui.Scene<Msg>) -> bool {
+    is_field(scene, scene.focused())
+}
+
+/// Whether a text field has a use for what's typed; the rest are the app's shortcuts also while one is edited.
+priv fn field_takes(ev: ui.engine.HostEvent) -> bool {
+    let .Some(.Key { key, mods, .. }) = ev.input(0.0, 0.0) else { return true }
+    match key {
+        .Escape | .Tab | .Insert | .F { .. } => false
+        .Enter => !mods.cmd && !(mods.ctrl && mods.opt)
+        .Left | .Right | .Up | .Down | .Home | .End | .PageUp | .PageDown | .Backspace | .Delete => !mods.cmd || !(mods.ctrl || mods.opt)
+        .Char { ch } => {
+            if !mods.cmd && !mods.ctrl { return true }
+            let letter = if ch >= 97 && ch <= 122 { ch - 32 } else { ch }
+            let set = if mods.cmd { "ACXVZY" } else { "ABDEFHKLNOPTVY" }
+            if mods.cmd && (mods.ctrl || (mods.opt && letter != 86)) { return false }
+            letter < 128 && std.bytes.of_str(set).contains(letter.to_u8())
+        }
+        _ => !mods.cmd && !mods.ctrl
+    }
+}
+
+priv fn is_field<Msg>(scene: ui.Scene<Msg>, id: ui.Id) -> bool {
+    if id.is_none() { return false }
+    for field in scene.slab.v.fields {
+        if field.id == id { return true }
+    }
+    false
+}
+
+priv fn holds(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h }
+
+/// Whether a point is on this node and on nothing drawn or pressed above it. Boxes that only lay
+/// others out don't count.
+pub fn over_node<Msg>(scene: ui.Scene<Msg>, node: ui.Id, x: f32, y: f32) -> bool {
+    let shown = scene.slab.shown
+    let count = std.num.min(scene.slab.v.decl.len(), shown.presented.len())
+    // Overlays are above the rest, wherever they were declared.
+    for overlay in [true, false] {
+        let i = count
+        while i > 0 {
+            i -= 1
+            if shown.style[i].overlay != overlay || !holds(shown.presented[i], x, y) { continue }
+            let clip = shown.clip[i]
+            if (clip.w > 0.0 || clip.h > 0.0) && !holds(clip, x, y) { continue } // empty: not clipped
+            if shown.id[i] == node { return true }
+            if blocks(shown.kind[i], shown.style[i]) || pressable(scene, shown.id[i]) { return false }
+            if (scene.slab.v.decl.images.any({ image => image.node.to_u64() == i })) { return false }
+        }
+    }
+    false
+}
+
+priv fn blocks(kind: ui.engine.Kind, style: ui.Style) -> bool {
+    let painted = style.bg is .Some(_) || style.gradient is .Some(_) || style.vibrancy || style.frost > 0.0 || !(style.glass is .Flat)
+    painted || kind is .Text | .Button | .Icon | .Surface { slot: _ } | .Scroll || (style.overlay && style.blocks_input)
+}
+
+priv fn pressable<Msg>(scene: ui.Scene<Msg>, id: ui.Id) -> bool {
+    if id.is_none() { return false }
+    for hit in scene.slab.out.hits {
+        if hit.id == id { return true }
+    }
+    false
+}
+
+/// The menu bar. Call it when it changes; items of `edit` are asked for as the menu opens.
+pub fn Shell.menus(s: Shell, menus: Menus) needs { Native } {
+    let handled: u32 = 0
+    for command in menus.handled { handled |= command_bit(command) }
+    let caps: u32 = 0
+    if menus.edit is .Some(e) {
+        caps = 1 | (if e.undo { 2u32 } else { 0u32 }) | (if e.redo { 4u32 } else { 0u32 }) | (if e.selection { 8u32 } else { 0u32 })
+            | (if e.editable { 16u32 } else { 0u32 }) | (if e.text { 32u32 } else { 0u32 }) | (if e.typing { 64u32 } else { 0u32 })
+    }
+    Native.menu_state(caps, handled, menus.closes_tab)
+    Native.menu_help(joined(menus.help))
+}
+
+/// Whether macOS asks for less movement.
+pub fn reduce_motion() -> bool needs { Native } { Native.reduce_motion() }

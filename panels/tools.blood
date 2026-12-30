@@ -1,0 +1,143 @@
+namespace panels
+
+// What floats over the canvas besides the sidebar: the export card, the tools, the zoom and the canvas's own menu.
+
+const EXPORT_PAD: f32 = 12.0
+const EXPORT_TITLE_H: f32 = 20.0
+const EXPORT_GAP: f32 = 10.0
+
+fn export_rect(a: core.App) -> ui.Rect {
+    let above = core.sidebar_rect(a)
+    ui.Rect.new(core.INSET, above.y + above.h + core.INSET, core.PANEL_W, core.EXPORT_H)
+}
+
+/// "Selection · 2 layers".
+fn export_text(e: core.ExportSummary) -> str {
+    let noun = if e.layers { "layer" } else if e.components { "component" } else { "frame" }
+    "${if e.selected { "Selection" } else { "Page" }} · ${e.count} $noun${if e.count == 1 { "" } else { "s" }}"
+}
+
+fn export_card<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, mut v: ui.View<M>) {
+    let at = export_rect(a)
+    // The menus hang from the whole line of buttons.
+    let line = ui.Rect.new(at.x + EXPORT_PAD, at.y + EXPORT_PAD + EXPORT_TITLE_H + EXPORT_GAP, at.w - EXPORT_PAD * 2.0, core.ROW_H)
+    let style = v.style(floating(a, theme.RADIUS_XL))
+    kit.at(mut v, "export", at, ui.Box { style }) { mut v =>
+        v.col("card", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(EXPORT_PAD), gap: EXPORT_GAP }) { mut v =>
+            v.row("title", ui.Box { w: .Fill, h: .Fixed { pt: EXPORT_TITLE_H }, align: .Center }) { mut v =>
+                kit.label(mut v, "Export", kit.Text { variant: .Label, weight: .Semibold, tone: .Secondary, width: .Fill })
+                kit.label(mut v, export_text(s.summary), kit.Text { variant: .Label, tone: .Muted })
+            }
+            v.row("line", ui.Box { w: .Fill, h: .Fixed { pt: core.ROW_H }, gap: 8.0, align: .Center }) { mut v =>
+                export_select(mut v, "format", "Format", "PNG", FORMAT_MENU, line)
+                export_select(mut v, "scale", "Scale", "${s.export_scale}x", SCALE_MENU, line)
+                export_button(mut v, s.summary.count, core.export_running(a))
+            }
+        }
+    }
+}
+
+fn export_select<M: kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, key: str, name: str, text: str, menu: str, at: ui.Rect) {
+    let style = v.style(ui.Style { radius: theme.RADIUS_MD, bg: .Some(kit.ink(theme.SURFACE_RAISED)), hover_bg: .Some(kit.ink(theme.SURFACE_PRESSED)) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: core.ROW_H }, pad: ui.Insets { left: 8.0, right: 6.0 }, gap: 4.0, align: .Center, style }) { mut v =>
+        kit.label(mut v, text, kit.Text { variant: .Label, weight: .Medium, tone: .Secondary })
+        kit.icon(mut v, .ChevronDown, 14.0, theme.MUTED)
+    }
+    opens_at(mut v, menu, at)
+    kit.role(mut v, "button", name)
+}
+
+fn export_button<M: Host + std.Clone + std.Storable>(mut v: ui.View<M>, count: u64, busy: bool) {
+    let enabled = count > 0 && !busy
+    let color = if enabled { theme.CANVAS } else { theme.FAINT }
+    let style = v.style(ui.Style {
+        radius: theme.RADIUS_MD
+        bg: .Some(kit.ink(if enabled { theme.INK } else { theme.SURFACE_RAISED }))
+        hover_bg: .Some(kit.ink(if enabled { theme.WHITE } else { theme.SURFACE_RAISED }))
+    })
+    v.row("button", ui.Box { w: .Fill, h: .Fixed { pt: core.ROW_H }, gap: 6.0, align: .Center, justify: .Center, style }) { mut v =>
+        kit.icon(mut v, .Download, 14.0, color)
+        kit.label(mut v, if busy { "Exporting…" } else { "Export" }, kit.Text { variant: .Compact, weight: .Semibold, color })
+    }
+    if enabled { v.on_click(Host.from_panels<M>(.Export)) } else { v.describe(ui.DISABLED, "") }
+    kit.role(mut v, "button", if busy { "Exporting…" } else { "Export" })
+}
+
+fn export_menus<M: Host + kit.Host + std.Clone + std.Storable>(s: State, k: kit.State, mut v: ui.View<M>) {
+    kit.menu(mut v, k, FORMAT_MENU, kit.MenuBox { width: 120.0 }) { mut m => m.item("PNG", kit.Item { checked: .Some(true) }, Host.from_panels<M>(.Nothing)) }
+    kit.menu(mut v, k, SCALE_MENU, kit.MenuBox { width: 120.0 }) { mut m =>
+        for scale in [1u64, 2, 3] { m.item("${scale}x", kit.Item { checked: .Some(scale == s.export_scale) }, Host.from_panels<M>(.Scale(scale))) }
+    }
+}
+
+/// Select, Hand and Note in a rail beside the sidebar.
+fn tool_rail<M: Host + kit.Host + std.Clone + std.Storable>(a: core.App, mut v: ui.View<M>) {
+    let style = v.style(ui.Style { clip_children: false, ..floating(a, theme.RADIUS_XL) })
+    kit.at(mut v, "tools", rect_of(core.rail_rect(a)), ui.Box { style }) { mut v =>
+        v.col("tools", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(3.5), gap: 2.0, align: .Center, justify: .Center }) { mut v =>
+            tool_button(a, mut v, "select", .Move, "Select", .Move, .MoveTool)
+            tool_button(a, mut v, "hand", .Hand, "Hand", .Hand, .HandTool)
+            tool_button(a, mut v, "note", .Text, "Note", .Note, .NoteTool)
+        }
+    }
+}
+
+fn tool_button<M: Host + kit.Host + std.Clone + std.Storable>(a: core.App, mut v: ui.View<M>, key: str, icon: look.Icon, name: str, tool: core.Tool, command: core.Command) {
+    let button = kit.IconButton { tip: core.shortcut_tip(a, name, command), on: a.tool == tool, raised: true, press: true, radius: theme.RADIUS_XL - 4.0 }
+    kit.icon_button(mut v, key, icon, button, Host.from_panels<M>(.PickTool(tool)))
+}
+
+const ZOOM_BUTTON: f32 = 24.0
+const ZOOM_TEXT_W: f32 = 44.0
+const ZOOM_W: f32 = 2.0 * ZOOM_BUTTON + ZOOM_TEXT_W + 4.0
+
+fn zoom_rect(a: core.App) -> ui.Rect { ui.Rect.new(a.window.w - core.INSET - ZOOM_W, a.window.h - core.INSET - core.ROW_H, ZOOM_W, core.ROW_H) }
+
+fn zoom_control<M: Host + kit.Host + std.Clone + std.Storable>(a: core.App, k: kit.State, mut v: ui.View<M>) {
+    let at = zoom_rect(a)
+    let style = v.style(floating(a, theme.RADIUS_MD))
+    kit.at(mut v, "zoom", at, ui.Box { style }) { mut v =>
+        v.row("bar", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(2.0), align: .Center }) { mut v =>
+            zoom_button(a, mut v, "out", .Minus, "Zoom out", .ZoomOut, 1.0 / core.ZOOM_STEP)
+            let raised = kit.ink(theme.SURFACE_RAISED)
+            let text = v.style(ui.Style { radius: theme.RADIUS_SM, bg: if k.is_open(ZOOM_MENU) { .Some(raised) } else { .None }, hover_bg: .Some(raised) })
+            v.row("percent", ui.Box { w: .Fixed { pt: ZOOM_TEXT_W }, h: .Fixed { pt: ZOOM_BUTTON }, align: .Center, justify: .Center, style: text }) { mut v =>
+                kit.label(mut v, "${(a.c.camera.zoom * 100.0 + 0.5).to_u64()}%", kit.Text { variant: .Label, weight: .Medium, tone: .Secondary })
+            }
+            opens_at(mut v, ZOOM_MENU, at)
+            kit.tip_above(mut v, "Zoom")
+            kit.role(mut v, "button", "Zoom")
+            zoom_button(a, mut v, "in", .Plus, "Zoom in", .ZoomIn, core.ZOOM_STEP)
+        }
+    }
+}
+
+fn zoom_button<M: Host + kit.Host + std.Clone + std.Storable>(a: core.App, mut v: ui.View<M>, key: str, icon: look.Icon, name: str, command: core.Command, factor: f64) {
+    let button = kit.IconButton { tip: core.shortcut_tip(a, name, command), tip_above: true, press: true, size: ZOOM_BUTTON }
+    kit.icon_button(mut v, key, icon, button, Host.from_panels<M>(.ZoomBy(factor)))
+}
+
+fn zoom_menu<M: Host + kit.Host + std.Clone + std.Storable>(k: kit.State, mut v: ui.View<M>) {
+    kit.menu(mut v, k, ZOOM_MENU, kit.MenuBox { width: 180.0, side: .Top, align: .End }) { mut m =>
+        m.item("Zoom to fit", kit.Item {}, Host.from_panels<M>(.ZoomFit))
+        m.item("Zoom to selection", kit.Item {}, Host.from_panels<M>(.ZoomSelection))
+        m.separator()
+        m.item("50%", kit.Item {}, Host.from_panels<M>(.ZoomTo(0.5)))
+        m.item("100%", kit.Item {}, Host.from_panels<M>(.ZoomTo(1.0)))
+        m.item("200%", kit.Item {}, Host.from_panels<M>(.ZoomTo(2.0)))
+    }
+}
+
+fn canvas_menu_items<M: Host + kit.Host + std.Clone + std.Storable>(a: core.App, k: kit.State, mut v: ui.View<M>) {
+    kit.menu(mut v, k, CANVAS_MENU, kit.MenuBox { width: 176.0 }) { mut m =>
+        m.item("Copy reference", kit.Item { icon: .Copy, shortcut: "⌘C" }, Host.from_panels<M>(.CopyMenu))
+        if a.menu_frame != 0 { m.item("Make preview", kit.Item { icon: .Image }, Host.from_panels<M>(.MakePreview)) }
+    }
+}
+
+fn make_preview(mut a: core.App) needs { core.Host } {
+    match try db.project_set_cover(mut a.db, a.project.id, a.menu_frame) {
+        .Ok(_) => core.toast(mut a, "This is now the project's preview")
+        .Err(e) => core.toast_failed(mut a, e, "Can't set the preview")
+    }
+}

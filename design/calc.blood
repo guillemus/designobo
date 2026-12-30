@@ -1,0 +1,360 @@
+namespace design
+
+/// Works out calc(), min(), max() and clamp() in a declaration, as themes write
+/// calc(var(--radius) - 4px) and agents clamp(2rem, 5vw, 4rem). They take px, rem, viewport
+/// units (the frame's size), percentages and plain numbers. A sum with a percentage stays as
+/// calc(50% - 20px) for the property to resolve; min(), max() and clamp() take one only in the
+/// container patterns of percent_limits. What can't be worked out is left for the property to
+/// reject. The min and max sizes percent_limits makes go to `limits`, for merge_limits to join
+/// with the element's own.
+pub fn append_math(mut out: Vec<Decl>, mut limits: Vec<Decl>, move decl: Decl, viewport: Dimensions, base: Option<f64>) {
+    if index_byte(decl.value, '(').is_none() {
+        out.push(move decl)
+        return
+    }
+    if percent_limits(decl, viewport) is .Some(made) {
+        for limit in made {
+            if limit.prop.starts_with("min-") || limit.prop.starts_with("max-") { limits.push(limit.clone()) } else { out.push(limit.clone()) }
+        }
+        return
+    }
+    out.push(math_decl(move decl, viewport, base))
+}
+
+/// Evaluates the math functions in `decl`. `base` is what a percentage is of, when known: a
+/// percentage inside min(), max() or clamp() needs it.
+pub fn math_decl(move decl: Decl, viewport: Dimensions, base: Option<f64>) -> Decl {
+    if next_math(decl.value, 0).is_none() { return move decl }
+    let value = decl.value.clone()
+    let out = std.text.Builder.new()
+    let from: u64 = 0
+    while next_math(value, from) is .Some(start) {
+        let open = index_byte_from(value, '(', start) ?? { return move decl }
+        let end = closing_paren(value, open) ?? { return move decl }
+        let result = eval_math(value[start..end + 1], viewport, base, .None) ?? { return move decl }
+        if result.percent == 0.0 && result.value < 0.0 && non_negative(decl.prop) { result.value = 0.0 }
+        out.push_str(value[from..start])
+        out.push_str(calc_css(result))
+        from = end + 1
+    }
+    out.push_str(value[from..value.len()])
+    decl.value = move out.finish()
+    move decl
+}
+
+/// Reports a property whose math result CSS clamps at 0.
+pub fn non_negative(prop: str) -> bool {
+    match prop {
+        "width" | "height" | "flex-basis" | "gap" | "row-gap" | "column-gap" | "font-size" | "line-height" => true,
+        _ => {
+            prop.starts_with("min-") || prop.starts_with("max-") || prop.starts_with("padding")
+                || (prop.starts_with("border") && prop.ends_with("width"))
+        },
+    }
+}
+
+/// The index of the first math function in `value` from `from` on.
+pub fn next_math(value: str, from: u64) -> Option<u64> {
+    let b: [u8] = value
+    for i in from..b.len() {
+        let c = std.text.ascii_lower(b[i])
+        if c != 'c' && c != 'm' { continue }
+        // Not the end of another name, such as minmax( or a vendor -webkit-calc(.
+        if i > from && is_name_byte(std.text.ascii_lower(b[i - 1])) { continue }
+        for name in ["calc(", "min(", "max(", "clamp("] { if starts_fold(b, i, name) { return .Some(i) } }
+    }
+    .None
+}
+
+priv fn starts_fold(b: [u8], at: u64, name: str) -> bool {
+    if b.len() - at < name.len() { return false }
+    for i in 0..name.len() { if std.text.ascii_lower(b[at + i]) != name.byte(i) { return false } }
+    true
+}
+
+pub fn is_name_byte(b: u8) -> bool { std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) || b == '-' || b == '_' }
+
+pub fn eval_math(expr: str, viewport: Dimensions, base: Option<f64>, font: Option<Lengths>) -> Option<CalcValue> {
+    let parser = CalcParser { source: lower(expr), viewport, base, font }
+    let result = calc_factor(mut parser) ?? { return .None }
+    calc_space(mut parser)
+    if parser.at == parser.source.len() && in_range(result.value) && in_range(result.percent) { .Some(result) } else { .None }
+}
+
+/// Turns min(), max() and clamp() between lengths and a percentage of the parent into a size and
+/// its limits, as containers write width: min(1200px, 100%), which is width: 100% with
+/// max-width: 1200px.
+pub fn percent_limits(decl: Decl, viewport: Dimensions) -> Option<Vec<Decl>> {
+    let axis = match decl.prop { "width" | "max-width" => "width", "height" | "max-height" => "height", _ => { return .None } }
+    let trimmed = decl.value.trim_view()
+    let .Some(call) = css_function(trimmed) else { return .None }
+    let name = call.0
+    if name != "min" && name != "max" && name != "clamp" { return .None }
+    let parts = split_top(call.1, ',')
+    if parts.len() < 2 || (name == "clamp" && parts.len() != 3) { return .None }
+
+    let percent: Option<str> = .None
+    let lengths: Vec<f64> = []
+    for i in 0..parts.len() {
+        let length = eval_math("calc(${parts[i]})", viewport, .None, .None) ?? { return .None }
+        if length.percent != 0.0 {
+            if percent.is_some() { return .None }
+            percent = .Some(calc_css(length))
+            continue
+        }
+        if !length.px && length.value != 0.0 { return .None }
+        lengths.push(length.value)
+    }
+    if name != "min" || percent != .Some("100%") { return .None }
+
+    let limit = Decl { prop: "max-$axis", value: css_px(round2(min_of(lengths))) }
+    if decl.prop != axis { return .Some([move limit]) }
+    if axis != "width" { return .None }
+    .Some([Decl { prop: move axis, value: "100%" }, move limit])
+}
+
+/// A percentage, and what min(), max() or clamp() keeps it between, 0 for none.
+@derive(Copy, Eq)
+pub struct LimitedPercent { pub percent: CalcValue, pub lo: f64 = 0.0, pub hi: f64 = 0.0 }
+
+/// Reads min(), max() and clamp() between lengths and one percentage.
+pub fn limited_percent(value: str, viewport: Dimensions, font: Option<Lengths>) -> Option<LimitedPercent> {
+    let trimmed = value.trim_view()
+    let .Some(call) = css_function(trimmed) else { return .None }
+    let parts = split_top(call.1, ',')
+    let percent: Option<(u64, CalcValue)> = .None
+    let lengths: Vec<f64> = []
+    for i in 0..parts.len() {
+        let length = eval_math("calc(${parts[i]})", viewport, .None, font) ?? { return .None }
+        if length.percent == 0.0 {
+            if !length.px && length.value != 0.0 { return .None }
+            lengths.push(length.value)
+            continue
+        }
+        if percent.is_some() { return .None }
+        percent = .Some((i, length))
+    }
+    let .Some(found) = percent else { return .None }
+    if lengths.len() == 0 { return .None }
+
+    match call.0 {
+        "min" => .Some(LimitedPercent { percent: found.1, hi: round2(min_of(lengths)) }),
+        "max" => .Some(LimitedPercent { percent: found.1, lo: round2(max_of(lengths)) }),
+        "clamp" => {
+            if parts.len() != 3 || found.0 != 1 { return .None }
+            .Some(LimitedPercent { percent: found.1, lo: round2(lengths[0]), hi: round2(std.f64.max(lengths[0], lengths[1])) })
+        },
+        _ => .None,
+    }
+}
+
+/// Keeps a size that was a percentage between its limits.
+pub fn size_limited(size: Size, px: f64) -> f64 {
+    let limited = if size.hi > 0.0 { std.f64.min(px, size.hi) } else { px }
+    std.f64.max(std.f64.max(limited, size.lo), 0.0)
+}
+
+/// Adds the min and max sizes append_math made after the element's declarations, each joined
+/// with the element's own limit on that side, wherever it was written: CSS clamps by both.
+pub fn merge_limits(mut out: Vec<Decl>, limits: [Decl]) {
+    for limit in limits {
+        let merged = limit.clone()
+        for decl in out {
+            if decl.prop != limit.prop { continue }
+            let own = lengths_px(Lengths {}, decl.value)
+            let made = lengths_px(Lengths {}, limit.value)
+            if own is .Some(a) {
+                if made is .Some(b) {
+                    let px = if limit.prop.starts_with("max-") { std.f64.min(a, b) } else { std.f64.max(a, b) }
+                    merged = Decl { prop: limit.prop.clone(), value: css_px(round2(px)) }
+                    continue
+                }
+            }
+            merged = decl.clone()
+        }
+        out.push(move merged)
+    }
+}
+
+pub fn min_of(values: [f64]) -> f64 {
+    let smallest = std.f64.INFINITY
+    for value in values { smallest = std.f64.min(smallest, value) }
+    smallest
+}
+
+pub fn max_of(values: [f64]) -> f64 {
+    let largest = std.f64.NEG_INFINITY
+    for value in values { largest = std.f64.max(largest, value) }
+    largest
+}
+
+/// The index of the parenthesis closing the one at `open`.
+pub fn closing_paren(text: str, open: u64) -> Option<u64> {
+    let b: [u8] = text
+    let depth: i64 = 0
+    for i in open..b.len() {
+        if b[i] == '(' { depth += 1 }
+        if b[i] == ')' {
+            depth -= 1
+            if depth == 0 { return .Some(i) }
+        }
+    }
+    .None
+}
+
+/// A length is `value` px plus `percent` of what the property takes percentages of.
+@derive(Copy, Eq, Show)
+pub struct CalcValue { pub value: f64 = 0.0, pub px: bool = false, pub percent: f64 = 0.0 }
+
+pub fn calc_css(v: CalcValue) -> str {
+    if v.percent != 0.0 {
+        let percent = css_percent(round4(v.percent))
+        if round2(v.value) == 0.0 { return move percent }
+        let sign = if v.value > 0.0 { "+" } else { "-" }
+        return "calc($percent $sign ${css_px(round2(std.f64.abs(v.value)))})"
+    }
+    if v.px { css_px(round2(v.value)) } else { css_format_number(round4(v.value)) }
+}
+
+pub struct CalcParser {
+    source: str
+    at: u64 = 0
+    viewport: Dimensions
+    depth: u64 = 0
+    base: Option<f64>
+    /// resolves em, ch, ex and lh; without it they are not known
+    font: Option<Lengths>
+}
+
+priv const CALC_MAX_DEPTH: u64 = 32
+
+/// The byte at the cursor, 0 at the end.
+priv fn calc_peek(p: CalcParser) -> u8 { if p.at < p.source.len() { p.source.byte(p.at) } else { 0 } }
+
+priv fn calc_space(mut p: CalcParser) { while css_is_space(calc_peek(p)) { p.at += 1 } }
+
+priv fn calc_sum(mut p: CalcParser) -> Option<CalcValue> {
+    let sum = calc_product(mut p) ?? { return .None }
+    while true {
+        calc_space(mut p)
+        let op = calc_peek(p)
+        if op != '+' && op != '-' { break }
+        p.at += 1
+        let term = calc_product(mut p) ?? { return .None }
+        sum = units_match(sum, term) ?? { return .None }
+        let sign = if op == '+' { 1.0 } else { -1.0 }
+        sum.value += sign * term.value
+        sum.percent += sign * term.percent
+    }
+    .Some(sum)
+}
+
+/// `a` with `b`'s kind when they are of the same one, length or number: 0 has no unit to clash
+/// with.
+priv fn units_match(a: CalcValue, b: CalcValue) -> Option<CalcValue> {
+    let a_zero = a.value == 0.0 && a.percent == 0.0
+    let b_zero = b.value == 0.0 && b.percent == 0.0
+    if a.px != b.px && !a_zero && !b_zero { return .None }
+    .Some(CalcValue { px: a.px || b.px, ..a })
+}
+
+priv fn calc_product(mut p: CalcParser) -> Option<CalcValue> {
+    let product = calc_factor(mut p) ?? { return .None }
+    while true {
+        calc_space(mut p)
+        let op = calc_peek(p)
+        if op != '*' && op != '/' { break }
+        p.at += 1
+        let factor = calc_factor(mut p) ?? { return .None }
+        if op == '*' && (!product.px || !factor.px) {
+            product = CalcValue {
+                value: product.value * factor.value,
+                px: product.px || factor.px,
+                percent: product.percent * factor.value + factor.percent * product.value,
+            }
+        } else if op == '/' && !factor.px && factor.value != 0.0 {
+            product.value = product.value / factor.value
+            product.percent = product.percent / factor.value
+        } else {
+            return .None
+        }
+    }
+    .Some(product)
+}
+
+priv fn calc_factor(mut p: CalcParser) -> Option<CalcValue> {
+    if p.depth >= CALC_MAX_DEPTH { return .None }
+    p.depth += 1
+    let result = calc_factor_inner(mut p)
+    p.depth -= 1
+    result
+}
+
+priv fn calc_factor_inner(mut p: CalcParser) -> Option<CalcValue> {
+    calc_space(mut p)
+    for name in ["min(", "max(", "clamp("] {
+        if p.source.matches_at(p.at, name) {
+            p.at += name.len()
+            return calc_compare(mut p, name)
+        }
+    }
+    if p.source.matches_at(p.at, "calc(") {
+        p.at += 4
+        return calc_factor(mut p)
+    }
+    if calc_peek(p) == '(' {
+        p.at += 1
+        let inner = calc_sum(mut p) ?? { return .None }
+        calc_space(mut p)
+        if calc_peek(p) != ')' { return .None }
+        p.at += 1
+        return .Some(inner)
+    }
+
+    let start = p.at
+    if calc_peek(p) == '-' || calc_peek(p) == '+' { p.at += 1 }
+    while calc_peek(p) == '.' || std.text.is_ascii_digit(calc_peek(p)) { p.at += 1 }
+    let number = css_number(p.source[start..p.at]) ?? { return .None }
+    let unit_start = p.at
+    while std.text.is_ascii_lower(calc_peek(p)) || calc_peek(p) == '%' { p.at += 1 }
+
+    let unit = p.source[unit_start..p.at]
+    if unit == "" { return .Some(CalcValue { value: number }) }
+    if unit == "%" { return .Some(CalcValue { px: true, percent: number }) }
+    if p.font.is_none() && (unit == "em" || unit == "ch" || unit == "ex" || unit == "lh") { return .None }
+    let lengths = Lengths { viewport: p.viewport, ..p.font ?? Lengths {} }
+    unit_px(lengths, unit).map { move scale => CalcValue { value: number * scale, px: true } }
+}
+
+/// Reads the arguments of min(, max( or clamp( up to its closing parenthesis.
+priv fn calc_compare(mut p: CalcParser, name: str) -> Option<CalcValue> {
+    let args: Vec<CalcValue> = []
+    while true {
+        let arg = calc_sum(mut p) ?? { return .None }
+        if arg.percent != 0.0 {
+            arg.value += arg.percent * (p.base ?? { return .None }) / 100.0
+            arg.percent = 0.0
+        }
+        if args.len() > 0 {
+            arg = units_match(arg, args[0]) ?? { return .None }
+            args[0].px = args[0].px || arg.px
+        }
+        args.push(arg)
+        calc_space(mut p)
+        let c = calc_peek(p)
+        if c != ')' && c != ',' { return .None }
+        p.at += 1
+        if c == ')' { break }
+    }
+
+    let result = args[0]
+    if name == "clamp(" {
+        if args.len() != 3 { return .None }
+        result.value = std.f64.max(args[0].value, std.f64.min(args[1].value, args[2].value))
+    } else {
+        for other in args {
+            result.value = if name == "min(" { std.f64.min(result.value, other.value) } else { std.f64.max(result.value, other.value) }
+        }
+    }
+    .Some(result)
+}

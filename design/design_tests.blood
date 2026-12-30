@@ -1,0 +1,970 @@
+namespace design
+
+// Documents: written as HTML, edited, stored and read again.
+
+/// A design written the way an agent writes one: inline-style HTML into a new frame.
+priv struct Fixture { name: str, file: i64, styles: Vec<(str, str)>, warnings: Vec<str> = [] }
+
+priv fn fixtures() -> Vec<Fixture> {
+    [
+        Fixture { name: "landing", file: 101, styles: [("width", "1440px"), ("height", "1000px"), ("backgroundColor", "#0b1020")] },
+        Fixture {
+            name: "mobile"
+            file: 102
+            styles: [("width", "390px"), ("height", "844px"), ("background", "#f3f4f6"), ("position", "relative")]
+            warnings: ["SF Pro Text is not a Google Font", "classes are not supported"]
+        },
+        Fixture { name: "pricing", file: 103, styles: [("width", "1440px"), ("height", "900px")] },
+        Fixture { name: "stacking", file: 104, styles: [("width", "800px"), ("height", "900px")] },
+        Fixture { name: "numbers", file: 105, styles: [("width", "1200px"), ("height", "900px")] },
+        Fixture { name: "transforms", file: 106, styles: [("width", "800px"), ("height", "780px"), ("background", "#f8fafc")] },
+        Fixture { name: "rotate", file: 107, styles: [("width", "800px"), ("height", "760px"), ("background", "#f8fafc")] },
+        Fixture { name: "grid", file: 108, styles: [("width", "1200px"), ("height", "880px"), ("background", "#ffffff")] },
+        Fixture { name: "negative-z", file: 109, styles: [("width", "400px"), ("height", "360px")] },
+        Fixture { name: "paint", file: 110, styles: [("width", "700px"), ("height", "300px")] },
+    ]
+}
+
+priv fn build_fixture(lib: TestLib, fixture: Fixture) -> Document needs { std.sys.Fs, std.test.Asserts } fails { Error, std.sys.IoError, std.Malformed } {
+    let html = std.sys.Fs.read_text("design/testdata/${fixture.name}.html")?
+    fixture_with(lib, fixture, fixture.file, html)?
+}
+
+/// `html` in a new frame like a fixture's, with the warnings the fixture's gives.
+priv fn fixture_with(lib: TestLib, fixture: Fixture, file: i64, html: str) -> Document needs { std.test.Asserts } fails { Error } {
+    let made = new_document(lib.env, lib.frames, file, fixture.name, fixture.styles)?
+    expect_warnings(made.warnings, [])
+    let out = write_into(lib, made.doc, root_id(file), html.trim())?
+    expect_warnings(out.warnings, fixture.warnings)
+    move out.doc
+}
+
+priv fn digits(text: str) -> bool {
+    let b: [u8] = text
+    !text.is_empty() && !b.any({ c => !std.text.is_ascii_digit(c) })
+}
+
+/// A document with ids numbered in tree order, to compare structure.
+priv fn canonical(lib: TestLib, doc: Document) -> str fails { Error } {
+    let renamed: Map<str, str> = Map.new()
+    let parts: Vec<str> = []
+    let stored = must_store(lib, doc)?
+    for part in stored.split("\"") {
+        let halves = part.split("-")
+        if halves.len() != 2 || !digits(halves[0]) || !digits(halves[1]) {
+            parts.push(part.clone())
+            continue
+        }
+        if renamed.lookup(part) is .None { renamed.insert(part.clone(), "n${renamed.len() + 1}") }
+        parts.push(renamed.lookup(part) ?? "")
+    }
+    std.text.join(parts, "\"")
+}
+
+test "html reads back as the same design" {
+    provide { std.sys.Host } {
+        let lib = no_lib()
+        for fixture in fixtures() {
+            let doc = build_fixture(lib, fixture)?
+
+            // What an agent reads, written into a fresh frame, is the same design, byte for byte.
+            let span = doc.root.base.at
+            let inner = doc.source[span.open_end.to_u64()..span.close_start.to_u64()].clone()
+            let again = fixture_with(lib, fixture, fixture.file + 100, inner)?
+            html_same(fixture.name, canonical(lib, again)?, canonical(lib, doc)?)
+
+            // Writing a node's own HTML back in its place changes nothing, ids included.
+            let before = must_store(lib, doc)?
+            for child in doc.root.children {
+                let id = child.base.id.clone()
+                let replaced = replace_html(lib.env, lib.frames, doc, id, must_html(lib, doc, id)?)?.doc
+                html_same("${fixture.name}: $id replaced with its own HTML", must_store(lib, replaced)?, before)
+            }
+        }
+    }
+}
+
+/// The style of the text T in `src`, written without a warning.
+priv fn typography_in(src: str) -> Typography needs { std.test.Asserts } fails { Error } { text_named(quietly_written(no_lib(), src)?, "T")?.typography.clone() }
+
+test "text inherits its style" {
+    // Colour and font flow through boxes.
+    let flows = typography_in(r#"<div style="color: red; font-family: Lora, serif; font-size: 20px; font-weight: 500"><div><p>T</p></div></div>"#)?
+    assert flows.color == RED && flows.font_family == "Lora" && flows.font_size == 20.0 && flows.font_weight == 500
+
+    // An em compounds, and a rem is of the root's size.
+    let ems = typography_in(r#"<div style="font-size: 20px"><div style="font-size: 1.5em"><p style="letter-spacing: 0.1em">T</p></div><p style="font-size: 2rem">R</p></div>"#)?
+    assert ems.font_size == 30.0 && ems.letter_spacing == 3.0
+
+    // A line height in px inherits as a length, and one without a unit as a multiple.
+    assert typography_in(r#"<div style="line-height: 24px"><p style="font-size: 12px">T</p></div>"#)?.line_height == 2.0
+    assert typography_in(r#"<div style="line-height: 1.5"><p style="font-size: 12px">T</p></div>"#)?.line_height == 1.5
+
+    // Letter spacing in em resolves where it's declared.
+    assert typography_in(r#"<div style="font-size: 10px; letter-spacing: 0.1em"><p style="font-size: 20px">T</p></div>"#)?.letter_spacing == 1.0
+
+    // Alignment and decoration flow down, and a decoration can't be removed.
+    let underlined = typography_in(r#"<div style="text-align: center; text-decoration: underline"><p style="text-decoration: none">T</p></div>"#)?
+    let decoration = Decoration { lines: with_line(DecorationLines {}, .Underline) }
+    assert underlined.text_align == .Center && underlined.decoration == decoration
+
+    // A heading keeps its defaults, except its margins.
+    let heading = typography_in(r#"<h1 style="margin: 0">T</h1>"#)?
+    assert heading.font_size == 32.0 && heading.font_weight == 700
+}
+
+test "html written into a box inherits from it" {
+    let lib = no_lib()
+    let made = quietly_written(lib, r#"<div data-name="Card" style="color: #ffffff; font-family: 'DM Sans'; background: #111; padding: 16px"></div>"#)?
+    let card = id_named(made, "Card")?
+    let doc = write_into(lib, made, card, r##"<p>Inside</p><p style="color: #ff0000">Own colour</p><svg width="16" height="16" viewBox="0 0 16 16"><path d="M0 0h16v16z" fill="currentColor"/></svg>"##)?.doc
+
+    let inside = text_named(doc, "Inside")?.typography
+    assert inside.color == WHITE && inside.font_family == "DM Sans"
+    assert as_svg(node_named(doc, "svg")?)?.color == WHITE
+
+    // Changing the card's colour changes what inherited it, not what declared its own.
+    let out = styled(lib, doc, card, [("color", "#00ff00")])?.doc
+    assert text_named(out, "Inside")?.typography.color == GREEN
+    assert text_named(out, "Own colour")?.typography.color == RED
+    assert as_svg(node_named(out, "svg")?)?.color == GREEN
+}
+
+test "formatting in a text is spans" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, "<p data-name=\"T\" style=\"color: #333\">\n\t\tRead   the <b>docs</b>, <em style=\"color: #0000ff\">now</em><br>\n\t\tor <code>later</code> <a style=\"text-decoration: underline\">here</a>\n\t</p>")?
+    let text = text_named(doc, "T")?
+    std.test.assert_eq_str("white space collapsed like CSS", plain_text(text), "Read the docs, now\nor later here")
+
+    let want = [
+        Span { text: "Read the " },
+        Span { text: "docs", font_weight: .Some(700) },
+        Span { text: ", " },
+        Span { text: "now", italic: .Some(true), color: .Some(BLUE) },
+        Span { text: "\nor " },
+        Span { text: "later", font_family: .Some("Roboto Mono") },
+        Span { text: " " },
+        Span { text: "here", decoration: .Some(Decoration { lines: with_line(DecorationLines {}, .Underline) }) },
+    ]
+    assert text.spans.len() == want.len()
+    for i in 0..want.len() { std.test.assert_eq("span $i, \"${want[i].text}\"", text.spans[i] == want[i], true) }
+
+    // Formatting that covers all of a text is the text's own style.
+    let bold = text_named(quietly_written(lib, r#"<p data-name="B"><strong>All bold</strong></p>"#)?, "B")?
+    assert bold.spans.len() == 0 && bold.typography.font_weight == 700
+}
+
+/// The layer F of `src`, written without a warning.
+priv fn layer_in(src: str) -> Node needs { std.test.Asserts } fails { Error } {
+    let doc = quietly_written(no_lib(), src)?
+    node_named(doc, "F")?.to_owned()
+}
+
+/// The box F with `style`.
+priv fn box_with(style: str) -> BoxNode needs { std.test.Asserts } fails { Error } { as_box(layer_in("<div data-name=\"F\" style=\"$style\"></div>")?)? }
+
+priv fn as_gradient(fill: Fill) -> Gradient fails { Error } {
+    match fill {
+        .Gradient(gradient) => gradient.clone(),
+        _ => fail Error { message: "the fill isn't a gradient" },
+    }
+}
+
+priv fn px(value: f64) -> Length { Length { value } }
+
+priv fn percent(value: f64) -> Length { Length { value, percent: true } }
+
+test "a block is a column whose children stretch" {
+    let node = layer_in(r#"<div data-name="F"><div></div></div>"#)?
+    let box = as_box(node)?
+    assert box.layout == .Column && box.align == .Stretch && node.base.w.mode == .Hug
+}
+
+test "flex styles lay a box out" {
+    let row = box_with("display: flex; gap: 16px; align-items: center; justify-content: space-evenly; flex-wrap: wrap")?
+    assert row.layout == .Row && row.gap == 16.0 && row.align == .Center && row.justify == .SpaceEvenly && row.wrap
+
+    // Start is a side of the box, and flex-start that of a line that runs backwards.
+    let node = layer_in(r#"<div data-name="F" style="display: flex; flex-flow: row-reverse wrap-reverse; justify-content: start; align-items: end; align-content: start"><p style="align-self: start">a</p><p style="align-self: flex-start">b</p></div>"#)?
+    let back = as_box(node)?
+    assert back.justify == .End && back.align == .Start && back.grid.align_content == .Some(.End)
+    assert node.children[0].base.align_self == .Some(.End) && node.children[1].base.align_self == .Some(.Start)
+
+    let column = box_with("display: flex; flex-direction: column-reverse; justify-content: flex-end; align-items: start")?
+    assert column.justify == .End && column.align == .Start
+}
+
+test "padding, borders and corners take CSS's shorthands" {
+    assert box_with("padding: 1px 2px 3px")?.padding == [1.0f64, 2.0, 3.0, 2.0]
+    assert box_with("padding: 10px; padding-left: 4px")?.padding == [10.0f64, 10.0, 10.0, 4.0]
+
+    // A border is a stroke that also pads.
+    let bordered = box_with("border: 2px solid red; padding: 8px")?
+    let .Some(stroke) = bordered.paint.stroke else { return std.test.fail_msg("no stroke") }
+    assert stroke.width == [2.0f64, 2.0, 2.0, 2.0] && stroke.color == RED
+    assert bordered.padding == [10.0f64, 10.0, 10.0, 10.0]
+
+    let .Some(bottom) = box_with("border-bottom: 1px solid #eee")?.paint.stroke else { return std.test.fail_msg("no bottom border") }
+    assert bottom.width == [0.0f64, 0.0, 1.0, 0.0]
+
+    let row = layer_in(r#"<div data-name="F" style="display: flex; align-items: baseline; border: 1px dashed #ccc"><p style="align-self: baseline">a</p></div>"#)?
+    let .Some(dashed) = as_box(row)?.paint.stroke else { return std.test.fail_msg("no dashed border") }
+    assert dashed.style == .Dashed && as_box(row)?.align == .Baseline && row.children[0].base.align_self == .Some(.Baseline)
+
+    // Percentages of a box of a fixed size.
+    let round = box_with("width: 40px; height: 40px; border-radius: 50% 4px")?.paint
+    assert round.radius_pct == [50.0f64, 0.0, 50.0, 0.0] && round.radius == [0.0f64, 4.0, 0.0, 4.0]
+
+    // A corner with no height is square, and its two radii keep their own percentages.
+    let oval = box_with("border-radius: 10% 10% 8% 5px / 0 5px 20% 10%")?.paint
+    assert oval.radius == [0.0f64, 0.0, 0.0, 5.0] && oval.radius_pct == [0.0f64, 10.0, 8.0, 0.0]
+    assert oval.radius_y == [0.0f64, 5.0, 0.0, 0.0] && oval.radius_pct_y == [0.0f64, 0.0, 20.0, 10.0]
+}
+
+test "backgrounds are gradients and images" {
+    let linear = as_gradient(box_with("background: linear-gradient(to bottom, red, blue 80%)")?.paint.fill)?
+    assert linear.angle == 180.0 && linear.stops.len() == 2 && linear.stops[1].pos == .Some(0.8)
+
+    let both = box_with("background: radial-gradient(circle 40px at 20% top, red 0, blue 30px), conic-gradient(from 90deg at center, red, blue 0.5turn), #fff")?.paint
+    let radial = as_gradient(both.fill)?
+    assert radial.kind == .Radial && radial.circle && radial.extent == .Sized && radial.radius[0] == px(40.0)
+    assert radial.at == [percent(20.0), percent(0.0)]
+    let stop = Stop { color: BLUE, pos: .Some(30.0), px: true }
+    assert radial.stops[1] == stop
+    let conic = as_gradient(both.layers[0])?
+    assert conic.kind == .Conic && conic.angle == 90.0 && conic.stops[1].pos == .Some(0.5)
+    assert both.under == WHITE
+
+    // Each layer keeps its size, position and repeat.
+    let layers = box_with("background-image: radial-gradient(#000 1px, transparent 1px), linear-gradient(red, blue); background-size: 16px 16px, auto; background-position: 4px 50%; background-repeat: repeat, no-repeat")?.paint
+    let dots = as_gradient(layers.fill)?.tile
+    assert dots.sized && dots.size == [16.0f64, 16.0] && dots.position == [px(4.0), percent(50.0)] && dots.repeat == [true, true]
+    let under = as_gradient(layers.layers[0])?.tile
+    assert !under.sized && under.position == [px(4.0), percent(50.0)] && under.repeat == [false, false]
+
+    let image = Fill.Image(ImageFill { src: "https://x.test/a.png", fit: .Contain, position: [0.5, 0.5] })
+    assert box_with("background: url('https://x.test/a.png') center / contain no-repeat")?.paint.fill == image
+}
+
+test "lucide icons are read by name" {
+    let node = layer_in(r#"<div data-name="F" style="display: flex"><i data-lucide="search"></i><i data-lucide="check" size="16" stroke-width="3" style="color: red"></i></div>"#)?
+    let search = as_svg(node.children[0])?
+    assert node.children[0].base.name == "search" && node.children[0].base.w.px == 24.0
+    expect_has(search.markup, r#"<circle cx="11" cy="11" r="8">"#)
+    let check = as_svg(node.children[1])?
+    assert node.children[1].base.w.px == 16.0 && node.children[1].base.h.px == 16.0
+    expect_has(check.markup, r#"stroke-width="3""#)
+    assert check.color == RED
+}
+
+test "a box-shadow is a list" {
+    let shadows = box_with("box-shadow: 0 1px 2px rgba(0,0,0,.1), 0 8px 24px -4px #0003")?.paint.shadows
+    let first = Shadow { y: 1.0, blur: 2.0, color: rgba(0, 0, 0, 26) }
+    let second = Shadow { y: 8.0, blur: 24.0, spread: -4.0, color: rgba(0, 0, 0, 51) }
+    assert shadows.len() == 2 && shadows[0] == first && shadows[1] == second
+}
+
+test "an inset places an absolute layer inside the border" {
+    let base = layer_in(r##"<div style="position: relative; border: 1px solid #000"><div data-name="F" style="position: absolute; inset: 0 8px auto auto"></div></div>"##)?.base
+    assert base.positioning == .Absolute && base.y == .Some(1.0) && base.right == .Some(9.0) && base.x == .None
+}
+
+test "sizes are fixed, a share of the parent or the content's" {
+    let doc = quietly_written(no_lib(), r#"<div style="display: flex; padding: 0 100px">
+        <div data-name="Grow" style="flex: 1"></div>
+        <div data-name="Basis" style="flex: 0 0 120px"></div>
+        <div data-name="Hug" style="width: fit-content"></div>
+        <div data-name="Half" style="width: 50%; height: 10px"></div>
+        <div data-name="Tall" style="height: 100%"></div>
+    </div>
+    <img data-name="Cover" src="https://x.test/c.jpg" style="width: 100%; aspect-ratio: 16 / 9; object-fit: cover">
+    <svg data-name="Icon" viewBox="0 0 32 16" height="8"><path d="M0 0h1"/></svg>"#)?
+    let sizes: [(str, Size, Size); 7] = [
+        ("Grow", SIZE_FILL, SIZE_HUG),
+        ("Basis", SIZE_HUG, SIZE_HUG),
+        ("Hug", SIZE_HUG, SIZE_HUG),
+        ("Half", Size { mode: .Percent, percent: 50.0 }, fixed(10.0)),
+        ("Tall", SIZE_HUG, Size { mode: .Percent, percent: 100.0 }),
+        ("Cover", fixed(800.0), fixed(450.0)),
+        ("Icon", SIZE_HUG, fixed(8.0)),
+    ]
+    for c in sizes {
+        std.test.assert_eq("${c.0}'s width", node_named(doc, c.0)?.base.w, c.1)
+        std.test.assert_eq("${c.0}'s height", node_named(doc, c.0)?.base.h, c.2)
+    }
+}
+
+test "colours are read in every notation" {
+    let cases: [(str, Color); 22] = [
+        ("red", rgba(255, 0, 0, 255)),
+        ("RebeccaPurple", rgba(102, 51, 153, 255)),
+        ("transparent", Color {}),
+        ("#0f08", rgba(0, 255, 0, 136)),
+        ("#1a2b3c", rgba(26, 43, 60, 255)),
+        ("rgb(10 20 30 / 50%)", rgba(10, 20, 30, 128)),
+        ("rgba(10, 20, 30, .5)", rgba(10, 20, 30, 128)),
+        ("rgb(100%, 0%, 0%)", rgba(255, 0, 0, 255)),
+        ("hsl(120 100% 25%)", rgba(0, 128, 0, 255)),
+        ("hsla(120deg, 100%, 25%, 0.5)", rgba(0, 128, 0, 128)),
+        ("hwb(0 0% 0%)", rgba(255, 0, 0, 255)),
+        ("oklch(0.628 0.2577 29.23)", rgba(255, 0, 0, 255)),
+        ("oklch(62.8% 0.2577 29.23 / 1)", rgba(255, 0, 0, 255)),
+        ("oklab(1 0 0)", rgba(255, 255, 255, 255)),
+        ("color-mix(in srgb, red, blue)", rgba(128, 0, 128, 255)),
+        ("color-mix(in srgb, red 25%, transparent)", rgba(255, 0, 0, 64)),
+        ("color-mix(in oklab, white 20%, black 30%)", rgba(72, 72, 72, 128)),
+        ("rgb(from #ff0000 r g b / 50%)", rgba(255, 0, 0, 128)),
+        ("rgb(from red b g r)", rgba(0, 0, 255, 255)),
+        ("hsl(from red calc(h + 120) s l)", rgba(0, 255, 0, 255)),
+        ("lab(100% 0 0)", rgba(255, 255, 255, 255)),
+        ("color(srgb 1 0 0 / 0.5)", rgba(255, 0, 0, 128)),
+    ]
+    for c in cases { std.test.assert_eq(c.0, parse_color(c.0), .Some(c.1)) }
+
+    for bad in ["redd", "#12", "rgb(1, 2)", "hsl(x 1% 1%)", "color-mix(red, blue)", "color-mix(in srgb, red 0%, blue 0%)", "rgb(from red r g)", "rgb(from red calc(r + q) g b)"] {
+        std.test.assert_eq(bad, parse_color(bad), .None)
+    }
+}
+
+test "the font shorthand sets each part" {
+    let typography = typography_in(r#"<p data-name="T" style="font: italic 600 18px/1.4 'Playfair Display', serif">T</p>"#)?
+    assert typography.italic && typography.font_weight == 600 && typography.font_size == 18.0 && typography.line_height == 1.4
+    assert typography.font_family == "Playfair Display"
+}
+
+test "what isn't supported warns" {
+    let cases: Vec<(str, Vec<str>)> = [
+        (r#"<div class="card">x</div>"#, ["classes are not supported"]),
+        ("<style>.a{}</style><div>x</div>", ["<style> is not supported"]),
+        (r#"<div style="transform: translate(-50%, -50%) matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)">x</div>"#, ["matrix3d() is not supported"]),
+        (r#"<div style="foo-bar: 1">x</div>"#, ["foo-bar: 1 — property is not supported"]),
+        (r#"<div style="position: relative; top: min(10px, 5%)">x</div>"#, ["min(), max() and clamp() take a percentage only in a width or height"]),
+        (r#"<div style="color: var(--fg)">x</div>"#, ["this project has no theme"]),
+        (r#"<p style="font-family: 'Comic Sans MS', cursive">x</p>"#, ["Comic Sans MS is not a Google Font"]),
+        (r#"<p style="font-family: Inter; font-weight: 950">x</p>"#, ["Inter has no weight 950"]),
+        (r#"<p>Status: <span style="background: #fee; padding: 5%">late</span></p>"#, ["placed on their own line", "sits beside elements"]),
+        (r#"<img alt="x"><div>x</div>"#, ["<img> needs a src"]),
+        (r#"<video src="demo.mp4"></video><div>x</div>"#, ["<video> needs the path of a video file"]),
+        (r#"<i data-lucide="no-such-icon"></i><div>x</div>"#, ["no lucide icon has that name"]),
+        (r#"<div style="filter: blur(4px) glow(2)">x</div>"#, ["use up to 8 of blur()"]),
+        (r#"<div style="clip-path: path('M0 0')">x</div>"#, ["use inset(), circle()"]),
+        (r#"<div style="mix-blend-mode: dodge">x</div>"#, ["use multiply, screen"]),
+        (r#"<div style="mask-image: url(a.png)">x</div>"#, ["masks take a gradient"]),
+        (r#"<p style="text-shadow: inset 0 1px 2px #000">x</p>"#, ["write up to 4 shadows"]),
+        (r#"<img src="photo.png" width="10" height="10">"#, ["images need an absolute path or URL"]),
+        (r#"<input type="range"><div>x</div>"#, ["this input type is not supported"]),
+        (r#"<div style="top: 10px">x</div>"#, ["offsets only move positioned nodes"]),
+        (r#"<p style="padding: 0; gap: 4px">x</p>"#, ["gap: 4px — text nodes have no box to paint or lay out"]),
+        (r#"<div style="background: linear-gradient(in hsl, red, blue)">x</div>"#, ["gradients mix colours in srgb, srgb-linear, oklab or oklch"]),
+    ]
+    let lib = no_lib()
+    for c in cases { expect_warnings(written(lib, c.0)?.warnings, c.1) }
+}
+
+priv fn expect_inline_boxes(text: TextNode) needs { std.test.Asserts } {
+    std.test.assert_eq_str("text", plain_text(text), "Run npm install, then read this")
+    std.test.assert_eq("boxes", text.boxes.len(), 3)
+    std.test.assert_eq("spans", text.spans.len(), 6)
+    if text.boxes.len() != 3 || text.spans.len() != 6 { return }
+
+    assert text.boxes[0].padding == [2.0f64, 6.0, 2.0, 6.0]
+    assert text.boxes[0].paint.radius == [4.0f64, 4.0, 4.0, 4.0]
+    assert text.boxes[1].padding == [0.0f64, 0.0, 1.0, 0.0]
+    assert text.boxes[1].margin_left == 4.0
+    assert text.boxes[2].parent == 2
+    let in_boxes: Vec<i64> = [span.box for span in text.spans]
+    assert in_boxes == [0, 1, 1, 0, 2, 3]
+    assert text.spans[2].font_weight == .Some(700)
+    assert (text.spans[5].font_size ?? 16.0) == 16.0
+    assert text.spans[5].link == "https://a.com"
+}
+
+test "inline elements with a box flow in their text" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r##"<p data-name="P" style="font-size: 16px">Run <code style="font-size: 13px; padding: 2px 6px; background: #eee; border-radius: 4px">npm <b>install</b></code>, then <a href="https://a.com" style="margin: 0 4px; border-bottom: 1px solid #00f">read <span style="background: #ff0; font-size: 16px">this</span></a></p>"##)?
+    let text = text_named(doc, "P")?
+    expect_inline_boxes(text)
+    let again = written(lib, "<p data-name=\"Q\" style=\"font-size: 16px\">${rich_text(text, [], "")}</p>")?.doc
+    expect_inline_boxes(text_named(again, "Q")?)
+
+    // Alone, an element with a box is a layer.
+    let lone = written(lib, r#"<p><span data-name="Lone" style="padding: 4px">x</span></p>"#)?.doc
+    assert box_named(lone, "Lone")?.padding == [4.0f64, 4.0, 4.0, 4.0]
+}
+
+test "html without nodes is refused" { expect_error(try written(no_lib(), "<style>.a{}</style><!-- nothing -->"), ERR_NO_NODES) }
+
+test "a new document has its size and name" {
+    let lib = no_lib()
+    let made = new_document(lib.env, lib.frames, 9, "  Home   screen ", [])?.doc
+    assert made.root.base.id == "9-0" && made.root.base.name == "Home screen"
+    std.test.assert_eq("size", frame_size(made), Dimensions { w: 1440.0, h: 900.0 })
+
+    let phone = new_document(lib.env, lib.frames, 9, "Phone", [("width", "390px"), ("height", "fit-content"), ("padding", "16px")])?
+    expect_warnings(phone.warnings, [])
+    std.test.assert_eq("the phone's size", frame_size(phone.doc), Dimensions { w: 390.0, h: 900.0 })
+    assert as_box(phone.doc.root)?.padding == [16.0f64, 16.0, 16.0, 16.0] && phone.doc.hug_h
+
+    expect_error(try new_document(lib.env, lib.frames, 0, "x", []), ERR_INVALID_NODE_ID)
+}
+
+test "node ids are a file's and a number" {
+    provide { std.sys.Host } {
+        assert file_id_of("42-7")? == 42
+        for bad in ["42", "x-1", "42-", "0-1", "42-01", "42--1"] { expect_error(try file_id_of(bad), ERR_INVALID_NODE_ID) }
+
+        let lib = no_lib()
+        let doc = build_fixture(lib, fixtures()[1])?
+        let moved = with_file_id(lib.env, lib.frames, doc, 555, Map.new())?
+        assert moved.root.base.id == "555-0"
+        html_same("only the ids change", canonical(lib, moved)?, canonical(lib, doc)?)
+    }
+}
+
+/// Ids are what agents hold on to between calls, so edits must keep them.
+test "edits keep ids" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r#"<div data-name="List" style="display: flex; flex-direction: column">
+        <p data-name="A">A</p><p data-name="B">B</p><div data-name="Box" style="padding: 4px"><p data-name="C">C</p></div></div>"#)?
+    let list = id_named(doc, "List")?
+    let a = id_named(doc, "A")?
+    let b = id_named(doc, "B")?
+    let box = id_named(doc, "Box")?
+    let c = id_named(doc, "C")?
+    let first_new = node_id(5, doc.next_id)
+
+    doc = update_styles(lib.env, lib.frames, doc, [list.clone(), box.clone()], [("display", "flex"), ("flexDirection", "row"), ("gap", "8px")])?.doc
+    doc = set_text(lib.env, lib.frames, doc, a, "Alpha")?.doc
+    doc = move_node(lib.env, lib.frames, doc, c, .Into(list.clone(), .Some(0)))?
+    doc = rename(lib.env, lib.frames, doc, b, "Beta")?
+    doc = delete_nodes(lib.env, lib.frames, doc, [box])?.doc
+    let out = write_into(lib, doc, list, "<p>New</p>")?
+
+    for id in [list, a, b, c] { let _ = tree_find(out.doc, id)? }
+    // Deleted ids are never reused.
+    std.test.assert_eq_str("the new node's id", out.ids[0], first_new)
+    assert plain_text(text_named(out.doc, "Alpha")?) == "Alpha"
+}
+
+test "html goes where its target says" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, "<p>A</p><p>C</p>")?
+    let a = doc.root.children[0].base.id.clone()
+    let c = doc.root.children[1].base.id.clone()
+
+    let places: [(Target, str); 5] = [
+        (.Into("5-0", .None), "A C X"),
+        (.Into("5-0", .Some(0)), "X A C"),
+        (.Into("5-0", .Some(99)), "A C X"),
+        (.Before(c), "A X C"),
+        (.After(a.clone()), "A X C"),
+    ]
+    for place in places {
+        let out = insert_html(lib.env, lib.frames, doc, place.0, "<p>X</p>")?.doc
+        let names: Vec<str> = []
+        for child in out.root.children { names.push(plain_text(as_text(child)?)) }
+        std.test.assert_eq_str("${place.0}", std.text.join(names, " "), place.1)
+    }
+
+    let refused: [(Target, str); 5] = [
+        (.Into("5-99", .None), ERR_UNKNOWN_NODE),
+        (.Into("6-0", .None), ERR_UNKNOWN_NODE),
+        (.Into(a, .None), ERR_NOT_BOX),
+        (.Before("5-0"), ERR_ROOT),
+        (.Into("header", .None), ERR_INVALID_NODE_ID),
+    ]
+    for place in refused { expect_error(try insert_html(lib.env, lib.frames, doc, place.0, "<p>X</p>"), place.1) }
+}
+
+test "replacing html keeps the ids it names" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r#"<div data-name="Card" style="padding: 8px"><p data-name="Title">Old</p><p data-name="Body">Body</p></div>"#)?
+    let card = id_named(doc, "Card")?
+    let title = id_named(doc, "Title")?
+
+    // One new root keeps the replaced id; an element naming a replaced node keeps that node's id.
+    let one = replace_html(lib.env, lib.frames, doc, card, "<section data-name=\"Card 2\" style=\"padding: 24px\"><p id=\"$title\">New</p><p>Extra</p></section>")?
+    assert one.ids == [card.clone()]
+    assert id_named(one.doc, "Title")? == title && plain_text(text_named(one.doc, "Title")?) == "New"
+    expect_error(try tree_find(one.doc, id_named(doc, "Body")?), ERR_UNKNOWN_NODE)
+
+    // Two roots get new ids; the replaced id is gone.
+    let two = replace_html(lib.env, lib.frames, doc, card, "<p>One</p><p>Two</p>")?
+    assert two.ids.len() == 2 && !two.ids.contains(card)
+
+    expect_error(try replace_html(lib.env, lib.frames, doc, "5-0", "<p>x</p>"), ERR_ROOT)
+
+    // An id that is still in use elsewhere is not taken over.
+    let copy = write_into(lib, doc, "5-0", "<p id=\"$title\">Copy</p>")?
+    assert copy.ids[0] != title
+    expect_warnings(copy.warnings, ["that node is already in the frame"])
+}
+
+test "styles change the nodes they're set on" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r##"<div data-name="Row" style="display: flex; gap: 8px; padding: 12px 16px; background: #eee; border-radius: 8px">
+        <div data-name="Grow" style="flex: 1"></div>
+        <p data-name="Label" style="color: #333">Hello <b style="color: #f00">world</b></p>
+    </div>"##)?
+    let row = id_named(doc, "Row")?
+    let label = id_named(doc, "Label")?
+
+    let changed = styled(lib, doc, row, [("paddingLeft", "40px"), ("padding", "4px"), ("backgroundColor", ""), ("border-radius", ""), ("flexDirection", "column")])?
+    let box = box_named(changed.doc, "Row")?
+    assert box.padding == [4.0f64, 4.0, 4.0, 40.0] && box.paint.fill == .None && box.paint.radius == [0.0f64, 0.0, 0.0, 0.0]
+    assert box.layout == .Column && box.gap == 8.0
+    expect_warnings(changed.warnings, [])
+    assert changed.resized == .None
+
+    // flex: 1 now grows the height, as CSS would in a column.
+    let grow = node_named(changed.doc, "Grow")?.base
+    assert grow.w == SIZE_HUG && grow.h == SIZE_FILL
+
+    // A side refines the colour set on all of them, whatever the order.
+    let sides = [("border-bottom", "2px solid #0f6cbd"), ("border-color", "#d1d1d1"), ("border", "1px solid #000")]
+    for order in [[0u64, 1, 2], [2u64, 1, 0], [1u64, 2, 0]] {
+        let styles: Vec<(str, str)> = [sides[i].clone() for i in order]
+        let .Some(stroke) = box_named(styled(lib, doc, row, styles)?.doc, "Row")?.paint.stroke else { return std.test.fail_msg("no stroke") }
+        assert stroke.width == [1.0f64, 1.0, 2.0, 1.0]
+        assert stroke_side_color(stroke, 2) == rgba(0x0f, 0x6c, 0xbd, 255) && stroke_side_color(stroke, 0) == rgba(0xd1, 0xd1, 0xd1, 255)
+    }
+
+    let sized = styled(lib, doc, "5-0", [("width", "1024px"), ("height", "768px")])?
+    let size = Dimensions { w: 1024.0, h: 768.0 }
+    assert sized.resized == .Some(size) && frame_size(sized.doc) == size
+
+    expect_error(try styled(lib, doc, "5-404", [("color", "red")]), ERR_UNKNOWN_NODE)
+
+    // Text styles on a text apply to all of it, spans included.
+    let text = text_named(styled(lib, doc, label, [("color", "blue"), ("fontSize", "20px")])?.doc, "Label")?
+    assert text.typography.color == BLUE && text.typography.font_size == 20.0 && text.spans[1].color.is_some()
+    expect_warnings(styled(lib, doc, label, [("gap", "4px")])?.warnings, ["gap: 4px — text nodes have no box"])
+
+    // A fill or padding makes the text a box around it, as write_html does, keeping its id.
+    let filled = styled(lib, doc, label, [("backgroundColor", "red"), ("padding", "4px 8px")])?.doc
+    let wrapped = node_named(filled, "Label")?
+    assert wrapped.base.id == label && as_box(wrapped)?.padding == [4.0f64, 8.0, 4.0, 8.0] && wrapped.children.len() == 1
+    assert plain_text(as_text(wrapped.children[0])?) == "Hello world"
+}
+
+test "set_text replaces a text's words" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r##"<p data-name="T" style="font-weight: 500">Old</p><button data-name="Button" style="padding: 8px 12px; background: #000; color: #fff">Go</button><hr data-name="Line">"##)?
+    let out = set_text(lib.env, lib.frames, doc, id_named(doc, "T")?, "Line one\nline <b>two</b>")?
+    expect_warnings(out.warnings, [])
+    let text = text_named(out.doc, "T")?
+    assert plain_text(text) == "Line one\nline two" && text.spans[1].font_weight == .Some(700) && text.typography.font_weight == 500
+
+    // A box around one text is that text's layer.
+    let button = set_text(lib.env, lib.frames, doc, id_named(doc, "Button")?, "Stop")?.doc
+    let _ = box_named(button, "Button")?
+    assert plain_text(as_text(node_named(button, "Button")?.children[0])?) == "Stop"
+
+    expect_error(try set_text(lib.env, lib.frames, doc, id_named(doc, "Line")?, "x"), ERR_NOT_TEXT)
+}
+
+/// text-transform stays a property of the text: set_text, get_html and the stored scene keep it.
+test "a text-transform survives edits" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r#"<span data-name="Label" style="text-transform: uppercase">Next up</span>"#)?
+    let id = id_named(doc, "Label")?
+    doc = stored_again(lib, set_text(lib.env, lib.frames, doc, id, "Later <b>today</b>")?.doc)?
+    let html = must_html(lib, doc, id)?
+    expect_has(html, "text-transform: uppercase")
+    expect_has(html, ">Later <b>today</b>")
+
+    let text = text_named(styled(lib, doc, id, [("text-transform", "none")])?.doc, "Label")?
+    assert text.transform == .None && plain_text(text) == "Later today"
+}
+
+test "where text wraps inherits, stores and writes back" {
+    let lib = no_lib()
+    let doc = stored_again(lib, quietly_written(lib, r#"<div data-name="Card" style="width: 200px; overflow-wrap: anywhere; text-wrap: balance"><p data-name="Title" style="word-break: break-all">A title</p><p data-name="Line" style="text-wrap: nowrap">One line</p></div>"#)?)?
+    let want = TextWrap { word_break: .BreakAll, overflow_wrap: .Anywhere, style: .Balance }
+    assert text_named(doc, "Title")?.typography.wrap == want
+    assert text_named(doc, "Line")?.no_wrap
+
+    let html = must_html(lib, doc, id_named(doc, "Card")?)?
+    for decl in ["overflow-wrap: anywhere", "text-wrap: balance", "word-break: break-all"] { expect_has(html, decl) }
+}
+
+/// sup and sub raise or lower their baseline as Chrome does: by a third of the parent's size plus 1px, or a
+/// fifth plus 1px.
+test "parts of a text keep their own size and baseline" {
+    let lib = no_lib()
+    let doc = stored_again(lib, quietly_written(lib, r#"<p data-name="Line" style="font-size: 18px">Price <span style="font-size: 30px">$5</span> x<sup>2</sup> H<sub>2</sub></p>"#)?)?
+    let line = text_named(doc, "Line")?
+    assert line.spans.len() == 6 && line.typography.font_size == 18.0
+    assert line.spans[1].font_size == .Some(30.0) && line.spans[3].font_size == .Some(15.0)
+    assert line.spans[3].shift == .Some(7.0) && line.spans[5].shift == .Some(-4.6)
+}
+
+test "effects are read, stored and written back" {
+    let lib = no_lib()
+    let doc = stored_again(lib, quietly_written(lib, r##"<div data-name="Card" style="width: 200px; text-shadow: 0 1px 2px #000; filter: blur(2px) drop-shadow(0 4px 8px rgba(0, 0, 0, 0.5)) grayscale(50%); backdrop-filter: blur(10px); mix-blend-mode: multiply; clip-path: polygon(0 0, 100% 0, 50% 100%); mask-image: linear-gradient(#000, transparent)"><h1 data-name="Title" style="background: linear-gradient(90deg, red, blue); background-clip: text; color: transparent">Hi</h1><p data-name="Line">There</p></div>"##)?)?
+
+    let effects = node_named(doc, "Card")?.base.effects
+    assert effects.filter.len() == 3 && effects.filter[1].kind == .DropShadow
+    assert effects.filter[1].shadow.blur == 8.0 && effects.filter[2].amount == 0.5
+    assert effects.backdrop.len() == 1 && effects.backdrop[0].amount == 10.0
+    assert effects.blend == .Multiply
+    let _ = as_gradient(effects.mask)?
+    let .Some(clip) = effects.clip else { return std.test.fail_msg("no clip-path") }
+    assert clip.kind == .Polygon && clip.points.len() == 3
+    assert text_named(doc, "Line")?.typography.shadows.count == 1
+
+    let html = must_html(lib, doc, id_named(doc, "Card")?)?
+    for decl in ["filter: blur(2px)", "background-clip: text", "mix-blend-mode: multiply"] { expect_has(html, decl) }
+    std.test.assert_eq_str("clip-path", clip_path_css(clip), "polygon(0 0, 100% 0, 50% 100%)")
+    std.test.assert_eq_str("filter", filters_css(effects.filter), "blur(2px) drop-shadow(0 4px 8px rgba(0, 0, 0, 0.502)) grayscale(0.5)")
+}
+
+/// An absolute element whose parent has no position moves to the positioned ancestor a browser places it
+/// against; without insets on both axes it stays, as its static position matters.
+test "an absolute layer goes to its containing block" {
+    let lib = no_lib()
+    let moved = quietly_written(lib, r#"<div data-name="Outer" style="position: relative; width: 240px; height: 160px; padding: 20px"><div data-name="Inner" style="width: 120px; height: 80px"><span data-name="Corner" style="position: absolute; right: 8px; bottom: 8px">x</span></div></div>"#)?
+    assert node_named(moved, "Outer")?.children.len() == 2
+
+    let stays = written(lib, r#"<div data-name="Outer" style="position: relative; width: 240px; height: 160px"><div data-name="Inner" style="width: 120px; height: 80px"><span data-name="Corner" style="position: absolute; right: 8px">x</span></div></div>"#)?
+    expect_warnings(stays.warnings, ["its parent has no position"])
+
+    let doc = quietly_written(lib, r#"<div data-name="Card" style="position: relative; width: 200px; height: 100px"><span data-name="Badge" style="position: absolute; top: 8px; right: 8px">New</span></div>"#)?
+    assert node_named(doc, "Card")?.children.len() == 1
+    let badge = node_named(doc, "Badge")?.base
+    assert badge.positioning == .Absolute && badge.right == .Some(8.0)
+    expect_has(must_html(lib, doc, id_named(doc, "Card")?)?, "position: relative")
+}
+
+test "nodes are renamed and deleted" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r#"<div data-name="Box" style="padding: 4px"><p data-name="In">In</p></div><p data-name="Out">Out</p>"#)?
+    let box = id_named(doc, "Box")?
+    assert id_named(rename(lib.env, lib.frames, doc, box, "  Hero card ")?, "Hero card")? == box
+    expect_error(try rename(lib.env, lib.frames, doc, box, "  "), "cannot be empty")
+
+    let deleted = delete_nodes(lib.env, lib.frames, doc, [box, id_named(doc, "In")?])?
+    assert deleted.ids.len() == 2 && deleted.doc.root.children.len() == 1
+
+    expect_error(try delete_nodes(lib.env, lib.frames, doc, ["5-0"]), ERR_ROOT)
+    expect_error(try delete_nodes(lib.env, lib.frames, doc, ["5-77"]), ERR_UNKNOWN_NODE)
+}
+
+test "nodes are duplicated and moved, in a frame and across" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r#"<div data-name="Card" style="padding: 8px"><p data-name="Title">Title</p></div><div data-name="Other"></div>"#)?
+    let card = id_named(doc, "Card")?
+    let other = id_named(doc, "Other")?
+    let title = id_named(doc, "Title")?
+
+    let copy = duplicate(lib.env, lib.frames, doc, card, .None)?
+    assert copy.doc.root.children[1].base.id == copy.id && copy.ids.lookup(card) == .Some(copy.id.clone())
+    let copied_title = copy.ids.lookup(title)
+    assert copied_title.is_some() && copied_title != .Some(title.clone())
+
+    // Across frames the copy is numbered by the destination.
+    let empty = new_document(lib.env, lib.frames, 8, "Other board", [])?.doc
+    let across = duplicate_to(lib.env, lib.frames, doc, empty, card, .Into("8-0", .None))?
+    assert across.id == "8-1" && across.ids.lookup(title) == .Some("8-2") && across.doc.root.children.len() == 1
+
+    let moved = move_node(lib.env, lib.frames, doc, card, .Into(other.clone(), .None))?
+    let holder = node_named(moved, "Other")?
+    assert holder.children.len() == 1 && holder.children[0].base.id == card
+    assert move_node(lib.env, lib.frames, doc, other, .Before(card.clone()))?.root.children[0].base.id == other
+
+    let refused: [(str, Target, str); 4] = [
+        (card.clone(), .Into(card.clone(), .None), ERR_INVALID_MOVE),
+        ("5-0", .Into(card.clone(), .None), ERR_ROOT),
+        (card.clone(), .Into(title.clone(), .None), ERR_NOT_BOX),
+        (card.clone(), .After(card.clone()), ERR_INVALID_MOVE),
+    ]
+    for c in refused { expect_error(try move_node(lib.env, lib.frames, doc, c.0, c.1), c.2) }
+
+    // Not into its own descendant.
+    let nested = write_into(lib, doc, card, r#"<div data-name="Inner"></div>"#)?.doc
+    expect_error(try move_node(lib.env, lib.frames, nested, card, .Into(id_named(nested, "Inner")?, .None)), ERR_INVALID_MOVE)
+
+    let (left, gone) = move_to(lib.env, lib.frames, doc, across.doc, title, .Into("8-0", .Some(0)))?
+    expect_error(try tree_find(left, title), ERR_UNKNOWN_NODE)
+    assert gone.doc.root.children[0].base.id == gone.id && gone.ids.lookup(title) == .Some(gone.id.clone())
+    expect_error(try move_to(lib.env, lib.frames, doc, doc, title, .Into("5-0", .None)), ERR_INVALID_MOVE)
+}
+
+test "a document tells its tree, ancestors, fonts and images" {
+    provide { std.sys.Host } {
+        let lib = no_lib()
+        let doc = build_fixture(lib, fixtures()[1])?
+        let want = "box 102-0 \"mobile\" 390×844
+  box 102-1 \"Status bar\" ?×54 (2 children)
+  box 102-6 \"header\" (2 children)
+  box 102-9 \"Tasks\" (2 children)
+  box 102-18 \"Tab bar\" ?×84 (2 children)
+"
+        std.test.assert_eq_str("summary", summary_string(tree_summary(lib.env, lib.frames, doc, "102-0", 1)?), want)
+
+        let place = tree_find(doc, "102-14")?
+        let names: Vec<str> = [ref.name.clone() for ref in ancestors_of(doc, place)]
+        std.test.assert_eq_str("ancestors", std.text.join(names, " > "), "mobile > Tasks > Task > Box")
+        assert place.index == 1
+
+        let pricing = build_fixture(lib, fixtures()[2])?
+        let faces = fonts(pricing)
+        assert faces.len() == 4
+        assert faces[0].family == "Inter" && faces[0].weight == 400 && !faces[0].italic
+        assert faces[3].family == "Roboto Mono" && faces[3].weight == 400 && !faces[3].italic
+        assert image_urls(pricing) == ["https://images.designobo.com/noise.png"]
+    }
+}
+
+test "html over the limits is refused" {
+    let cases: [(str, str); 6] = [
+        ("deep", "${"<div>".repeat(MAX_DEPTH + 1)}x${"</div>".repeat(MAX_DEPTH + 1)}"),
+        ("very deep", "${"<b>".repeat(100000)}x"),
+        ("many nodes", "<div></div>".repeat(MAX_NODES)),
+        ("big svg", "<svg width=\"10\" height=\"10\"><path d=\"${"M0 0L1 1".repeat(MAX_SVG_BYTES / 8)}\"/></svg>"),
+        ("big text", "<p>${"a".repeat(MAX_TEXT_BYTES + 1)}</p>"),
+        ("big html", " ".repeat(MAX_HTML_BYTES + 1)),
+    ]
+    let lib = no_lib()
+    for c in cases {
+        let got = error_of(try written(lib, c.1))
+        if !got.contains(ERR_LIMIT) { std.test.fail_msg("${c.0}: got \"$got\"") }
+    }
+    assert eval_math("${"(".repeat(100000)}1${")".repeat(100000)}", Dimensions {}, .None, .None).is_none()
+}
+
+test "text is cut with an ellipsis" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r#"<p data-name="One" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">A long line</p><p data-name="Clamp" style="display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2">Two lines</p>"#)?
+    let one = text_named(doc, "One")?
+    assert one.max_lines == 1 && !one.no_wrap
+    assert text_named(doc, "Clamp")?.max_lines == 2
+    expect_has(must_html(lib, doc, "5-0")?, "white-space: nowrap; overflow: hidden; text-overflow: ellipsis")
+
+    // text-overflow does nothing without nowrap and overflow on the same element, or on a box.
+    let out = written(lib, r#"<p style="text-overflow: ellipsis">Wraps</p><div style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex"><p>Child</p></div>"#)?
+    expect_warnings(out.warnings, ["truncates nothing", "not the children of a box"])
+}
+
+test "a text's name follows its words, unless chosen" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r#"<p data-name="Old">Old</p><p data-name="Chosen">Old</p>"#)?
+    let derived = id_named(doc, "Old")?
+    let chosen = id_named(doc, "Chosen")?
+
+    let out = set_text(lib.env, lib.frames, doc, derived, "New words")?.doc
+    assert id_named(out, "New words")? == derived
+    out = set_text(lib.env, lib.frames, out, chosen, "New words too")?.doc
+    assert id_named(out, "Chosen")? == chosen
+
+    // get_html writes the old name back as data-name; replacing with new text still renames.
+    let html = must_html(lib, doc, derived)?.replace(">Old<", ">Replaced<")
+    assert id_named(replace_html(lib.env, lib.frames, doc, derived, html)?.doc, "Replaced")? == derived
+}
+
+test "a text without words stays a text" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r#"<p data-name="T" style="font-size: 20px; font-weight: 600">Hi</p><p data-name="Nbsp">&nbsp;</p>"#)?
+    let _ = text_named(doc, "Nbsp")?
+    let id = id_named(doc, "T")?
+    for content in ["", "   "] {
+        let emptied = set_text(lib.env, lib.frames, doc, id, content)?.doc
+        let out = replace_html(lib.env, lib.frames, emptied, id, must_html(lib, emptied, id)?)?.doc
+        let typography = text_named(out, "T")?.typography
+        assert typography.font_size == 20.0 && typography.font_weight == 600
+    }
+}
+
+test "numbers out of range warn and leave a valid document" {
+    let lib = no_lib()
+    for style in ["width: 1e308px", "width: 1e300px", "font-size: 1e12px", "font-size: 5000px", "aspect-ratio: 1e-300", "line-height: 1e9", "color: rgb(nan, 0, 0)", "width: 1e5rem"] {
+        let out = written(lib, "<div style=\"$style\">x</div>")?
+        std.test.assert_eq("$style warns", out.warnings.len() > 0, true)
+        std.test.assert_eq_str(style, error_of(try validate(out.doc)), "")
+    }
+}
+
+test "only what a text inherits follows its parent" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r##"<div data-name="Card" style="color: #333333"><p data-name="Inherits">a</p><p data-name="Explicit" style="color: #333333">b</p></div>"##)?
+    let card = id_named(doc, "Card")?
+    let out = styled(lib, doc, card, [("color", "#ff0000")])?.doc
+    assert text_named(out, "Inherits")?.typography.color == RED
+    assert text_named(out, "Explicit")?.typography.color != RED
+
+    // A colour written on the text itself survives storage and get_html.
+    expect_has(must_html(lib, stored_again(lib, out)?, card)?, r##"data-name="Explicit" style="color: #333333""##)
+}
+
+test "a size on all of a text doesn't warn" {
+    let _ = quietly_written(no_lib(), r##"<div style="padding: 8px; background: #eee"><span style="font-size: 15px">All of it</span></div>"##)?
+}
+
+/// The renderer draws svg markup with resvg: only what it draws like a browser gets through.
+test "svg markup is cleaned" {
+    let out = written(no_lib(), r##"<svg width="24" height="24" viewBox="0 0 24 24"
+        xmlns:xlink="http://www.w3.org/1999/xlink" onclick="x()">
+        <style>path { fill: red }</style><title>Icon</title>
+        <defs><linearGradient id="g"><stop offset="0" stop-color="rgba(255, 0, 0, 50%)"/></linearGradient></defs>
+        <path d="M0 0h24" style="fill: hsl(120, 100%, 50%); stroke: url(#g) blue; width: 9px" onload="x()"/>
+        <use xlink:href="#g" href2="y"/><textPath>Hi</textPath><image href="a.png"/>
+    </svg>"##)?
+    let want = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><defs><linearGradient id="g"><stop offset="0" stop-color="#ff000080"></stop></linearGradient></defs><path d="M0 0h24" fill="#00ff00" stroke="url(#g) #0000ff"></path><use href="#g"></use></svg>"##
+    std.test.assert_eq_str("markup", as_svg(node_named(out.doc, "svg")?)?.markup, want)
+    expect_warnings(out.warnings, ["<style> is not supported", "<textPath> is not supported", "<image> is not supported"])
+}
+
+/// svg text stays in the markup and inherits the page's font; svg_text reads it for the renderer.
+test "svg text keeps its place and font" {
+    let out = written(no_lib(), r##"<div style="font-family: Roboto; font-size: 10px; color: #333333">
+        <svg width="200" height="100" viewBox="0 0 100 50">
+        <g transform="translate(10 5) scale(2)" fill="#ff0000" font-weight="bold">
+            <text x="5" y="10" text-anchor="middle" dominant-baseline="central">
+                Total <tspan fill="#0000ff" dx="2">42</tspan>
+            </text>
+        </g>
+        <text x="1" y="40" font-size="1.5em" transform="rotate(45)" style="fill: currentColor">Tilted</text>
+        <text fill="none">Hidden</text>
+    </svg></div>"##)?
+    let markup = as_svg(node_named(out.doc, "svg")?)?.markup
+    expect_has(markup, r#"font-family="Roboto""#)
+    expect_has(markup, r##"<tspan fill="#0000ff" dx="2">42</tspan>"##)
+
+    let text = svg_text(markup)
+    assert text.view == [0.0f64, 0.0, 100.0, 50.0] && text.labels.len() == 3
+
+    let total = text.labels[0]
+    std.test.assert_eq_str("total", total.text, "Total ")
+    assert total.x == 20.0 && total.y == 25.0 && total.size == 20.0 && total.weight == 700 && total.family == "Roboto"
+    assert total.anchor == .Middle && total.baseline == .Central && total.color == .Some(RED)
+
+    let number = text.labels[1]
+    assert number.text == "42" && number.follows && number.x == 4.0 && number.color == .Some(BLUE)
+
+    // None is currentColor.
+    let tilted = text.labels[2]
+    assert tilted.size == 15.0 && tilted.color == .None && tilted.skewed
+
+    expect_warnings(out.warnings, ["svg text is drawn without rotation or skew"])
+}
+
+test "malformed html is refused, saying where" {
+    let cases: [(str, str); 8] = [
+        ("<div><span>x</div>", "line 1, col 13: </div> comes while <span> (line 1, col 6) is still open"),
+        ("<div>\n  <p>x", "line 2, col 3: <p> is never closed"),
+        ("<p>a<div>b</div></p>", "line 1, col 5: <div> can't go in <p>"),
+        ("<div/>", "<div/> does not close itself"),
+        ("</div>", "</div> closes nothing"),
+        ("<br></br>", "</br> closes nothing"),
+        (r#"<div id="a" id="b"></div>"#, "sets id twice"),
+        ("<a><a>x</a></a>", "<a> can't go in <a>"),
+    ]
+    for c in cases { expect_error(try html_parse_fragment(c.0), c.1) }
+
+    for valid in [r#"<div><img src="x"><br/><svg><path d="M0 0"/></svg></div>"#, "<!-- note --><p>a <b>b</b></p>"] {
+        std.test.assert_eq_str(valid, error_of(try html_parse_fragment(valid)), "")
+    }
+}
+
+/// A <video> is an image of its poster that keeps the path of its file.
+test "a video keeps its file, poster and size" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r#"<div data-name="F" style="display: flex">
+        <video data-name="V" src="/a &amp; b.mp4" poster="/p.png" controls style="width: 320px; aspect-ratio: 16 / 9; border-radius: 8px"></video>
+        <video data-name="S" style="aspect-ratio: 640 / 360; width: 320px"><source src="/s.mov"></video>
+    </div>"#)?
+    let video = as_image(node_named(doc, "V")?)?
+    assert video.video == "/a & b.mp4" && video.src == "/p.png" && video.fit == .Contain
+    assert node_named(doc, "V")?.base.h == fixed(180.0) && type_of(node_named(doc, "V")?) == "video"
+    let still = as_image(node_named(doc, "S")?)?
+    assert still.video == "/s.mov" && still.src == "${STILL_PREFIX}/s.mov" && node_named(doc, "S")?.base.h == fixed(180.0)
+
+    let html = html_without_source(lib, doc, id_named(doc, "F")?)?
+    // The still of the one without a poster isn't in it.
+    std.test.assert_eq("posters", times_in(html, "poster"), 1)
+    let again = written(lib, html)?.doc
+    let copied = as_image(node_named(again, "V")?)?
+    assert copied.video == video.video && copied.src == video.src && node_named(again, "V")?.base.h == fixed(180.0)
+    assert as_image(node_named(again, "S")?)?.video == "/s.mov"
+}
+
+/// Inline-blocks, images and svgs in a block sit on its text's lines as its children, and survive being written
+/// back without a source and edits of the text around them.
+test "atoms sit on their text's lines" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r##"<div data-name="P" style="width: 300px">Click <img data-name="I" src="/a.png" style="width: 16px; height: 16px; vertical-align: middle"> or <span data-name="B" style="display: inline-block; padding: 2px 6px; background: #eee">badge</span></div>"##)?
+    let id = id_named(doc, "P")?
+    let words = "Click ${OBJECT_STRING} or ${OBJECT_STRING}"
+    // Written out without a source, it reads back the same.
+    let again = written(lib, html_without_source(lib, doc, id)?)?.doc
+    for one in [doc.clone(), again] {
+        std.test.assert_eq_str("text", plain_text(text_named(one, "P")?), words)
+        assert node_named(one, "P")?.children.len() == 2
+        assert node_named(one, "I")?.base.valign.align == .Some(.Middle) && as_image(node_named(one, "I")?)?.src == "/a.png"
+        assert box_named(one, "B")?.inline_block
+    }
+
+    // Editing the words keeps the atoms; removing one of their characters is refused.
+    let edited = edit_text(lib.env, lib.frames, doc, id, words, "Tap ${OBJECT_STRING} or ${OBJECT_STRING} now", .None)?
+    let _ = text_named(edited, "P")?
+    assert node_named(edited, "P")?.children.len() == 2
+    expect_error(try edit_text(lib.env, lib.frames, doc, id, words, "Tap or ${OBJECT_STRING}", .None), ERR_INVALID)
+
+    // A lone image in a block gets a line, as in CSS.
+    let lone = written(lib, r##"<div data-name="D" style="background: #eee"><img data-name="L" src="/a.png" style="width: 40px; height: 40px"></div>"##)?.doc
+    let _ = box_named(lone, "D")?
+    let _ = as_text(node_named(lone, "D")?.children[0])?
+}
+
+test "newer css is written back without its source" {
+    let lib = no_lib()
+    let start = r#"<div data-name="D" style="width: 120px; height: 90px"#
+    let end = r#""><p>Some</p><p>words</p></div>"#
+    let plain_doc = written(lib, "$start$end")?.doc
+    let plain = html_without_source(lib, plain_doc, id_named(plain_doc, "D")?)?
+    let styles = [
+        "background: linear-gradient(#fff, #fff) padding-box, linear-gradient(135deg, #7c3aed, #f97316) border-box; border: 4px solid transparent",
+        "background: linear-gradient(90deg, #1d4ed8, 25%, #f472b6)",
+        "background-image: linear-gradient(90deg, #ef4444, #facc15); background-origin: content-box; padding: 8px",
+        "clip-path: path('M0 0H90V90H0Z M20 20h50v50h-50z')",
+        "clip-path: rect(10px 80px 70px 5px round 10px)",
+        "clip-path: xywh(10% 20px 60px 50% round 8px)",
+        "mask: linear-gradient(#000, #000) center / 50px 40px no-repeat",
+        "display: block; text-box: trim-both cap alphabetic",
+        "-webkit-text-stroke: 2px #ef4444",
+        "font-variation-settings: 'wght' 650",
+        "font-variant: tabular-nums",
+    ]
+    for style in styles {
+        let doc = quietly_written(lib, "$start; $style$end")?
+        let html = html_without_source(lib, doc, id_named(doc, "D")?)?
+        let again = quietly_written(lib, html)?
+        html_same(style, html_without_source(lib, again, id_named(again, "D")?)?, html)
+        std.test.assert_eq("$style is written", html != plain, true)
+    }
+}
+
+test "an svg file is cleaned and sized" {
+    let file = r##"<?xml version="1.0"?>
+<!-- <svg> made by an app -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="urn:x" viewBox="0 0 48 24" x:version="1">
+<x:view/><script>alert(1)</script><style>.a { fill: red }</style>
+<image href="file:///etc/passwd"/><path id="p" class="a" d="M0 0h9v9z"/><use x:href="#p" href="http://a.com/#p"/></svg>"##
+    let .Some((markup, size)) = svg_file_markup(file) else { return std.test.fail_msg("not read as svg") }
+    std.test.assert_eq("size", size, Dimensions { w: 48.0, h: 24.0 })
+    assert markup.starts_with("<svg ")
+    for kept in [r#"width="48""#, r#"height="24""#, r#"class="a""#, ".a { fill: red }"] { expect_has(markup, kept) }
+    for dropped in ["script", "<image", "x:", "a.com"] { expect_lacks(markup, dropped) }
+
+    assert svg_file_markup("<html><svg></svg></html>").is_none()
+}
+
+test "href wins over xlink:href in an svg file" {
+    for attrs in [r##"href="#new" xlink:href="#old""##, r##"xlink:href="#old" href="#new""##, r##"xlink:href="#new""##] {
+        let .Some((markup, _)) = svg_file_markup("<svg><use $attrs/></svg>") else { return std.test.fail_msg("$attrs: not read") }
+        std.test.assert_eq(attrs, times_in(markup, "href="), 1)
+        expect_has(markup, r##" href="#new""##)
+    }
+    let .Some((markup, _)) = svg_file_markup(r##"<svg><use xlink:href="#old" href="external.svg"/></svg>"##) else { return std.test.fail_msg("not read") }
+    expect_lacks(markup, "href=")
+}

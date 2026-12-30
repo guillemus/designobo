@@ -1,0 +1,20 @@
+namespace applog
+
+test "a line has the time, the level and the text" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("applog")?
+        defer dir.close_quiet()
+        let file = "${dir.path()}/logs/designobo.log"
+        provide { File(file.clone()) } {
+            std.Log.info("opened")
+            std.Log.debug("left out")
+        }
+        let text = std.sys.Fs.read_text(file)?
+        assert text.ends_with(" INFO opened\n") && text.len() == "2026-12-26T04:21:07Z INFO opened\n".len()
+    }
+}
+
+test "a log that's too long moves aside" {
+    assert old_path("/a/designobo.log") == "/a/designobo.old.log"
+    assert stamp(std.time.Timestamp { ns: 1766722867123456789 }) == "2025-12-26T04:21:07Z"
+}

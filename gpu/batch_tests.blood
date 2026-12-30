@@ -1,0 +1,54 @@
+namespace gfx
+
+// Without a GPU: only what the batch says it draws.
+
+priv fn edges_of(instances: [Instance]) -> [f32; 4] {
+    let batch = Batch {}
+    for instance in instances { batch_push(mut batch, instance) }
+    batch_close(mut batch)
+    batch_edges(batch)
+}
+
+priv const BOX: Instance = Instance { rect: [10.0, 20.0, 30.0, 40.0], clip: NO_CLIP }
+
+test "edges hold every quad with its padding" {
+    assert edges_of([]) == EDGES_NONE
+    assert edges_of([BOX]) == [10.0f32, 20.0, 40.0, 60.0]
+    // A shadow's blur and a stroke outside grow the quad by params[0].
+    assert edges_of([Instance { params: [8.0, 0.0, 0.0, 0.0], ..BOX }]) == [2.0f32, 12.0, 48.0, 68.0]
+    assert edges_of([BOX, Instance { rect: [-100.0, 0.0, 5.0, 5.0], ..BOX }]) == [-100.0f32, 0.0, 40.0, 60.0]
+}
+
+test "edges are clipped as the shader clips" {
+    assert edges_of([Instance { clip: [15.0, 0.0, 10.0, 30.0], ..BOX }]) == [15.0f32, 20.0, 25.0, 30.0]
+    assert edges_of([Instance { clip: [100.0, 100.0, 10.0, 10.0], ..BOX }]) == EDGES_NONE
+}
+
+test "edges follow a rotation, whose clip is in another space" {
+    let batch = Batch {}
+    batch.space.xform = [0.0, 1.0, -1.0, 0.0]
+    batch_push(mut batch, Instance { clip: [0.0, 0.0, 1.0, 1.0], ..BOX })
+    batch_close(mut batch)
+    assert batch_edges(batch) == [-60.0f32, 10.0, -20.0, 40.0]
+}
+
+test "what has no known place has every edge" {
+    let zero: f32 = 0.0
+    assert edges_of([Instance { rect: [zero / zero, 0.0, 1.0, 1.0], ..BOX }]) == EDGES_ALL
+    let batch = Batch {}
+    batch_copy(mut batch, 1, [0.0, 0.0, 4.0, 4.0], NO_CLIP, 1.0)
+    assert batch_edges(batch) == EDGES_ALL
+}
+
+test "a strip is reached through the camera, with slack" {
+    let edges = [10.0f32, 20.0, 40.0, 60.0]
+    let strip = [100.0f32, 0.0, 20.0, 500.0]
+    assert !edges_reach(edges, CAMERA_NONE, strip)
+    assert edges_reach(edges, Camera { scale: 1.0, offset: [70.0, 0.0] }, strip)
+    assert edges_reach(edges, Camera { scale: 1.0, offset: [59.0, 0.0] }, strip)
+    assert !edges_reach(edges, Camera { scale: 1.0, offset: [50.0, 0.0] }, strip)
+    assert edges_reach(edges, Camera { scale: 3.0, offset: [0.0, 0.0] }, strip)
+    assert !edges_reach(edges, Camera { scale: 1.0, offset: [130.0, 0.0] }, strip)
+    assert edges_reach(EDGES_ALL, Camera { scale: 0.01, offset: [0.0, 0.0] }, strip)
+    assert !edges_reach(EDGES_NONE, Camera { scale: 0.01, offset: [0.0, 0.0] }, strip)
+}

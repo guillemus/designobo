@@ -1,0 +1,113 @@
+namespace library
+
+priv fn reload_frame(mut designs: Designs, mut c: db.Conn, page: i64, name: str, html: str) -> i64 needs { Data } fails { design.Error, db.Error } {
+    let env = design.Env.new()
+    let at = new_design(mut designs, mut c, page, name, 0.0, 0.0, NewDesign { styles: [("width", "100px"), ("height", "100px")] })?
+    let id = designs.frames[at].id
+    if html != "" {
+        let more = design.insert_html(env, designs.library, designs.doc(at), .Into(design.root_id(id), .None), html)?
+        set_doc(mut designs, at, more.doc.clone())
+    }
+    save_designs(mut designs, mut c, [at])?
+    id
+}
+
+priv fn reload_read(designs: Designs, id: i64) -> bool { if find_design(designs, id) is .Some(at) { designs.frames[at].read == .Read } else { false } }
+
+test "loading a project again keeps what was read where nothing changed" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, movie.AvFoundation } {
+        let dir = std.r#test.TempDir.with_prefix("designobo-library-test-")?
+        defer dir.close_quiet()
+        let file = dir.join("app.db")?
+        let c = db.open_at(file)?
+        let env = design.Env.new()
+        let made = db.project_create(mut c, "Shop")?
+        let first = load_designs(mut c, env, made.0)
+        let button = reload_frame(mut first, mut c, made.1, "Button", "")?
+        let home = reload_frame(mut first, mut c, made.1, "Home", "<Button></Button>")?
+        let plain = reload_frame(mut first, mut c, made.1, "Plain", "")?
+
+        let designs = load_designs(mut c, env, made.0)
+        for at in 0..3u64 { assert read_design(mut designs, mut c, at) }
+        assert designs.frames[1].uses == [button]
+
+        // Only rows moved.
+        let rows = db.frame_list(mut c, made.0)?
+        rows[2].x = 50.0
+        reload_designs(mut designs, mut c, rows, true)
+        assert reload_read(designs, button) && reload_read(designs, home) && reload_read(designs, plain)
+        assert designs.frames[2].x == 50.0 && designs.library.components.contains(button)
+        assert designs.library.frames.len() == 3
+
+        // What places a frame that changed is read again with it.
+        let other = db.open_at(file)?
+        let (theirs, at) = designs_of_frame(mut other, env, button)?
+        let more = design.insert_html(env, theirs.library, theirs.doc(at), .Into(design.root_id(button), .None), "<p>More</p>")?
+        set_doc(mut theirs, at, more.doc.clone())
+        save_designs(mut theirs, mut other, [at])?
+        rows = db.frame_list(mut c, made.0)?
+        reload_designs(mut designs, mut c, rows, true)
+        assert !reload_read(designs, button) && !reload_read(designs, home) && reload_read(designs, plain)
+        assert !designs.library.components.contains(button)
+        assert designs.frames[0].rev == theirs.frames[at].rev
+
+        // So is one written here since the project was loaded.
+        for i in 0..3u64 { assert read_design(mut designs, mut c, i) }
+        designs.frames[2].x = 70.0
+        set_name(mut designs, 2, "Plainer")
+        save_designs(mut designs, mut c, [2])?
+        rows = db.frame_list(mut c, made.0)?
+        reload_designs(mut designs, mut c, rows, true)
+        assert reload_read(designs, home) && !reload_read(designs, plain)
+
+        // An edit that wasn't saved goes, and so does all that was read when names may find others.
+        for i in 0..3u64 { assert read_design(mut designs, mut c, i) }
+        designs.frames[2].edited = true
+        reload_designs(mut designs, mut c, rows, true)
+        assert reload_read(designs, home) && !reload_read(designs, plain) && !designs.frames[2].edited
+        rows[2].name = "Button"
+        reload_designs(mut designs, mut c, rows, true)
+        assert !reload_read(designs, home) && designs.library.components.len() == 0
+
+        // Told what changed, or not to keep anything.
+        rows[2].name = "Plainer"
+        reload_designs(mut designs, mut c, rows, true)
+        for i in 0..3u64 { assert read_design(mut designs, mut c, i) }
+        reload_designs(mut designs, mut c, rows, true, [plain])
+        assert !reload_read(designs, plain)
+        reload_designs(mut designs, mut c, rows, false)
+        assert !reload_read(designs, home) && !reload_read(designs, button)
+        db.close(move other)?
+        db.close(move c)?
+    }
+}
+
+test "a copy of a project's frames is brought up to date in place" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, movie.AvFoundation } {
+        let dir = std.r#test.TempDir.with_prefix("designobo-library-test-")?
+        defer dir.close_quiet()
+        let c = db.open_at(dir.join("app.db")?)?
+        let env = design.Env.new()
+        let made = db.project_create(mut c, "Shop")?
+        let first = load_designs(mut c, env, made.0)
+        let button = reload_frame(mut first, mut c, made.1, "Button", "")?
+        let _ = reload_frame(mut first, mut c, made.1, "Home", "<Button></Button>")?
+
+        let now = load_designs(mut c, env, made.0)
+        let mine = now.clone()
+        assert peek_design(mut mine, mut c, 1).is_some() && mine.library.components.contains(button)
+        now.frames[0].rev += 1
+        now.theme_rev = 7
+        assert designs_refresh(mut mine, now)
+        assert mine.frames[0].rev == now.frames[0].rev && mine.theme_rev == 7
+        assert !mine.frames[1].loaded && mine.frames[1].stored.html == "" && mine.frames[1].uses.len() == 0
+        assert mine.library.components.len() == 0 && mine.library.frames.len() == 2
+        assert peek_design(mut mine, mut c, 1).is_some()
+
+        // Not when they aren't the same frames.
+        set_name(mut now, 0, "Link")
+        assert !designs_refresh(mut mine, now)
+        assert mine.frames[0].name == "Button" && mine.library.components.contains(button)
+        db.close(move c)?
+    }
+}

@@ -1,0 +1,327 @@
+namespace design
+
+// Reading texts, images, videos and svgs.
+
+priv fn new_text(inherited: Inherited) -> TextNode { TextNode { typography: inherited_typography(inherited), transform: inherited.transform } }
+
+/// An element holding only text. A text has no box, so an element that paints one becomes a box
+/// around its text.
+pub fn text_element(mut p: DocumentParser, el: u64, style: Style, parent: ParentContext, depth: u64, mut scope: Scope) -> Node fails { Error } {
+    let content = html_children(p.tree, el)
+    let clips = style_clips(style) && style_max_lines(style) == 0
+    if !style_has_box(style) && !clips {
+        let base = parser_base(mut p, el, "", mut scope)?
+        let text = TextNode { lists: p.has_attr(el, "data-lists") }
+        apply_text(p.env, style, mut base, mut text, parent, mut scope)
+
+        let inside = parent.clone()
+        inside.inherit = style.inherit.clone()
+        // Its atomic inlines' percentages are of the text's width.
+        if base.w.mode == .Fixed {
+            inside.inner_w = .Some(base.w.px)
+        } else if parent.layout != .Column || (!parent.flow && parent.align != .Stretch) {
+            inside.inner_w = .None
+        }
+        let atoms = fill_text(mut p, mut text, content, inside, mut scope, depth)?
+        if base.name.is_empty() { base.name = text_name(plain_text(text)) }
+        return Node { base: move base, children: move atoms, kind: .Text(move text) }
+    }
+
+    // Named after its text like a text would be, not after its tag: it is the text's layer.
+    let base = parser_base(mut p, el, "", mut scope)?
+    let box = BoxNode {}
+    apply_box(style, mut base, mut box, parent, mut scope)
+    let inside = parser_child_context(base, box, style, parent)
+    box.flow_text = inside.flow
+    if p.depth + depth + 1 > MAX_DEPTH { fail too_deep() }
+
+    let id = inner_id(mut p, base.id, "text")?
+    let text = new_text(style.inherit)
+    text.max_lines = style_max_lines(style)
+    text.no_wrap = style.nowrap && text.max_lines == 0
+    if style.ellipsis { check_ellipsis(style, true, mut scope) }
+    let atoms = fill_text(mut p, mut text, content, inside, mut scope, depth + 1)?
+    let name = text_name(plain_text(text))
+    if base.name.is_empty() { base.name = name.clone() }
+    let child = Node { base: Base { id: move id, name: move name, w: SIZE_HUG, h: SIZE_HUG }, children: move atoms, kind: .Text(move text) }
+    Node { base: move base, children: only(move child), kind: .Box(move box) }
+}
+
+/// The text of inline content with no element of its own; none when it shows nothing.
+pub fn anonymous_text(mut p: DocumentParser, nodes: [u64], parent: ParentContext, depth: u64, mut scope: Scope) -> Option<Node> fails { Error } {
+    let written = text_of(p.tree, nodes)
+    let has_text = !trim_text(written).is_empty()
+    for node in nodes {
+        if has_text { break }
+        if p.tree.nodes[node].type != .Element { continue }
+        has_text = is_atomic_inline(p, node, parent) || has_atom(p, node, parent)
+    }
+    let kept_space = preserves_space(parent.inherit.white_space) && !written.is_empty()
+    if !has_text && !kept_space { return .None }
+    if p.depth + depth > MAX_DEPTH { fail too_deep() }
+
+    let holder = std.mem.take(mut p.holder)
+    let id = inner_id(mut p, holder, "text")?
+    let text = new_text(parent.inherit)
+    let outer = scope_enter(mut scope, ScopePlace { element: "text" })
+    let atoms = fill_text(mut p, mut text, nodes, parent, mut scope, depth)?
+    let _ = scope_enter(mut scope, move outer)
+    let shown = plain_text(text)
+    if shown.is_empty() { return .None }
+    .Some(Node { base: Base { id: move id, name: text_name(shown), w: SIZE_HUG, h: SIZE_HUG }, children: move atoms, kind: .Text(move text) })
+}
+
+priv fn text_of(tree: HtmlTree, nodes: [u64]) -> str {
+    let out = ""
+    for node in nodes { out.push(text_content(tree, node)) }
+    out
+}
+
+/// Sets a text's content from inline nodes, collapsing white space like CSS and turning formatting
+/// that differs from the text's own style into spans. Returns its atomic inlines.
+pub fn fill_text(mut p: DocumentParser, mut text: TextNode, nodes: [u64], parent: ParentContext, mut scope: Scope, depth: u64) -> Vec<Node> fails { Error } {
+    text.link = parent.inherit.link.clone()
+    text.boxes = []
+    let runs: Vec<Run> = Vec.with_capacity(nodes.len())
+    collect_runs(mut p, mut text, nodes, parent, mut scope, mut runs, depth)?
+    let nowrap = runs_nowrap(runs)
+    let atoms: Vec<Node> = []
+    set_runs(mut text, mut atoms, move runs)
+    if text.max_lines == 0 { text.no_wrap = nowrap }
+    atoms
+}
+
+priv fn collect_runs(mut p: DocumentParser, mut text: TextNode, nodes: [u64], parent: ParentContext, mut scope: Scope, mut runs: Vec<Run>, depth: u64) fails { Error } {
+    for node in nodes {
+        if p.tree.nodes[node].type == .Text {
+            runs.push(Run { text: p.tree.nodes[node].data.clone(), inherited: parent.inherit.clone(), box: parent.span_box })
+            continue
+        }
+        if p.tree.nodes[node].type != .Element { continue }
+        let tag = p.tree.nodes[node].data.clone()
+        if tag == "br" {
+            runs.push(Run { text: "\n", inherited: parent.inherit.clone(), hard: true, box: parent.span_box })
+            continue
+        }
+        if is_atomic_inline(p, node, parent) {
+            let atom = parse_atom(mut p, node, parent, depth, mut scope)?
+            match move atom {
+                .Some(made) => runs.push(Run { text: OBJECT_STRING, inherited: parent.inherit.clone(), atom: .Some(Box.new(move made)), box: parent.span_box })
+                .None => {}
+            }
+            continue
+        }
+
+        let outer = scope_enter(mut scope, at_element(node))
+        if p.has_attr(node, "class") { warn(mut scope, "class", "", "classes are not supported", "write every style inline in style=\"…\"") }
+        let (style, props) = compute_style_set(p.env, tag, p.decls[node], parent, mut scope)
+        let shown = style.display != "contents" && style.display != "none"
+        let boxed = shown && (style_has_box(style) || style.margin.px[1] != 0.0 || style.margin.px[3] != 0.0)
+        if style.display != "contents" { warn_inline_props(props, boxed, mut scope) }
+        if style.display != "none" {
+            let inside = parent.clone()
+            inside.inherit = style.inherit.clone()
+            if link_href(p.tree.nodes[node]) is .Some(href) { inside.inherit.link = href.to_owned() }
+            if boxed {
+                let made = span_box_for(text, style, inside, mut scope)
+                text.boxes.push(move made)
+                inside.span_box = text.boxes.len().to_i64()
+            }
+            collect_runs(mut p, mut text, html_children(p.tree, node), inside, mut scope, mut runs, depth)?
+        }
+        let _ = scope_enter(mut scope, move outer)
+    }
+}
+
+priv fn warn_inline_props(props: [str], boxed: bool, mut scope: Scope) {
+    if scope.discard { return }
+    let sorted = props.to_vec()
+    sorted.sort_by_key({ prop => prop.clone() })
+    for i in 0..sorted.len() {
+        let prop: str = sorted[i].clone()
+        if i > 0 && prop == sorted[i - 1] { continue }
+        if boxed && is_span_box_prop(prop) { continue }
+        if is_text_prop(prop) || prop == "display" || prop == "vertical-align" { continue }
+        warn(mut scope, prop, "", "has no effect on inline text", "make it its own element inside a flex row to give it a box or a size")
+    }
+}
+
+/// Whether an inline box of a text takes a property. Vertical margins do nothing here in CSS either.
+priv fn is_span_box_prop(prop: str) -> bool {
+    if prop == "box-shadow" { return true }
+    for prefix in ["background", "-webkit-background", "border", "padding", "margin", "outline"] { if prop.starts_with(prefix) { return true } }
+    false
+}
+
+/// The inline box of an element of `text`, whose content inherits what `inner` does.
+priv fn span_box_for(text: TextNode, style: Style, inner: ParentContext, mut scope: Scope) -> SpanBox {
+    let paint = Paint {}
+    apply_paint(style, mut paint, .None, mut scope)
+    SpanBox {
+        parent: inner.span_box,
+        format: run_span(text, inner.inherit),
+        margin_left: style.margin.px[3],
+        margin_right: style.margin.px[1],
+        padding: with_border(style.padding, paint),
+        paint: move paint,
+    }
+}
+
+/// Reads an atomic inline of a text whose content resolves against `parent`: a box, image or svg
+/// sized to its content, placed on the line by its vertical-align.
+priv fn parse_atom(mut p: DocumentParser, el: u64, parent: ParentContext, depth: u64, mut scope: Scope) -> Option<Node> fails { Error } {
+    let around = parent.clone()
+    around.layout = .Column
+    around.align = .Start
+    around.flow = true
+    around.grid = .None
+    around.areas = Map.new()
+    around.inner_h = .None
+    around.span_box = 0
+    if p.depth + depth + 1 > MAX_DEPTH { fail too_deep() }
+
+    let parsed: Vec<Node> = Vec.with_capacity(1)
+    parse_element(mut p, el, around, depth + 1, mut parsed, mut scope)?
+    if parsed.len() != 1 { return .None }
+    let node = parsed.pop() ?? { return .None }
+    atom_set(p, el, mut node, around)
+    let _ = edit_instance_node(mut node) { mut instance =>
+        if instance.placed is .Some(placed) {
+            let place = placed.view().to_owned()
+            place.atom = true
+            instance.placed = .Some(Box.new(move place))
+        }
+    }
+    .Some(move node)
+}
+
+/// Places a node, read from an element, on its line of text.
+pub fn atom_set(p: DocumentParser, el: u64, mut node: Node, parent: ParentContext) {
+    let style = quiet_style(p, el, parent)
+    node.base.align_self = .None
+    node.base.valign = VerticalAlign { shift: round2(baseline_shift(style, parent.inherit)), align: inline_align(style.vertical_align) }
+    let inline_block = style.display == "inline-block"
+    let _ = edit_box_node(mut node) { mut box => box.inline_block = inline_block && box.layout == .Column }
+}
+
+pub fn parse_image(mut p: DocumentParser, el: u64, mut style: Style, parent: ParentContext, mut scope: Scope) -> Option<Node> fails { Error } {
+    let src = trim_text(p.attr(el, "src") ?? "").to_owned()
+    if src.is_empty() {
+        warn(mut scope, "src", "", "<img> needs a src, so it was skipped", "use an absolute file path, or add the image with add-image")
+        return .None
+    }
+    let base = parser_base(mut p, el, "Image", mut scope)?
+    check_image_url(src, "src", mut scope)
+    .Some(image_box(p, el, mut style, move base, ImageNode { src: move src }, parent, mut scope))
+}
+
+/// Starts the src of a <video> without a poster: the still of its file, which the app keeps and the
+/// html never names.
+pub const STILL_PREFIX: str = "video:"
+
+/// Reads a <video> as an image, of its poster or its still, that knows the file it plays. Its src
+/// may be on a <source> inside, as in HTML.
+pub fn parse_video(mut p: DocumentParser, el: u64, mut style: Style, parent: ParentContext, mut scope: Scope) -> Option<Node> fails { Error } {
+    let video = trim_text(p.attr(el, "src") ?? "").to_owned()
+    for child in html_children(p.tree, el) {
+        if video.is_empty() && p.tree.nodes[child].type == .Element && p.tree.nodes[child].data == "source" {
+            video = trim_text(p.attr(child, "src") ?? "").to_owned()
+        }
+    }
+    if !video.starts_with("/") || video.starts_with("//") {
+        warn(
+            mut scope,
+            "src",
+            video,
+            "<video> needs the path of a video file on this Mac, so it was skipped",
+            "use an absolute file path to an mp4 or mov",
+        )
+        return .None
+    }
+
+    let base = parser_base(mut p, el, "Video", mut scope)?
+    let src = trim_text(p.attr(el, "poster") ?? "").to_owned()
+    if src.is_empty() { src = "${STILL_PREFIX}${video}" } else { check_image_url(src, "poster", mut scope) }
+    .Some(image_box(p, el, mut style, move base, ImageNode { src: move src, video: move video }, parent, mut scope))
+}
+
+priv fn image_box(p: DocumentParser, el: u64, mut style: Style, move base: Base, move image: ImageNode, parent: ParentContext, mut scope: Scope) -> Node {
+    let hints = size_hints(p, el)
+    if p.env.images.lookup_str(image.src) is .Some(natural) { image.natural = natural }
+    apply_image(mut style, mut base, mut image, parent, hints, mut scope)
+    let painted = image.paint.fill is .Image(_)
+    if painted {
+        warn(mut scope, "background-image", "", "images have no background image", "put the background on a box around the image")
+        image.paint.fill = .None
+    }
+    Node { base: move base, kind: .Image(move image) }
+}
+
+pub fn parse_svg(mut p: DocumentParser, el: u64, mut style: Style, parent: ParentContext, mut scope: Scope) -> Node fails { Error } {
+    let base = parser_base(mut p, el, "svg", mut scope)?
+    let svg = SvgNode { color: style.inherit.typo.color, own_color: style.text.color.is_some(), natural: svg_natural(p.tree.nodes[el]) }
+    if p.attr(el, "color") is .Some(written) {
+        let color = written.clone()
+        if color.contains("var(") { color = resolve_decl_vars(p.env, Decl { prop: "color", value: written.clone() }, style.inherit.dark, mut scope) ?? "" }
+        if parse_color(color) is .Some(parsed) {
+            svg.color = parsed
+            svg.own_color = true
+        }
+    }
+
+    image_natural_base(mut style, mut base, parent, size_hints(p, el), mut scope)
+    apply_paint(style, mut svg.paint, fixed_size(base), mut scope)
+    svg.padding = with_border(padding_of(style, mut base, parent), svg.paint)
+    if style.content_box { add_padding_to_sizes(mut base, svg.padding, parent) }
+    let w = if base.w.mode == .Fixed { base.w.px } else { svg.natural.w }
+    let h = if base.h.mode == .Fixed { base.h.px } else { svg.natural.h }
+    svg.markup = svg_markup(p.env, p.tree, el, p.decls[el], w, h, style.inherit, mut scope)?
+    Node { base: move base, kind: .Svg(move svg) }
+}
+
+/// An image's width and height attributes, which size it where its style, auto too, doesn't.
+priv fn size_hints(p: DocumentParser, el: u64) -> [Option<f64>; 2] {
+    let hints: [Option<f64>; 2] = [attr_length(p.tree.nodes[el], "width"), attr_length(p.tree.nodes[el], "height")]
+    for decl in decls_of_attr(p.tree.nodes[el]) {
+        if decl.prop == "width" { hints[0] = .None }
+        if decl.prop == "height" { hints[1] = .None }
+    }
+    hints
+}
+
+/// Reads the inner HTML of a text: inline formatting only, with white space preserved as in Paper's
+/// set_text_content.
+pub fn parse_rich_text(env: Env, src: str, inherited: Inherited, mut scope: Scope) -> TextNode fails { Error } {
+    let parsed = parse_fragment(src)?
+    let context = ParentContext { inherit: inherited.clone(), flow: true }
+    context.inherit.white_space = "pre-wrap"
+    let library = Library {}
+    let (tree, top) = move parsed
+    let p = new_parser(env, library, move tree, 0, 0)
+    let nodes: Vec<u64> = []
+    flatten_blocks(mut p, top, mut nodes, mut scope)
+    let text = TextNode {}
+    let _ = fill_text(mut p, mut text, nodes, context, mut scope, 0)?
+    settle_warnings(mut scope, p.tree)
+    text
+}
+
+/// Keeps the inline content of block elements, one line each.
+priv fn flatten_blocks(mut p: DocumentParser, nodes: [u64], mut out: Vec<u64>, mut scope: Scope) {
+    let first = out.len()
+    for node in nodes {
+        let tag = p.tree.nodes[node].data.clone()
+        if p.tree.nodes[node].type != .Element || default_display(tag) == "inline" {
+            out.push(node)
+            continue
+        }
+        warn(mut scope, "", "", "<$tag> is not inline formatting; its text was kept", "use only b, strong, i, em, u, s, span and br in a text")
+        if out.len() > first { out.push(p.add(HtmlNode { type: .Element, data: "br" })) }
+        flatten_blocks(mut p, html_children(p.tree, node), mut out, mut scope)
+    }
+}
+
+pub fn quote_family(family: str) -> str {
+    for c in family.chars() { if !is_letter_or_digit(c) && c != '-' { return quote_css(family) } }
+    family.clone()
+}

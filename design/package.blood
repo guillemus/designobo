@@ -1,0 +1,6 @@
+/// The design engine: the model of a frame, its HTML, and every edit to it.
+Package {
+    name: "design"
+    caps: []
+    test_caps: [.Fs]
+}

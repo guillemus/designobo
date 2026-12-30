@@ -1,0 +1,1083 @@
+namespace pages
+
+// Writes layers as text, every field that isn't zero, for comparing with golden fixtures.
+// Written from the model by a script.
+
+pub fn dump_percents(v: design.Percents) -> str {
+    let out = ""
+    dump_field(mut out, "inset", dump_list([dump_f64(v) for v in v.inset]))
+    dump_field(mut out, "padding", dump_list([dump_f64(v) for v in v.padding]))
+    dump_field(mut out, "margin", dump_list([dump_f64(v) for v in v.margin]))
+    dump_field(mut out, "min_h", dump_f64(v.min_h))
+    dump_field(mut out, "max_h", dump_f64(v.max_h))
+    dump_field(mut out, "basis", dump_f64(v.basis))
+    dump_field(mut out, "gap", dump_list([dump_f64(v) for v in v.gap]))
+    dump_field(mut out, "inner", dump_bool(v.inner))
+    dump_struct(out)
+}
+
+pub fn dump_base(v: design.Base) -> str {
+    let out = ""
+    dump_field(mut out, "id", dump_str(v.id))
+    dump_field(mut out, "at", dump_source_span(v.at))
+    dump_field(mut out, "name", dump_str(v.name))
+    dump_field(mut out, "w", dump_size(v.w))
+    dump_field(mut out, "h", dump_size(v.h))
+    dump_field(mut out, "positioning", dump_positioning(v.positioning))
+    dump_field(mut out, "x", if v.x is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "y", if v.y is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "right", if v.right is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "bottom", if v.bottom is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "min_w", if v.min_w is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "max_w", if v.max_w is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "min_w_pct", dump_f64(v.min_w_pct))
+    dump_field(mut out, "max_w_pct", dump_f64(v.max_w_pct))
+    dump_field(mut out, "min_w_offset", dump_f64(v.min_w_offset))
+    dump_field(mut out, "max_w_offset", dump_f64(v.max_w_offset))
+    dump_field(mut out, "min_h", if v.min_h is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "max_h", if v.max_h is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "percents", dump_percents(v.percents))
+    dump_field(mut out, "content_limits", dump_list([dump_content_size(v) for v in v.content_limits]))
+    dump_field(mut out, "basis_min", dump_bool(v.basis_min))
+    dump_field(mut out, "grow", dump_f64(v.grow))
+    dump_field(mut out, "basis", if v.basis is .Some(v) { "?${dump_size(v)}" } else { "" })
+    dump_field(mut out, "aspect", dump_f64(v.aspect))
+    dump_field(mut out, "aspect_inner", dump_bool(v.aspect_inner))
+    dump_field(mut out, "min_content_w", dump_bool(v.min_content_w))
+    dump_field(mut out, "max_content_w", dump_bool(v.max_content_w))
+    dump_field(mut out, "text_trim", dump_list([dump_text_edge(v) for v in v.text_trim]))
+    dump_field(mut out, "shrink", if v.shrink is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "align_self", if v.align_self is .Some(v) { "?${dump_align(v)}" } else { "" })
+    dump_field(mut out, "opacity", if v.opacity is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "prop", dump_str(v.prop))
+    dump_field(mut out, "hidden", dump_bool(v.hidden))
+    dump_field(mut out, "invisible", dump_bool(v.invisible))
+    dump_field(mut out, "to", dump_str(v.to))
+    dump_field(mut out, "margin", dump_margin(v.margin))
+    dump_field(mut out, "z", if v.z is .Some(v) { "?${dump_i64(v)}" } else { "" })
+    dump_field(mut out, "isolate", dump_bool(v.isolate))
+    dump_field(mut out, "transforms", dump_items([dump_transform_fn(v) for v in v.transforms]))
+    dump_field(mut out, "origin", if v.origin is .Some(v) { "?${dump_list([dump_length(one) for one in v])}" } else { "" })
+    dump_field(mut out, "perspective", dump_f64(v.perspective))
+    dump_field(mut out, "perspective_origin", if v.perspective_origin is .Some(v) { "?${dump_list([dump_length(one) for one in v])}" } else { "" })
+    dump_field(mut out, "backface_hidden", dump_bool(v.backface_hidden))
+    dump_field(mut out, "effects", dump_effects(v.effects))
+    dump_field(mut out, "grid_column", dump_grid_place(v.grid_column))
+    dump_field(mut out, "grid_row", dump_grid_place(v.grid_row))
+    dump_field(mut out, "justify_self", if v.justify_self is .Some(v) { "?${dump_align(v)}" } else { "" })
+    dump_field(mut out, "safe_align_self", dump_bool(v.safe_align_self))
+    dump_field(mut out, "safe_justify_self", dump_bool(v.safe_justify_self))
+    dump_field(mut out, "marker", if v.marker is .Some(held) { "?${dump_marker(held.view())}" } else { "" })
+    dump_field(mut out, "part", dump_bool(v.part))
+    dump_field(mut out, "valign", dump_vertical_align(v.valign))
+    dump_field(mut out, "outside", dump_bool(v.outside))
+    dump_field(mut out, "switches", dump_items([dump_switch(v) for v in v.switches]))
+    dump_field(mut out, "in_slots", dump_items([dump_str(v) for v in v.in_slots]))
+    dump_field(mut out, "made_relative", dump_bool(v.made_relative))
+    dump_struct(out)
+}
+
+pub fn dump_source_span(v: design.SourceSpan) -> str {
+    let out = ""
+    dump_field(mut out, "start", dump_i64(v.start))
+    dump_field(mut out, "open_end", dump_i64(v.open_end))
+    dump_field(mut out, "close_start", dump_i64(v.close_start))
+    dump_field(mut out, "end", dump_i64(v.end))
+    dump_struct(out)
+}
+
+pub fn dump_size(v: design.Size) -> str {
+    let out = ""
+    dump_field(mut out, "mode", dump_size_mode(v.mode))
+    dump_field(mut out, "px", dump_f64(v.px))
+    dump_field(mut out, "percent", dump_f64(v.percent))
+    dump_field(mut out, "offset", dump_f64(v.offset))
+    dump_field(mut out, "lo", dump_f64(v.lo))
+    dump_field(mut out, "hi", dump_f64(v.hi))
+    dump_struct(out)
+}
+
+pub fn dump_margin(v: design.Margin) -> str {
+    let out = ""
+    dump_field(mut out, "px", dump_list([dump_f64(v) for v in v.px]))
+    dump_field(mut out, "auto", dump_list([dump_bool(v) for v in v.auto]))
+    dump_struct(out)
+}
+
+pub fn dump_transform_fn(v: design.TransformFn) -> str {
+    let out = ""
+    dump_field(mut out, "kind", dump_transform_kind(v.kind))
+    dump_field(mut out, "x", dump_length(v.x))
+    dump_field(mut out, "y", dump_length(v.y))
+    dump_field(mut out, "z", dump_f64(v.z))
+    dump_field(mut out, "angle", dump_f64(v.angle))
+    dump_struct(out)
+}
+
+pub fn dump_length(v: design.Length) -> str {
+    let out = ""
+    dump_field(mut out, "value", dump_f64(v.value))
+    dump_field(mut out, "percent", dump_bool(v.percent))
+    dump_struct(out)
+}
+
+pub fn dump_effects(v: design.Effects) -> str {
+    let out = ""
+    dump_field(mut out, "filter", dump_items([dump_filter_fn(v) for v in v.filter]))
+    dump_field(mut out, "backdrop", dump_items([dump_filter_fn(v) for v in v.backdrop]))
+    dump_field(mut out, "blend", dump_blend_mode(v.blend))
+    dump_field(mut out, "clip", if v.clip is .Some(v) { "?${dump_clip_path(v)}" } else { "" })
+    dump_field(mut out, "mask", dump_fill(v.mask))
+    dump_struct(out)
+}
+
+pub fn dump_filter_fn(v: design.FilterFn) -> str {
+    let out = ""
+    dump_field(mut out, "kind", dump_filter_kind(v.kind))
+    dump_field(mut out, "amount", dump_f64(v.amount))
+    dump_field(mut out, "shadow", dump_shadow(v.shadow))
+    dump_struct(out)
+}
+
+pub fn dump_shadow(v: design.Shadow) -> str {
+    let out = ""
+    dump_field(mut out, "x", dump_f64(v.x))
+    dump_field(mut out, "y", dump_f64(v.y))
+    dump_field(mut out, "blur", dump_f64(v.blur))
+    dump_field(mut out, "spread", dump_f64(v.spread))
+    dump_field(mut out, "color", dump_color(v.color))
+    dump_field(mut out, "inset", dump_bool(v.inset))
+    dump_struct(out)
+}
+
+pub fn dump_clip_path(v: design.ClipPath) -> str {
+    let out = ""
+    dump_field(mut out, "kind", dump_clip_kind(v.kind))
+    dump_field(mut out, "inset", dump_list([dump_length(v) for v in v.inset]))
+    dump_field(mut out, "round", dump_list([dump_f64(v) for v in v.round]))
+    dump_field(mut out, "radius", dump_list([dump_length(v) for v in v.radius]))
+    dump_field(mut out, "extent", dump_list([dump_clip_extent(v) for v in v.extent]))
+    dump_field(mut out, "at", dump_list([dump_length(v) for v in v.at]))
+    dump_field(mut out, "points", dump_items([dump_list([dump_length(one) for one in v]) for v in v.points]))
+    dump_field(mut out, "evenodd", dump_bool(v.evenodd))
+    dump_field(mut out, "path", dump_str(v.path))
+    dump_struct(out)
+}
+
+pub fn dump_grid_place(v: design.GridPlace) -> str {
+    let out = ""
+    dump_field(mut out, "start", dump_i64(v.start))
+    dump_field(mut out, "end", dump_i64(v.end))
+    dump_field(mut out, "span", dump_i64(v.span))
+    dump_struct(out)
+}
+
+pub fn dump_marker(v: design.Marker) -> str {
+    let out = ""
+    dump_field(mut out, "kind", dump_marker_kind(v.kind))
+    dump_field(mut out, "number", dump_i64(v.number))
+    dump_field(mut out, "typography", dump_typography(v.typography))
+    dump_struct(out)
+}
+
+pub fn dump_typography(v: design.Typography) -> str {
+    let out = ""
+    dump_field(mut out, "color", dump_color(v.color))
+    dump_field(mut out, "font_family", dump_str(v.font_family))
+    dump_field(mut out, "font_size", dump_f64(v.font_size))
+    dump_field(mut out, "font_weight", dump_i64(v.font_weight))
+    dump_field(mut out, "italic", dump_bool(v.italic))
+    dump_field(mut out, "line_height", dump_f64(v.line_height))
+    dump_field(mut out, "line_height_px", dump_bool(v.line_height_px))
+    dump_field(mut out, "letter_spacing", dump_f64(v.letter_spacing))
+    dump_field(mut out, "word_spacing", dump_f64(v.word_spacing))
+    dump_field(mut out, "text_indent", dump_text_indent(v.text_indent))
+    dump_field(mut out, "text_align", dump_text_align(v.text_align))
+    dump_field(mut out, "text_align_last", dump_text_align_last(v.text_align_last))
+    dump_field(mut out, "decoration", dump_decoration(v.decoration))
+    dump_field(mut out, "font_features", dump_str(v.font_features))
+    dump_field(mut out, "wrap", dump_text_wrap(v.wrap))
+    dump_field(mut out, "shadows", dump_text_shadows(v.shadows))
+    dump_field(mut out, "stroke", dump_text_stroke(v.stroke))
+    dump_field(mut out, "weight_axis", dump_i64(v.weight_axis))
+    dump_struct(out)
+}
+
+pub fn dump_decoration(v: design.Decoration) -> str {
+    let out = ""
+    dump_field(mut out, "lines", dump_lines(v.lines))
+    dump_field(mut out, "style", dump_decoration_style(v.style))
+    dump_field(mut out, "color", if v.color is .Some(v) { "?${dump_color(v)}" } else { "" })
+    dump_field(mut out, "thickness", dump_f64(v.thickness))
+    dump_field(mut out, "underline_offset", if v.underline_offset is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "skip_ink", if v.skip_ink is .Some(v) { "?${dump_bool(v)}" } else { "" })
+    dump_struct(out)
+}
+
+pub fn dump_text_indent(v: design.TextIndent) -> str {
+    let out = ""
+    dump_field(mut out, "px", dump_f64(v.px))
+    dump_field(mut out, "pct", dump_f64(v.pct))
+    dump_struct(out)
+}
+
+pub fn dump_text_wrap(v: design.TextWrap) -> str {
+    let out = ""
+    dump_field(mut out, "word_break", dump_word_break(v.word_break))
+    dump_field(mut out, "overflow_wrap", dump_overflow_wrap(v.overflow_wrap))
+    dump_field(mut out, "style", dump_wrap_style(v.style))
+    dump_struct(out)
+}
+
+pub fn dump_text_shadows(v: design.TextShadows) -> str {
+    let out = ""
+    dump_field(mut out, "count", dump_i64(v.count))
+    dump_field(mut out, "shadows", dump_list([dump_shadow(v) for v in v.shadows]))
+    dump_struct(out)
+}
+
+pub fn dump_text_stroke(v: design.TextStroke) -> str {
+    let out = ""
+    dump_field(mut out, "width", dump_f64(v.width))
+    dump_field(mut out, "color", if v.color is .Some(v) { "?${dump_color(v)}" } else { "" })
+    dump_struct(out)
+}
+
+pub fn dump_vertical_align(v: design.VerticalAlign) -> str {
+    let out = ""
+    dump_field(mut out, "shift", dump_f64(v.shift))
+    dump_field(mut out, "align", if v.align is .Some(v) { "?${dump_inline_align(v)}" } else { "" })
+    dump_struct(out)
+}
+
+pub fn dump_switch(v: design.Switch) -> str {
+    let out = ""
+    dump_field(mut out, "prop", dump_str(v.prop))
+    dump_field(mut out, "hidden", dump_bool(v.hidden))
+    dump_struct(out)
+}
+
+pub fn dump_paint(v: design.Paint) -> str {
+    let out = ""
+    dump_field(mut out, "fill", dump_fill(v.fill))
+    dump_field(mut out, "stroke", if v.stroke is .Some(v) { "?${dump_stroke(v)}" } else { "" })
+    dump_field(mut out, "radius", dump_list([dump_f64(v) for v in v.radius]))
+    dump_field(mut out, "radius_y", dump_list([dump_f64(v) for v in v.radius_y]))
+    dump_field(mut out, "radius_pct", dump_list([dump_f64(v) for v in v.radius_pct]))
+    dump_field(mut out, "radius_pct_y", dump_list([dump_f64(v) for v in v.radius_pct_y]))
+    dump_field(mut out, "under", dump_color(v.under))
+    dump_field(mut out, "layers", dump_items([dump_fill(v) for v in v.layers]))
+    dump_field(mut out, "shadows", dump_items([dump_shadow(v) for v in v.shadows]))
+    dump_field(mut out, "text_clip", dump_bool(v.text_clip))
+    dump_field(mut out, "bg_clip", dump_background_clip(v.bg_clip))
+    dump_field(mut out, "fill_clips", dump_list([dump_background_clip(v) for v in v.fill_clips]))
+    dump_field(mut out, "fill_origins", dump_list([dump_background_origin(v) for v in v.fill_origins]))
+    dump_field(mut out, "outline", if v.outline is .Some(v) { "?${dump_outline(v)}" } else { "" })
+    dump_struct(out)
+}
+
+pub fn dump_stroke(v: design.Stroke) -> str {
+    let out = ""
+    dump_field(mut out, "color", dump_color(v.color))
+    dump_field(mut out, "side_colors", if v.side_colors is .Some(v) { "?${dump_list([dump_color(one) for one in v])}" } else { "" })
+    dump_field(mut out, "width", dump_list([dump_f64(v) for v in v.width]))
+    dump_field(mut out, "align", dump_stroke_align(v.align))
+    dump_field(mut out, "style", dump_stroke_style(v.style))
+    dump_field(mut out, "side_styles", if v.side_styles is .Some(v) { "?${dump_list([dump_stroke_style(one) for one in v])}" } else { "" })
+    dump_struct(out)
+}
+
+pub fn dump_outline(v: design.Outline) -> str {
+    let out = ""
+    dump_field(mut out, "color", dump_color(v.color))
+    dump_field(mut out, "width", dump_f64(v.width))
+    dump_field(mut out, "style", dump_stroke_style(v.style))
+    dump_field(mut out, "offset", dump_f64(v.offset))
+    dump_struct(out)
+}
+
+pub fn dump_gradient(v: design.Gradient) -> str {
+    let out = ""
+    dump_field(mut out, "kind", dump_gradient_kind(v.kind))
+    dump_field(mut out, "repeating", dump_bool(v.repeating))
+    dump_field(mut out, "angle", dump_f64(v.angle))
+    dump_field(mut out, "corner", dump_list([dump_i8(v) for v in v.corner]))
+    dump_field(mut out, "circle", dump_bool(v.circle))
+    dump_field(mut out, "extent", dump_radial_extent(v.extent))
+    dump_field(mut out, "radius", dump_list([dump_length(v) for v in v.radius]))
+    dump_field(mut out, "at", dump_list([dump_length(v) for v in v.at]))
+    dump_field(mut out, "stops", dump_items([dump_stop(v) for v in v.stops]))
+    dump_field(mut out, "space", dump_color_space(v.space))
+    dump_field(mut out, "tile", dump_tile(v.tile))
+    dump_struct(out)
+}
+
+pub fn dump_stop(v: design.Stop) -> str {
+    let out = ""
+    dump_field(mut out, "color", dump_color(v.color))
+    dump_field(mut out, "pos", if v.pos is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "px", dump_bool(v.px))
+    dump_field(mut out, "hint", dump_bool(v.hint))
+    dump_struct(out)
+}
+
+pub fn dump_tile(v: design.Tile) -> str {
+    let out = ""
+    dump_field(mut out, "position", dump_list([dump_length(v) for v in v.position]))
+    dump_field(mut out, "sized", dump_bool(v.sized))
+    dump_field(mut out, "size", dump_list([dump_f64(v) for v in v.size]))
+    dump_field(mut out, "size_pct", dump_list([dump_bool(v) for v in v.size_pct]))
+    dump_field(mut out, "repeat", dump_list([dump_bool(v) for v in v.repeat]))
+    dump_field(mut out, "offset", dump_list([dump_f64(v) for v in v.offset]))
+    dump_struct(out)
+}
+
+pub fn dump_image_fill(v: design.ImageFill) -> str {
+    let out = ""
+    dump_field(mut out, "src", dump_str(v.src))
+    dump_field(mut out, "fit", dump_fit(v.fit))
+    dump_field(mut out, "position", dump_list([dump_f64(v) for v in v.position]))
+    dump_field(mut out, "offset", dump_list([dump_f64(v) for v in v.offset]))
+    dump_field(mut out, "sized", dump_bool(v.sized))
+    dump_field(mut out, "size", dump_list([dump_f64(v) for v in v.size]))
+    dump_field(mut out, "size_pct", dump_list([dump_bool(v) for v in v.size_pct]))
+    dump_field(mut out, "repeat", dump_list([dump_bool(v) for v in v.repeat]))
+    dump_struct(out)
+}
+
+pub fn dump_box_node(v: design.BoxNode) -> str {
+    let out = ""
+    dump_field(mut out, "paint", dump_paint(v.paint))
+    dump_field(mut out, "layout", dump_layout(v.layout))
+    dump_field(mut out, "gap", dump_f64(v.gap))
+    dump_field(mut out, "padding", dump_list([dump_f64(v) for v in v.padding]))
+    dump_field(mut out, "align", dump_align(v.align))
+    dump_field(mut out, "justify", dump_justify(v.justify))
+    dump_field(mut out, "wrap", dump_bool(v.wrap))
+    dump_field(mut out, "reversed", dump_bool(v.reversed))
+    dump_field(mut out, "wrap_back", dump_bool(v.wrap_back))
+    dump_field(mut out, "safe_justify", dump_bool(v.safe_justify))
+    dump_field(mut out, "safe_content", dump_bool(v.safe_content))
+    dump_field(mut out, "safe_align", dump_bool(v.safe_align))
+    dump_field(mut out, "clip", dump_bool(v.clip))
+    dump_field(mut out, "clip_only", dump_bool(v.clip_only))
+    dump_field(mut out, "clip_x", dump_bool(v.clip_x))
+    dump_field(mut out, "clip_y", dump_bool(v.clip_y))
+    dump_field(mut out, "text_style", dump_text_style(v.text_style))
+    dump_field(mut out, "slot", if v.slot is .Some(v) { "?${dump_str(v)}" } else { "" })
+    dump_field(mut out, "grid", dump_grid(v.grid))
+    dump_field(mut out, "table", dump_table_part(v.table))
+    dump_field(mut out, "spacing", dump_list([dump_f64(v) for v in v.spacing]))
+    dump_field(mut out, "collapse", dump_bool(v.collapse))
+    dump_field(mut out, "fixed_layout", dump_bool(v.fixed_layout))
+    dump_field(mut out, "cell", dump_cell(v.cell))
+    dump_field(mut out, "cols", dump_items([dump_col(v) for v in v.cols]))
+    dump_field(mut out, "control", if v.control is .Some(held) { "?${dump_control(held.view())}" } else { "" })
+    dump_field(mut out, "inline_block", dump_bool(v.inline_block))
+    dump_field(mut out, "flow", dump_bool(v.flow))
+    dump_field(mut out, "flow_text", dump_bool(v.flow_text))
+    dump_struct(out)
+}
+
+pub fn dump_text_style(v: design.TextStyle) -> str {
+    let out = ""
+    dump_field(mut out, "color", if v.color is .Some(v) { "?${dump_color(v)}" } else { "" })
+    dump_field(mut out, "font_family", if v.font_family is .Some(v) { "?${dump_str(v)}" } else { "" })
+    dump_field(mut out, "font_size", if v.font_size is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "font_weight", if v.font_weight is .Some(v) { "?${dump_i64(v)}" } else { "" })
+    dump_field(mut out, "italic", if v.italic is .Some(v) { "?${dump_bool(v)}" } else { "" })
+    dump_field(mut out, "line_height", if v.line_height is .Some(v) { "?${dump_line_height(v)}" } else { "" })
+    dump_field(mut out, "letter_spacing", if v.letter_spacing is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "word_spacing", if v.word_spacing is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "text_indent", if v.text_indent is .Some(v) { "?${dump_text_indent(v)}" } else { "" })
+    dump_field(mut out, "text_align", if v.text_align is .Some(v) { "?${dump_text_align(v)}" } else { "" })
+    dump_field(mut out, "text_align_last", if v.text_align_last is .Some(v) { "?${dump_text_align_last(v)}" } else { "" })
+    dump_field(mut out, "decoration", if v.decoration is .Some(v) { "?${dump_decoration(v)}" } else { "" })
+    dump_field(mut out, "text_transform", if v.text_transform is .Some(v) { "?${dump_text_transform(v)}" } else { "" })
+    dump_field(mut out, "font_features", if v.font_features is .Some(v) { "?${dump_str(v)}" } else { "" })
+    dump_field(mut out, "wrap", if v.wrap is .Some(v) { "?${dump_text_wrap(v)}" } else { "" })
+    dump_field(mut out, "shadows", if v.shadows is .Some(v) { "?${dump_text_shadows(v)}" } else { "" })
+    dump_field(mut out, "stroke", if v.stroke is .Some(v) { "?${dump_text_stroke(v)}" } else { "" })
+    dump_field(mut out, "weight_axis", if v.weight_axis is .Some(v) { "?${dump_i64(v)}" } else { "" })
+    dump_struct(out)
+}
+
+pub fn dump_line_height(v: design.LineHeight) -> str {
+    let out = ""
+    dump_field(mut out, "value", dump_f64(v.value))
+    dump_field(mut out, "px", dump_bool(v.px))
+    dump_struct(out)
+}
+
+pub fn dump_grid(v: design.Grid) -> str {
+    let out = ""
+    dump_field(mut out, "columns", dump_items([dump_track(v) for v in v.columns]))
+    dump_field(mut out, "rows", dump_items([dump_track(v) for v in v.rows]))
+    dump_field(mut out, "auto_rows", dump_items([dump_track(v) for v in v.auto_rows]))
+    dump_field(mut out, "auto_columns", dump_items([dump_track(v) for v in v.auto_columns]))
+    dump_field(mut out, "sub_columns", dump_bool(v.sub_columns))
+    dump_field(mut out, "sub_rows", dump_bool(v.sub_rows))
+    dump_field(mut out, "flow_column", dump_bool(v.flow_column))
+    dump_field(mut out, "dense", dump_bool(v.dense))
+    dump_field(mut out, "row_gap", if v.row_gap is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "justify_items", dump_align(v.justify_items))
+    dump_field(mut out, "safe_items", dump_bool(v.safe_items))
+    dump_field(mut out, "align_content", if v.align_content is .Some(v) { "?${dump_justify(v)}" } else { "" })
+    dump_struct(out)
+}
+
+pub fn dump_track(v: design.Track) -> str {
+    let out = ""
+    dump_field(mut out, "min", dump_track_size(v.min))
+    dump_field(mut out, "max", dump_track_size(v.max))
+    dump_field(mut out, "repeat", dump_auto_repeat(v.repeat))
+    dump_struct(out)
+}
+
+pub fn dump_track_size(v: design.TrackSize) -> str {
+    let out = ""
+    dump_field(mut out, "unit", dump_track_unit(v.unit))
+    dump_field(mut out, "value", dump_f64(v.value))
+    dump_field(mut out, "offset", dump_f64(v.offset))
+    dump_struct(out)
+}
+
+pub fn dump_cell(v: design.Cell) -> str {
+    let out = ""
+    dump_field(mut out, "col_span", dump_i64(v.col_span))
+    dump_field(mut out, "row_span", dump_i64(v.row_span))
+    dump_field(mut out, "valign", dump_valign(v.valign))
+    dump_field(mut out, "header", dump_bool(v.header))
+    dump_struct(out)
+}
+
+pub fn dump_col(v: design.Col) -> str {
+    let out = ""
+    dump_field(mut out, "span", dump_i64(v.span))
+    dump_field(mut out, "width", dump_f64(v.width))
+    dump_field(mut out, "percent", dump_f64(v.percent))
+    dump_struct(out)
+}
+
+pub fn dump_control(v: design.Control) -> str {
+    let out = ""
+    dump_field(mut out, "kind", dump_control_kind(v.kind))
+    dump_field(mut out, "disabled", dump_bool(v.disabled))
+    dump_field(mut out, "typography", dump_typography(v.typography))
+    dump_field(mut out, "transform", dump_text_transform(v.transform))
+    dump_field(mut out, "styled", dump_bool(v.styled))
+    dump_field(mut out, "type", dump_str(v.r#type))
+    dump_field(mut out, "value", dump_str(v.value))
+    dump_field(mut out, "placeholder", dump_str(v.placeholder))
+    dump_field(mut out, "checked", dump_bool(v.checked))
+    dump_field(mut out, "accent", if v.accent is .Some(v) { "?${dump_color(v)}" } else { "" })
+    dump_field(mut out, "size", dump_i64(v.size))
+    dump_field(mut out, "rows", dump_i64(v.rows))
+    dump_field(mut out, "cols", dump_i64(v.cols))
+    dump_field(mut out, "options", dump_items([dump_str(v) for v in v.options]))
+    dump_field(mut out, "selected", dump_i64(v.selected))
+    dump_field(mut out, "has_selected", dump_bool(v.has_selected))
+    dump_struct(out)
+}
+
+pub fn dump_rect_node(v: design.RectNode) -> str {
+    let out = ""
+    dump_field(mut out, "paint", dump_paint(v.paint))
+    dump_struct(out)
+}
+
+pub fn dump_text_node(v: design.TextNode) -> str {
+    let out = ""
+    dump_field(mut out, "typography", dump_typography(v.typography))
+    dump_field(mut out, "text", dump_str(v.text))
+    dump_field(mut out, "spans", dump_items([dump_span(v) for v in v.spans]))
+    dump_field(mut out, "max_lines", dump_i64(v.max_lines))
+    dump_field(mut out, "own", dump_text_props(v.own))
+    dump_field(mut out, "transform", dump_text_transform(v.transform))
+    dump_field(mut out, "no_wrap", dump_bool(v.no_wrap))
+    dump_field(mut out, "size_probe", dump_bool(v.size_probe))
+    dump_field(mut out, "round_up", dump_bool(v.round_up))
+    dump_field(mut out, "link", dump_str(v.link))
+    dump_field(mut out, "folded", if v.folded is .Some(held) { "?${dump_folded_format(held.view())}" } else { "" })
+    dump_field(mut out, "lists", dump_bool(v.lists))
+    dump_field(mut out, "boxes", dump_items([dump_span_box(v) for v in v.boxes]))
+    dump_struct(out)
+}
+
+pub fn dump_span_box(v: design.SpanBox) -> str {
+    let out = ""
+    dump_field(mut out, "paint", dump_paint(v.paint))
+    dump_field(mut out, "parent", dump_i64(v.parent))
+    dump_field(mut out, "format", dump_span(v.format))
+    dump_field(mut out, "padding", dump_list([dump_f64(v) for v in v.padding]))
+    dump_field(mut out, "margin_left", dump_f64(v.margin_left))
+    dump_field(mut out, "margin_right", dump_f64(v.margin_right))
+    dump_struct(out)
+}
+
+pub fn dump_span(v: design.Span) -> str {
+    let out = ""
+    dump_field(mut out, "text", dump_str(v.text))
+    dump_field(mut out, "font_family", if v.font_family is .Some(v) { "?${dump_str(v)}" } else { "" })
+    dump_field(mut out, "font_weight", if v.font_weight is .Some(v) { "?${dump_i64(v)}" } else { "" })
+    dump_field(mut out, "italic", if v.italic is .Some(v) { "?${dump_bool(v)}" } else { "" })
+    dump_field(mut out, "color", if v.color is .Some(v) { "?${dump_color(v)}" } else { "" })
+    dump_field(mut out, "decoration", if v.decoration is .Some(v) { "?${dump_decoration(v)}" } else { "" })
+    dump_field(mut out, "font_features", if v.font_features is .Some(v) { "?${dump_str(v)}" } else { "" })
+    dump_field(mut out, "font_size", if v.font_size is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "line_height", if v.line_height is .Some(v) { "?${dump_line_height(v)}" } else { "" })
+    dump_field(mut out, "letter_spacing", if v.letter_spacing is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "word_spacing", if v.word_spacing is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "shadows", if v.shadows is .Some(v) { "?${dump_text_shadows(v)}" } else { "" })
+    dump_field(mut out, "stroke", if v.stroke is .Some(v) { "?${dump_text_stroke(v)}" } else { "" })
+    dump_field(mut out, "weight_axis", if v.weight_axis is .Some(v) { "?${dump_i64(v)}" } else { "" })
+    dump_field(mut out, "shift", if v.shift is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "align", if v.align is .Some(v) { "?${dump_inline_align(v)}" } else { "" })
+    dump_field(mut out, "link", dump_str(v.link))
+    dump_field(mut out, "box", dump_i64(v.box))
+    dump_struct(out)
+}
+
+pub fn dump_folded_format(v: design.FoldedFormat) -> str {
+    let out = ""
+    dump_field(mut out, "base", dump_typography(v.base))
+    dump_field(mut out, "span", dump_span(v.span))
+    dump_struct(out)
+}
+
+pub fn dump_image_node(v: design.ImageNode) -> str {
+    let out = ""
+    dump_field(mut out, "paint", dump_paint(v.paint))
+    dump_field(mut out, "src", dump_str(v.src))
+    dump_field(mut out, "video", dump_str(v.video))
+    dump_field(mut out, "fit", dump_fit(v.fit))
+    dump_field(mut out, "position", dump_list([dump_f64(v) for v in v.position]))
+    dump_field(mut out, "offset", dump_list([dump_f64(v) for v in v.offset]))
+    dump_field(mut out, "natural", dump_dimensions(v.natural))
+    dump_field(mut out, "padding", dump_list([dump_f64(v) for v in v.padding]))
+    dump_struct(out)
+}
+
+pub fn dump_svg_node(v: design.SvgNode) -> str {
+    let out = ""
+    dump_field(mut out, "paint", dump_paint(v.paint))
+    dump_field(mut out, "markup", dump_str(v.markup))
+    dump_field(mut out, "padding", dump_list([dump_f64(v) for v in v.padding]))
+    dump_field(mut out, "natural", dump_dimensions(v.natural))
+    dump_field(mut out, "color", dump_color(v.color))
+    dump_field(mut out, "own_color", dump_bool(v.own_color))
+    dump_struct(out)
+}
+
+pub fn dump_instance_node(v: design.InstanceNode) -> str {
+    let out = ""
+    dump_field(mut out, "component", dump_i64(v.component))
+    dump_field(mut out, "tag", dump_str(v.tag))
+    dump_field(mut out, "props", dump_map(v.props))
+    dump_field(mut out, "css", dump_map(v.css))
+    dump_field(mut out, "sized_w", dump_bool(v.sized_w))
+    dump_field(mut out, "sized_h", dump_bool(v.sized_h))
+    dump_field(mut out, "placed", if v.placed is .Some(held) { "?${dump_placement(held.view())}" } else { "" })
+    dump_struct(out)
+}
+
+pub fn dump_placement(v: design.Placement) -> str {
+    let out = ""
+    dump_field(mut out, "parent", dump_parent_context(v.parent))
+    dump_field(mut out, "decls", dump_items([dump_decl(v) for v in v.decls]))
+    dump_field(mut out, "margin", dump_margin(v.margin))
+    dump_field(mut out, "atom", dump_bool(v.atom))
+    dump_field(mut out, "part", dump_placed_part(v.part))
+    dump_field(mut out, "valign", if v.valign is .Some(v) { "?${dump_valign(v)}" } else { "" })
+    dump_field(mut out, "row_fill", dump_fill(v.row_fill))
+    dump_field(mut out, "containing", dump_parent_context(v.containing))
+    dump_struct(out)
+}
+
+pub fn dump_parent_context(v: design.ParentContext) -> str {
+    let out = ""
+    dump_field(mut out, "inherit", dump_inherited(v.inherit))
+    dump_field(mut out, "layout", dump_layout(v.layout))
+    dump_field(mut out, "align", dump_align(v.align))
+    dump_field(mut out, "inner_w", if v.inner_w is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "inner_h", if v.inner_h is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "outer_w", if v.outer_w is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "outer_h", if v.outer_h is .Some(v) { "?${dump_f64(v)}" } else { "" })
+    dump_field(mut out, "border", dump_list([dump_f64(v) for v in v.border]))
+    dump_field(mut out, "viewport", dump_dimensions(v.viewport))
+    dump_field(mut out, "justify_items", dump_align(v.justify_items))
+    dump_field(mut out, "flow", dump_bool(v.flow))
+    dump_field(mut out, "grid", if v.grid is .Some(v) { "?${dump_grid_cells(v)}" } else { "" })
+    dump_field(mut out, "inline", dump_bool(v.inline))
+    dump_field(mut out, "wrap", dump_bool(v.wrap))
+    dump_field(mut out, "wrap_back", dump_bool(v.wrap_back))
+    dump_field(mut out, "positioned", dump_bool(v.positioned))
+    dump_field(mut out, "areas", dump_areas(v.areas))
+    dump_field(mut out, "span_box", dump_i64(v.span_box))
+    dump_struct(out)
+}
+
+pub fn dump_inherited(v: design.Inherited) -> str {
+    let out = ""
+    dump_field(mut out, "typo", dump_typography(v.typo))
+    dump_field(mut out, "line_height", dump_line_height(v.line_height))
+    dump_field(mut out, "transform", dump_text_transform(v.transform))
+    dump_field(mut out, "white_space", dump_str(v.white_space))
+    dump_field(mut out, "nowrap", dump_bool(v.nowrap))
+    dump_field(mut out, "shift", dump_f64(v.shift))
+    dump_field(mut out, "align", if v.align is .Some(v) { "?${dump_inline_align(v)}" } else { "" })
+    dump_field(mut out, "list_style", dump_marker_kind(v.list_style))
+    dump_field(mut out, "list_depth", dump_i64(v.list_depth))
+    dump_field(mut out, "invisible", dump_bool(v.invisible))
+    dump_field(mut out, "dark", dump_bool(v.dark))
+    dump_field(mut out, "link", dump_str(v.link))
+    dump_struct(out)
+}
+
+pub fn dump_dimensions(v: design.Dimensions) -> str {
+    let out = ""
+    dump_field(mut out, "w", dump_f64(v.w))
+    dump_field(mut out, "h", dump_f64(v.h))
+    dump_struct(out)
+}
+
+pub fn dump_grid_cells(v: design.GridCells) -> str {
+    let out = ""
+    dump_field(mut out, "column_w", dump_f64(v.column_w))
+    dump_field(mut out, "gap", dump_f64(v.gap))
+    dump_field(mut out, "count", dump_i64(v.count))
+    dump_field(mut out, "justify", dump_align(v.justify))
+    dump_struct(out)
+}
+
+pub fn dump_decl(v: design.Decl) -> str {
+    let out = ""
+    dump_field(mut out, "prop", dump_str(v.prop))
+    dump_field(mut out, "value", dump_str(v.value))
+    dump_struct(out)
+}
+
+pub fn dump_color(v: design.Color) -> str {
+    let out = ""
+    dump_field(mut out, "r", dump_u8(v.r))
+    dump_field(mut out, "g", dump_u8(v.g))
+    dump_field(mut out, "b", dump_u8(v.b))
+    dump_field(mut out, "a", dump_u8(v.a))
+    dump_struct(out)
+}
+
+priv fn dump_align(v: design.Align) -> str {
+    match v {
+        .Start => "",
+        .Center => "Center",
+        .End => "End",
+        .Stretch => "Stretch",
+        .Baseline => "Baseline",
+    }
+}
+
+priv fn dump_auto_repeat(v: design.AutoRepeat) -> str {
+    match v {
+        .None => "",
+        .Fill => "Fill",
+        .Fit => "Fit",
+    }
+}
+
+priv fn dump_background_clip(v: design.BackgroundClip) -> str {
+    match v {
+        .BorderBox => "",
+        .PaddingBox => "PaddingBox",
+        .ContentBox => "ContentBox",
+    }
+}
+
+priv fn dump_background_origin(v: design.BackgroundOrigin) -> str {
+    match v {
+        .PaddingBox => "",
+        .BorderBox => "BorderBox",
+        .ContentBox => "ContentBox",
+    }
+}
+
+priv fn dump_blend_mode(v: design.BlendMode) -> str {
+    match v {
+        .Normal => "",
+        .Multiply => "Multiply",
+        .Screen => "Screen",
+        .Overlay => "Overlay",
+        .Darken => "Darken",
+        .Lighten => "Lighten",
+        .ColorDodge => "ColorDodge",
+        .ColorBurn => "ColorBurn",
+        .HardLight => "HardLight",
+        .SoftLight => "SoftLight",
+        .Difference => "Difference",
+        .Exclusion => "Exclusion",
+        .Hue => "Hue",
+        .Saturation => "Saturation",
+        .Color => "Color",
+        .Luminosity => "Luminosity",
+        .PlusLighter => "PlusLighter",
+    }
+}
+
+priv fn dump_clip_extent(v: design.ClipExtent) -> str {
+    match v {
+        .Length => "",
+        .ClosestSide => "ClosestSide",
+        .FarthestSide => "FarthestSide",
+    }
+}
+
+priv fn dump_clip_kind(v: design.ClipKind) -> str {
+    match v {
+        .Inset => "",
+        .Circle => "Circle",
+        .Ellipse => "Ellipse",
+        .Polygon => "Polygon",
+        .Path => "Path",
+        .Rect => "Rect",
+        .Xywh => "Xywh",
+    }
+}
+
+priv fn dump_color_space(v: design.ColorSpace) -> str {
+    match v {
+        .Srgb => "",
+        .LinearSrgb => "LinearSrgb",
+        .Oklab => "Oklab",
+        .Oklch => "Oklch",
+    }
+}
+
+priv fn dump_content_size(v: design.ContentSize) -> str {
+    match v {
+        .None => "",
+        .MinContent => "MinContent",
+        .MaxContent => "MaxContent",
+        .FitContent => "FitContent",
+    }
+}
+
+priv fn dump_control_kind(v: design.ControlKind) -> str {
+    match v {
+        .Button => "",
+        .Input => "Input",
+        .Textarea => "Textarea",
+        .Select => "Select",
+    }
+}
+
+priv fn dump_decoration_style(v: design.DecorationStyle) -> str {
+    match v {
+        .Solid => "",
+        .Double => "Double",
+        .Dotted => "Dotted",
+        .Dashed => "Dashed",
+        .Wavy => "Wavy",
+    }
+}
+
+priv fn dump_filter_kind(v: design.FilterKind) -> str {
+    match v {
+        .Blur => "",
+        .Brightness => "Brightness",
+        .Contrast => "Contrast",
+        .DropShadow => "DropShadow",
+        .Grayscale => "Grayscale",
+        .HueRotate => "HueRotate",
+        .Invert => "Invert",
+        .Opacity => "Opacity",
+        .Saturate => "Saturate",
+        .Sepia => "Sepia",
+    }
+}
+
+priv fn dump_fit(v: design.Fit) -> str {
+    match v {
+        .Cover => "",
+        .Contain => "Contain",
+        .Fill => "Fill",
+        .None => "None",
+        .ScaleDown => "ScaleDown",
+    }
+}
+
+priv fn dump_gradient_kind(v: design.GradientKind) -> str {
+    match v {
+        .Linear => "",
+        .Radial => "Radial",
+        .Conic => "Conic",
+    }
+}
+
+priv fn dump_inline_align(v: design.InlineAlign) -> str {
+    match v {
+        .Middle => "",
+        .TextTop => "TextTop",
+        .TextBottom => "TextBottom",
+        .Top => "Top",
+        .Bottom => "Bottom",
+    }
+}
+
+priv fn dump_justify(v: design.Justify) -> str {
+    match v {
+        .Start => "",
+        .Center => "Center",
+        .End => "End",
+        .SpaceBetween => "SpaceBetween",
+        .SpaceAround => "SpaceAround",
+        .SpaceEvenly => "SpaceEvenly",
+    }
+}
+
+priv fn dump_layout(v: design.Layout) -> str {
+    match v {
+        .None => "",
+        .Row => "Row",
+        .Column => "Column",
+        .Grid => "Grid",
+        .Table => "Table",
+    }
+}
+
+priv fn dump_marker_kind(v: design.MarkerKind) -> str {
+    match v {
+        .Disc => "",
+        .Circle => "Circle",
+        .Square => "Square",
+        .Decimal => "Decimal",
+        .DecimalLeadingZero => "DecimalLeadingZero",
+        .LowerAlpha => "LowerAlpha",
+        .UpperAlpha => "UpperAlpha",
+        .LowerRoman => "LowerRoman",
+        .UpperRoman => "UpperRoman",
+        .None => "None",
+    }
+}
+
+priv fn dump_overflow_wrap(v: design.OverflowWrap) -> str {
+    match v {
+        .Normal => "",
+        .Anywhere => "Anywhere",
+        .BreakWord => "BreakWord",
+    }
+}
+
+priv fn dump_placed_part(v: design.PlacedPart) -> str {
+    match v {
+        .None => "",
+        .RowGroup => "RowGroup",
+        .Row => "Row",
+        .Cell => "Cell",
+        .Caption => "Caption",
+    }
+}
+
+priv fn dump_positioning(v: design.Positioning) -> str {
+    match v {
+        .Static => "",
+        .Relative => "Relative",
+        .Absolute => "Absolute",
+        .Sticky => "Sticky",
+        .Fixed => "Fixed",
+    }
+}
+
+priv fn dump_radial_extent(v: design.RadialExtent) -> str {
+    match v {
+        .FarthestCorner => "",
+        .FarthestSide => "FarthestSide",
+        .ClosestCorner => "ClosestCorner",
+        .ClosestSide => "ClosestSide",
+        .Sized => "Sized",
+    }
+}
+
+priv fn dump_size_mode(v: design.SizeMode) -> str {
+    match v {
+        .Hug => "",
+        .Fixed => "Fixed",
+        .Fill => "Fill",
+        .Percent => "Percent",
+    }
+}
+
+priv fn dump_stroke_align(v: design.StrokeAlign) -> str {
+    match v {
+        .Inside => "",
+        .Center => "Center",
+        .Outside => "Outside",
+    }
+}
+
+priv fn dump_stroke_style(v: design.StrokeStyle) -> str {
+    match v {
+        .Solid => "",
+        .Dashed => "Dashed",
+        .Dotted => "Dotted",
+        .Double => "Double",
+        .Groove => "Groove",
+        .Ridge => "Ridge",
+        .Inset => "Inset",
+        .Outset => "Outset",
+    }
+}
+
+priv fn dump_table_part(v: design.TablePart) -> str {
+    match v {
+        .None => "",
+        .Table => "Table",
+        .Row => "Row",
+        .Cell => "Cell",
+        .Caption => "Caption",
+    }
+}
+
+priv fn dump_text_align(v: design.TextAlign) -> str {
+    match v {
+        .Left => "",
+        .Center => "Center",
+        .Right => "Right",
+        .Justify => "Justify",
+    }
+}
+
+priv fn dump_text_align_last(v: design.TextAlignLast) -> str {
+    match v {
+        .Auto => "",
+        .Left => "Left",
+        .Center => "Center",
+        .Right => "Right",
+        .Justify => "Justify",
+    }
+}
+
+priv fn dump_text_edge(v: design.TextEdge) -> str {
+    match v {
+        .None => "",
+        .Text => "Text",
+        .Cap => "Cap",
+        .Ex => "Ex",
+        .Alphabetic => "Alphabetic",
+    }
+}
+
+priv fn dump_text_transform(v: design.TextTransform) -> str {
+    match v {
+        .None => "",
+        .Uppercase => "Uppercase",
+        .Lowercase => "Lowercase",
+        .Capitalize => "Capitalize",
+    }
+}
+
+priv fn dump_track_unit(v: design.TrackUnit) -> str {
+    match v {
+        .Auto => "",
+        .Px => "Px",
+        .Percent => "Percent",
+        .Fr => "Fr",
+        .MinContent => "MinContent",
+        .MaxContent => "MaxContent",
+        .FitContent => "FitContent",
+    }
+}
+
+priv fn dump_transform_kind(v: design.TransformKind) -> str {
+    match v {
+        .Translate => "",
+        .Scale => "Scale",
+        .Rotate => "Rotate",
+        .Skew => "Skew",
+        .Perspective => "Perspective",
+        .RotateX => "RotateX",
+        .RotateY => "RotateY",
+        .TranslateZ => "TranslateZ",
+        .ScaleZ => "ScaleZ",
+        .Rotate3D => "Rotate3D",
+    }
+}
+
+priv fn dump_valign(v: design.Valign) -> str {
+    match v {
+        .Top => "",
+        .Middle => "Middle",
+        .Bottom => "Bottom",
+        .Baseline => "Baseline",
+    }
+}
+
+priv fn dump_word_break(v: design.WordBreak) -> str {
+    match v {
+        .Normal => "",
+        .BreakAll => "BreakAll",
+        .KeepAll => "KeepAll",
+    }
+}
+
+priv fn dump_wrap_style(v: design.WrapStyle) -> str {
+    match v {
+        .Auto => "",
+        .Balance => "Balance",
+        .Pretty => "Pretty",
+    }
+}
+
+priv fn dump_field(mut out: str, name: str, value: str) {
+    if value.is_empty() { return }
+    if !out.is_empty() { out.push(" ") }
+    out.push("$name=$value")
+}
+priv fn dump_struct(fields: str) -> str { if fields.is_empty() { "" } else { "{$fields}" } }
+priv fn dump_bool(v: bool) -> str { if v { "yes" } else { "" } }
+priv fn dump_i64(v: i64) -> str { if v == 0 { "" } else { "$v" } }
+priv fn dump_i8(v: i8) -> str { if v == 0 { "" } else { "$v" } }
+priv fn dump_u8(v: u8) -> str { if v == 0 { "" } else { "$v" } }
+priv fn dump_f64(v: f64) -> str { if v == 0.0 { "" } else { design.css_format_float(std.f64.round(v * 1e8) / 1e8) } }
+priv fn dump_str(v: str) -> str { if v.is_empty() { "" } else { "'${v.replace("\n", "\\n")}'" } }
+/// A fixed list: nothing when all of it is zero.
+priv fn dump_list(values: Vec<str>) -> str { if values.all({ v => v.is_empty() }) { "" } else { "[${std.text.join(values, ",")}]" } }
+priv fn dump_items(values: Vec<str>) -> str { if values.len() == 0 { "" } else { "[${std.text.join(values, ",")}]" } }
+priv fn dump_map(map: Map<str, str>) -> str {
+    let pairs = ["$key:${map.get_cloned(key) ?? ""}" for key in map.keys()]
+    pairs.sort_by({ a, b => a.cmp(b) })
+    dump_items(pairs)
+}
+priv fn dump_areas(map: Map<str, [i64; 4]>) -> str {
+    let keys = map.keys()
+    keys.sort_by({ a, b => a.cmp(b) })
+    dump_items(["$key:${dump_list([dump_i64(n) for n in map.get_cloned(key) ?? [0, 0, 0, 0]])}" for key in keys])
+}
+priv fn dump_fill(fill: design.Fill) -> str {
+    match fill {
+        .None => "",
+        .Solid(color) => { let inner = ""; dump_field(mut inner, "color", dump_color(color)); "Solid${dump_struct(inner)}" },
+        .Gradient(gradient) => "Gradient${dump_gradient(gradient)}",
+        .Image(image) => "ImageFill${dump_image_fill(image)}",
+    }
+}
+priv fn dump_text_props(props: design.TextProps) -> str { if props.bits == 0 { "" } else { "${props.bits}" } }
+priv fn dump_lines(lines: design.DecorationLines) -> str { if lines.bits == 0 { "" } else { "${lines.bits}" } }
+
+pub fn dump_node(node: design.Node) -> str {
+    let out = ""
+    write_node(mut out, node, 0)
+    out
+}
+
+priv fn write_node(mut out: str, node: design.Node, depth: u64) {
+    for _ in 0..depth { out.push(" ") }
+    out.push(match node.kind {
+        .Box(box) => "Box ${dump_base(node.base)} ${dump_box_node(box)}",
+        .Rect(rect) => "Rect ${dump_base(node.base)} ${dump_rect_node(rect)}",
+        .Text(text) => "Text ${dump_base(node.base)} ${dump_text_node(text)}",
+        .Image(image) => "Image ${dump_base(node.base)} ${dump_image_node(image)}",
+        .Svg(svg) => "SVG ${dump_base(node.base)} ${dump_svg_node(svg)}",
+        .Instance(instance) => "Instance ${dump_base(node.base)} ${dump_instance_node(instance)}",
+    })
+    out.push("\n")
+    for child in node.children { write_node(mut out, child, depth + 1) }
+}

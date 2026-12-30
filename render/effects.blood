@@ -1,0 +1,872 @@
+namespace render
+
+// Effects (design.Effects) draw a node's subtree into a layer texture, then back through CSS filters,
+// mask-image, clip-path and mix-blend-mode. Separable blurs, drop shadows and color matrices are passes
+// between the layer textures of the depths above the node's.
+
+/// Whether the node draws through a layer of its own; backdrop filters alone draw under it. Without
+/// `blend`, a blend mode alone does not count: a warped node blends after its warp.
+pub fn effect_layered(effect: Effect, blend: bool) -> bool {
+    effect.filters.len() > 0 || (blend && effect.blend != .Normal) || effect.clip.is_some() || effect.mask.is_some()
+}
+
+/// How far filters paint past the subtree, in CSS px: left, top, right, bottom.
+pub fn effect_reach(effect: Effect) -> [f32; 4] {
+    let reach = [0.0f32; 4]
+    for filter in effect.filters {
+        if filter.kind == .Blur { for side in mut reach { side += 3.0 * filter.amount } }
+        if filter.kind == .DropShadow {
+            let spread = 1.5 * filter.blur
+            reach = [
+                reach[0].max(reach[0] - filter.x + spread),
+                reach[1].max(reach[1] - filter.y + spread),
+                reach[2].max(reach[2] + filter.x + spread),
+                reach[3].max(reach[3] + filter.y + spread),
+            ]
+        }
+    }
+    reach
+}
+
+/// Texture slots of a draw (gfx.TEX_SLOTS).
+priv const LAYER_SLOTS: u64 = 15
+
+/// The shader's blend modes.
+priv fn blend_code(blend: design.BlendMode) -> u8 {
+    match blend {
+        .Normal => 0,
+        .Multiply => 23,
+        .Screen => 13,
+        .Overlay => 14,
+        .Darken => 15,
+        .Lighten => 16,
+        .ColorDodge => 17,
+        .ColorBurn => 18,
+        .HardLight => 19,
+        .SoftLight => 20,
+        .Difference => 21,
+        .Exclusion => 22,
+        .Hue => 24,
+        .Saturation => 25,
+        .Color => 26,
+        .Luminosity => 27,
+        .PlusLighter => 12,
+    }
+}
+
+/// Whether a node is a picture and nothing else, under color functions alone: its instance applies them
+/// as it draws (filter_inline_matrix), without a layer. What a filter also covers (a border, a shadow, an
+/// outline, a background) needs one.
+priv fn filter_inline(look: Look, effect: Effect) -> bool {
+    if effect.filters.len() == 0 || look.kind != .Image { return false }
+    for filter in effect.filters { if filter.kind == .Blur || filter.kind == .DropShadow { return false } }
+
+    let alone = look.stroke_width <= 0.0
+        && look.outline_width <= 0.0
+        && look.shadow_count == 0
+        && look.layer_count == 0
+        && look.fill_kind == .None
+        && is_zero(look.padding)
+        && look.under.a == 0
+    let other_effects = effect.blend != .Normal
+        || effect.clip.is_some()
+        || effect.mask.is_some()
+        || effect.text_clip
+        || effect.backdrop.len() > 0
+    alone && !other_effects
+}
+
+priv fn filter_inline_matrix(effect: Effect) -> ColorMatrix {
+    let colors = MATRIX_IDENTITY
+    for filter in effect.filters { colors = matrix_then(colors, filter_matrix(filter)) }
+    colors
+}
+
+/// A color matrix of a CSS filter function, 4 rows of 5 on unpremultiplied sRGB, after Filter Effects 1.
+@derive(Copy)
+priv struct ColorMatrix {
+    m: [[f32; 5]; 4] = [[0.0; 5], [0.0; 5], [0.0; 5], [0.0, 0.0, 0.0, 1.0, 0.0]]
+}
+
+priv const MATRIX_IDENTITY: ColorMatrix = ColorMatrix {
+    m: [[1.0, 0.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0, 0.0]]
+}
+
+/// The matrix of three rows over the colors, and what each adds.
+priv fn matrix_rgb(rows: [[f32; 3]; 3], add: f32) -> ColorMatrix {
+    let out = ColorMatrix {}
+    for row in 0..3 {
+        for col in 0..3 { out.m[row][col] = rows[row][col] }
+        out.m[row][4] = add
+    }
+    out
+}
+
+priv fn matrix_gray(a: f32) -> ColorMatrix {
+    matrix_rgb([[a, 0.0, 0.0], [0.0, a, 0.0], [0.0, 0.0, a]], 0.0)
+}
+
+priv fn filter_matrix(filter: Filter) -> ColorMatrix {
+    let a = filter.amount
+    let g = 1.0 - a
+    match filter.kind {
+        .Grayscale => matrix_rgb([
+            [0.2126 + 0.7874 * g, 0.7152 - 0.7152 * g, 0.0722 - 0.0722 * g],
+            [0.2126 - 0.2126 * g, 0.7152 + 0.2848 * g, 0.0722 - 0.0722 * g],
+            [0.2126 - 0.2126 * g, 0.7152 - 0.7152 * g, 0.0722 + 0.9278 * g],
+        ], 0.0),
+        .Sepia => matrix_rgb([
+            [0.393 + 0.607 * g, 0.769 - 0.769 * g, 0.189 - 0.189 * g],
+            [0.349 - 0.349 * g, 0.686 + 0.314 * g, 0.168 - 0.168 * g],
+            [0.272 - 0.272 * g, 0.534 - 0.534 * g, 0.131 + 0.869 * g],
+        ], 0.0),
+        .Saturate => matrix_rgb([
+            [0.213 + 0.787 * a, 0.715 - 0.715 * a, 0.072 - 0.072 * a],
+            [0.213 - 0.213 * a, 0.715 + 0.285 * a, 0.072 - 0.072 * a],
+            [0.213 - 0.213 * a, 0.715 - 0.715 * a, 0.072 + 0.928 * a],
+        ], 0.0),
+        .HueRotate => {
+            let c = (a * std.f32.PI / 180.0).cos()
+            let s = (a * std.f32.PI / 180.0).sin()
+            matrix_rgb([
+                [0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928],
+                [0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.140, 0.072 - c * 0.072 - s * 0.283],
+                [0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072],
+            ], 0.0)
+        },
+        .Brightness => matrix_gray(a),
+        .Contrast => matrix_rgb([[a, 0.0, 0.0], [0.0, a, 0.0], [0.0, 0.0, a]], 0.5 - 0.5 * a),
+        .Invert => {
+            let k = 1.0 - 2.0 * a
+            matrix_rgb([[k, 0.0, 0.0], [0.0, k, 0.0], [0.0, 0.0, k]], a)
+        },
+        .Opacity => {
+            let out = MATRIX_IDENTITY
+            out.m[3][3] = a
+            out
+        },
+        .Blur | .DropShadow => MATRIX_IDENTITY,
+    }
+}
+
+/// Applies a, then b.
+priv fn matrix_then(a: ColorMatrix, b: ColorMatrix) -> ColorMatrix {
+    let out = ColorMatrix {}
+    for row in 0..4 {
+        for col in 0..5 {
+            let sum: f32 = 0.0
+            for k in 0..4 { sum += b.m[row][k] * a.m[k][col] }
+            if col == 4 { sum += b.m[row][4] }
+            out.m[row][col] = sum
+        }
+    }
+    out
+}
+
+/// A color through a matrix, as the shader's layer_effects.
+priv fn color_filtered(color: design.Color, colors: ColorMatrix) -> [u8; 4] {
+    let from = rgba(color)
+    let out = [0u8; 4]
+    for row in 0..4 {
+        let value = colors.m[row][4]
+        for channel in 0..4 { value += colors.m[row][channel] * from[channel].to_f32() / 255.0 }
+        out[row] = (value.max(0.0).min(1.0) * 255.0).round().to_u8()
+    }
+    out
+}
+
+priv const EFFECT_MATRIX: u32 = 1
+priv const EFFECT_MASK: u32 = 2
+priv const EFFECT_PAINT: u32 = 4
+priv const EFFECT_POLYGON: u32 = 8
+priv const EFFECT_WARP: u32 = 16
+
+/// Tells the shader an image fill has an effect record at its color0, beside bg_repeat's two bits.
+priv const IMAGE_FILTERED: u16 = 4
+
+/// What the shader reads of a layer's effects (gfx.wgsl layer_effects). With EFFECT_WARP it ends in
+/// to_texels, a 3x3 row by row from device px to the texels of a texture of size texels.
+@derive(Copy)
+priv struct EffectRecord {
+    flags: u32 = 0
+    mask: u32 = 0
+    paint: u32 = 0
+    polygon: u32 = 0
+    colors: ColorMatrix = MATRIX_IDENTITY
+    to_texels: Mat3 = Mat3 {}
+    texels: [f32; 2] = [0.0, 0.0]
+}
+
+priv fn effect_record(mut store: text.GlyphStore, record: EffectRecord) -> u32 {
+    let words: Vec<u32> = [record.flags, record.mask, record.paint, record.polygon]
+    for row in record.colors.m { for value in row { put(mut words, value) } }
+    if record.flags & EFFECT_WARP != 0 {
+        for value in record.to_texels.m { put(mut words, value) }
+        put(mut words, record.texels[0])
+        put(mut words, record.texels[1])
+    }
+    store_words(mut store, words)
+}
+
+@inline
+priv fn instance_record(mut instance: gfx.Instance, at: u32) {
+    instance.color0 = at_bytes(at)
+    instance.meta[3] = instance.meta[3] | 2
+}
+
+/// A clip-path's points go to the shader as they are, breaks included: design.PATH_BREAK is the shader's.
+priv fn polygon_record(mut store: text.GlyphStore, clip: ClipPath, size: [f32; 2]) -> u32 {
+    let words: Vec<u32> = [clip.points.len().to_u32() | (if clip.evenodd { 1u32 << 16 } else { 0u32 })]
+    for point in clip.points { for axis in 0..2 { put(mut words, point[axis].of(size[axis])) } }
+    store_words(mut store, words)
+}
+
+@derive(Copy)
+priv struct NodeSpace {
+    /// In the rotated space, device px.
+    box: Rect
+    rotation: [f32; 4]
+    scale: [f32; 2]
+    /// Device to the rotated space.
+    inverse: [f32; 4]
+}
+
+priv fn node_space_of(transform: Xform, look: Look, density: f32) -> NodeSpace {
+    let (local, rotation) = xform_split(xform_mul(transform, look.xform), false)
+    NodeSpace {
+        box: node_rect(local, look.kind, look.box, density)
+        rotation
+        scale: [local.scale, local.scale_y]
+        inverse: mat2_inverse(rotation)
+    }
+}
+
+/// The instance fields mapping device px to the node's CSS px (gfx.wgsl layer_composite).
+priv fn local_mapping(mut instance: gfx.Instance, space: NodeSpace) {
+    let m = space.inverse
+    let sx = space.scale[0].max(1e-6)
+    let sy = space.scale[1].max(1e-6)
+    instance.radii = [m[0] / sx, m[1] / sy, m[2] / sx, m[3] / sy]
+    instance.radii_y = [-space.box.x / sx, -space.box.y / sy, 1.0 / sx, 0.0]
+}
+
+/// How a layer's texture is drawn: moved, blurred along an axis (1 or 2), and with the texture holding
+/// its rect at a scale of a px (blur_passes).
+@derive(Copy)
+priv struct LayerDraw {
+    offset: [f32; 2] = [0.0, 0.0]
+    sigma: f32 = 0.0
+    axis: u8 = 0
+    scale: f32 = 1.0
+}
+
+priv fn layer_instance(mut p: Painter, texture: u32, rect: [f32; 4], draw: LayerDraw) -> gfx.Instance {
+    gfx.Instance {
+        rect: [rect[0] + draw.offset[0], rect[1] + draw.offset[1], rect[2], rect[3]]
+        clip: gfx.NO_CLIP
+        uv: [0.0, 0.0, rect[2] * draw.scale, rect[3] * draw.scale]
+        color0: [255, 255, 255, 255]
+        params: [0.0, draw.sigma, draw.axis.to_f32(), 1.0]
+        meta: [gfx.InstanceKind.Layer.code(), 0, gfx.batch_slot(mut p.batch, texture), 0]
+    }
+}
+
+/// Opens the layer of a depth over rect, unless there is no texture for it (0).
+priv fn pass_open(mut p: Painter, depth: u64, rect: [f32; 4]) -> u32 needs { gfx.Metal } {
+    let texture = gfx.layer_texture(mut p.gpu, depth, rect[2].to_u64(), rect[3].to_u64())
+    if texture != 0 { gfx.batch_layer(mut p.batch, depth.to_i32() + 1, gfx.LayerOptions { rect }) }
+    texture
+}
+
+@inline
+priv fn pass_close(mut p: Painter) { gfx.batch_layer(mut p.batch, -1, gfx.LayerOptions {}) }
+
+// A blur samples up to 65 texels a pixel per pass, so a wide one at full size costs a frame. Past twice
+// this sigma (device px) it runs on texture halved until its sigma is under twice this.
+priv const BLUR_LOW_SIGMA: f32 = 4.0
+priv const BLUR_MAX_HALVINGS: u64 = 7
+
+/// Draws source, whose texels hold rect at source_scale, into the layer of a depth at scale, or into the
+/// texture of keep.
+priv fn scaled_pass(mut p: Painter, depth: u64, rect: [f32; 4], scale: f32, source: u32, draw: LayerDraw, keep: Option<BlurKeep>) -> u32 needs { gfx.Metal } {
+    let w = std.f32.ceil(rect[2] * scale).to_u64() + 1
+    let h = std.f32.ceil(rect[3] * scale).to_u64() + 1
+    let target: u32 = 0
+    let texture: u32 = 0
+    if keep is .Some(kept) {
+        target = bake_keep(mut p, kept, rect, scale, w, h)
+        texture = target
+    } else {
+        texture = gfx.layer_texture(mut p.gpu, depth, w, h)
+    }
+    if texture == 0 { return 0 }
+
+    gfx.batch_layer(mut p.batch, depth.to_i32() + 1, gfx.LayerOptions { rect, scale, target })
+    let instance = layer_instance(mut p, source, rect, draw)
+    gfx.batch_push(mut p.batch, instance)
+    pass_close(mut p)
+    texture
+}
+
+/// Blurs texture into the layer of depth `to`, through the one of tmp: gives to's texture and the scale it
+/// holds rect at, below 1 when the blur ran smaller and upscale is false.
+priv fn blur_passes(mut p: Painter, texture: u32, tmp: u64, to: u64, rect: [f32; 4], sigma: f32, upscale: bool, keep: Option<BlurKeep>) -> (u32, f32) needs { gfx.Metal } {
+    let halvings: u64 = 0
+    while halvings < BLUR_MAX_HALVINGS && sigma >= BLUR_LOW_SIGMA * (2u32 << halvings.to_u32()).to_f32() { halvings += 1 }
+
+    let low = 1.0 / (1u32 << halvings.to_u32()).to_f32()
+    // The 2x2 averages and the bilinear upscale blur by about half a low texel more.
+    let low_sigma = sigma * low
+    if halvings > 0 { low_sigma = (low_sigma * low_sigma - 0.25).max(0.25).sqrt() }
+
+    // The passes alternate between tmp and to, ending in to.
+    let passes = halvings + 2 + (if halvings > 0 && upscale { 1u64 } else { 0u64 })
+    let source = texture
+    let scale: f32 = 1.0
+    for pass in 0..passes {
+        let next_scale = scale
+        let pass_sigma: f32 = 0.0
+        let axis: u8 = 0
+        if pass < halvings {
+            next_scale = scale / 2.0
+        } else if pass < halvings + 2 {
+            pass_sigma = low_sigma
+            axis = if pass == halvings { 1 } else { 2 }
+        } else {
+            next_scale = 1.0
+        }
+
+        let depth = if (passes - 1 - pass) % 2 == 0 { to } else { tmp }
+        let kept: Option<BlurKeep> = if pass == passes - 1 { keep } else { .None }
+        let out = scaled_pass(mut p, depth, rect, next_scale, source, LayerDraw { sigma: pass_sigma, axis, scale }, kept)
+        if out == 0 { return (texture, 1.0) }
+        source = out
+        scale = next_scale
+    }
+    if keep.is_some() {
+        if p.bakes.baking is .Some(bake) { p.bakes.list[bake].commands_end = p.batch.commands.len() }
+    }
+    (source, scale)
+}
+
+/// The blur to keep for the screen's bake (bake_keep), none when its sigma has too few texels.
+priv fn blur_keep(p: Painter, frame: Frame, node: u64, kind: BlurKind, transform: Xform, sigma: f32) -> Option<BlurKeep> {
+    let baking = p.bakes.baking ?? { return .None }
+    if sigma < BAKE_MIN_SIGMA || paint_index(frame, node) < p.bakes.list[baking].base_end { return .None }
+
+    .Some(BlurKeep { node, kind, transform })
+}
+
+@derive(Copy)
+priv struct BlurKeep {
+    node: u64
+    kind: BlurKind
+    transform: Xform
+}
+
+/// A filtered layer or backdrop, its color functions still to apply.
+@derive(Copy)
+priv struct Filtered {
+    texture: u32 = 0
+    /// Device px.
+    rect: [f32; 4] = [0.0; 4]
+    /// The scale texture holds rect at (blur_passes).
+    scale: f32 = 1.0
+    colors: ColorMatrix = MATRIX_IDENTITY
+    has_matrix: bool = false
+}
+
+/// Applies the color functions gathered so far, before a filter that reads other pixels.
+priv fn matrix_flush(mut p: Painter, mut done: Filtered, mut current: u64, depths: [u64; 2]) needs { gfx.Metal } {
+    if !done.has_matrix { return }
+
+    let next = 1 - current
+    let out = pass_open(mut p, depths[next], done.rect)
+    if out == 0 { return }
+    let instance = layer_instance(mut p, done.texture, done.rect, LayerDraw {})
+    instance.color0 = at_bytes(effect_record(mut p.glyphs, EffectRecord { flags: EFFECT_MATRIX, colors: done.colors }))
+    instance.meta[3] = 2
+    gfx.batch_push(mut p.batch, instance)
+    pass_close(mut p)
+
+    done.texture = out
+    current = next
+    done.colors = MATRIX_IDENTITY
+    done.has_matrix = false
+}
+
+/// Draws a closed layer back through its node's effects. The layer's texture is the one of depth
+/// done.depth - 1; the depths above are free for the passes. `around` is the clip state around it.
+priv fn effect_composite(mut p: Painter, frame: Frame, transform: Xform, done: ClipFrame, around: ClipFrame) needs { gfx.Metal } {
+    let .Some(owner) = done.owner else { return }
+    let space = p.batch.space
+    p.batch.space = gfx.DEVICE_SPACE
+
+    let rect = done.layer_rect
+    let .Some(at) = frame.nodes[owner].effect else {
+        let instance = layer_instance(mut p, done.layer, rect, LayerDraw {})
+        instance.params[3] = done.layer_fade
+        gfx.batch_push(mut p.batch, instance)
+        p.batch.space = space
+        return
+    }
+
+    let effect = frame.effects[at]
+    let look = look_of(frame.nodes[owner])
+    let geometry = node_space_of(transform, look, p.density())
+    let scale = geometry.scale[0]
+    let reach = scaled(effect_reach(effect), scale)
+    p.batch.reach = highest(reach)
+
+    // done.texture_scale is below 1 when the last blur left its texture small (blur_passes): only the
+    // composite reads it.
+    let layer = Filtered { texture: done.layer, rect }
+    let depths = [done.depth - 1, done.depth + 1]
+    let tmp = done.depth
+    let current: u64 = 0
+    for index in 0..effect.filters.len() {
+        let filter = effect.filters[index]
+        match filter.kind {
+            .Blur => {
+                matrix_flush(mut p, mut layer, mut current, depths)
+                let sigma = filter.amount * scale
+                if sigma < 0.05 { continue }
+
+                let upscale = effect.blend != .Normal
+                for later in index + 1..effect.filters.len() {
+                    if effect.filters[later].kind == .Blur || effect.filters[later].kind == .DropShadow { upscale = true }
+                }
+                let next = 1 - current
+                let keep: Option<BlurKeep> = if upscale { .None } else { blur_keep(p, frame, owner, .Filter, transform, sigma) }
+                let (texture, texture_scale) = blur_passes(mut p, layer.texture, tmp, depths[next], rect, sigma, upscale, keep)
+                layer.texture = texture
+                layer.scale = texture_scale
+                current = next
+            },
+            .DropShadow => {
+                matrix_flush(mut p, mut layer, mut current, depths)
+                let sigma = filter.blur * 0.5 * scale
+                let source = layer.texture
+                let source_scale: f32 = 1.0
+                let axis: u8 = 0
+                if sigma >= 2.0 * BLUR_LOW_SIGMA {
+                    let (blurred, blurred_scale) = blur_passes(mut p, layer.texture, done.depth + 2, tmp, rect, sigma, false, .None)
+                    source = blurred
+                    source_scale = blurred_scale
+                    if source != layer.texture { sigma = 0.0 }
+                }
+                if source == layer.texture && sigma >= 0.05 {
+                    let horizontal = pass_open(mut p, tmp, rect)
+                    if horizontal == 0 { continue }
+                    let across = layer_instance(mut p, layer.texture, rect, LayerDraw { sigma, axis: 1 })
+                    gfx.batch_push(mut p.batch, across)
+                    pass_close(mut p)
+                    source = horizontal
+                    axis = 2
+                }
+
+                let next = 1 - current
+                let out = pass_open(mut p, depths[next], rect)
+                if out == 0 { continue }
+                let shadow = layer_instance(mut p, source, rect, LayerDraw { offset: [filter.x * scale, filter.y * scale], sigma, axis, scale: source_scale })
+                shadow.color1 = rgba(filter.color)
+                shadow.meta[3] = 1
+                gfx.batch_push(mut p.batch, shadow)
+                let over = layer_instance(mut p, layer.texture, rect, LayerDraw {})
+                gfx.batch_push(mut p.batch, over)
+                pass_close(mut p)
+                layer.texture = out
+                current = next
+            },
+            _ => {
+                layer.colors = matrix_then(layer.colors, filter_matrix(filter))
+                layer.has_matrix = true
+            },
+        }
+    }
+
+    let blend_depth: Option<u64> = if done.flat { .None } else { .Some(done.depth + 2) }
+    let cut: Option<ClipFrame> = if is_zero(reach) { .None } else { .Some(around) }
+    filtered_push(mut p, frame, look, effect, geometry, layer, done.layer_fade, blend_depth, cut)
+    p.batch.reach = 0.0
+    p.batch.space = space
+}
+
+/// Draws the baked blur of a node in place of its subtree.
+priv fn baked_push(mut p: Painter, frame: Frame, look: Look, effect: Effect, transform: Xform, blur: BakedBlur, opacity: f32, around: ClipFrame) needs { gfx.Metal } {
+    let space = p.batch.space
+    p.batch.space = gfx.DEVICE_SPACE
+    let geometry = node_space_of(transform, look, p.density())
+    filtered_push(mut p, frame, look, effect, geometry, baked_filtered(blur, transform, effect.filters), opacity, .None, .Some(around))
+    p.batch.space = space
+}
+
+/// The color functions after the last blur, or all of them for a backdrop, are left to apply.
+priv fn baked_filtered(blur: BakedBlur, transform: Xform, filters: Vec<Filter>) -> Filtered {
+    let (rect, scale) = baked_rect(blur, transform)
+    let filtered = Filtered { texture: blur.texture, rect, scale }
+    for filter in filters {
+        match filter.kind {
+            .Blur => if blur.kind != .Backdrop {
+                filtered.colors = MATRIX_IDENTITY
+                filtered.has_matrix = false
+            },
+            .DropShadow => {},
+            _ => {
+                filtered.colors = matrix_then(filtered.colors, filter_matrix(filter))
+                filtered.has_matrix = true
+            },
+        }
+    }
+    filtered
+}
+
+/// Draws a node's filtered layer through its mask, clip-path and, from blend_depth on, blend mode, inside
+/// the clips around it.
+priv fn filtered_push(mut p: Painter, frame: Frame, look: Look, effect: Effect, geometry: NodeSpace, filtered: Filtered, opacity: f32, blend_depth: Option<u64>, around: Option<ClipFrame>) needs { gfx.Metal } {
+    let rect = filtered.rect
+    let instance = layer_instance(mut p, filtered.texture, rect, LayerDraw { scale: filtered.scale })
+    instance.params[3] = opacity
+
+    // The instance has one rounded clip: with a mask or a clip-path of its own, the box of the clips
+    // around it cuts it.
+    if around is .Some(clip) {
+        if effect.mask is .None && effect.clip is .None {
+            instance = clipped(instance, clip)
+            p.batch.space.clip_xform = clip.clip_xform
+            p.batch.space.outer = clip.outer
+        } else {
+            p.batch.space.outer = rect_array(clip_device_rect(clip))
+        }
+    }
+
+    let size = [look.box.w, look.box.h]
+    let record = EffectRecord { flags: if filtered.has_matrix { EFFECT_MATRIX } else { 0 }, colors: filtered.colors }
+    if effect.mask is .Some(mask) {
+        record.mask = paint_record(mut p.glyphs, frame.fills[mask], size, [0.0; 4])
+        record.flags = record.flags | EFFECT_MASK
+        // mask-clip: border-box. Past it the mask repeats, which would show antialiased edges.
+        instance.clip = rect_array(geometry.box)
+        p.batch.space.clip_xform = geometry.inverse
+    }
+    if effect.clip is .Some(clip) {
+        if clip.kind == .Polygon || clip.kind == .Path {
+            record.polygon = polygon_record(mut p.glyphs, clip, size)
+            record.flags = record.flags | EFFECT_POLYGON
+        } else {
+            clip_shape(clip, geometry, mut instance)
+            p.batch.space.clip_xform = geometry.inverse
+        }
+    }
+
+    if record.flags != 0 {
+        let at = effect_record(mut p.glyphs, record)
+        instance_record(mut instance, at)
+        local_mapping(mut instance, geometry)
+    }
+
+    // A warped node blends where it lands, after its warp (draw_warped).
+    if blend_depth is .Some(depth) { blend_onto(mut p, effect.blend, depth, rect, filtered.texture, mut instance) }
+    gfx.batch_push(mut p.batch, instance)
+}
+
+/// Has an instance of a texture blend with what is under rect, copied into the layer of a depth.
+priv fn blend_onto(mut p: Painter, blend: design.BlendMode, depth: u64, rect: [f32; 4], texture: u32, mut instance: gfx.Instance) needs { gfx.Metal } {
+    if blend == .Normal { return }
+    let backdrop = gfx.layer_texture(mut p.gpu, depth, rect[2].to_u64(), rect[3].to_u64())
+    if backdrop == 0 { return }
+
+    gfx.batch_backdrop(mut p.batch, depth, rect)
+    if p.batch.current.used >= LAYER_SLOTS - 1 { gfx.batch_close(mut p.batch) }
+    instance.meta[2] = gfx.batch_slot(mut p.batch, texture)
+    instance.extra[0] = gfx.batch_slot(mut p.batch, backdrop).to_u16()
+    instance.meta[1] = blend_code(blend)
+}
+
+priv fn len_px(length: Len, base: f32, scale: f32) -> f32 { if length.percent { length.value * base } else { length.value * scale } }
+
+/// clip-path inset(), circle() and ellipse() as the instance's clip, in the node's rotated space.
+priv fn clip_shape(clip: ClipPath, geometry: NodeSpace, mut instance: gfx.Instance) {
+    let box = geometry.box
+    let scale = geometry.scale[0]
+    let inset = clip.inset
+    if clip.kind == .Inset || clip.kind == .Rect || clip.kind == .Xywh {
+        instance.clip_radii = scaled(clip.round, scale)
+        if clip.kind == .Xywh {
+            instance.clip = [
+                box.x + len_px(inset[0], box.w, scale),
+                box.y + len_px(inset[1], box.h, scale),
+                len_px(inset[2], box.w, scale).max(0.0),
+                len_px(inset[3], box.h, scale).max(0.0),
+            ]
+            return
+        }
+
+        let top = len_px(inset[0], box.h, scale)
+        let right = len_px(inset[1], box.w, scale)
+        let bottom = len_px(inset[2], box.h, scale)
+        let left = len_px(inset[3], box.w, scale)
+        instance.clip = if clip.kind == .Rect {
+            [box.x + left, box.y + top, (right - left).max(0.0), (bottom - top).max(0.0)]
+        } else {
+            [box.x + left, box.y + top, (box.w - left - right).max(0.0), (box.h - top - bottom).max(0.0)]
+        }
+        return
+    }
+
+    let cx = box.x + len_px(clip.at[0], box.w, scale)
+    let cy = box.y + len_px(clip.at[1], box.h, scale)
+    let near = [(cx - box.x).min(box.x + box.w - cx), (cy - box.y).min(box.y + box.h - cy)]
+    let far = [(cx - box.x).max(box.x + box.w - cx), (cy - box.y).max(box.y + box.h - cy)]
+    let radius = [0.0f32, 0.0]
+    if clip.kind == .Circle {
+        let diagonal = (box.w * box.w + box.h * box.h).sqrt() / 1.41421356237309504880
+        let r = match clip.extent[0] {
+            .Length => len_px(clip.radius[0], diagonal, scale),
+            .ClosestSide => near[0].min(near[1]),
+            .FarthestSide => far[0].max(far[1]),
+        }
+        radius = [r, r]
+    } else {
+        let bases = [box.w, box.h]
+        for axis in 0..2 {
+            radius[axis] = match clip.extent[axis] {
+                .Length => len_px(clip.radius[axis], bases[axis], scale),
+                .ClosestSide => near[axis],
+                .FarthestSide => far[axis],
+            }
+        }
+    }
+
+    let rx = radius[0].max(0.0)
+    let ry = radius[1].max(0.0)
+    instance.clip = [cx - rx, cy - ry, 2.0 * rx, 2.0 * ry]
+    instance.clip_radii = [rx; 4]
+    instance.clip_radii_y = [ry; 4]
+}
+
+/// backdrop-filter: what is under the node so far, filtered and drawn in its border box.
+priv fn draw_backdrop(mut p: Painter, frame: Frame, idx: u64, effect: Effect, transform: Xform, clip: ClipFrame, opacity: f32) needs { gfx.Metal } {
+    let look = look_of(frame.nodes[idx])
+    let geometry = node_space_of(transform, look, p.density())
+    let box = node_rect(xform_mul(transform, look.xform), look.kind, look.box, p.density())
+    let space = p.batch.space
+
+    let backdrop = Filtered {}
+    if baked_blur(p, idx, .Backdrop) is .Some(blur) {
+        backdrop = baked_filtered(blur, transform, effect.backdrop)
+        p.batch.space = gfx.DEVICE_SPACE
+    } else {
+        let sigma: f32 = 0.0
+        for filter in effect.backdrop { if filter.kind == .Blur { sigma = filter.amount * geometry.scale[0] } }
+        let keep = blur_keep(p, frame, idx, .Backdrop, transform, sigma)
+        let screen = xform_rect(transform, frame.nodes[0].bounds)
+        backdrop = backdrop_capture(mut p, effect, box, geometry.scale[0], clip.depth, screen, false, keep)
+    }
+    if backdrop.texture != 0 {
+        let instance = layer_instance(mut p, backdrop.texture, backdrop.rect, LayerDraw { scale: backdrop.scale })
+        instance_crop(mut instance, box, backdrop.scale)
+        instance.params[3] = opacity
+        if backdrop.has_matrix {
+            let at = effect_record(mut p.glyphs, EffectRecord { flags: EFFECT_MATRIX, colors: backdrop.colors })
+            instance_record(mut instance, at)
+        }
+        instance = backdrop_clip(mut p, instance, look, geometry, clip)
+        gfx.batch_push(mut p.batch, instance)
+    }
+    p.batch.space = space
+}
+
+/// Shrinks a layer's quad to box and the px around it, which holds all its clip lets through.
+priv fn instance_crop(mut instance: gfx.Instance, box: Rect, scale: f32) {
+    let whole = array_rect(instance.rect)
+    let kept = rect_intersect(whole, rect_expand(box, 2.0))
+    if kept.w <= 0.0 || kept.h <= 0.0 { return }
+
+    instance.rect = rect_array(kept)
+    instance.uv = [
+        (kept.x - whole.x) * scale,
+        (kept.y - whole.y) * scale,
+        (kept.x + kept.w - whole.x) * scale,
+        (kept.y + kept.h - whole.y) * scale,
+    ]
+}
+
+/// The whole px around an area, with at least 0 of them on a side.
+priv fn rect_whole_px(area: Rect) -> [f32; 4] {
+    let x = area.x.floor()
+    let y = area.y.floor()
+    [x, y, std.f32.ceil(area.x + area.w) - x, std.f32.ceil(area.y + area.h) - y]
+}
+
+/// What is drawn under box so far (device px), blurred into the layers above depth; the other backdrop
+/// filters are left in colors, for the shader. Nothing outside within, the screen, gets into a blur.
+/// Without upscale a wide blur's texture stays small.
+priv fn backdrop_capture(mut p: Painter, effect: Effect, box: Rect, scale: f32, depth: u64, within: Rect, upscale: bool, keep: Option<BlurKeep>) -> Filtered needs { gfx.Metal } {
+    let reach: f32 = 0.0
+    for filter in effect.backdrop { if filter.kind == .Blur { reach += 3.0 * filter.amount * scale } }
+
+    let rect = rect_whole_px(rect_intersect(rect_expand(box, reach), within))
+    if rect[2] <= 0.0 || rect[3] <= 0.0 { return Filtered {} }
+    if reach > 0.0 { p.reads_around = true }
+
+    let depths = [depth + 1, depth + 2]
+    let tmp = depth + 3
+    p.batch.space = gfx.DEVICE_SPACE
+    let texture = gfx.layer_texture(mut p.gpu, depths[0], rect[2].to_u64(), rect[3].to_u64())
+    if texture == 0 { return Filtered {} }
+    gfx.batch_backdrop(mut p.batch, depths[0], rect)
+
+    let last_blur: Option<u64> = .None
+    for index in 0..effect.backdrop.len() { if effect.backdrop[index].kind == .Blur { last_blur = .Some(index) } }
+
+    let backdrop = Filtered { texture, rect }
+    let current: u64 = 0
+    for index in 0..effect.backdrop.len() {
+        let filter = effect.backdrop[index]
+        match filter.kind {
+            .Blur => {
+                let sigma = filter.amount * scale
+                if sigma < 0.05 { continue }
+                let next = 1 - current
+                let last = last_blur == .Some(index)
+                let kept: Option<BlurKeep> = if last { keep } else { .None }
+                let (blurred, blurred_scale) = blur_passes(mut p, backdrop.texture, tmp, depths[next], rect, sigma, upscale || !last, kept)
+                backdrop.texture = blurred
+                backdrop.scale = blurred_scale
+                current = next
+            },
+            .DropShadow => {},
+            _ => {
+                backdrop.colors = matrix_then(backdrop.colors, filter_matrix(filter))
+                backdrop.has_matrix = true
+            },
+        }
+    }
+    backdrop
+}
+
+/// Clips a backdrop to the node's border box with its radii, in the node's rotated space.
+priv fn backdrop_clip(mut p: Painter, instance: gfx.Instance, look: Look, geometry: NodeSpace, clip: ClipFrame) -> gfx.Instance {
+    let scale = geometry.scale[0]
+    let inner = clip_to(clip, clip, geometry.box, scaled(look.radius, scale), scaled(look.radius_y, scale), geometry.rotation)
+    p.batch.space.clip_xform = inner.clip_xform
+    p.batch.space.outer = inner.outer
+    clipped(instance, inner)
+}
+
+/// background-clip: text: the box's top background through the glyphs of the text inside it, in the nodes
+/// from texts_from to texts_to.
+priv fn draw_text_clip(mut p: Painter, frame: Frame, look: Look, texts_from: u64, texts_to: u64, ink_box: u16, transform: Xform, clip: ClipFrame, opacity: f32, area: Rect) needs { gfx.Metal, text.TextLib } {
+    if look.fill_kind == .None { return }
+
+    let rect = rect_whole_px(area)
+    if rect[2] <= 0.0 || rect[3] <= 0.0 { return }
+
+    let space = p.batch.space
+    let depth = p.free_depth
+    let mask = pass_open(mut p, depth, rect)
+    if mask == 0 { return }
+
+    let plain = ClipFrame { clip: gfx.NO_CLIP, outer: gfx.NO_CLIP, clip_xform: MAT2_IDENTITY, ..clip }
+    let ink = Ink { color: .Some(design.Color { r: 0, g: 0, b: 0, a: 255 }), box: ink_box }
+    for child in texts_from..texts_to {
+        if frame.nodes[child].kind != .Text { continue }
+
+        let (child_transform, _) = node_space(mut p, transform, frame.nodes[child].xform, .Text, plain)
+        let child_box = node_rect(child_transform, .Text, frame.nodes[child].box, p.density())
+        draw_text(mut p, frame, child, child_transform, child_box, plain, 1.0, area, ink)
+    }
+    pass_close(mut p)
+
+    let geometry = node_space_of(transform, look, p.density())
+    p.batch.space = gfx.Space { clip_xform: clip.clip_xform, outer: clip.outer }
+    let instance = clipped(layer_instance(mut p, mask, rect, LayerDraw {}), clip)
+    instance.params[3] = opacity
+    if look.fill_kind == .Gradient {
+        let paint = paint_record(mut p.glyphs, frame.fills[look.gradient], [look.box.w, look.box.h], origin_inset(look))
+        instance.color0 = at_bytes(effect_record(mut p.glyphs, EffectRecord { flags: EFFECT_PAINT, paint }))
+        instance.meta[3] = 2
+        local_mapping(mut instance, geometry)
+    } else {
+        instance.color1 = rgba(look.fill)
+        instance.meta[3] = 1
+    }
+    gfx.batch_push(mut p.batch, instance)
+    p.batch.space = space
+}
+
+/// text-shadow, the first on top, under the text: its glyphs in the shadow's color, offset and blurred.
+priv fn draw_text_shadows(mut p: Painter, frame: Frame, idx: u64, transform: Xform, box: Rect, draw: BoxDraw, cull: Rect) needs { gfx.Metal, text.TextLib } {
+    let .Some(block) = frame.nodes[idx].text else { return }
+    let shadows = frame.texts[block].info.shadows
+    let scale = transform.scale
+    for back in 0..shadows.len() {
+        let at = shadows.len() - 1 - back
+        let shadow = shadows[at]
+        let sigma = shadow.blur * 0.5 * scale
+        if sigma < SHADOW_SHARP_SIGMA {
+            let shifted = Rect { x: box.x + shadow.x * scale, y: box.y + shadow.y * scale, w: box.w, h: box.h }
+            draw_text(mut p, frame, idx, transform, shifted, draw.clip, draw.opacity, cull, Ink { color: .Some(shadow.color), span: shadow.span })
+            continue
+        }
+        if shadow_cell_push(mut p, shadow_key(idx, at), transform, draw, cull) { continue }
+
+        let space = p.batch.space
+        let reach = 3.0 * sigma
+        let lines = shadow_lines(frame, block, box, shadow, scale)
+        let area = rect_intersect(rect_expand(xform_rect(mat2_xform(space.xform), lines), reach), cull)
+        let rect = rect_whole_px(area)
+        if rect[2] <= 0.0 || rect[3] <= 0.0 { continue }
+
+        let (blurred, blurred_scale) = shadow_passes(mut p, frame, idx, transform, box, shadow, draw.clip, rect, rect_expand(cull, reach))
+        if blurred == 0 { continue }
+
+        p.batch.space = gfx.Space { clip_xform: space.clip_xform, outer: space.outer }
+        let instance = clipped(layer_instance(mut p, blurred, rect, LayerDraw { scale: blurred_scale }), draw.clip)
+        instance.params[3] = draw.opacity
+        gfx.batch_push(mut p.batch, instance)
+        p.batch.space = space
+    }
+}
+
+/// The box of a text's lines in the draw space, moved by the shadow's offset.
+priv fn shadow_lines(frame: Frame, block: u64, box: Rect, shadow: text.TextShadow, scale: f32) -> Rect {
+    let laid = frame.texts[block].laid
+    let first = laid.line_first.to_u64()
+    let lines = Rect {}
+    for i in 0..laid.line_count.to_u64() {
+        let line = frame.laid.lines[first + i]
+        let rect = Rect { x: box.x + (shadow.x + line.x) * scale, y: box.y + (shadow.y + line.y) * scale, w: line.w * scale, h: line.h * scale }
+        lines = if i == 0 { rect } else { rect_union(lines, rect) }
+    }
+    lines
+}
+
+/// Draws a text's glyphs in the shadow's color into a device-aligned layer over rect and blurs it: gives
+/// the texture and the scale it holds rect at, 0 without a layer.
+priv fn shadow_passes(mut p: Painter, frame: Frame, idx: u64, transform: Xform, box: Rect, shadow: text.TextShadow, clip: ClipFrame, rect: [f32; 4], cull: Rect) -> (u32, f32) needs { gfx.Metal, text.TextLib } {
+    let space = p.batch.space
+    let scale = transform.scale
+    let sigma = shadow.blur * 0.5 * scale
+    p.batch.reach = 3.0 * sigma
+
+    let depth = p.free_depth
+    let glyphs = pass_open(mut p, depth, rect)
+    if glyphs == 0 {
+        p.batch.reach = 0.0
+        return (0, 1.0)
+    }
+
+    p.batch.space.outer = gfx.NO_CLIP
+    let shifted = Rect { x: box.x + shadow.x * scale, y: box.y + shadow.y * scale, w: box.w, h: box.h }
+    let plain = ClipFrame { clip: gfx.NO_CLIP, outer: gfx.NO_CLIP, ..clip }
+    draw_text(mut p, frame, idx, transform, shifted, plain, 1.0, cull, Ink { color: .Some(shadow.color), span: shadow.span })
+    pass_close(mut p)
+
+    p.batch.space = gfx.DEVICE_SPACE
+    let blurred = blur_passes(mut p, glyphs, depth + 1, depth + 2, rect, sigma, false, .None)
+    p.batch.reach = 0.0
+    p.batch.space = space
+    blurred
+}

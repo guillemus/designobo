@@ -1,0 +1,96 @@
+namespace render
+
+// Lines between screens, which leave out the frames' labels.
+
+priv fn rect_of(x: f32, y: f32, w: f32, h: f32) -> Rect { Rect { x, y, w, h } }
+
+/// What a line's rect is drawn as around `gaps`.
+priv fn gapped(mut c: Canvas, rect: Rect, across: bool, gaps: [Rect]) -> Vec<Rect> {
+    gfx.batch_begin(mut c.p.batch)
+    c.label_gaps = gaps.to_vec()
+    fill_gapped(mut c, rect, across, design.Color {}, 0)
+    [rect_of(one.rect[0], one.rect[1], one.rect[2], one.rect[3]) for one in c.p.batch.instances]
+}
+
+test "a line leaves out the labels it crosses" {
+    provide { text.TextLib } {
+        let c = canvas_new(painter_new(gfx.Renderer {}, 1.0), 800.0, 600.0)
+        let line = rect_of(10.0, 20.0, 100.0, 2.0)
+
+        // Without a gap, or beside one, it's whole.
+        assert gapped(mut c, line, true, []) == [line]
+        assert gapped(mut c, line, true, [rect_of(40.0, 50.0, 20.0, 10.0)]) == [line]
+
+        assert gapped(mut c, line, true, [rect_of(40.0, 15.0, 20.0, 10.0)]) == [rect_of(10.0, 20.0, 30.0, 2.0), rect_of(60.0, 20.0, 50.0, 2.0)]
+        assert gapped(mut c, rect_of(20.0, 10.0, 2.0, 100.0), false, [rect_of(15.0, 40.0, 10.0, 20.0)]) == [rect_of(20.0, 10.0, 2.0, 30.0), rect_of(20.0, 60.0, 2.0, 50.0)]
+        assert gapped(mut c, rect_of(0.0, 20.0, 100.0, 2.0), true, [rect_of(60.0, 15.0, 10.0, 10.0), rect_of(20.0, 15.0, 10.0, 10.0)]) == [
+            rect_of(0.0, 20.0, 20.0, 2.0),
+            rect_of(30.0, 20.0, 30.0, 2.0),
+            rect_of(70.0, 20.0, 30.0, 2.0),
+        ]
+
+        // A gap over all of it leaves nothing.
+        assert gapped(mut c, line, true, [rect_of(0.0, 0.0, 200.0, 50.0)]).is_empty()
+        text.text_free(mut c.p.text)
+    }
+}
+
+test "a piece that rounds into its gap isn't cut again" {
+    provide { text.TextLib } {
+        let c = canvas_new(painter_new(gfx.Renderer {}, 1.0), 800.0, 600.0)
+        let line_x: f32 = -1449.494
+        let gap_x: f32 = 1009.56647
+        let left_w = gap_x - line_x
+        assert line_x + left_w > gap_x
+        assert gapped(mut c, rect_of(line_x, 20.0, 3000.0, 2.0), true, [rect_of(gap_x, 15.0, 20.0, 10.0)]).len() == 2
+        text.text_free(mut c.p.text)
+    }
+}
+
+/// The next of a run of made up numbers from `low` to `high`.
+priv fn random_between(mut seed: u64, low: f32, high: f32) -> f32 {
+    seed = seed ^ (seed << 13)
+    seed = seed ^ (seed >> 7)
+    seed = seed ^ (seed << 17)
+    low + (high - low) * ((seed >> 40).to_f64() / (1u64 << 24).to_f64()).to_f32()
+}
+
+test "any line stays within itself and out of its gaps" {
+    provide { text.TextLib } {
+        let c = canvas_new(painter_new(gfx.Renderer {}, 1.0), 800.0, 600.0)
+        let seed: u64 = 0x9E3779B97F4A7C15
+        let wrong: u64 = 0
+        let cut: u64 = 0
+        for _ in 0..20000 {
+            let across = random_between(mut seed, 0.0, 1.0) < 0.5
+            let gaps: Vec<Rect> = []
+            for _ in 0..4 {
+                let x = random_between(mut seed, -3000.0, 3000.0)
+                let y = random_between(mut seed, -3000.0, 3000.0)
+                let w = random_between(mut seed, 1.0, 400.0)
+                gaps.push(rect_of(x, y, w, random_between(mut seed, 1.0, 400.0)))
+            }
+            let start = random_between(mut seed, -4000.0, 4000.0)
+            let length = random_between(mut seed, 1.0, 6000.0)
+            let side = random_between(mut seed, -3000.0, 3000.0)
+            let line = if across { rect_of(start, side, length, 3.0) } else { rect_of(side, start, 3.0, length) }
+
+            let pieces = gapped(mut c, line, across, gaps)
+            if pieces.len() > 1 { cut += 1 }
+            for piece in pieces {
+                if piece.w <= 0.0 || piece.h <= 0.0 { wrong += 1 }
+                if piece.x < line.x || piece.x + piece.w > line.x + line.w + 0.01 { wrong += 1 }
+                if piece.y < line.y || piece.y + piece.h > line.y + line.h + 0.01 { wrong += 1 }
+                for gap in gaps {
+                    let over_x = (piece.x + piece.w).min(gap.x + gap.w) - piece.x.max(gap.x)
+                    let over_y = (piece.y + piece.h).min(gap.y + gap.h) - piece.y.max(gap.y)
+                    if over_x > 0.01 && over_y > 0.01 { wrong += 1 }
+                }
+            }
+        }
+        std.test.assert_eq("pieces out of place", wrong, 0)
+        // Fewer would test little.
+        assert cut > 500
+        text.text_free(mut c.p.text)
+    }
+}

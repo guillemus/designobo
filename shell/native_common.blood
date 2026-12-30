@@ -1,0 +1,347 @@
+/// Shared state and helpers for the native shell layer: events, text handles, atomics and wakeups.
+namespace shell
+
+@derive(Copy)
+@repr(C)
+priv struct ShellGlobals {
+    host: u64 = 0
+    hidden: u64 = 0
+    closes_tab: u64 = 0
+    active: u64 = 0
+    drain: u64 = 0
+    text_on: u64 = 0
+    keys_on: u64 = 0
+    in_field: u64 = 0
+    virtual_on: u64 = 0
+    virtual_ns: u64 = 0
+    caps: u64 = 0
+    handled: u64 = 0
+    drop_answer: u64 = 0
+    window: u64 = 0
+    view: u64 = 0
+    cursor: u64 = 0
+    board: u64 = 0
+    notes: u64 = 0
+    note_count: u64 = 0
+    texts: u64 = 0
+    composed: u64 = 0
+    composed_count: u64 = 0
+    composed_texts: u64 = 0
+    held: u64 = 0
+    ctrl_right: u64 = 0
+    drag_areas: u64 = 0
+    drag_holes: u64 = 0
+    drag_area_count: u64 = 0
+    drag_hole_count: u64 = 0
+    window_drags: u64 = 0
+    title_actions: u64 = 0
+    keys: u64 = 0
+    key_count: u64 = 0
+    watch_queue: u64 = 0
+    watch: u64 = 0
+    watch_told: u64 = 0
+    watch_waits: u64 = 0
+    opening: u64 = 0
+    window_init_imp: u64 = 0
+    view_init_imp: u64 = 0
+    app_sp: u64 = 0
+    pump_sp: u64 = 0
+    on_pump: u64 = 0
+    pump_busy: u64 = 0
+    pump_wait: u64 = 0
+    pump_count: u64 = 0
+    pump_events: u64 = 0
+    yields: u64 = 0
+    test_keys: u64 = 0
+    warming: u64 = 0
+    menu_target: u64 = 0
+    help_menu: u64 = 0
+    panel: u64 = 0
+    panel_open: u64 = 0
+    picked: u64 = 0
+    drag_items: u64 = 0
+    drag_source: u64 = 0
+    test_drag: u64 = 0
+    menus_done: u64 = 0
+    swizzled: u64 = 0
+}
+
+priv const NOTES_MAX: u64 = 4096
+priv const KEYS_MAX: u64 = 256
+priv const AREAS_MAX: u64 = 256
+priv const NAME_SIZE: u64 = 64
+priv const EVENT_BYTES: u64 = 56
+
+priv const DZ_DOWN: u32 = 1
+priv const DZ_UP: u32 = 2
+priv const DZ_MOVE: u32 = 3
+priv const DZ_LEAVE: u32 = 4
+priv const DZ_WHEEL: u32 = 5
+priv const DZ_PINCH: u32 = 6
+priv const DZ_KEY_DOWN: u32 = 7
+priv const DZ_KEY_UP: u32 = 8
+priv const DZ_MODS: u32 = 9
+priv const DZ_TEXT: u32 = 10
+priv const DZ_MARKED: u32 = 11
+priv const DZ_DRAG_OVER: u32 = 12
+priv const DZ_DRAG_LEFT: u32 = 13
+priv const DZ_DROP_FILES: u32 = 14
+priv const DZ_DROP_TEXT: u32 = 15
+priv const DZ_OPEN_FILE: u32 = 16
+priv const DZ_OPEN_URL: u32 = 17
+priv const DZ_FOCUS: u32 = 18
+priv const DZ_QUIT: u32 = 19
+priv const DZ_CLOSE: u32 = 20
+priv const DZ_REOPEN: u32 = 21
+priv const DZ_MENU: u32 = 22
+priv const DZ_RESIZED: u32 = 23
+priv const DZ_DRAG_ENDED: u32 = 24
+priv const DZ_PANEL: u32 = 25
+
+priv const DZ_FIRST_MOUSE: u32 = 1
+priv const DZ_PRECISE: u32 = 2
+priv const DZ_MOMENTUM: u32 = 4
+priv const DZ_REPEAT: u32 = 8
+priv const DZ_CANCELLED: u32 = 16
+priv const DZ_COMPOSED: u32 = 32
+
+priv const DZ_CAP_ON: u32 = 1
+priv const DZ_CAP_UNDO: u32 = 2
+priv const DZ_CAP_REDO: u32 = 4
+priv const DZ_CAP_SELECTION: u32 = 8
+priv const DZ_CAP_EDITABLE: u32 = 16
+priv const DZ_CAP_TEXT: u32 = 32
+priv const DZ_CAP_TYPING: u32 = 64
+
+extern service ShellCommon {
+    fn os_atomic_add(amount: i64, ptr: u64) -> i64 = "OSAtomicAdd64";
+    fn os_atomic_cas(old: i64, new: i64, ptr: u64) -> u8 = "OSAtomicCompareAndSwap64";
+    fn calloc(n: u64, size: u64) -> u64 = "calloc";
+    fn malloc(n: u64) -> u64 = "malloc";
+    fn realloc(p: u64, size: u64) -> u64 = "realloc";
+    fn free(p: u64) = "free";
+    fn memcpy(dst: u64, src: u64, n: u64) -> u64 = "memcpy";
+    fn memcmp(a: u64, b: u64, n: u64) -> i32 = "memcmp";
+    fn memset(dst: u64, c: i32, n: u64) -> u64 = "memset";
+    fn strlen(s: u64) -> u64 = "strlen";
+    fn clock_gettime_nsec_np(clk: u32) -> u64 = "clock_gettime_nsec_np";
+    fn c_sleep(secs: u32) -> u32 = "sleep";
+
+    @c_symbol("NSApp")
+    fn nsapp_ptr() -> std.ffi.Ptr<u64>;
+
+    @objc_class("NSEvent")
+    fn nsevent_cls() -> mac.Cls;
+    @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")
+    fn other_event(cls: mac.Cls, kind: u64, move location: mac.NsPoint, flags: u64, ts: f64, window: u64, ctx: Option<mac.Obj>, subtype: i16, d1: i64, d2: i64) -> Option<mac.Obj>;
+    @objc("postEvent:atStart:")
+    fn post_event(app: mac.Obj, event: mac.Obj, start: bool);
+    fn ui_post_event(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event";
+}
+
+priv fn globals_key() -> mac.Sel needs { mac.Runtime } { mac.sel_static(std.ffi.cstr_static("dz.shell.globals")) }
+priv fn cell_named(name: std.ffi.CStr) -> mac.Sel needs { mac.Runtime } { mac.sel_static(name) }
+
+priv fn load_g(addr: u64) -> ShellGlobals needs { std.Unsafe } {
+    std.ffi.Ptr.from_raw<ShellGlobals>(addr).read()
+}
+priv fn store_g(addr: u64, move g: ShellGlobals) needs { std.Unsafe } {
+    std.ffi.MutPtr.from_raw<ShellGlobals>(addr).write(g)
+}
+priv fn read_u64(addr: u64) -> u64 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u64>(addr).read() }
+priv fn read_u32(addr: u64) -> u32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u32>(addr).read() }
+priv fn read_i32(addr: u64) -> i32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<i32>(addr).read() }
+priv fn read_f32(addr: u64) -> f32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<f32>(addr).read() }
+priv fn read_byte(addr: u64) -> u8 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u8>(addr).read() }
+priv fn write_u64(addr: u64, v: u64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(addr).write(v) }
+priv fn write_u32(addr: u64, v: u32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(addr).write(v) }
+priv fn write_i32(addr: u64, v: i32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<i32>(addr).write(v) }
+priv fn write_f32(addr: u64, v: f32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<f32>(addr).write(v) }
+priv fn write_f64(addr: u64, v: f64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<f64>(addr).write(v) }
+priv fn write_byte(addr: u64, v: u8) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u8>(addr).write(v) }
+
+/// The process's shell state, created on first use.
+priv fn globals() -> u64 needs { std.Unsafe, mac.Runtime, ShellCommon } {
+    let raw = mac.state_get(globals_key())
+    if raw != 0u64 { return raw }
+    mac.state_lock()
+    defer mac.state_unlock()
+    let again = mac.state_get(globals_key())
+    if again != 0u64 { return again }
+    let addr = ShellCommon.calloc(1, std.mem.size_of<ShellGlobals>())
+    store_g(addr, ShellGlobals {})
+    mac.state_set(globals_key(), addr)
+    addr
+}
+
+/// An 8-byte atomic cell kept in the shared state under `name`.
+priv fn atomic_cell(name: std.ffi.CStr) -> u64 needs { mac.Runtime, ShellCommon } {
+    let key = cell_named(name)
+    let raw = mac.state_get(key)
+    if raw != 0u64 { return raw }
+    mac.state_lock()
+    defer mac.state_unlock()
+    let again = mac.state_get(key)
+    if again != 0u64 { return again }
+    let cell = ShellCommon.calloc(1, 8)
+    mac.state_set(key, cell)
+    cell
+}
+
+priv fn atomic_load(cell: u64) -> i64 needs { ShellCommon } { ShellCommon.os_atomic_add(0, cell) }
+priv fn atomic_add(cell: u64, delta: i64) -> i64 needs { ShellCommon } { ShellCommon.os_atomic_add(delta, cell) }
+priv fn atomic_store(cell: u64, value: i64) needs { ShellCommon } {
+    let cur = ShellCommon.os_atomic_add(0, cell)
+    while cur != value {
+        if ShellCommon.os_atomic_cas(cur, value, cell) != 0u8 { break }
+        cur = ShellCommon.os_atomic_add(0, cell)
+    }
+}
+priv fn atomic_exchange(cell: u64, value: i64) -> i64 needs { ShellCommon } {
+    let cur = ShellCommon.os_atomic_add(0, cell)
+    while true {
+        if ShellCommon.os_atomic_cas(cur, value, cell) != 0u8 { return cur }
+        cur = ShellCommon.os_atomic_add(0, cell)
+    }
+    cur
+}
+
+priv fn woken_cell() -> u64 needs { mac.Runtime, ShellCommon } { atomic_cell(std.ffi.cstr_static("dz.shell.woken")) }
+priv fn file_written_cell() -> u64 needs { mac.Runtime, ShellCommon } { atomic_cell(std.ffi.cstr_static("dz.shell.file.written")) }
+priv fn file_gone_cell() -> u64 needs { mac.Runtime, ShellCommon } { atomic_cell(std.ffi.cstr_static("dz.shell.file.gone")) }
+priv fn active_cell() -> u64 needs { mac.Runtime, ShellCommon } { atomic_cell(std.ffi.cstr_static("dz.shell.active")) }
+
+priv fn ns_app() -> u64 needs { std.Unsafe, ShellCommon } {
+    ShellCommon.nsapp_ptr().read()
+}
+
+priv fn now_ns() -> u64 needs { std.Unsafe, mac.Runtime, ShellCommon } {
+    let g = load_g(globals())
+    if g.virtual_on != 0u64 { return g.virtual_ns }
+    ShellCommon.clock_gettime_nsec_np(8u32)
+}
+
+priv fn bytes_vec(ptr: u64, len: u64) -> Vec<u8> needs { std.Unsafe } {
+    let out = Vec.filled<u8>(len, 0u8)
+    let i: u64 = 0
+    while i < len { out[i] = read_byte(ptr + i); i += 1 }
+    out
+}
+
+priv fn string_of(ptr: u64, len: u64) -> mac.Obj needs { std.Unsafe, mac.Runtime, mac.Foundation } {
+    let bytes = bytes_vec(ptr, len)
+    mac.nsstring_bytes(bytes) ?? mac.nsstring_str("") ?? mac.obj_from(0)
+}
+
+priv fn text_array() -> mac.Obj needs { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon } {
+    let addr = globals()
+    let g = load_g(addr)
+    if g.texts != 0u64 { return mac.obj_from(g.texts) }
+    let arr = mac.nsarray_new()
+    let g2 = load_g(addr)
+    g2.texts = mac.obj_raw(arr)
+    store_g(addr, g2)
+    arr
+}
+
+priv fn text_keep(data: mac.Obj) -> u32 needs { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon } {
+    let arr = text_array()
+    mac.nsarray_add(arr, data)
+    mac.release_obj(data)
+    mac.nsarray_count(arr).to_u32()
+}
+
+priv fn text_at(id: u32) -> mac.Obj needs { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon } {
+    let g = load_g(globals())
+    if id == 0u32 || id.to_u64() > mac.nsarray_count(mac.obj_from(g.texts)) { return mac.obj_from(0) }
+    mac.nsarray_at(mac.obj_from(g.texts), id.to_u64() - 1)
+}
+
+priv fn text_clear() needs { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon } {
+    let g = load_g(globals())
+    if g.texts != 0u64 { mac.nsarray_clear(mac.obj_from(g.texts)) }
+}
+
+/// Joins strings with NUL bytes into NSData (+1).
+priv fn join_nsstrings(parts: mac.Obj) -> mac.Obj needs { mac.Runtime, mac.Foundation } {
+    let bytes = std.bytes.Bytes.new()
+    let count = mac.nsarray_count(parts)
+    let i: u64 = 0
+    while i < count {
+        if i > 0u64 { bytes.push_byte(0) }
+        let one = mac.nsarray_at(parts, i)
+        bytes.push_bytes(mac.nsstring_utf8_bytes(one))
+        i += 1
+    }
+    mac.nsdata_from_bytes(bytes.view_of())
+}
+
+priv fn copy_out(data: mac.Obj, out: u64, cap: u64) -> u64 needs { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon } {
+    if mac.obj_is_nil(data) { return 0 }
+    let len = mac.Foundation.data_length(data)
+    if len <= cap {
+        let ptr = mac.Foundation.data_bytes_ptr(data)
+        let _ = ShellCommon.memcpy(out, ptr, len)
+    }
+    len
+}
+
+priv fn note_add(ev: NativeEvent) needs { std.Unsafe, mac.Runtime, ShellCommon } {
+    let addr = globals()
+    let g = load_g(addr)
+    let notes = g.notes
+    if notes == 0u64 {
+        let made = ShellCommon.malloc(NOTES_MAX * EVENT_BYTES)
+        let g2 = load_g(addr)
+        g2.notes = made
+        store_g(addr, g2)
+        let mut_ev = ev
+        mut_ev.t_ns = now_ns()
+        std.ffi.MutPtr.from_raw<NativeEvent>(made).write(mut_ev)
+        let g3 = load_g(addr)
+        g3.note_count = 1
+        store_g(addr, g3)
+        return
+    }
+    if g.note_count > 0u64 && ev.kind == 3u32 {
+        let last = std.ffi.Ptr.from_raw<NativeEvent>(notes + (g.note_count - 1u64) * EVENT_BYTES).read()
+        if last.kind == 3u32 && last.x == ev.x && last.y == ev.y { return }
+    }
+    if g.note_count < NOTES_MAX {
+        let e = ev
+        e.t_ns = now_ns()
+        std.ffi.MutPtr.from_raw<NativeEvent>(notes + g.note_count * EVENT_BYTES).write(e)
+        g.note_count += 1
+        store_g(addr, g)
+    }
+}
+
+priv fn note_later(ev: NativeEvent) needs { std.Unsafe, mac.Runtime, ShellCommon } {
+    note_add(ev)
+    wake()
+}
+
+priv fn wake() needs { std.Unsafe, mac.Runtime, ShellCommon } {
+    let cell = woken_cell()
+    if atomic_exchange(cell, 1) != 0 { return }
+    let app = ns_app()
+    if app == 0u64 { return }
+    let pool = mac.pool_push()
+    defer mac.pool_pop(pool)
+    let ev = ShellCommon.other_event(
+        ShellCommon.nsevent_cls(), 15, mac.NsPoint { x: 0.0, y: 0.0 }, 0, 0.0, 0, .None, 0, 0, 0,
+    )
+    if ev is .Some(e) { ShellCommon.post_event(mac.obj_from(app), e, false) }
+}
+
+/// A `NativeEvent` with only the common fields set.
+priv fn native_event(kind: u32, phase: u32, mods: u32, flags: u32, x: f32, y: f32, dx: f32, dy: f32, key: i32, code: i32, clicks: i32, text: u32) -> NativeEvent {
+    NativeEvent { kind, phase, mods, flags, x, y, dx, dy, key, code, clicks, text, t_ns: 0 }
+}
+
+priv const UI_KEY: u64 = 7
+
+priv fn push_key(mods: u32, ch: i32, code: i32) needs { std.Unsafe, mac.Runtime, ShellCommon } {
+    let g = load_g(globals())
+    let _ = ShellCommon.ui_post_event(g.host, UI_KEY, mods.to_u64(), ch.to_i64(), code.to_i64())
+}

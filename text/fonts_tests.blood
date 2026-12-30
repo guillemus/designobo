@@ -1,0 +1,193 @@
+namespace text
+
+priv fn face_say(kind: str, info: FontInfo) -> str {
+    let said = std.text.Builder.from_str("$kind\t${info.family}\t${info.index} ${info.weight} ")
+    said.push_str("${if info.italic { "1" } else { "0" }} ${if info.variable { "1" } else { "0" }} ${info.width}")
+    for value in info.wght { say_f32(mut said, value) }
+    said.finish()
+}
+
+test "font files say of themselves what they do" {
+    provide { std.sys.Host, TextLib } {
+        let said: Vec<str> = []
+        let written = std.sys.Fs.read_text("text/testdata/faces.txt")?.trim()
+        for line in written.split("\n") {
+            if !line.starts_with("file\t") { continue }
+
+            let path = line.split("\t")[1].clone()
+            let bytes = std.sys.Fs.read_regular_bounded(path, 1 << 28)?
+            said.push(line.clone())
+            if font_file_info(bytes.view_of()) is .Some(info) { said.push(face_say("first", info)) }
+            let infos = font_faces(bytes.view_of())
+            for info in infos { said.push(face_say("face", info)) }
+            for info in infos {
+                let alone = collection_font(bytes.view_of(), info.index.to_u64()) ?? []
+                let hashed = std.text.Builder.from_str("alone\t${info.index}\t${alone.len()}\t")
+                hashed.push_hex(std.hash.fnv1a(alone), 0, .Lower)
+                said.push(hashed.finish())
+            }
+        }
+        std.test.assert_eq_str("faces", std.text.join(said, "\n"), written)
+    }
+}
+
+/// A .ttc of font files, each with its tables where they are in the collection.
+priv fn collection_of(fonts: [std.bytes.Bytes]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes("ttcf")
+    for word in [0x10000u32, fonts.len().to_u32()] { out.push_u32_be(word) }
+    for _ in 0..fonts.len() { out.push_u32_be(0) }
+
+    for i in 0..fonts.len() {
+        let bytes: [u8] = fonts[i].view_of()
+        let start = out.len()
+        out.put_u32_be(12 + i * 4, start.to_u32())
+        out.push_bytes(bytes)
+        let table_count = bytes[4].to_u64() << 8 | bytes[5].to_u64()
+        for table in 0..table_count {
+            let at = 12 + table * 16 + 8
+            out.put_u32_be(start + at, std.bytes.load_u32_be(bytes, at) + start.to_u32())
+        }
+        while out.len() & 3 != 0 { out.push(0) }
+    }
+    out
+}
+
+test "a font of a collection stands alone" {
+    provide { std.sys.Host, TextLib } {
+        let host = test_host()?
+        let collection = collection_of(host.files[0..4])
+        assert font_faces(collection).len() == 4
+        for i in 0u64..4 {
+            let alone = collection_font(collection, i).get()?
+            let info = font_file_info(alone).get()?
+            assert Option.Some(info) == font_file_info(host.files[i].view_of())
+        }
+        assert collection_font(collection, 4) is .None
+        assert collection_font(host.files[0].view_of(), 0) is .None
+    }
+}
+
+/// A text laid out as glyphs and lines are written, with whether it waits for a font.
+priv fn laid_say(mut t: Text, text: str, font: u64) -> str needs { TextLib } {
+    let said = std.text.Builder.new()
+    let info = TextInfo { text: text.clone(), font: font.to_u16() }
+    answers_say(mut t, Replay { info, widths: [200.0] }, mut said)
+    said.finish()
+}
+
+test "a maker lays out as the owner of the fonts, or says it can't" {
+    provide { std.sys.Host, TextLib } {
+        let host = test_host()?
+        let t = Text {}
+        let inter = font_intern(mut t.fonts, "Inter", 400, false)
+        let early = text_for_maker(t)
+        let _ = host_poll(mut t.fonts, mut host)
+        let text = "Fast fjord 🎉, laid out twice"
+        let _ = laid_say(mut t, text, inter)
+        let _ = host_poll(mut t.fonts, mut host)
+        let owned = laid_say(mut t, text, inter)
+
+        let maker = text_for_maker(t)
+        std.test.assert_eq_str("the same", laid_say(mut maker, text, inter), owned)
+        assert !maker.fonts.needs_main && !maker.pending
+
+        // Scripts nobody has asked a font for yet.
+        let _ = laid_say(mut maker, "العربية", inter)
+        assert maker.fonts.needs_main && maker.fonts.style_requests.len() == 0
+
+        // One made before the fonts came waits for them.
+        let _ = laid_say(mut early, text, inter)
+        assert early.pending || early.fonts.needs_main
+        assert early.fonts.known != t.fonts.known
+
+        text_free(mut maker)
+        text_free(mut early)
+        text_free(mut t)
+    }
+}
+
+test "the face of a style, for another renderer" {
+    provide { std.sys.Host, TextLib } {
+        let host = test_host()?
+        let fonts = FontStore {}
+        let funnel = font_intern(mut fonts, "Funnel Display", 900, false)
+        assert font_face_of(mut fonts, funnel) == .Loading
+        let _ = host_poll(mut fonts, mut host)
+
+        // Its heaviest is 800.
+        let face = FontFace { file: FONT_FUNNEL.to_u64(), wght: 800.0 }
+        assert font_face_of(mut fonts, funnel) == .Ready(face)
+        assert font_file_bytes(fonts, face.file) == host.files[3].view_of().to_vec()
+        fonts_free(mut fonts)
+    }
+}
+
+test "the run under a point" {
+    provide { std.sys.Host, TextLib } {
+        let host = test_host()?
+        let t = Text {}
+        let font = font_intern(mut t.fonts, "Inter", 400, false).to_u16()
+        let _ = host_poll(mut t.fonts, mut host)
+        let info = TextInfo {
+            text: "one two",
+            font,
+            spans: [Span { start: 0, end: 4, font, size: 16.0 }, Span { start: 4, end: 7, font, size: 16.0 }],
+            indent_px: 10.0,
+            indent_pct: 0.1,
+        }
+        assert first_line_indent(info, 200.0) == 30.0
+
+        let out = TextOutput {}
+        let laid = layout_text(mut t, info, 200.0, true, mut out)
+        let line = out.lines[0]
+        // The space has no glyph.
+        let second = out.glyphs[3].x
+        assert text_run_at(out, laid, 29.0, line.h / 2.0) is .None
+        assert text_run_at(out, laid, 31.0, line.h / 2.0) == .Some(0)
+        assert text_run_at(out, laid, second + 1.0, line.h / 2.0) == .Some(1)
+        assert text_run_at(out, laid, line.x + line.w + 1.0, line.h / 2.0) is .None
+        assert text_run_at(out, laid, 31.0, line.h + 1.0) is .None
+
+        let strikes = run_strikes(info, out, laid, 1)
+        assert strikes.len() == 1
+        assert strikes[0] == RunStrike { x: second, y: line.baseline - 5.12, w: line.x + line.w - second, thickness: 1.28 }
+        // Its underline ends before the space between the runs.
+        info.spans[0].decoration.lines = design.DecorationLines { bits: 1 }
+        let underlined = TextOutput {}
+        let laid_again = layout_text(mut t, info, 200.0, true, mut underlined)
+        let struck = run_strikes(info, underlined, laid_again, 0)
+        assert struck.len() == 1 && struck[0].x == 30.0 && struck[0].x + struck[0].w <= second
+        let line_under = underlined.decorations[0]
+        std.test.assert_eq("its width", struck[0].w, line_under.x + line_under.w - 30.0)
+        text_free(mut t)
+    }
+}
+
+test "makers shape at the same time with the same faces" {
+    provide { std.sys.Host, TextLib, std.tasks.PoolTasks } {
+        let host = test_host()?
+        let t = Text {}
+        let inter = font_intern(mut t.fonts, "Inter", 650, false)
+        let sentence = "AVATAR fjord ffi 0123, הזמנה 🎉 and an office of Türkçe words; "
+        while true {
+            let _ = laid_say(mut t, sentence, inter)
+            if !host_poll(mut t.fonts, mut host) { break }
+        }
+        let texts: Vec<str> = []
+        for i in 0u64..300 { texts.push("$i $sentence") }
+        let wanted: Vec<str> = []
+        for text in texts { wanted.push(laid_say(mut t, text, inter)) }
+
+        let makers = [0u64, 1, 2, 3, 4, 5, 6, 7]
+        let same = std.tasks.par_map(makers, { _ =>
+            let maker = text_for_maker(t)
+            let matching: u64 = 0
+            for i in 0..texts.len() { if laid_say(mut maker, texts[i], inter) == wanted[i] { matching += 1 } }
+            text_free(mut maker)
+            matching
+        })
+        for matching in same { assert matching == texts.len() }
+        text_free(mut t)
+    }
+}

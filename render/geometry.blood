@@ -1,0 +1,162 @@
+namespace render
+
+@derive(Copy, Eq, Show)
+pub struct Rect {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+}
+
+/// Both, where either may be empty.
+pub fn rect_join(a: Rect, b: Rect) -> Rect { if a.w <= 0.0 && a.h <= 0.0 { b } else { rect_union(a, b) } }
+
+pub fn rect_union(a: Rect, b: Rect) -> Rect {
+    if b.w <= 0.0 && b.h <= 0.0 { return a }
+
+    let x0 = a.x.min(b.x)
+    let y0 = a.y.min(b.y)
+    Rect { x: x0, y: y0, w: (a.x + a.w).max(b.x + b.w) - x0, h: (a.y + a.h).max(b.y + b.h) - y0 }
+}
+
+@inline
+pub fn rect_inside(a: Rect, outer: Rect) -> bool {
+    a.x >= outer.x - 0.01
+        && a.y >= outer.y - 0.01
+        && a.x + a.w <= outer.x + outer.w + 0.01
+        && a.y + a.h <= outer.y + outer.h + 0.01
+}
+
+@inline
+pub fn rect_expand(rect: Rect, by: f32) -> Rect {
+    Rect { x: rect.x - by, y: rect.y - by, w: rect.w + 2.0 * by, h: rect.h + 2.0 * by }
+}
+
+/// Grows it by left, top, right, bottom.
+pub fn rect_grow(rect: Rect, by: [f32; 4]) -> Rect {
+    Rect { x: rect.x - by[0], y: rect.y - by[1], w: rect.w + by[0] + by[2], h: rect.h + by[1] + by[3] }
+}
+
+@inline
+pub fn rect_contains(rect: Rect, x: f32, y: f32) -> bool {
+    x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h
+}
+
+@inline
+pub fn rect_overlaps(a: Rect, b: Rect) -> bool {
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+pub fn rect_intersect(a: Rect, b: Rect) -> Rect {
+    let x0 = a.x.max(b.x)
+    let y0 = a.y.max(b.y)
+    let x1 = (a.x + a.w).min(b.x + b.w)
+    let y1 = (a.y + a.h).min(b.y + b.h)
+    Rect { x: x0, y: y0, w: (x1 - x0).max(0.0), h: (y1 - y0).max(0.0) }
+}
+
+/// A box without its inset: top, right, bottom, left.
+pub fn inset_rect(box: Rect, inset: [f32; 4]) -> Rect {
+    Rect { x: box.x + inset[3], y: box.y + inset[0], w: box.w - inset[1] - inset[3], h: box.h - inset[0] - inset[2] }
+}
+
+pub fn rect_corners(r: Rect) -> [text.Point; 4] {
+    [
+        text.Point { x: r.x, y: r.y },
+        text.Point { x: r.x + r.w, y: r.y },
+        text.Point { x: r.x + r.w, y: r.y + r.h },
+        text.Point { x: r.x, y: r.y + r.h },
+    ]
+}
+
+/// out = (offset_x, offset_y) + [scale xy; yx scale_y] in: for one frame, frame units to device px.
+/// Only node transforms scale the axes apart (scaleX) or mix them (rotate, skew); sizes that are not
+/// along an axis (radii, strokes, font size) take scale on a plain transform (xform_plain).
+@derive(Copy, Eq, Show)
+pub struct Xform {
+    pub offset_x: f32 = 0.0
+    pub offset_y: f32 = 0.0
+    pub scale: f32 = 1.0
+    pub scale_y: f32 = 1.0
+    pub xy: f32 = 0.0
+    pub yx: f32 = 0.0
+}
+
+/// Axis-aligned without mirroring: rects stay rects.
+@inline
+pub fn xform_plain(t: Xform) -> bool { t.xy == 0.0 && t.yx == 0.0 && t.scale > 0.0 && t.scale_y > 0.0 }
+
+@inline
+pub fn xform_point(t: Xform, x: f32, y: f32) -> text.Point {
+    text.Point { x: t.offset_x + x * t.scale + y * t.xy, y: t.offset_y + x * t.yx + y * t.scale_y }
+}
+
+/// The bounding box of r mapped by t.
+pub fn xform_rect(t: Xform, r: Rect) -> Rect {
+    if xform_plain(t) {
+        return Rect {
+            x: t.offset_x + r.x * t.scale,
+            y: t.offset_y + r.y * t.scale_y,
+            w: r.w * t.scale,
+            h: r.h * t.scale_y,
+        }
+    }
+
+    let lo = xform_point(t, r.x, r.y)
+    let hi = lo
+    for corner in rect_corners(r) {
+        let mapped = xform_point(t, corner.x, corner.y)
+        lo = text.Point { x: lo.x.min(mapped.x), y: lo.y.min(mapped.y) }
+        hi = text.Point { x: hi.x.max(mapped.x), y: hi.y.max(mapped.y) }
+    }
+    Rect { x: lo.x, y: lo.y, w: hi.x - lo.x, h: hi.y - lo.y }
+}
+
+/// b, then a.
+@inline
+pub fn xform_mul(a: Xform, b: Xform) -> Xform {
+    Xform {
+        offset_x: a.offset_x + b.offset_x * a.scale + b.offset_y * a.xy,
+        offset_y: a.offset_y + b.offset_x * a.yx + b.offset_y * a.scale_y,
+        scale: a.scale * b.scale + a.xy * b.yx,
+        xy: a.scale * b.xy + a.xy * b.scale_y,
+        yx: a.yx * b.scale + a.scale_y * b.yx,
+        scale_y: a.yx * b.xy + a.scale_y * b.scale_y,
+    }
+}
+
+pub fn xform_inverse(t: Xform) -> Option<Xform> {
+    let det = t.scale * t.scale_y - t.xy * t.yx
+    if det.abs() < 1e-12 { return .None }
+
+    let inv = Xform { scale: t.scale_y / det, xy: -t.xy / det, yx: -t.yx / det, scale_y: t.scale / det }
+    inv.offset_x = -(inv.scale * t.offset_x + inv.xy * t.offset_y)
+    inv.offset_y = -(inv.yx * t.offset_x + inv.scale_y * t.offset_y)
+    .Some(inv)
+}
+
+/// The linear part of a transform, column-major, as instances carry it.
+pub const MAT2_IDENTITY: [f32; 4] = [1.0, 0.0, 0.0, 1.0]
+
+/// Splits a transform that is not plain into a draw space: a rotation (or skew) instances apply on the
+/// GPU, and a plain transform with one scale into that space. Drawing then works as on a plain
+/// transform, with radii, strokes and text at their usual size. With stretch, axes scaled apart go to
+/// the GPU too, so that text, which takes one scale, stretches with them.
+pub fn xform_split(t: Xform, stretch: bool) -> (Xform, [f32; 4]) {
+    let uniform = (t.scale - t.scale_y).abs() < 1e-6 * t.scale.abs()
+    if xform_plain(t) && (uniform || !stretch) { return (t, MAT2_IDENTITY) }
+
+    let scale = (t.scale * t.scale_y - t.xy * t.yx).abs().sqrt()
+    if scale < 1e-6 { return (Xform { scale: 0.0, scale_y: 0.0 }, MAT2_IDENTITY) }
+
+    let m = [t.scale / scale, t.yx / scale, t.xy / scale, t.scale_y / scale]
+    let inverse = xform_inverse(mat2_xform(m)) ?? Xform { scale: 0.0, scale_y: 0.0 }
+    let offset = xform_point(inverse, t.offset_x, t.offset_y)
+    (Xform { offset_x: offset.x, offset_y: offset.y, scale, scale_y: scale }, m)
+}
+
+@inline
+pub fn mat2_xform(m: [f32; 4]) -> Xform { Xform { scale: m[0], yx: m[1], xy: m[2], scale_y: m[3] } }
+
+@inline
+pub fn xform_mat2(t: Xform) -> [f32; 4] { [t.scale, t.yx, t.xy, t.scale_y] }

@@ -1,26 +1,19 @@
 #!/usr/bin/env nu
 # Compares the renderer with Chrome on the CSS fixtures: `mise run test:css [prefix...] [-update] [-keep]`.
 # Chrome draws what changed while css-test builds, then css-test draws them all in a few parts.
-use ../../tools/lib.nu [repo collections run-together checkout-lock take-locks with-gpu-slot-for]
+use ../../tools/lib.nu [repo run-together checkout-lock take-locks with-gpu-slot-for]
 
 const script = path self
-const link = "-extra-linker-flags:-Wl,-no_warn_duplicate_libraries"
 # How many Chromes, and how many css-tests, draw at once. Each waits for a GPU slot first.
 const parts = 4
-# As long as generated.mjs gives each.
 const limit = 20min
+
+def css-test [] { "./build/css-test" }
 
 def build [] {
     cd $repo
-    ^tools/build.nu build/css-test tests/css ...(collections) -o:speed -use-separate-modules $link | complete
-}
-
-# Only builds css-test, for generated.mjs.
-def "main build" [] {
-    let built = build
-    print --no-newline $built.stdout
-    print --no-newline --stderr $built.stderr
-    exit $built.exit_code
+    mkdir ((css-test) | path dirname)
+    ^blood build css.main --release -o (css-test) | complete
 }
 
 def --wrapped main [...args: string] {
@@ -37,7 +30,7 @@ def --wrapped main [...args: string] {
     # -update writes one baseline.json, so one process draws them all.
     let drawing = if "-update" in $args { [""] } else { $shards }
     let failed = run-together ($drawing | each {|shard|
-        {name: $"css-test ($shard)", run: {|| with-gpu-slot-for $limit ./build/css-test ...$args $shard }}
+        {name: $"css-test ($shard)", run: {|| with-gpu-slot-for $limit (css-test) ...$args $shard }}
     })
     if $failed > 0 { exit 1 }
 }

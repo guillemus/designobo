@@ -1,0 +1,567 @@
+namespace render
+
+// Walks a frame's nodes in paint order and draws each into the painter's batch, under the clips, opacity
+// and layers of the ones around it.
+
+/// How draw_frame draws a frame, or a part of it.
+@derive(Copy)
+pub struct FrameDraw {
+    /// Draws the nodes in first..last, a subtree or one node; without last, to the end.
+    pub first: u64 = 0
+    pub last: Option<u64> = .None
+    pub opacity: f32 = 1.0
+    /// Confine the frame to a device rect, as the app's cards draw it.
+    pub clip: [f32; 4] = gfx.NO_CLIP
+    pub radii: [f32; 4] = [0.0; 4]
+    pub clip_xform: [f32; 4] = MAT2_IDENTITY
+    /// Layers start here.
+    pub depth: u64 = 0
+    /// first is a warped node drawn into its layer (draw_warped), which draws its warp, opacity, blend mode
+    /// and backdrop.
+    pub flat: bool = false
+}
+
+/// Paints in the frame's paint order (paint_order), where a subtree is as many positions long.
+pub fn draw_frame(mut p: Painter, frame: Frame, transform: Xform, view: Rect, how: FrameDraw) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let stack: Vec<ClipFrame> = []
+    let clip = ClipFrame { clip: how.clip, radii: how.radii, clip_xform: how.clip_xform, opacity: how.opacity, depth: how.depth, view }
+    let cull = view
+    let density = p.density()
+
+    let position = paint_index(frame, how.first)
+    let stop = frame.nodes.len()
+    if how.last is .Some(last) {
+        stop = position + (if last == frame.nodes[how.first].end { paint_span(frame, how.first) } else { last - how.first })
+    }
+
+    // What the baked base holds is not drawn again, only walked for its clips.
+    let base_end: u64 = 0
+    if p.bakes.baked is .Some(baked) { if how.first == 0 { base_end = base_push(mut p, frame, transform, baked) } }
+    if p.bakes.baking is .Some(baking) { if p.bakes.list[baking].base_only { stop = std.num.min(stop, p.bakes.list[baking].base_end) } }
+
+    while position < stop {
+        while stack.len() > 0 && position >= clip.end {
+            let parent = stack.pop() ?? clip
+            end_subtree(mut p, frame, transform, clip, parent)
+            clip = parent
+            cull = rect_intersect(clip.view, clip_device_rect(clip))
+        }
+
+        let idx = paint_node(frame, position)
+        let node = frame.nodes[idx]
+        let span = paint_span(frame, idx)
+        let is_first = idx == how.first
+
+        if clip.owner is .Some(owner) {
+            if !is_first && node.parent != owner {
+                stack.push(clip)
+                clip = escape_clip(frame, transform, idx, clip, position + span, density)
+                cull = rect_intersect(clip.view, clip_device_rect(clip))
+            }
+        }
+
+        // A fixed node escapes the clips between it and its containing block.
+        if !is_first && node.fixed && clip.owner != .Some(node.anchor) {
+            if anchor_clip(stack, node.anchor) is .Some(held) {
+                stack.push(clip)
+                clip = ClipFrame {
+                    end: position + span
+                    clip: held.clip
+                    radii: held.radii
+                    radii_y: held.radii_y
+                    clip_xform: held.clip_xform
+                    outer: held.outer
+                    stroke: .None
+                    layer: 0
+                    ..clip
+                }
+                cull = rect_intersect(clip.view, clip_device_rect(clip))
+            }
+        }
+
+        p.stats.nodes_visited += 1
+        let flat_root = how.flat && is_first
+        // A warped node's bounds are where it lands; its layer draws it flat.
+        let bounds = xform_rect(transform, node.bounds)
+        let opacity = clip.opacity * node.opacity
+        if flat_root {
+            if node.warp is .Some(warp) { bounds = xform_rect(transform, frame.warps[warp].flat_bounds) }
+            opacity = clip.opacity
+        }
+
+        let too_small = bounds.w < 0.25 && bounds.h < 0.25
+        let invisible = opacity <= 0.002 || node.cut
+        let in_base = position < base_end
+        if !rect_overlaps(bounds, cull) || too_small || invisible || (in_base && node.effect.is_some()) {
+            position += span
+            continue
+        }
+
+        if node.warp is .Some(warp) {
+            if !flat_root {
+                if !frame.warps[warp].hidden { draw_warped(mut p, frame, idx, frame.warps[warp], transform, cull, clip, opacity) }
+                position += span
+                continue
+            }
+        }
+
+        let look = look_of(node)
+        if p.playing is .Some(video) { look.playing = node.id == video.node }
+        let has_children = node.end > idx + 1
+        if node.effect is .Some(at) {
+            let effect = frame.effects[at]
+            if effect.backdrop.len() > 0 && !flat_root {
+                let _ = node_space(mut p, transform, node.xform, node.kind, clip)
+                draw_backdrop(mut p, frame, idx, effect, transform, clip, opacity)
+            }
+            if effect.filters.len() > 0 {
+                if baked_blur(p, idx, .Filter) is .Some(blur) {
+                    let _ = node_space(mut p, transform, node.xform, node.kind, clip)
+                    baked_push(mut p, frame, look, effect, transform, blur, opacity, clip)
+                    position += span
+                    continue
+                }
+            }
+        }
+
+        let (local, rotation) = node_space(mut p, transform, node.xform, node.kind, clip)
+        let box = node_rect(local, node.kind, node.box, density)
+        let node_cull = rotated_cull(cull, rotation)
+        let late_stroke = has_children && node.kind == .Box && node.late_stroke
+        let part: BoxPart = if late_stroke { .Fill } else { .All }
+
+        let layer: u32 = 0
+        let layer_rect = [0.0f32; 4]
+        let layer_fade = opacity
+        let own_opacity = node.opacity < 0.999 && !flat_root
+        let wants_layer = has_children && own_opacity && !group_flat(frame, idx)
+        let own_clip = clip
+        let layered = false
+        let reach = [0.0f32; 4]
+        let shaped = false
+        if node.effect is .Some(at) {
+            let effect = frame.effects[at]
+            layered = effect_layered(effect, !flat_root) && !filter_inline(look, effect)
+            reach = scaled(effect_reach(effect), local.scale)
+            shaped = effect.mask.is_some() || effect.clip.is_some()
+        }
+        if wants_layer || layered {
+            // What paints into cull comes from as far on the other side.
+            layer_rect = rect_whole_px(rect_intersect(bounds, rect_grow(cull, [reach[2], reach[3], reach[0], reach[1]])))
+            if layer_rect[2] > 0.0 && layer_rect[3] > 0.0 {
+                layer = gfx.layer_texture(mut p.gpu, clip.depth, layer_rect[2].to_u64(), layer_rect[3].to_u64())
+            }
+            if layer != 0 {
+                p.batch.reach = highest(reach)
+                gfx.batch_layer(mut p.batch, clip.depth.to_i32() + 1, gfx.LayerOptions { rect: layer_rect })
+                p.batch.reach = 0.0
+                opacity = 1.0
+            }
+
+            own_clip.filtered = layer != 0 && !is_zero(reach) && !shaped
+            if own_clip.filtered {
+                own_clip = unclipped(own_clip)
+                own_clip.view = array_rect(layer_rect)
+                let _ = node_space(mut p, transform, node.xform, node.kind, own_clip)
+                node_cull = rotated_cull(own_clip.view, rotation)
+            }
+        }
+
+        p.free_depth = clip.depth + (if layer != 0 { 1u64 } else { 0u64 })
+        let covered = in_base || (has_children && opacity >= 1.0 && covering_child(frame, idx, density).is_some())
+        if !covered && has_children && opacity >= 1.0 && layer == 0 && node.effect is .None {
+            covered = hidden_in_view(frame, idx, transform, rect_intersect(bounds, cull), density)
+        }
+        let draw = BoxDraw { clip: own_clip, opacity, scale: local.scale, part }
+        if !covered && node.table != .Row {
+            if node.fills_clipped && node.kind == .Box && node.fill_kind != .None {
+                draw_clipped_fill(mut p, frame, idx, look, local, box, draw, node_cull, rotation)
+            } else {
+                draw_node(mut p, frame, idx, look, local, box, draw, node_cull)
+            }
+        }
+        let late_outline = node.outline_width > 0.0 && has_children && node.kind == .Box
+        if node.outline_width > 0.0 && !late_outline { draw_outline(mut p, frame, look, box, draw) }
+        if node.effect is .Some(at) {
+            if frame.effects[at].text_clip {
+                let shown = if own_clip.filtered { own_clip.view } else { cull }
+                draw_text_clip(mut p, frame, look, idx + 1, node.end, 0, transform, own_clip, opacity, rect_intersect(bounds, shown))
+            }
+        }
+        if node.text is .Some(block) {
+            if frame.texts[block].info.boxes.len() > 0 && local.scale > 0.0 { draw_inline_clips(mut p, frame, idx, transform, own_clip, opacity, cull) }
+        }
+
+        let inner = ClipFrame { owner: .Some(idx), flat: flat_root, layer, stroke: .None, ..own_clip }
+        if layer != 0 {
+            inner.depth += 1
+            inner.layer_rect = layer_rect
+            inner.layer_fade = layer_fade
+        }
+        if !has_children {
+            if layer != 0 {
+                pass_close(mut p)
+                effect_composite(mut p, frame, transform, inner, clip)
+            }
+            position += 1
+            continue
+        }
+
+        stack.push(clip)
+        inner.end = position + span
+        inner.opacity = opacity
+        if late_stroke || late_outline { inner.stroke = .Some(idx) }
+        if node.clip { inner = node_clip(node, local, box, rotation, inner, own_clip) }
+        cull = rect_intersect(inner.view, clip_device_rect(inner))
+        if node.table == .Table { paint_rows(mut p, frame, idx, local, inner, cull, density) }
+        clip = inner
+        position += 1
+    }
+
+    while stack.len() > 0 {
+        let parent = stack.pop() ?? clip
+        end_subtree(mut p, frame, transform, clip, parent)
+        clip = parent
+    }
+    p.batch.space = gfx.DEVICE_SPACE
+}
+
+/// Sets the batch's space for drawing a node with this xform under a clip, and gives the node's plain
+/// transform in that space, and the space's rotation.
+priv fn node_space(mut p: Painter, transform: Xform, xform: Xform, kind: NodeKind, clip: ClipFrame) -> (Xform, [f32; 4]) {
+    let (local, rotation) = xform_split(xform_mul(transform, xform), kind == .Text)
+    p.batch.space = gfx.Space { xform: rotation, clip_xform: clip.clip_xform, outer: clip.outer }
+    (local, rotation)
+}
+
+/// A device rect in a rotated space.
+@inline
+priv fn rotated_cull(cull: Rect, rotation: [f32; 4]) -> Rect {
+    if rotation == MAT2_IDENTITY { cull } else { xform_rect(mat2_xform(mat2_inverse(rotation)), cull) }
+}
+
+/// `next` narrowed to the padding box of a node that clips.
+priv fn node_clip(node: Node, local: Xform, box: Rect, rotation: [f32; 4], next: ClipFrame, parent: ClipFrame) -> ClipFrame {
+    let inset = scaled(stroke_inset(node), local.scale)
+    let (radii, radii_y) = inset_radii(scaled(node.radius, local.scale), scaled(node.radius_y, local.scale), inset)
+    let inner = inset_rect(box, inset)
+    clip_open_axis(node.clip_axis, mut inner, mut radii, mut radii_y)
+    clip_to(next, parent, inner, radii, radii_y, rotation)
+}
+
+/// Draws a table's rows before its cells, as CSS does, so a cell spanning into a row (rowspan) is not
+/// covered by that row's background. A row's own visit then skips it.
+priv fn paint_rows(mut p: Painter, frame: Frame, table: u64, transform: Xform, clip: ClipFrame, cull: Rect, density: f32) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let end = frame.nodes[table].end
+    let row = table + 1
+    while row < end {
+        let node = frame.nodes[row]
+        let idx = row
+        row = node.end
+        if node.table == .Caption || !rect_overlaps(xform_rect(transform, node.bounds), cull) { continue }
+
+        let draw = BoxDraw { clip, opacity: clip.opacity * node.opacity, scale: transform.scale }
+        draw_node(mut p, frame, idx, look_of(node), transform, node_rect(transform, node.kind, node.box, density), draw, cull)
+    }
+
+    // A transparent cell spanning rows shows its first row's background over all of its rows.
+    row = table + 1
+    while row < end {
+        let node = frame.nodes[row]
+        let idx = row
+        row = node.end
+        if node.table == .Caption || node.fill_kind == .None { continue }
+
+        let bare = look_borderless(look_of(node))
+        let draw = BoxDraw { clip, opacity: clip.opacity * node.opacity, scale: transform.scale }
+        let cell = idx + 1
+        while cell < node.end {
+            let spanning = frame.nodes[cell]
+            cell = spanning.end
+            let .Some(grid) = spanning.grid else { continue }
+            if spanning.fill_kind != .None || frame.grids[grid].cell[3] <= 1 { continue }
+
+            draw_node(mut p, frame, idx, bare, transform, node_rect(transform, spanning.kind, spanning.box, density), draw, cull)
+        }
+    }
+}
+
+/// The clip state inside a fixed node's containing block, among the ones around.
+priv fn anchor_clip(stack: Vec<ClipFrame>, anchor: u64) -> Option<ClipFrame> {
+    for back in 0..stack.len() {
+        let held = stack[stack.len() - 1 - back]
+        if held.owner == .Some(anchor) { return .Some(held) }
+    }
+    .None
+}
+
+/// The clip state for a node that paints apart from its parent: the parent's clips and the ones up to the
+/// node whose clips are in effect.
+priv fn escape_clip(frame: Frame, transform: Xform, idx: u64, parent: ClipFrame, end: u64, density: f32) -> ClipFrame {
+    let escape = ClipFrame { end, owner: .Some(frame.nodes[idx].parent), stroke: .None, layer: 0, ..parent }
+    let chain: Vec<u64> = []
+    let above = frame.nodes[idx].parent
+    while parent.owner != .Some(above) {
+        chain.push(above)
+        if above == 0 { break }
+        above = frame.nodes[above].parent
+    }
+
+    for back in 0..chain.len() {
+        let node = frame.nodes[chain[chain.len() - 1 - back]]
+        if !node.clip { continue }
+
+        let (local, rotation) = xform_split(xform_mul(transform, node.xform), false)
+        escape = node_clip(node, local, node_rect(local, node.kind, node.box, density), rotation, escape, escape)
+    }
+    escape
+}
+
+/// A child that hides a box whole.
+priv fn covering_child(frame: Frame, idx: u64, density: f32) -> Option<u64> {
+    let node = frame.nodes[idx]
+    if node.kind != .Box || node.stroke_width > 0.0 || node.shadow_count > 0 { return .None }
+
+    let child = idx + 1
+    while child < node.end {
+        if covers(node, frame.nodes[child], density) { return .Some(child) }
+        child = frame.nodes[child].end
+    }
+    .None
+}
+
+priv fn covers(node: Node, child: Node, density: f32) -> bool {
+    if child.kind != .Box || child.fill_kind != .Solid || child.fill.a != 255 || child.opacity < 1.0 { return false }
+
+    let same_space = child.xform == node.xform
+    if !same_space && !(xform_plain(node.xform) && xform_plain(child.xform)) { return false }
+
+    let area = node_rect(node.xform, node.kind, node.box, density)
+    let child_area = node_rect(child.xform, child.kind, child.box, density)
+    let same_radii = child.radius == node.radius && child.radius_y == node.radius_y
+    let square = is_zero(child.radius) || (same_space && same_radii && child.box == node.box)
+    square
+        && child_area.x <= area.x
+        && child_area.y <= area.y
+        && child_area.x + child_area.w >= area.x + area.w
+        && child_area.y + child_area.h >= area.y + area.h
+}
+
+/// Whether a descendant painted later fills all of area (device px) opaquely. Zoomed in, the boxes behind
+/// the one filling the screen would each shade every pixel for nothing.
+priv fn hidden_in_view(frame: Frame, idx: u64, transform: Xform, area: Rect, density: f32) -> bool {
+    if area.w <= 0.0 || area.h <= 0.0 { return false }
+
+    // A child whose bounds leave some of area out can't fill it.
+    let inner_area = rect_expand(area, -1.0)
+    let end = frame.nodes[idx].end
+    let next = idx + 1
+    while next < end {
+        let at = next
+        let child = frame.nodes[at]
+        next = child.end
+        if child.opacity < 0.999 || child.fixed || child.sticky || (child.z ?? 0) < 0 { continue }
+
+        let reach = xform_rect(transform, child.bounds)
+        let too_narrow = reach.x > inner_area.x || reach.x + reach.w < inner_area.x + inner_area.w
+        let too_short = reach.y > inner_area.y || reach.y + reach.h < inner_area.y + inner_area.h
+        if (too_narrow && area.w > 2.0) || (too_short && area.h > 2.0) { continue }
+        if child.effect.is_some() || child.warp.is_some() { continue }
+
+        let full = xform_mul(transform, child.xform)
+        if !xform_plain(full) { continue }
+
+        let box = node_rect(full, child.kind, child.box, density)
+        let inset = stroke_inset(child)
+        let inner = Rect {
+            x: box.x + inset[3] * full.scale
+            y: box.y + inset[0] * full.scale_y
+            w: box.w - (inset[1] + inset[3]) * full.scale
+            h: box.h - (inset[0] + inset[2]) * full.scale_y
+        }
+        let radii_y = [0.0f32; 4]
+        for corner in 0..4 { radii_y[corner] = radius_y_of(child.radius, child.radius_y, corner) }
+        if !rounded_contains(inner, scaled(child.radius, full.scale), scaled(radii_y, full.scale_y), area) { continue }
+
+        if opaque_fill(frame, child) || hidden_in_view(frame, at, transform, area, density) { return true }
+    }
+    false
+}
+
+/// Whether the node's fill leaves no pixel of its padding box see-through.
+priv fn opaque_fill(frame: Frame, node: Node) -> bool {
+    if node.kind != .Box { return false }
+    if node.under.a == 255 && (node.fill_kind == .Gradient || node.layer_count > 0) { return true }
+    if node.fill_kind == .Solid { return node.fill.a == 255 }
+    if node.fill_kind != .Gradient { return false }
+
+    let layer = frame.fills[node.gradient]
+    let gradient = layer.gradient
+    if layer.tile.sized || gradient.kind != .Linear || tile_moved(gradient) || gradient.stops.len() == 0 { return false }
+    for stop in gradient.stops { if !stop.hint && stop.color.a != 255 { return false } }
+    true
+}
+
+/// The color a frame shows from far away.
+pub fn shown_fill(p: Painter, frame: Frame) -> design.Color {
+    let idx: u64 = 0
+    while covering_child(frame, idx, p.density()) is .Some(child) { idx = child }
+    frame.nodes[idx].fill
+}
+
+/// Leaves a subtree: paints the box's deferred stroke under the clip state around it, and draws its layer.
+priv fn end_subtree(mut p: Painter, frame: Frame, transform: Xform, done: ClipFrame, parent: ClipFrame) needs { gfx.Metal, media.Svg, text.TextLib } {
+    if done.stroke is .Some(idx) {
+        let node = frame.nodes[idx]
+        let look = look_of(node)
+        let (local, _) = node_space(mut p, transform, node.xform, node.kind, parent)
+        let box = node_rect(local, node.kind, node.box, p.density())
+        let draw = BoxDraw { clip: parent, opacity: done.opacity, scale: local.scale }
+        if node.late_stroke { push_box(mut p, frame, look, box, scaled(node.radius, local.scale), BoxDraw { part: .Stroke, ..draw }) }
+        if node.outline_width > 0.0 { draw_outline(mut p, frame, look, box, draw) }
+    }
+    if done.layer != 0 {
+        pass_close(mut p)
+        effect_composite(mut p, frame, transform, done, parent)
+    }
+}
+
+/// Whether nothing in a subtree overlaps, so its opacity can go to each node instead of a layer.
+priv fn group_flat(frame: Frame, idx: u64) -> bool {
+    let node = frame.nodes[idx]
+    if node.end == idx + 1 { return true }
+
+    let paints = node.fill_kind != .None || node.stroke_width > 0.0 || node.shadow_count > 0
+    if node.kind != .Box || paints || node.end - idx > 64 { return false }
+
+    let child = idx + 1
+    while child < node.end {
+        if !group_flat(frame, child) { return false }
+
+        let other = idx + 1
+        while other < child {
+            if rect_overlaps(frame.nodes[other].bounds, frame.nodes[child].bounds) { return false }
+            other = frame.nodes[other].end
+        }
+        child = frame.nodes[child].end
+    }
+    true
+}
+
+/// The highest scale of a warp's layer.
+priv const WARP_MAX_SCALE: f32 = 4.0
+priv const WARP_MIN_SCALE: f32 = 1.0 / 16.0
+priv const WARP_MAX_TEXELS: f32 = 16777216.0
+/// Under the largest layer texture (gfx.LAYER_MAX).
+priv const WARP_MAX_SIDE: f32 = 8190.0
+
+priv fn mat3_scale(by: f32) -> Mat3 { Mat3 { m: [by, 0.0, 0.0, 0.0, by, 0.0, 0.0, 0.0, 1.0] } }
+priv fn mat3_shift(x: f32, y: f32) -> Mat3 { Mat3 { m: [1.0, 0.0, x, 0.0, 1.0, y, 0.0, 0.0, 1.0] } }
+
+/// Draws a node with perspective: its subtree flat into a layer, then the layer through its warp, under
+/// the clips of its ancestors. The layer holds only the flat part that lands in cull, at the resolution
+/// its most magnified part needs.
+priv fn draw_warped(mut p: Painter, frame: Frame, idx: u64, warp: Warp, transform: Xform, cull: Rect, clip: ClipFrame, opacity: f32) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let look = look_of(frame.nodes[idx])
+    let camera = xform_mat3(transform)
+    let .Some(camera_inverse) = mat3_inverse(camera) else { return }
+
+    // Flat device px to device px, and back.
+    let landed = mat3_mul(mat3_mul(camera, warp.plane), camera_inverse)
+    let .Some(back) = mat3_inverse(landed) else { return }
+
+    let shown = rect_intersect(xform_rect(transform, frame.nodes[idx].bounds), cull)
+    if shown.w <= 0.0 || shown.h <= 0.0 { return }
+
+    // What lands in shown, unless shown reaches past the horizon, where the plane goes on forever.
+    let area = xform_rect(transform, warp.flat_bounds)
+    let ahead = true
+    for corner in rect_corners(shown) { if warp_w(back, corner.x, corner.y) <= 0.0 { ahead = false } }
+    if ahead { area = rect_intersect(area, warp_rect(back, shown) ?? Rect {}) }
+    if area.w <= 0.0 || area.h <= 0.0 { return }
+
+    let most = (WARP_MAX_TEXELS / (area.w * area.h)).sqrt()
+    let scale = warp_scale(landed, area).min(WARP_MAX_SIDE / area.w).min(WARP_MAX_SIDE / area.h).min(most)
+    // A texel of margin keeps the content's own antialiased edges off the layer's edge, which the
+    // composite fades too.
+    let x0 = (area.x * scale).floor() - 1.0
+    let y0 = (area.y * scale).floor() - 1.0
+    let layer_rect = [x0, y0, std.f32.ceil((area.x + area.w) * scale) + 1.0 - x0, std.f32.ceil((area.y + area.h) * scale) + 1.0 - y0]
+    let texture = gfx.layer_texture(mut p.gpu, clip.depth, layer_rect[2].to_u64(), layer_rect[3].to_u64())
+    if texture == 0 { return }
+
+    // Flat device px to the layer's px, whose texels start at layer_rect's origin.
+    let to_layer = mat3_scale(scale)
+    let layer_transform = mat3_xform(mat3_mul(to_layer, camera))
+    let blend: design.BlendMode = .Normal
+    let backdrop = Filtered {}
+    if look.effect is .Some(at) {
+        blend = frame.effects[at].blend
+        if frame.effects[at].backdrop.len() > 0 {
+            if warp_rect(landed, xform_rect(transform, look.box)) is .Some(box) {
+                let screen = xform_rect(transform, frame.nodes[0].bounds)
+                backdrop = backdrop_capture(mut p, frame.effects[at], rect_intersect(box, cull), transform.scale, clip.depth, screen, true, .None)
+            }
+        }
+    }
+
+    p.batch.space = gfx.DEVICE_SPACE
+    // The warp reads the layer anywhere.
+    p.batch.reach = WARP_MAX_SIDE
+    gfx.batch_layer(mut p.batch, clip.depth.to_i32() + 1, gfx.LayerOptions { rect: layer_rect })
+    p.batch.reach = 0.0
+
+    // The backdrop is in device px: each layer px finds its own through the warp.
+    if backdrop.texture != 0 {
+        let to_texels = mat3_mul(mat3_mul(mat3_shift(-backdrop.rect[0], -backdrop.rect[1]), landed), mat3_scale(1.0 / scale))
+        let record = EffectRecord {
+            flags: if backdrop.has_matrix { EFFECT_WARP | EFFECT_MATRIX } else { EFFECT_WARP }
+            colors: backdrop.colors
+            to_texels
+            texels: [backdrop.rect[2], backdrop.rect[3]]
+        }
+        let instance = layer_instance(mut p, backdrop.texture, layer_rect, LayerDraw {})
+        let at = effect_record(mut p.glyphs, record)
+        instance_record(mut instance, at)
+        // The ancestors clip the layer as it lands, not here.
+        let geometry = node_space_of(layer_transform, look, p.density())
+        instance = backdrop_clip(mut p, instance, look, geometry, ClipFrame {})
+        gfx.batch_push(mut p.batch, instance)
+        p.batch.space = gfx.DEVICE_SPACE
+    }
+
+    draw_frame(mut p, frame, layer_transform, array_rect(layer_rect), FrameDraw { first: idx, last: .Some(frame.nodes[idx].end), depth: clip.depth + 1, flat: true })
+    pass_close(mut p)
+
+    let .Some(quad) = warp_rect(landed, area) else { return }
+    let rect = rect_whole_px(rect_intersect(quad, cull))
+    if rect[2] <= 0.0 || rect[3] <= 0.0 { return }
+
+    let to_texels = mat3_mul(mat3_mul(mat3_shift(-x0, -y0), to_layer), back)
+    let instance = clipped(layer_instance(mut p, texture, rect, LayerDraw {}), clip)
+    instance.params[3] = opacity
+    let at = effect_record(mut p.glyphs, EffectRecord { flags: EFFECT_WARP, to_texels, texels: [layer_rect[2], layer_rect[3]] })
+    instance_record(mut instance, at)
+    p.batch.space = gfx.Space { clip_xform: clip.clip_xform, outer: clip.outer }
+    blend_onto(mut p, blend, clip.depth + 1, rect, texture, mut instance)
+    gfx.batch_push(mut p.batch, instance)
+    p.batch.space = gfx.DEVICE_SPACE
+}
+
+/// How many device px a flat device px of area covers where m magnifies it most, from its corners, since
+/// 1 / w is largest at one.
+priv fn warp_scale(m: Mat3, area: Rect) -> f32 {
+    let scale = WARP_MIN_SCALE
+    for corner in rect_corners(area) {
+        let w = warp_w(m, corner.x, corner.y)
+        if w < NEAR_W { return WARP_MAX_SCALE }
+
+        let q = warp_point(m, corner.x, corner.y)
+        for axis in 0..2 {
+            let x = (m.m[axis] - q.x * m.m[6 + axis]) / w
+            let y = (m.m[3 + axis] - q.y * m.m[6 + axis]) / w
+            scale = scale.max((x * x + y * y).sqrt())
+        }
+    }
+    scale.min(WARP_MAX_SCALE)
+}

@@ -1,0 +1,340 @@
+namespace inspector
+
+// What the panel shows, worked out from the selection's document and its place on the canvas.
+
+enum Shown {
+    Nothing
+    Page
+    /// Several layers.
+    Many(u64)
+    Drawn(DrawnShown)
+    Layer(LayerShown)
+}
+
+/// What it was worked out from.
+@derive(Eq)
+struct Seen {
+    selected: u64
+    first: str
+    project: i64
+    page: i64
+    /// What the canvas holds changed.
+    scene: u64
+    theme: i64
+    name: str
+    db: i64
+}
+
+/// A layer drawn from a component, which isn't the frame's own.
+struct DrawnShown {
+    icon: str
+    name: str
+    component: i64
+    /// The layer in its component.
+    source: str
+}
+
+struct LayerShown {
+    id: str
+    frame: i64
+    root: bool
+    icon: str
+    name: str
+    component: Option<i64> = .None
+    place: PlaceShown = .None
+    /// The words of a text, or of the only text of a note.
+    text: Option<TextShown> = .None
+    size: [f64; 2] = [0.0, 0.0]
+    /// It's as tall as its words, so it has no height to set.
+    wraps: bool = false
+    auto: Option<AutoShown> = .None
+    linked: bool = false
+    opacity: f64 = 1.0
+    paint: Option<PaintShown> = .None
+    /// A note is its words: a fill or a stroke shows only where there is one already, and it has no corners.
+    note: bool = false
+}
+
+@derive(Copy, Eq, Show)
+enum PlaceShown {
+    /// It's moved by dragging it.
+    None
+    /// Where layout put it: numbers to read, as only layout can change them.
+    Laid([f64; 2])
+    Set([f64; 2])
+}
+
+struct TextShown {
+    id: str
+    family: str
+    weight: i64
+    size: f64
+    /// 0 is auto.
+    line_height: f64
+    letter_spacing: f64
+    color: ColorShown
+}
+
+struct AutoShown {
+    name: str
+    gap: f64
+    /// Layout counts the stroke as padding; the CSS padding doesn't.
+    padding: f64
+}
+
+struct PaintShown {
+    fill: ColorShown
+    stroke: Option<StrokeShown> = .None
+    corner: CornerShown
+}
+
+struct StrokeShown {
+    color: ColorShown
+    width: f64
+}
+
+/// A fill, or the colour of a stroke or a text.
+struct ColorShown {
+    kind: ColorKind = .None
+    color: design.Color = design.Color {}
+    /// The colour of the theme it uses, if any.
+    token: str = ""
+}
+
+@derive(Copy, Eq, Show)
+enum ColorKind { None, Solid, Gradient, Image }
+
+struct CornerShown {
+    radius: f64
+    /// The theme has corners to pick from.
+    themed: bool = false
+    /// Which of `RADIUS_TOKENS` it uses.
+    token: Option<u64> = .None
+    dark: bool = false
+}
+
+/// The frames whose text links to one.
+struct Linked {
+    frame: i64 = 0
+    db: i64 = 0
+    frames: Vec<db.FrameLinking> = []
+}
+
+fn seen_now(a: core.App) -> Seen {
+    let first = core.first_selected(a)
+    let name = if core.design_at(a, core.frame_of_node(a, first)) is .Some(at) { a.designs.frames[at].name.clone() } else { "" }
+    Seen { selected: a.selection.len(), first, project: a.project.id, page: a.page, scene: a.c.still_gen(), theme: a.designs.theme_rev, name, db: a.db_version }
+}
+
+fn work_out(mut s: State, mut a: core.App) -> Shown needs { core.Host } {
+    match a.selection.len() {
+        0 => .Page
+        1 => layer_shown(mut s, mut a, a.selection[0].clone())
+        n => .Many(n)
+    }
+}
+
+/// The text of a note that holds nothing else. To the user the note is that text: selecting either shows both as one.
+fn only_text(frame: library.Design) -> Option<str> {
+    if !library.is_note(frame) { return .None }
+    let doc = frame.doc_view() ?? { return .None }
+    if doc.root.children.len() != 1 { return .None }
+    let child = doc.root.children[0]
+    if child.kind is .Text(_) { .Some(child.base.id.clone()) } else { .None }
+}
+
+/// Whether a layer is right inside its frame.
+fn is_top_layer(frame: library.Design, id: str) -> bool { if frame.doc_view() is .Some(doc) { doc.root.children.any({ child => child.base.id == id }) } else { false } }
+
+priv fn layer_shown(mut s: State, mut a: core.App, selected: str) -> Shown needs { core.Host } {
+    let file = core.frame_of_node(a, selected)
+    let at = core.design_at(a, file) ?? { return .Nothing }
+    if !library.read_design(mut a.designs, mut a.db, at) { return .Nothing }
+
+    let words = only_text(a.designs.frames[at])
+    let id = if words.is_some() { a.designs.doc(at).root.base.id.clone() } else { selected.clone() }
+    let path = design.find_path(a.designs.doc(at).root, id) ?? { return drawn_shown(a, id) }
+    let world = render.node_world_rect(mut a.c, id) ?? [0.0, 0.0, 0.0, 0.0]
+    let root = path.len() == 0
+    let note = library.is_note(a.designs.frames[at])
+    let linked = false
+    if root || note {
+        linked_read(mut s.linked, mut a, file)
+        linked = s.linked.frames.len() > 0
+    }
+
+    let frame = a.designs.frames[at]
+    let doc = a.designs.doc(at)
+    let node = design.node_at(doc.root, path)
+    let is_text = node.kind is .Text(_)
+    let shown = LayerShown {
+        id: id.clone()
+        frame: file
+        root
+        icon: design.type_of(node)
+        name: if root { frame.name.clone() } else { node.base.name.clone() }
+        size: [world[2], world[3]]
+        wraps: library.note_has_shape(frame) && (root || (is_text && is_top_layer(frame, id)))
+        linked
+        opacity: node.base.opacity ?? 1.0
+        note: root && note
+    }
+    if root {
+        let component = core.placed_files(a).contains(file)
+        shown.icon = if note { "text" } else if component { "component" } else { "frame" }
+    } else if !note { shown.place = place_of(a, id) }
+
+    match node.kind {
+        .Box(box) => {
+            if box.layout != .None && !shown.note {
+                let edge = if box.paint.stroke is .Some(stroke) { stroke.width[0] } else { 0.0 }
+                let padding = if edge > 0.0 { (box.padding[0] - edge).max(0.0) } else { box.padding[0] }
+                shown.auto = .Some(AutoShown { name: layout_name(box.layout), gap: box.gap, padding })
+            }
+            shown.paint = .Some(paint_shown(a, frame, id, box.paint))
+        }
+        .Rect(rect) => shown.paint = .Some(paint_shown(a, frame, id, rect.paint))
+        .Image(image) => shown.paint = .Some(paint_shown(a, frame, id, image.paint))
+        .Text(text) => shown.text = .Some(text_shown(a, frame, id, text.typography))
+        .Instance(instance) => shown.component = .Some(instance.component)
+        .Svg(_) => {}
+    }
+    if words is .Some(_) {
+        let inner = doc.root.children[0]
+        if inner.kind is .Text(text) { shown.text = .Some(text_shown(a, frame, inner.base.id, text.typography)) }
+    }
+    .Layer(move shown)
+}
+
+priv fn layout_name(layout: design.Layout) -> str {
+    match layout { .None => "None", .Row => "Row", .Column => "Column", .Grid => "Grid", .Table => "Table" }
+}
+
+/// Where a layer is in what holds it.
+priv fn place_of(a: core.App, id: str) -> PlaceShown {
+    let ref = a.c.node_ref(id) ?? { return .None }
+    let frame = a.c.frames[ref.frame]
+    let node = frame.nodes[ref.node]
+    let around = frame.nodes[node.parent].box
+    let at = [(node.box.x - around.x).to_f64(), (node.box.y - around.y).to_f64()]
+    if node.absolute { .Set(at) } else { .Laid(at) }
+}
+
+priv fn text_shown(a: core.App, frame: library.Design, id: str, t: design.Typography) -> TextShown {
+    TextShown {
+        id: id.clone()
+        family: t.font_family.clone()
+        weight: t.font_weight
+        size: t.font_size
+        line_height: t.line_height
+        letter_spacing: t.letter_spacing
+        color: ColorShown { kind: .Solid, color: t.color, token: token_of(a, frame, id, ["color"]) }
+    }
+}
+
+/// A fill as the panel shows it: its kind, and its colour when it's one.
+fn fill_shown(fill: design.Fill) -> ColorShown {
+    match fill {
+        .None => ColorShown {}
+        .Solid(color) => ColorShown { kind: .Solid, color }
+        .Gradient(_) => ColorShown { kind: .Gradient }
+        .Image(_) => ColorShown { kind: .Image }
+    }
+}
+
+priv fn paint_shown(a: core.App, frame: library.Design, id: str, paint: design.Paint) -> PaintShown {
+    let fill = fill_shown(paint.fill)
+    fill.token = token_of(a, frame, id, ["background", "background-color"])
+    let stroke: Option<StrokeShown> = .None
+    if paint.stroke is .Some(line) {
+        stroke = .Some(StrokeShown { color: ColorShown { kind: .Solid, color: line.color, token: token_of(a, frame, id, ["border", "border-color"]) }, width: line.width[0] })
+    }
+    PaintShown { fill, stroke, corner: corner_shown(a, frame, id, paint.radius[0]) }
+}
+
+priv fn token_of(a: core.App, frame: library.Design, id: str, props: [str]) -> str {
+    if a.designs.env.theme.is_none() { return "" }
+    if frame.doc_view() is .Some(doc) { design.style_token(doc, id, props) } else { "" }
+}
+
+/// The theme's corners: their names, and how a style and the theme write them.
+const RADIUS_TOKENS: [[str; 3]; 4] = [
+    ["radius-sm", "var(--radius-sm)", "calc(var(--radius) - 4px)"],
+    ["radius-md", "var(--radius-md)", "calc(var(--radius) - 2px)"],
+    ["radius-lg", "var(--radius-lg)", "var(--radius)"],
+    ["radius-xl", "var(--radius-xl)", "calc(var(--radius) + 4px)"],
+]
+const RADIUS_OFFSETS: [f64; 4] = [-4.0, -2.0, 0.0, 4.0]
+
+priv fn corner_shown(a: core.App, frame: library.Design, id: str, radius: f64) -> CornerShown {
+    let themed = if a.designs.env.theme is .Some(vars) { vars.vars.contains("radius") } else { false }
+    if frame.doc_view() is .Some(doc) {
+        let token: Option<u64> = if themed { radius_token(design.style_declared(doc, id, ["border-radius"])) } else { .None }
+        return CornerShown { radius, themed, token, dark: doc.dark }
+    }
+    CornerShown { radius, themed, token: .None, dark: false }
+}
+
+/// Which corner of the theme a `border-radius` uses.
+fn radius_token(declared: str) -> Option<u64> {
+    let own = declared.replace(" ", "")
+    let found: Option<u64> = .None
+    for i in 0..RADIUS_TOKENS.len() { if own == RADIUS_TOKENS[i][1] || own == RADIUS_TOKENS[i][2].replace(" ", "") { found = .Some(i) } }
+    found
+}
+
+fn radius_token_px(vars: Option<design.Theme>, i: u64, dark: bool) -> f64 {
+    let base = 0.0f64
+    if design.theme_value(vars, "radius", dark) is .Some(value) {
+        // A radius made of a variable the theme lacks counts as 0, as one that isn't a length does.
+        let resolved: Option<str> = try { .Some(design.substitute_vars(value, vars, dark)?) } catch { design.MissingVar { .. } => .None }
+        if resolved is .Some(length) { base = design.lengths_px(design.Lengths { font_size: 16.0 }, length) ?? 0.0 }
+    }
+    (base + RADIUS_OFFSETS[i]).max(0.0)
+}
+
+priv fn linked_read(mut l: Linked, mut a: core.App, frame: i64) needs { core.Host } {
+    if l.frame == frame && l.db == a.db_version && l.db != -1 { return }
+    l.frames = db.frame_list_linking(mut a.db, frame) ?? []
+    l.frame = frame
+    l.db = a.db_version
+}
+
+priv fn drawn_shown(a: core.App, id: str) -> Shown {
+    let ref = a.c.node_ref(id) ?? { return .Nothing }
+    let frame = a.c.frames[ref.frame]
+    let node = frame.nodes[ref.node]
+    let source = id.clone()
+    for part in id.split("/") { source = part.clone() }
+    let dash = source.find("-") ?? source.len()
+    .Drawn(DrawnShown {
+        icon: drawn_icon(frame, ref.node)
+        name: if node.name == "" { node.kind.name() } else { node.name.replace("\t", " ").replace("\n", " ").replace("\r", " ") }
+        component: std.num.parse_i64(source[0..dash]) ?? 0
+        source
+    })
+}
+
+/// `render`'s own, which it keeps to itself.
+priv fn drawn_icon(frame: render.Frame, at: u64) -> str {
+    let node = frame.nodes[at]
+    if at == 0 { return "frame" }
+    if node.video != "" { return "video" }
+    if node.kind != .Box { return node.kind.name() }
+    if node.end > at + 1 { if frame.nodes[at + 1].id.starts_with("${node.id}/") { return "instance" } }
+    if node.layout == .Row { "row" } else { "column" }
+}
+
+fn layer_icon(name: str) -> (look.Icon, design.Color) {
+    match name {
+        "frame" => (.Frame, theme.MUTED)
+        "text" => (.Text, theme.MUTED)
+        "image" => (.Image, theme.MUTED)
+        "video" => (.Video, theme.MUTED)
+        "svg" => (.Shapes, theme.MUTED)
+        "row" => (.Row, theme.MUTED)
+        "column" => (.Column, theme.MUTED)
+        "instance" | "component" => (.Component, theme.COMPONENT)
+        _ => (.Rect, theme.MUTED)
+    }
+}

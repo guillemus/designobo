@@ -1,0 +1,25 @@
+namespace anim
+
+/// Draws the cases listed in a file and says every instance, draw command and what the pixels hash to:
+/// build/motion CASES OUT, from the repo's root and through tools/gpu-slot.nu. With a
+/// folder in KEEP, the pixels go there too.
+pub fn run_cases() needs { std.sys.Env, std.sys.Fs, text.TextLib, gfx.Metal, media.Svg } fails { std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    let host = host_open("assets/fonts")?
+    let stage = stage_open()
+    let keep = std.sys.Env.var("KEEP")
+    let out = std.text.Builder.new()
+    for line in std.sys.Fs.read_text(args[0])?.split("\n") {
+        if line.is_empty() { continue }
+
+        out.push_str("#### $line\n")
+        let drawn = say_case(mut out, mut stage, host, line)
+        if !drawn { continue }
+        say_batch(mut out, stage.p.batch)
+        let pixels = stage_pixels(mut stage)
+        out.push_str("pixels ${std.hash.fnv1a(pixels)}\n")
+        if keep is .Some(folder) { std.sys.Fs.write_atomic("$folder/${line.replace(" ", "_")}.rgba", pixels)? }
+    }
+    let all = move out.finish()
+    std.sys.write_text(args[1], all)?
+}

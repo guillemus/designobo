@@ -1,0 +1,695 @@
+namespace design
+
+// Drawing a frame: its instances become their components' layers, and its hidden layers go.
+
+/// Past this many expanded layers, further instances draw as placeholders.
+const MAX_EXPANDED_NODES: u64 = 20000
+
+/// The most places kept of one component, as looking through them takes time too.
+const MAX_PLACES_KEPT: u64 = 8
+
+pub fn expand_frame(env: Env, library: Library, doc: Document) -> Document {
+    if !needs_expansion(doc.root) { return doc.clone() }
+    expand_read(env, library, Document { root: doc.root.clone(), next_id: doc.next_id, hug_w: doc.hug_w, hug_h: doc.hug_h, dark: doc.dark })
+}
+
+/// `expand_frame` of a document nothing else needs, which isn't copied.
+pub fn expand_read(env: Env, library: Library, move doc: Document) -> Document {
+    if !needs_expansion(doc.root) { return move doc }
+    let expander = Expander { env, library }
+    let Document { root: stored, next_id, hug_w, hug_h, dark, .. } = move doc
+    let root = expander_frame(mut expander, move stored, dark)
+    // A frame that fits its content keeps doing so, so the renderer lays it out instead of drawing
+    // the stored size.
+    if hug_w { root.base.w = SIZE_HUG }
+    if hug_h { root.base.h = SIZE_HUG }
+    drop_hidden(mut root)
+    Document { root: move root, next_id }
+}
+
+/// Whether a document draws differently from how it is stored.
+pub fn needs_expansion(node: Node) -> bool {
+    if node.kind is .Instance(_) || node.base.hidden { return true }
+    for child in node.children { if needs_expansion(child) { return true } }
+    false
+}
+
+pub struct Expander {
+    pub env: view Env
+    pub library: view Library
+    nodes: u64 = 0
+    /// The components read so far, by file: one placed again in a place like it is copied instead of
+    /// read from its source.
+    placed: Map<i64, Vec<PlacedComponent>> = Map.new()
+}
+
+/// What a component reads as in a place, before props and slots.
+@derive(Eq)
+priv struct PlacedComponent {
+    placement: Placement
+    dark: bool
+    read: ReadComponent
+}
+
+@derive(Eq)
+priv struct ReadComponent {
+    root: Node
+    /// Whether it is display: contents or a row group, when only its children are drawn.
+    contents: bool
+    /// Whether its root holds its absolute layers; where it doesn't, what is around the place counts
+    /// too.
+    holds: bool
+}
+
+/// The frames being expanded, one in another.
+priv fn with_file(stack: [i64], file: i64) -> Vec<i64> {
+    let out = stack.to_vec()
+    out.push(file)
+    out
+}
+
+/// A frame's tree with its instances expanded. Ids are the frame's own, derived inside instances;
+/// hidden layers are still in it, so props can show them.
+pub fn expander_frame(mut e: Expander, move stored: Node, dark: bool) -> Node {
+    let file = file_id_of(stored.base.id) ?? 0
+    let root = move stored
+    e.nodes += count_nodes(root)
+    let inherited = root_inherited(e.env, dark)
+    if root.kind is .Box(box) { inherited = inherited_with(inherited, box.text_style) }
+    let _ = instances_in(mut e, mut root.children, inherited, [file], 0, true)
+    root
+}
+
+/// Expands the instances among a layer's children, which inherit `inherited`. An instance can leave
+/// absolute layers outside it: they go after the child they come from when the layer holds them, as
+/// the parser does with those of an element, and are the result when it doesn't.
+priv fn instances_in(mut e: Expander, mut children: Vec<Node>, inherited: Inherited, stack: [i64], depth: u64, holds: bool) -> Vec<Node> {
+    let expanded: Vec<Node> = Vec.with_capacity(children.len())
+    let all_left: Vec<Node> = []
+    let waiting = std.mem.take(mut children)
+    for child in move waiting {
+        let in_slots = child.base.in_slots.clone()
+        let own: Vec<str> = []
+        let left: Vec<Node> = []
+        match child.kind {
+            .Instance(_) => {
+                let outside = child.base.outside
+                let made = expander_instance(mut e, child, inherited, stack, depth)
+                left = move made.left
+                if made.contents {
+                    for i in 0..made.root.children.len() { made.root.children[i].base.outside = outside }
+                    mark_left(mut made.root.children, in_slots)
+                    expanded.append_move(move made.root.children)
+                } else {
+                    made.root.base.outside = outside
+                    expanded.push(move made.root)
+                }
+            },
+            .Box(box) => {
+                let inside = inherited_with(inherited, box.text_style)
+                let held = holds_absolute(child.base, box)
+                if box.slot.is_some() { own.push(child.base.id.clone()) }
+                left = instances_in(mut e, mut child.children, inside, stack, depth, held)
+                if child.base.hidden { left = [] }
+                expanded.push(move child)
+            },
+            .Text(text) => {
+                if child.children.len() > 0 {
+                    let inside = text_inherited(inherited, text)
+                    left = instances_in(mut e, mut child.children, inside, stack, depth, false)
+                }
+                expanded.push(move child)
+            },
+            _ => expanded.push(move child),
+        }
+
+        mark_left(mut left, in_slots)
+        mark_left(mut left, own)
+        if holds {
+            for i in 0..left.len() { left[i].base.outside = false }
+            expanded.append_move(move left)
+        } else {
+            all_left.append_move(move left)
+        }
+    }
+    children = move expanded
+    all_left
+}
+
+/// Has layers left outside one written in slots go when those are filled, as it does.
+priv fn mark_left(mut left: Vec<Node>, slots: Vec<str>) { for i in 0..left.len() { left[i].base.in_slots.append_cloned(slots) } }
+
+/// Whether a box is one the parser places absolute layers from further inside against: one with a
+/// position whose content it reads as a list of layers.
+priv fn holds_absolute(base: Base, box: BoxNode) -> bool {
+    base.positioning != .Static && !box.flow_text && box.table != .Table && box.table != .Row
+}
+
+/// Whether a component's root styled with `decls` holds its absolute layers where it is placed, as
+/// its frame does. One without a box of its own or laid out as rows can't.
+pub fn component_holds(decls: [Decl], part: PlacedPart) -> bool {
+    match part {
+        .RowGroup | .Row => false,
+        .Cell | .Caption => true,
+        .None => !(display_of(decls) is "contents" | "table" | "inline-table"),
+    }
+}
+
+/// What the layers on a text's lines inherit, in a parent that passes down `inherited`.
+priv fn text_inherited(inherited: Inherited, text: TextNode) -> Inherited {
+    let typography = text_base(text)
+    let line_height = LineHeight { value: typography.line_height, px: typography.line_height_px }
+    if line_height.px { line_height.value *= typography.font_size }
+    let out = inherited.clone()
+    out.typo = move typography
+    out.line_height = line_height
+    out.transform = text.transform
+    out
+}
+
+/// Two places where a component reads the same. Margins don't matter to that.
+priv fn same_place(a: Placement, b: Placement) -> bool {
+    a.atom == b.atom && a.part == b.part && a.valign == b.valign && a.decls == b.decls && same_context(a.parent, b.parent)
+}
+
+/// Two parents whose children resolve the same. What a grid knows of its cells isn't compared.
+priv fn same_context(a: ParentContext, b: ParentContext) -> bool {
+    if a.grid.is_some() || b.grid.is_some() || a.areas.len() > 0 || b.areas.len() > 0 { return false }
+    a.inner_w == b.inner_w && a.inner_h == b.inner_h && a.outer_w == b.outer_w && a.outer_h == b.outer_h && a.border == b.border
+        && a.viewport == b.viewport && a.layout == b.layout && a.align == b.align && a.justify_items == b.justify_items && a.flow == b.flow
+        && a.inline == b.inline && a.wrap_back == b.wrap_back && a.positioned == b.positioned && a.inherit == b.inherit
+}
+
+/// Reads a component where an instance places it, copying what was read before for a place like
+/// this one.
+priv fn expander_place(mut e: Expander, instance: InstanceNode, placement: Placement, inherited: Inherited) -> Option<ReadComponent> {
+    let kept: u64 = 0
+    let file = placed_file(e.library, instance) ?? { return .None }
+    if e.placed.get_view(file) is .Some(places) {
+        kept = places.len()
+        for i in 0..places.len() {
+            if places[i].dark != inherited.dark || !same_place(places[i].placement, placement) { continue }
+            if places[i].read.holds || same_context(places[i].placement.containing, placement.containing) { return .Some(places[i].read.clone()) }
+        }
+    }
+    let read = placed_component(e.env, e.library, instance, placement, inherited)
+    if read is .Some(made) {
+        if kept < MAX_PLACES_KEPT {
+            let places: Vec<PlacedComponent> = e.placed.shift_remove(file) ?? []
+            places.push(PlacedComponent { placement: placement.clone(), dark: inherited.dark, read: made.clone() })
+            e.placed.insert(file, move places)
+        }
+    }
+    read
+}
+
+priv fn placed_file(library: Library, instance: InstanceNode) -> Option<i64> {
+    if instance_component(library, instance) is .Some(component) { return .Some(component.file) }
+    .None
+}
+
+priv fn placed_component(env: Env, library: Library, instance: InstanceNode, placement: Placement, inherited: Inherited) -> Option<ReadComponent> {
+    let .Some(component) = instance_component(library, instance) else { return .None }
+    try { component_in_place(env, library, component, placement, inherited)? } catch { Error { .. } => .None }
+}
+
+/// The component's source is read again where the instance places it, as a div with its root's style
+/// and then the tag's: what a style means depends on the parent.
+priv fn component_in_place(env: Env, library: Library, component: Component, placement: Placement, inherited: Inherited) -> Option<ReadComponent> fails { Error } {
+    let parsed = parse_source(component.doc.source, library)?
+    let root_el: Option<u64> = .None
+    for node in parsed.1 { if parsed.0.nodes[node].type == .Element { root_el = .Some(node) } }
+    let .Some(el) = root_el else { return .None }
+
+    let p = new_parser(env, library, move parsed.0, component.file, component.doc.next_id)
+    p.stored = true
+    p.component_root = .Some(el)
+    p.containing = placement.containing.clone()
+    p.budget = MAX_NODES - 1
+    let own_id = component.doc.root.base.id.clone()
+    p.existing.insert(own_id.clone())
+    p.reusable.insert(own_id.clone())
+    keep_ids(mut p, el)
+    let decls = component_decls(component.doc, decls_of_attr(p.tree.nodes[el]), placement.decls)
+    p.decls[el] = decls.clone()
+
+    let parent = placement.parent.clone()
+    parent.inherit.dark = inherited.dark
+    let root_style = quiet_style(p, el, parent)
+    drop_layout_space(mut p.tree, el, root_style.inherit.white_space)
+
+    let quiet = discard_scope()
+    let contents = placement.part == .None && display_of(decls) == "contents"
+    let children = html_children(p.tree, el)
+    let only_text = contents && children.len() > 0 && children.all({ child => p.tree.nodes[child].type == .Text })
+    let nodes: Vec<Node> = []
+    if placement.part != .None {
+        nodes = component_part(mut p, el, placement, parent, mut quiet)?
+        contents = placement.part == .RowGroup
+    } else if only_text {
+        // Its text is in a line of the parent's font.
+        if anonymous_text(mut p, [el], parent, 0, mut quiet)? is .Some(text) { nodes.push(text.clone()) }
+    } else {
+        parse_element(mut p, el, parent, 0, mut nodes, mut quiet)?
+    }
+    let holds = component_holds(decls, placement.part)
+    let hoisted = std.mem.take(mut p.hoisted)
+    for i in 0..hoisted.len() { hoisted[i].base.outside = true }
+
+    if contents {
+        nodes.append_move(move hoisted)
+        let root = Node { base: Base { id: move own_id }, children: move nodes, kind: .Box(BoxNode {}) }
+        return .Some(ReadComponent { root: move root, contents: true, holds })
+    }
+    if nodes.len() != 1 { return .None }
+    let root = nodes.pop() ?? { return .None }
+    if placement.atom { atom_set(p, el, mut root, parent) }
+    let is_box = root.kind is .Box(_)
+    if !is_box { return .None }
+    root.children.append_move(move hoisted)
+    .Some(ReadComponent { root: move root, contents: false, holds })
+}
+
+/// What styles a component's root where it is placed: a frame's flex column, the size the component
+/// has as a frame unless it fits its content, its own style and the tag's.
+pub fn component_decls(doc: Document, own: [Decl], placed: [Decl]) -> Vec<Decl> {
+    let decls: Vec<Decl> = []
+    // As in its frame, a root that sets its display starts over: display: flex is a row.
+    if own.to_vec().find_index({ decl => decl.prop == "display" }).is_none() {
+        decls.push(Decl { prop: "display", value: "flex" })
+        decls.push(Decl { prop: "flex-direction", value: "column" })
+    }
+    if !doc.hug_w { decls.push(Decl { prop: "width", value: css_px(doc.root.base.w.px) }) }
+    if !doc.hug_h { decls.push(Decl { prop: "height", value: css_px(doc.root.base.h.px) }) }
+    for decl in own {
+        // A frame's own sides are px, or fit its content.
+        let is_side = decl.prop == "width" || decl.prop == "height"
+        if is_side && (decl.value.contains("%") || decl.value.contains("content")) { continue }
+        decls.push(decl.clone())
+    }
+    for decl in placed { decls.push(decl.clone()) }
+    decls
+}
+
+/// An instance as its layers.
+pub struct ExpandedInstance {
+    pub root: Node
+    /// Whether its children take its place, as display: contents does.
+    pub contents: bool = false
+    /// Its absolute layers that go against a box around it.
+    pub left: Vec<Node> = []
+}
+
+/// An instance's component with its props and slot content, placed where the instance is, which
+/// passes down `inherited`.
+///
+/// Layers keep their inherited text styles resolved, so each part is moved from what it was
+/// resolved against to where it is drawn, as CSS inheritance would: the component, written as a
+/// frame of its own, to the instance's place; slot content, written in the host, to its slot box.
+pub fn expander_instance(mut e: Expander, node: Node, inherited: Inherited, stack: [i64], depth: u64) -> ExpandedInstance {
+    let .Instance(instance) = node.kind else { return ExpandedInstance { root: node.clone() } }
+    let file = placed_file(e.library, instance) ?? { return placeholder(node, instance, "missing component") }
+    if depth >= MAX_INSTANCE_DEPTH { return placeholder(node, instance, "nested too deep") }
+    if stack.to_vec().contains(instance.component) { return placeholder(node, instance, "places itself") }
+    if e.nodes > MAX_EXPANDED_NODES { return placeholder(node, instance, "too many layers") }
+
+    let .Some(held) = instance.placed else { return placeholder(node, instance, "unreadable component") }
+    let placement = held.view()
+    let .Some(read) = expander_place(mut e, instance, placement, inherited) else { return placeholder(node, instance, "unreadable component") }
+    let root = read.root.clone()
+    let contents = read.contents
+    e.nodes += count_nodes(root)
+
+    show_layers(mut root, instance.props)
+    let inside = inherited.clone()
+    if root.kind is .Box(box) { inside = inherited_with(inherited, box.text_style) }
+    let from_instances = instances_in(mut e, mut root.children, inside, with_file(stack, file), depth + 1, read.holds)
+    // Its own come after those of its instances, as once detached.
+    let own_at = root.children.find_index({ child => child.base.outside }) ?? root.children.len()
+    let own_left = split_from(mut root.children, own_at)
+    root.children.append_move(move from_instances)
+    root.children.append_move(move own_left)
+    if instance.props.len() > 0 {
+        if instance_component(e.library, instance) is .Some(component) { apply_props(mut root, instance.props, signature_of(component.doc)) }
+    }
+
+    prefix_ids(mut root, node.base.id)
+    root.base.id = node.base.id.clone()
+    if node.children.len() > 0 { fill_slots(mut e, mut root, node, inherited, stack, depth) }
+
+    let left: Vec<Node> = []
+    let kept: Vec<Node> = Vec.with_capacity(root.children.len())
+    let all = std.mem.take(mut root.children)
+    for child in move all {
+        if child.base.outside { left.push(move child) } else { kept.push(move child) }
+    }
+    root.children = move kept
+
+    if contents {
+        if node.base.hidden { return ExpandedInstance { root: Node {}, contents: true } }
+        return ExpandedInstance { root: move root, contents: true, left: move left }
+    }
+    place_root(mut root, node, placement)
+    if root.base.hidden { left = [] }
+    ExpandedInstance { root: move root, contents: false, left: move left }
+}
+
+/// Puts an instance's content in its component's slot boxes, whose ids are the instance's by now.
+priv fn fill_slots(mut e: Expander, mut root: Node, node: Node, inherited: Inherited, stack: [i64], depth: u64) {
+    let slots: Vec<Slot> = []
+    collect_slots(mut slots, root, inherited, true, node.base.id)
+    for holder in node.children {
+        let .Box(holding) = holder.kind else { continue }
+        let name: str = holding.slot.clone() ?? ""
+        if holder.children.len() == 0 { continue }
+        let id: str = ""
+        if name.contains("/") {
+            id = nested_slot(root, node.base.id, name) ?? { continue }
+        } else {
+            let at = slots.find_index({ slot => slot.own && slot.name == name }) ?? { continue }
+            id = slots[at].id.clone()
+        }
+
+        let content = holder.children.clone()
+        let written = inherited_with(inherited, holding.text_style)
+        let _ = instances_in(mut e, mut content, written, stack, depth, true)
+        for slot in slots { if slot.id == id && slot.reached { propagate_text(mut content, written, slot.inherited) } }
+        let path = find_path(root, id) ?? { continue }
+        edit_at(mut root, path) { mut slot => slot.children = content.clone() }
+        drop_written_in(mut root, id)
+        // Its content's absolute layers go against it, as once detached.
+        if find_path(root, id) is .Some(now) { edit_at(mut root, now) { mut slot => position_for_layers(mut slot) } }
+    }
+}
+
+/// A slot box of an expanded component and what its content inherits.
+priv struct Slot {
+    id: str
+    name: str
+    /// The component's own, not one of the instances in it.
+    own: bool
+    /// Whether only boxes are around it, so what it inherits is known.
+    reached: bool
+    inherited: Inherited
+}
+
+priv fn collect_slots(mut slots: Vec<Slot>, node: Node, outer: Inherited, reached: bool, instance_id: str) {
+    let inherited = outer.clone()
+    let through = reached
+    if node.kind is .Box(box) {
+        inherited = inherited_with(outer, box.text_style)
+        if box.slot is .Some(name) {
+            let id = node.base.id.clone()
+            let inner = if id.len() > instance_id.len() { id[instance_id.len() + 1..id.len()].clone() } else { "" }
+            let own = !inner.contains("/") && !slots.any({ slot => slot.own && slot.name == name })
+            slots.push(Slot { id: move id, name: name.clone(), own, reached, inherited: inherited.clone() })
+        }
+    } else {
+        through = false
+    }
+    for child in node.children { collect_slots(mut slots, child, inherited, through, instance_id) }
+}
+
+/// Finds the slot box of an instance nested in an expanded component, by the slot's name with the
+/// nested instance's id path (41-2/footer): a box of that instance's own layers.
+priv fn nested_slot(root: Node, instance_id: str, name: str) -> Option<str> {
+    let b: [u8] = name
+    let slash = b.len()
+    while slash > 0 && b[slash - 1] != '/' { slash -= 1 }
+    find_nested(root, "${derived_id(instance_id, name[0..slash - 1])}/", name[slash..name.len()])
+}
+
+priv fn find_nested(node: Node, prefix: str, slot: str) -> Option<str> {
+    if node.kind is .Box(box) {
+        if box.slot is .Some(own) {
+            let id = node.base.id.clone()
+            if own == slot && id.starts_with(prefix) { if !id[prefix.len()..id.len()].contains("/") { return .Some(move id) } }
+        }
+    }
+    for child in node.children { if find_nested(child, prefix, slot) is .Some(found) { return .Some(found.clone()) } }
+    .None
+}
+
+/// Whether a component's root is positioned where it is placed too: written position: relative, or
+/// the containing block of absolute layers, as a frame root is.
+priv fn placed_relative(root: Node) -> bool {
+    if root.base.positioning == .Relative { return true }
+    if root.kind is .Box(box) { if box.table == .Table || box.table == .Row { return false } }
+    root.children.any({ child => child.base.positioning == .Absolute })
+}
+
+/// Has a box that has no position hold the absolute layers in it, if any.
+priv fn position_for_layers(mut box: Node) {
+    if box.base.made_relative { box.base.positioning = .Static }
+    box.base.made_relative = box.base.positioning == .Static && placed_relative(box)
+    if box.base.made_relative { box.base.positioning = .Relative }
+}
+
+/// Removes the absolute layers written in the slot box `slot_id` and placed outside it, which go
+/// with what they were written in once it is filled.
+priv fn drop_written_in(mut node: Node, slot_id: str) {
+    match node.kind { .Box(_) | .Text(_) => {}, _ => { return } }
+    let before = node.children.len()
+    node.children.retain { child => !child.base.in_slots.contains(slot_id) }
+    for i in 0..node.children.len() { drop_written_in(mut node.children[i], slot_id) }
+    if node.children.len() < before && node.base.made_relative { position_for_layers(mut node) }
+}
+
+/// Makes an expanded component's root its instance.
+priv fn place_root(mut root: Node, instance: Node, placement: Placement) {
+    position_for_layers(mut root)
+    let from = instance.base
+    root.base.id = from.id.clone()
+    root.base.name = from.name.clone()
+    root.base.prop = from.prop.clone()
+    root.base.switches = from.switches.clone()
+    root.base.in_slots = from.in_slots.clone()
+    root.base.hidden = root.base.hidden || from.hidden
+    if !from.to.is_empty() { root.base.to = from.to.clone() }
+    let _ = edit_box_node(mut root) { mut box => if box.paint.fill == .None { box.paint.fill = placement.row_fill.clone() } }
+    // Its frame may have collapsed its margins with its neighbours'.
+    if from.margin != placement.margin { root.base.margin = from.margin }
+}
+
+/// Draws an instance that can't be expanded.
+priv fn placeholder(node: Node, instance: InstanceNode, reason: str) -> ExpandedInstance {
+    let base = node.base.clone()
+    base.name = "${node.base.name} ($reason)"
+    if !instance.sized_w { base.w = fixed(160.0) }
+    if !instance.sized_h { base.h = fixed(40.0) }
+
+    let typography = default_typography()
+    typography.font_size = 12.0
+    typography.color = Color { r: 185, g: 28, b: 28, a: 255 }
+    let text = TextNode { typography: move typography, text: "${node.base.name}: $reason" }
+    let label = Node { base: Base { id: "${node.base.id}/missing", name: reason.clone(), w: SIZE_HUG, h: SIZE_HUG }, kind: .Text(move text) }
+
+    let box = BoxNode {
+        paint: Paint {
+            fill: .Solid(Color { r: 254, g: 242, b: 242, a: 255 }),
+            stroke: .Some(Stroke { color: Color { r: 239, g: 68, b: 68, a: 255 }, width: [1.0, 1.0, 1.0, 1.0] }),
+        },
+        layout: .Column,
+        align: .Center,
+        justify: .Center,
+        padding: [8.0, 12.0, 8.0, 12.0],
+    }
+    let part: PlacedPart = if instance.placed is .Some(placed) { placed.view().part } else { .None }
+    match part {
+        .None => {},
+        .Caption => { box.table = .Caption },
+        _ => {
+            box.table = .Cell
+            box.cell = Cell { col_span: 1, row_span: 1 }
+        },
+    }
+    if part == .Row || part == .RowGroup {
+        let row = Base { id: node.base.id.clone(), name: base.name.clone(), hidden: node.base.hidden, w: SIZE_HUG, h: SIZE_HUG }
+        base.id = "${node.base.id}/cell"
+        let cell = Node { base: move base, children: [move label], kind: .Box(move box) }
+        return ExpandedInstance { root: Node { base: move row, children: [move cell], kind: .Box(BoxNode { table: .Row }) } }
+    }
+    ExpandedInstance { root: Node { base: move base, children: [move label], kind: .Box(move box) } }
+}
+
+/// Shows and hides a component's own layers by an instance's values before its instances expand, as
+/// one that leaves only its children has no layer to hide then.
+priv fn show_layers(mut node: Node, props: Map<str, str>) {
+    if props.len() == 0 { return }
+    if !node.base.id.contains("/") {
+        if node.base.switches.len() > 0 {
+            node.base.hidden = switched_off(node.base.switches, props)
+        } else if !node.base.prop.is_empty() && text_of_layer(node).is_none() {
+            if props.lookup_str(node.base.prop) is .Some(value) { node.base.hidden = value == "false" }
+        }
+    }
+    for i in 0..node.children.len() { show_layers(mut node.children[i], props) }
+}
+
+/// Whether any of `switches` hides its layer once props are set.
+priv fn switched_off(switches: [Switch], props: Map<str, str>) -> bool {
+    for own in switches {
+        let hidden = own.hidden
+        if !own.prop.is_empty() { if props.lookup_str(own.prop) is .Some(value) { hidden = value == "false" } }
+        if hidden { return true }
+    }
+    false
+}
+
+/// Sets an instance's values on its component's own layers: those without a derived id. Whether a
+/// prop is a text comes from the signature: a nested instance marked with data-prop has expanded
+/// into a box by now, which may look like a text.
+priv fn apply_props(mut node: Node, props: Map<str, str>, signature: Signature) {
+    if !node.base.prop.is_empty() && !node.base.id.contains("/") {
+        if props.lookup_str(node.base.prop) is .Some(value) {
+            let off_around = node.base.switches.len() > 0 && switched_off(node.base.switches[1..node.base.switches.len()], props)
+            let is_switch = if signature_param(signature, node.base.prop) is .Some(param) { param.kind == .Boolean } else { false }
+            if text_of_layer(node).is_some() && !is_switch {
+                let itself = node.kind is .Text(_)
+                if itself { set_layer_text(mut node, value) } else { set_layer_text(mut node.children[0], value) }
+                // A text hidden by default is optional: setting it shows it.
+                node.base.hidden = off_around
+            } else {
+                node.base.hidden = value == "false" || off_around
+            }
+        }
+    }
+    for i in 0..node.children.len() { apply_props(mut node.children[i], props, signature) }
+}
+
+priv fn set_layer_text(mut node: Node, value: str) {
+    let name = node.base.name.clone()
+    let derived = false
+    let _ = edit_text_node(mut node) { mut text =>
+        derived = has_derived_name(name, text)
+        text.text = value.clone()
+        text.spans = []
+    }
+    node.children = []
+    if derived { node.base.name = text_name(value) }
+}
+
+priv fn prefix_ids(mut node: Node, instance_id: str) {
+    node.base.id = derived_id(instance_id, node.base.id)
+    for i in 0..node.base.in_slots.len() { node.base.in_slots[i] = derived_id(instance_id, node.base.in_slots[i]) }
+    for i in 0..node.children.len() { prefix_ids(mut node.children[i], instance_id) }
+}
+
+/// Takes the hidden layers out of a frame, and the characters that stand for them in texts.
+pub fn drop_hidden(mut node: Node) {
+    if node.kind is .Text(_) {
+        if node.children.any({ child => child.base.hidden }) { drop_hidden_atoms(mut node) }
+    } else {
+        let is_box = node.kind is .Box(_)
+        if !is_box { return }
+        node.children.retain { child => !child.base.hidden }
+    }
+    for i in 0..node.children.len() { drop_hidden(mut node.children[i]) }
+}
+
+priv fn drop_hidden_atoms(mut node: Node) {
+    let hidden: Vec<bool> = [child.base.hidden for child in node.children]
+    let _ = edit_text_node(mut node) { mut text =>
+        let next: u64 = 0
+        if text.spans.len() == 0 {
+            text.text = without_atoms(text.text, hidden, mut next)
+        } else {
+            for i in 0..text.spans.len() { text.spans[i].text = without_atoms(text.spans[i].text, hidden, mut next) }
+        }
+    }
+    node.children.retain { child => !child.base.hidden }
+}
+
+priv fn without_atoms(text: str, hidden: Vec<bool>, mut next: u64) -> str {
+    if !text.contains(OBJECT_STRING) { return text.clone() }
+    let out = std.text.Builder.new()
+    for c in text.chars() {
+        if c == OBJECT_CHAR {
+            let gone = next >= hidden.len() || hidden[next]
+            next += 1
+            if gone { continue }
+        }
+        out.push_char(c)
+    }
+    move out.finish()
+}
+
+/// Updates what nodes inherited: a value equal to the old inherited one was inherited, since text
+/// nodes store resolved styles.
+pub fn propagate_text(mut nodes: Vec<Node>, was: Inherited, now: Inherited) {
+    for i in 0..nodes.len() { propagate_node(mut nodes[i], was, now) }
+}
+
+priv fn propagate_node(mut node: Node, was: Inherited, now: Inherited) {
+    let inside_was = was.clone()
+    let inside_now = now.clone()
+    let marked: Option<Typography> = .None
+    let _ = edit_text_node(mut node) { mut text =>
+        inherit_change(mut text, was, now)
+        marked = .Some(text.typography.clone())
+    }
+    let _ = edit_box_node(mut node) { mut box =>
+        inside_was = inherited_with(was, box.text_style)
+        inside_now = inherited_with(now, box.text_style)
+        marked = .Some(inherited_typography(inside_now))
+        if box.control is .Some(held) {
+            let control = held.view().to_owned()
+            control.typography = inherited_typography(inside_now)
+            control.transform = inside_now.transform
+            box.control = .Some(Box.new(move control))
+        }
+    }
+    if marked is .Some(typography) {
+        if node.base.marker is .Some(held) {
+            let marker = held.view().to_owned()
+            marker.typography = marker_typography(marker.kind, typography.clone())
+            node.base.marker = .Some(Box.new(move marker))
+        }
+    }
+    let color: Option<Color> = .None
+    if node.kind is .Svg(svg) { if !svg.own_color && svg.color == was.typo.color { color = .Some(now.typo.color) } }
+    if color is .Some(own) { set_svg_color(mut node, own) }
+    propagate_text(mut node.children, inside_was, inside_now)
+}
+
+priv fn set_svg_color(mut node: Node, color: Color) {
+    match move std.mem.replace(mut node.kind, .Rect(RectNode {})) {
+        .Svg(svg) => {
+            svg.color = color
+            node.kind = .Svg(move svg)
+        },
+        other => { node.kind = move other },
+    }
+}
+
+/// A property follows the inherited value when the text did not write it itself and still holds the
+/// old inherited one.
+priv fn inherit_change(mut text: TextNode, old: Inherited, new: Inherited) {
+    let own = text.own
+    let typo = text.typography.clone()
+    let was = old.typo.clone()
+    let now = new.typo.clone()
+    if !has_prop(own, .Color) && typo.color == was.color { typo.color = now.color }
+    if !has_prop(own, .FontFamily) && typo.font_family == was.font_family { typo.font_family = now.font_family.clone() }
+    if !has_prop(own, .FontWeight) && typo.font_weight == was.font_weight { typo.font_weight = now.font_weight }
+    if !has_prop(own, .Italic) && typo.italic == was.italic { typo.italic = now.italic }
+    if !has_prop(own, .LetterSpacing) && typo.letter_spacing == was.letter_spacing { typo.letter_spacing = now.letter_spacing }
+    if !has_prop(own, .WordSpacing) && typo.word_spacing == was.word_spacing { typo.word_spacing = now.word_spacing }
+    if !has_prop(own, .TextIndent) && typo.text_indent == was.text_indent { typo.text_indent = now.text_indent }
+    if !has_prop(own, .TextAlignLast) && typo.text_align_last == was.text_align_last { typo.text_align_last = now.text_align_last }
+    if !has_prop(own, .TextAlign) && typo.text_align == was.text_align { typo.text_align = now.text_align }
+    if !has_prop(own, .Decoration) && typo.decoration == was.decoration { typo.decoration = now.decoration }
+    if !has_prop(own, .FontFeatures) && typo.font_features == was.font_features { typo.font_features = now.font_features.clone() }
+    if !has_prop(own, .Wrap) && typo.wrap == was.wrap { typo.wrap = now.wrap }
+    if !has_prop(own, .Shadows) && typo.shadows == was.shadows { typo.shadows = now.shadows }
+    if !has_prop(own, .Stroke) && typo.stroke == was.stroke { typo.stroke = now.stroke }
+    if !has_prop(own, .WeightAxis) && typo.weight_axis == was.weight_axis { typo.weight_axis = now.weight_axis }
+
+    let old_size = typo.font_size
+    if !has_prop(own, .FontSize) && typo.font_size == was.font_size { typo.font_size = now.font_size }
+    if !has_prop(own, .LineHeight) && round4(typo.line_height) == round4(line_height_multiple(old.line_height, old_size)) {
+        typo.line_height = line_height_multiple(new.line_height, typo.font_size)
+    }
+    if !has_prop(own, .Transform) && text.transform == old.transform { text.transform = new.transform }
+    text.typography = move typo
+}

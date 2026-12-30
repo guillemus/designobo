@@ -1,0 +1,124 @@
+namespace drive
+
+// What steps print of the app.
+
+const SNAPSHOT_LABEL_MAX: u64 = 60
+const TOAST_S: f64 = 3.0
+
+fn tool_name(tool: core.Tool) -> str { match tool { .Move => "Move", .Hand => "Hand", .Note => "Note" } }
+
+fn cursor_name(cursor: shell.Cursor) -> str {
+    match cursor {
+        .Default => "Default"
+        .Pointer => "Pointer"
+        .Text => "Text"
+        .Grab => "Grab"
+        .Grabbing => "Grabbing"
+        .Move => "Move"
+        .ResizeEW => "Resize_EW"
+        .ResizeNS => "Resize_NS"
+        .ResizeNWSE => "Resize_NWSE"
+        .ResizeNESW => "Resize_NESW"
+        .NotAllowed => "Not_Allowed"
+        .Crosshair => "Crosshair"
+    }
+}
+
+fn license_name(status: library.LicenseStatus) -> str { match status { .Personal => "Personal", .Active => "Active", .Offline => "Offline", .Ended => "Ended" } }
+
+fn page_name(a: core.App) -> str {
+    for page in a.pages { if page.row.id == a.page { return page.row.name.clone() } }
+    ""
+}
+
+fn padded(text: str, width: u64, right: bool) -> str {
+    let space = ""
+    for _ in text.len()..std.num.max(width, text.len()) { space.push(" ") }
+    if right { "$space$text" } else { "$text$space" }
+}
+
+fn Script.say_memory(mut s: Script, a: core.App) needs { Drive } {
+    let lines = perf.memory_lines(a, 0)
+    s.say("memory ${padded("area", 9, false)} ${padded("what", 24, false)} ${padded("MB", 10, true)} ${padded("count", 9, true)}")
+    for line in lines {
+        let size = fixed(line.bytes.to_f64() / 1048576.0, 1)
+        s.say("memory ${padded(line.area, 9, false)} ${padded(line.name, 24, false)} ${padded(size, 10, true)} ${padded("${line.count}", 9, true)}")
+    }
+}
+
+fn Script.say_layers(mut s: Script, a: core.App) needs { Drive } {
+    for id in a.frames {
+        let at = core.design_at(a, id) ?? { continue }
+        let frame = a.designs.frames[at]
+        let key = core.frame_key(id)
+        s.say("$key ${design.quoted(frame.name)} at ${fixed(frame.x, 0)},${fixed(frame.y, 0)}")
+        for row in render.layer_rows(a.c, key) {
+            let indent = ""
+            for _ in 0..row.depth { indent.push("  ") }
+            s.say("$indent${row.id} ${design.quoted(row.name)} (${row.icon})")
+        }
+    }
+}
+
+fn Script.say_status(mut s: Script, mut a: core.App, sh: shell.Shell, p: Pending) needs { Drive } {
+    s.say("cursor ${cursor_name(sh.cursor_shown)}")
+    let license = library.license_load(mut a.db) ?? library.License {}
+    s.say("license ${license_name(library.license_status(license))}, machine ${design.quoted(license.machine)}, name ${design.quoted(license.name)}")
+
+    match a.screen {
+        .Dashboard => {
+            s.say("at dashboard, ${a.projects.len()} projects")
+            for project in a.projects { s.say("  project ${project.row.id} ${design.quoted(project.row.name)}, ${project.frames} frames") }
+            let favorites = db.project_list(mut a.db, a.sort, true) ?? []
+            s.say("favorites: ${std.text.join([one.row.name.clone() for one in favorites], ", ")}")
+            let themes = db.theme_list(mut a.db, .Name, true) ?? []
+            s.say("theme favorites: ${std.text.join([one.row.name.clone() for one in themes], ", ")}")
+        }
+        .Welcome => s.say("at welcome, step ${p.welcome}")
+        .Editor => s.say_editor(mut a)
+    }
+    let places = core.nav_counts(a)
+    s.say("history: ${places[0]} back, ${places[1]} forward")
+    let stats = a.c.p.stats
+    s.say("window ${fixed(a.window.w.to_f64(), 0)}x${fixed(a.window.h.to_f64(), 0)} points at ${fixed(a.window.density.to_f64(), 1)}x; pending loads ${a.c.pending_loads()}; last frame ${stats.instances} instances, ${stats.draw_calls} draws")
+    if a.toast != "" && a.clock.time - a.toast_shown_at < TOAST_S { s.say("toast ${design.quoted(a.toast)}") }
+}
+
+fn Script.say_editor(mut s: Script, mut a: core.App) needs { Drive } {
+    s.say("at project ${design.quoted(a.project.name)}, page ${design.quoted(page_name(a))} (${a.pages.len()} pages), ${a.frames.len()} frames, tool ${tool_name(a.tool)}")
+    let camera = a.c.camera
+    s.say("camera ${fixed(camera.x, 1)},${fixed(camera.y, 1)} zoom ${fixed(camera.zoom, 3)}")
+    s.say("selection: ${std.text.join(a.selection, ", ")}")
+    for id in a.selection.clone() {
+        let box = render.node_world_rect(mut a.c, id) ?? { continue }
+        s.say("  $id at ${fixed(box[0], 0)},${fixed(box[1], 0)} size ${fixed(box[2], 0)}x${fixed(box[3], 0)}")
+    }
+    if a.c.text_edit.active {
+        let lines = a.c.text_edit.text.split("\n")
+        s.say("editing text of ${a.c.text_edit.id}: ${design.quoted(lines[lines.len() - 1])}")
+    }
+    s.say("undo ${a.undo.len()}, redo ${a.redo.len()}")
+    s.say("focus ${a.focus}")
+}
+
+fn Script.say_snapshot<Msg>(mut s: Script, mut a: core.App, k: kit.State, sh: shell.Shell, w: ui.Scene<Msg>, p: Pending) needs { Drive } {
+    match a.screen {
+        .Dashboard => s.say("dashboard, ${a.projects.len()} projects")
+        .Welcome => s.say("welcome, step ${p.welcome}")
+        .Editor => s.say("project ${design.quoted(a.project.name)}, page ${design.quoted(page_name(a))}, tool ${tool_name(a.tool)}, selection: ${std.text.join(a.selection, ", ")}")
+    }
+    s.refs = []
+    let focus = w.focused().bits
+    for target in screen_targets(mut a, k, w, sh.canvas) {
+        s.refs.push(Ref { id: target.id, role: target.role.clone(), label: target.label.clone() })
+        let r = target.rect
+        let typing = if focus != 0 && target.id == focus { " (typing)" } else { "" }
+        s.say("e${s.refs.len()} ${target.role} ${design.quoted(label_short(target.label))} ${fixed((r.x + r.w / 2.0).to_f64(), 0)},${fixed((r.y + r.h / 2.0).to_f64(), 0)}$typing")
+    }
+}
+
+fn label_short(label: str) -> str {
+    if label.len() <= SNAPSHOT_LABEL_MAX { return label.clone() }
+    let cut_text = std.text.from_utf8_lossy(std.bytes.of_str(label)[0..SNAPSHOT_LABEL_MAX])
+    "${cut_text.trim_view()}…"
+}

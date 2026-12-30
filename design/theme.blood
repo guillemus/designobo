@@ -1,0 +1,270 @@
+namespace design
+
+@derive(Eq)
+pub struct Theme {
+    pub name: str = ""
+    pub vars: Map<str, ThemeVar> = Map.new()
+}
+
+@derive(Eq)
+pub struct ThemeVar {
+    pub light: str = ""
+    pub dark: str = ""
+}
+
+/// What styles are read with besides the document: the fonts and the project's theme.
+pub struct Env {
+    pub fonts: Fonts
+    pub theme: Option<Theme> = .None
+    /// The sizes of the project's images in px, by src, as image:<sha>.
+    pub images: Map<str, Dimensions> = Map.new()
+}
+
+pub fn Env.new() -> Env { Env { fonts: Fonts.new() } }
+
+const DERIVED_RADII: [(str, str); 4] = [
+    ("radius-sm", "calc(var(--radius) - 4px)"),
+    ("radius-md", "calc(var(--radius) - 2px)"),
+    ("radius-lg", "var(--radius)"),
+    ("radius-xl", "calc(var(--radius) + 4px)"),
+]
+
+pub fn theme_value(theme: Option<Theme>, name: str, dark: bool) -> Option<str> {
+    let .Some(own) = theme else { return .None }
+    let bare: view str = cut_prefix(name, "--") ?? name
+    if own.vars.get_view_str(bare) is .Some(value) {
+        return if dark && !value.dark.is_empty() { .Some(value.dark.clone()) } else { .Some(value.light.clone()) }
+    }
+    for derived in DERIVED_RADII {
+        if derived.0 == bare && own.vars.get_view_str("radius").is_some() { return .Some(derived.1.clone()) }
+    }
+    .None
+}
+
+pub fn theme_font(env: Env, name: str, dark: bool) -> Option<str> {
+    let value = theme_value(env.theme, name, dark) ?? { return .None }
+    let resolved = try { substitute_vars(value, env.theme, dark)? } catch { MissingVar { .. } => { return .None } }
+    for part in split_top(resolved, ',') {
+        if lookup_font(env.fonts, trim_quotes(trim_in(part, 0, part.len()))) is .Some(font) { return .Some(font.family.clone()) }
+    }
+    .None
+}
+
+pub fn theme_names(theme: Theme) -> Vec<str> {
+    let names = theme.vars.keys()
+    names.sort_by { a, b => a.cmp(b) }
+    move names
+}
+
+/// Reads a theme's variables from the :root and .dark rules of a stylesheet.
+pub fn theme_from_css(css: str) -> Map<str, ThemeVar> fails { Error } {
+    let vars: Map<str, ThemeVar> = Map.new()
+    let text = strip_comments(css)
+    let from: u64 = 0
+    while index_byte_from(text, '{', from) is .Some(open) {
+        let start = from
+        let b: [u8] = text
+        for i in from..open { if b[i] == '}' || b[i] == ';' { start = i + 1 } }
+        let selector = trim_in(text, start, open).to_owned()
+        if selector.starts_with("@layer") || selector.starts_with("@media") {
+            from = open + 1
+            continue
+        }
+        let close = index_byte_from(text, '}', open) ?? { fail Error { message: "a { has no }" } }
+        from = close + 1
+
+        let dark = false
+        match selector {
+            ":root" | ":host" | "html" => {},
+            ".dark" | ":root.dark" | "html.dark" | "[data-theme=\"dark\"]" | ".dark :root" => { dark = true },
+            _ => { continue },
+        }
+        for decl in parse_style_attr(text[open + 1..close]) {
+            if !decl.prop.starts_with("--") || decl.value.is_empty() { continue }
+            let name = decl.prop[2..decl.prop.len()].clone()
+            let value = vars.lookup(name) ?? ThemeVar {}
+            if dark { value.dark = decl.value.clone() } else { value.light = decl.value.clone() }
+            vars.insert(move name, move value)
+        }
+    }
+
+    if vars.len() == 0 { fail Error { message: "no --variables in :root or .dark" } }
+    for name in vars.keys() {
+        if vars.lookup(name) is .Some(value) {
+            if value.light.is_empty() { fail Error { message: "--$name has a dark value but no light one" } }
+        }
+    }
+    move vars
+}
+
+pub fn theme_css(theme: Theme) -> str {
+    let names = theme_names(theme)
+    let out = ":root {\n"
+    for name in names {
+        if theme.vars.get_view_str(name) is .Some(value) { out.push("  --$name: ${value.light};\n") }
+    }
+    out.push("}\n\n.dark {\n")
+    for name in names {
+        if theme.vars.get_view_str(name) is .Some(value) {
+            if !value.dark.is_empty() { out.push("  --$name: ${value.dark};\n") }
+        }
+    }
+    out.push("}\n")
+    move out
+}
+
+pub fn theme_color(theme: Option<Theme>, name: str, dark: bool) -> Option<Color> {
+    let value = theme_value(theme, name, dark) ?? { return .None }
+    let resolved = try { substitute_vars(value, theme, dark)? } catch { MissingVar { .. } => { return .None } }
+    parse_color(resolved.trim_view())
+}
+
+/// The variable without a value that a `var()` needs; empty when the `var()` itself is wrong.
+@derive(Eq, Show)
+pub struct MissingVar { pub name: str }
+
+pub const MAX_VAR_NESTING: u64 = 16
+
+/// Replaces every var() with its theme value, or else its fallback.
+pub fn substitute_vars(value: str, theme: Option<Theme>, dark: bool, nesting: u64 = 0) -> str fails { MissingVar } {
+    if nesting > MAX_VAR_NESTING { fail MissingVar { name: "" } }
+    let out = ""
+    let from: u64 = 0
+    while find_from(value, "var(", from) is .Some(start) {
+        let end = closing_paren(value, start + 3) ?? { fail MissingVar { name: "" } }
+        let comma = index_byte_from(value, ',', start + 4) ?? end
+        let has_fallback = comma < end
+        if !has_fallback { comma = end }
+        let name = trim_in(value, start + 4, comma)
+        if !name.starts_with("--") { fail MissingVar { name: "" } }
+
+        let replacement = if theme_value(theme, name, dark) is .Some(own) {
+            own.clone()
+        } else {
+            let fallback = if has_fallback { trim_in(value, comma + 1, end).to_owned() } else { "" }
+            if fallback.is_empty() { fail MissingVar { name: name.to_owned() } }
+            move fallback
+        }
+        out.push(value[from..start])
+        out.push(substitute_vars(replacement, theme, dark, nesting + 1)?)
+        from = end + 1
+    }
+    out.push(value[from..value.len()])
+    move out
+}
+
+/// The style attributes in a piece of HTML, quoted as it's written.
+pub fn style_attrs(html: view str) -> Vec<view str> from { html } {
+    let out: Vec<view str> = []
+    let b: [u8] = html
+    let from: u64 = 0
+    while find_from(html, "style=", from) is .Some(at) {
+        if at + 7 > b.len() { break }
+        let quote = b[at + 6]
+        from = at + 7
+        if quote != '"' && quote != '\'' { continue }
+        let end = index_byte_from(html, quote, from) ?? { break }
+        let style: view str = html[from..end]
+        out.push(style)
+        from = end + 1
+    }
+    move out
+}
+
+const COLOUR_FUNCTIONS: [str; 8] = ["rgb(", "rgba(", "hsl(", "hsla(", "oklch(", "oklab(", "lab(", "lch("]
+
+/// The colours written out in a style: hex ones, and functions without a var().
+pub fn colour_literals(style: view str) -> Vec<view str> from { style } {
+    let out: Vec<view str> = []
+    // Only ASCII is lowercased, so that offsets are the same in both.
+    let owned = style.to_owned()
+    let lowered = std.text.ascii_lower_str(owned)
+    let b: [u8] = lowered
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] == '#' {
+            let end = i + 1
+            while end < b.len() && std.text.is_ascii_hexdigit(b[end]) { end += 1 }
+            let count = end - i - 1
+            if count == 3 || count == 4 || count == 6 || count == 8 {
+                let literal: view str = style[i..end]
+                out.push(literal)
+            }
+            i = end
+            continue
+        }
+        let next = i + 1
+        if i == 0 || !is_name_byte(b[i - 1]) {
+            for function in COLOUR_FUNCTIONS {
+                if !starts_at(lowered, i, function) { continue }
+                if index_byte_from(lowered, ')', i) is .Some(close) {
+                    if find_from(lowered[0..close], "var(", i).is_none() {
+                        let literal: view str = style[i..close + 1]
+                        out.push(literal)
+                    }
+                    next = close + 1
+                }
+                break
+            }
+        }
+        i = next
+    }
+    move out
+}
+
+pub fn set_mode(env: Env, library: Library, doc: Document, dark: bool) -> Document fails { Error } {
+    if doc.source.is_empty() { fail Error { message: "the frame has no source" } }
+    let tag = tag_remove(span_tag(doc.source, doc.root.base.at), "data-mode")
+    if dark { tag = tag_set(tag, "data-mode", "dark") }
+    reloaded(env, library, doc, splice_tag(doc.source, doc.root.base.at, tag), doc.next_id)?
+}
+
+/// The last value a layer's own style gives one of `props`.
+pub fn style_declared(doc: Document, id: str, props: [str]) -> str {
+    let path = find_path(doc.root, id) ?? { return "" }
+    let span = node_at(doc.root, path).base.at
+    if span.open_end <= span.start || span.open_end > doc.source.len().to_i64() { return "" }
+    let decls = parse_style_attr(tag_value(span_tag(doc.source, span), "style") ?? "")
+    let wanted = props.to_vec()
+    decls.reverse()
+    for decl in decls { if wanted.contains(decl.prop) { return decl.value.clone() } }
+    ""
+}
+
+/// What the style of `id` declares of `prop` and its longhands, in order, less what a later
+/// declaration takes the place of: set again, in any order, they draw the same.
+pub fn style_decls(doc: Document, id: str, prop: str) -> Vec<Decl> {
+    if doc.source.is_empty() { return [] }
+    let .Some(path) = find_path(doc.root, id) else { return [] }
+    let span = node_at(doc.root, path).base.at
+    if span.open_end <= span.start || span.open_end > doc.source.len().to_i64() { return [] }
+    let .Some(style) = tag_value(span_tag(doc.source, span), "style") else { return [] }
+
+    let decls: Vec<Decl> = []
+    let covered = removed_by(prop)
+    covered.push(prop.clone())
+    for decl in parse_style_attr(html_unescape(style, true)) {
+        if !covered.contains(decl.prop) { continue }
+
+        let replaced = removed_by(decl.prop)
+        replaced.push(decl.prop.clone())
+        let i = decls.len()
+        while i > 0 {
+            i -= 1
+            if replaced.contains(decls[i].prop) { let _ = decls.remove(i) ?? Decl {} }
+        }
+        decls.push(decl.clone())
+    }
+
+    move decls
+}
+
+/// The theme token that value uses.
+pub fn style_token(doc: Document, id: str, props: [str]) -> str {
+    let value = style_declared(doc, id, props)
+    let start = value.find("var(--") ?? { return "" }
+    let name: str = value[start + 6..value.len()].clone()
+    let b: [u8] = name
+    for i in 0..b.len() { if b[i] == ',' || b[i] == ')' || b[i] == ' ' { return name[0..i].clone() } }
+    ""
+}

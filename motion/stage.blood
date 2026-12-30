@@ -1,0 +1,180 @@
+namespace anim
+
+// Draws the animation offscreen, for the main and the tests. A case is a line of words:
+//   scene NAME T W H SCALE RATIO X Y    a scene at a time, in a view of that size
+//   tap SINCE CLOCK HOVER W H RATIO     what the app draws, around a tap
+//   kit T RATIO                         the kit's parts that the scenes don't use
+//   lockup W H RATIO                    where the mark and the word end, and what's on the orb
+//   tunes NAME=VALUE;..                 changes numbers for the cases after it
+//   maths                               easings, colours and numbers
+
+priv struct Stage {
+    p: render.Painter
+    m: Motion = motion_new()
+    target: u32 = 0
+    size: [u64; 2] = [0, 0]
+}
+
+priv fn stage_open() -> Stage needs { gfx.Metal, text.TextLib } {
+    let stage = Stage { p: render.painter_new(gfx.offscreen_init() ?? gfx.Renderer {}, 2.0) }
+    // The renderer asks for its labels' font as it starts, which is then there from the first frame.
+    let _ = font(mut stage.p, Face { weight: .Medium })
+    stage
+}
+
+/// The bundled fonts' bytes, by the ids the fonts ask for them with.
+priv fn host_open(dir: str) -> Vec<std.bytes.Bytes> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<std.bytes.Bytes> = []
+    for name in ["InterVariable", "InterVariable-Italic", "NotoColorEmoji-COLRv1", "FunnelDisplay-Variable"] {
+        files.push(std.sys.Fs.read_regular_bounded("$dir/${name}.ttf", 1 << 26)?)
+    }
+    files
+}
+
+priv fn host_poll(mut fonts: text.FontStore, host: Vec<std.bytes.Bytes>) needs { text.TextLib } {
+    while fonts.style_requests.len() > 0 || fonts.file_requests.len() > 0 {
+        for request in std.mem.take(mut fonts.style_requests) {
+            let source: Option<text.FamilyFile> = if text.family_has_source(request.family) { .Some(.Unknown) } else { .None }
+            if text.families_resolve(request, source) is .Some(words) { text.on_font_style(mut fonts, request.style, words) }
+        }
+        for file in std.mem.take(mut fonts.file_requests) { let _ = text.on_font_file(mut fonts, file, host[file].view_of()) }
+    }
+}
+
+/// Does a case; whether it drew.
+priv fn say_case(mut out: std.text.Builder, mut stage: Stage, host: Vec<std.bytes.Bytes>, line: str) -> bool needs { gfx.Metal, media.Svg, text.TextLib } {
+    let words = line.split(" ")
+    let n: Vec<f32> = [std.num.parse_f32(word) ?? 0.0 for word in words]
+    match words[0] {
+        "maths" => say_maths(mut out),
+        "tunes" => {
+            tune_parse(mut stage.m.tunes, words[1].replace(";", "\n"))
+            out.push_str(tune_missing(stage.m.tunes))
+        },
+        "lockup" => {
+            set_view(mut stage.m, 0.0, 0.0, 1.0, n[3], n[1], n[2])
+            say_lockup(mut out, mut stage, host)
+        },
+        _ => {
+            let passes = stage_draw(mut stage, host, words, n)
+            out.push_str("passes $passes\n")
+            return true
+        },
+    }
+    false
+}
+
+/// Draws a case into the painter's batch, again until the fonts it needs came; how many times it took.
+priv fn stage_draw(mut stage: Stage, host: Vec<std.bytes.Bytes>, words: Vec<str>, n: Vec<f32>) -> u64 needs { gfx.Metal, media.Svg, text.TextLib } {
+    let passes: u64 = 0
+    while true {
+        passes += 1
+        host_poll(mut stage.p.text.fonts, host)
+        stage.m.waiting = false
+        render.painter_begin(mut stage.p)
+        gfx.offscreen_frame(mut stage.p.gpu)
+        match words[0] {
+            "scene" => {
+                let at = find_scene(words[1]) ?? 0
+                let scene = Scene { w: n[3], h: n[4], ..SCENES[at].clone() }
+                stage_size(mut stage, (n[3] * n[5] + n[7]) * n[6], (n[4] * n[5] + n[8]) * n[6])
+                draw_scene(mut stage.m, mut stage.p, scene, n[2], n[7], n[8], n[5], n[6])
+            },
+            "tap" => {
+                stage_size(mut stage, n[4] * n[6], n[5] * n[6])
+                set_view(mut stage.m, 0.0, 0.0, 1.0, n[6], n[4], n[5])
+                welcome_tap(mut stage.m, mut stage.p, n[1], n[2], n[3])
+            },
+            _ => {
+                stage_size(mut stage, 480.0 * n[2], 320.0 * n[2])
+                set_view(mut stage.m, 0.0, 0.0, 1.0, n[2], 480.0, 320.0)
+                draw_kit(mut stage.m, mut stage.p, n[1])
+            },
+        }
+        gfx.batch_close(mut stage.p.batch)
+        if !stage.m.waiting { return passes }
+    }
+    passes
+}
+
+/// Keeps a target of that many px.
+priv fn stage_size(mut stage: Stage, w: f32, h: f32) needs { gfx.Metal } {
+    let size = [w.round().to_u64(), h.round().to_u64()]
+    if stage.size == size { return }
+
+    if stage.target != 0 { gfx.texture_destroy(mut stage.p.gpu, stage.target) }
+    stage.target = gfx.target_create(mut stage.p.gpu, size[0], size[1])
+    stage.size = size
+}
+
+priv fn stage_pixels(mut stage: Stage) -> Vec<u8> needs { gfx.Metal } {
+    let back = stage.p.background
+    render.painter_flush(mut stage.p, stage.target, gfx.PassOptions { clear: .Some([back.r, back.g, back.b, back.a]) })
+    let pixels: Vec<u8> = []
+    let _ = gfx.texture_read(mut stage.p.gpu, stage.target, mut pixels)
+    pixels
+}
+
+priv fn draw_kit(mut m: Motion, mut p: render.Painter, t: f32) needs { gfx.Metal, media.Svg, text.TextLib } {
+    backdrop(mut m, mut p, 480.0, 320.0, 1.2)
+    dots(mut m, mut p, 13.0, 9.0, 170.0, 90.0, 16.0, fade(WHITE, 0.3), 1.5)
+    mark(mut m, mut p, 240.0, 60.0, 44.0 + 60.0 * t)
+    cursor(mut m, mut p, 60.0, 120.0, "Ada", GREEN, 1.0 - 0.4 * t)
+    cursor(mut m, mut p, 160.0, 120.0, "", CORAL, 1.0)
+
+    push_offset(mut m, 20.0, 180.0)
+    push_clip(mut m, render.Rect { x: 0.0, y: 0.0, w: 300.0, h: 110.0 }, 14.0)
+    push_alpha(mut m, 1.0 - 0.5 * t)
+    for i in 0..6u64 {
+        let area = render.Rect { x: i.to_f32() * 52.0, y: 6.0, w: 46.0, h: 20.0 + 14.0 * i.to_f32() }
+        gradient(mut m, mut p, area, 5.0 * i.to_f32(), 60.0 * i.to_f32() + 30.0 * t, BLUE, fade(ROSE, 0.2 * i.to_f32()), 0.9)
+    }
+    pop_alpha(mut m)
+    pop_clip(mut m)
+    let _ = text(mut m, mut p, 310.0, 40.0, "Zoom", 60.0, INK, Face { family: .Sans, weight: .Bold })
+    text_mid(mut m, mut p, 370.0, 80.0, "Regular Sans", 13.5, MUTED, Face { family: .Sans })
+    pen_line(mut m, mut p, [[310.0, 100.0], [330.0, 90.0 + 20.0 * t], [360.0, 118.0], [420.0, 100.0]], 4.0, SKY)
+    pop_camera(mut m)
+}
+
+priv fn say_lockup(mut out: std.text.Builder, mut stage: Stage, host: Vec<std.bytes.Bytes>) needs { text.TextLib } {
+    let _ = welcome_lockup(mut stage.m, mut stage.p)
+    host_poll(mut stage.p.text.fonts, host)
+    let at = welcome_lockup(mut stage.m, mut stage.p)
+    say_floats(mut out, "mark", at.mark)
+    say_f(mut out, "size", at.mark_size)
+    say_floats(mut out, "word", at.word)
+    say_f(mut out, "size", at.word_size)
+    out.push_str("\n")
+
+    let view = stage.m.view
+    for y in 0..24u64 {
+        for x in 0..48u64 {
+            let hit = welcome_orb_hit(stage.m, view.w * x.to_f32() / 47.0, view.h * y.to_f32() / 23.0)
+            out.push_str(if hit { "#" } else { "." })
+        }
+        out.push_str("\n")
+    }
+}
+
+priv fn say_maths(mut out: std.text.Builder) {
+    let keys = [Key { time: 0.2, point: [1.0, 5.0] }, Key { time: 0.5, point: [9.0, -5.0] }, Key { time: 0.9, point: [3.0, 2.0] }]
+    for i in 0..41u64 {
+        let t = i.to_f32() / 20.0 - 0.5
+        out.push_str("t")
+        for curve in [EASE_OUT, EASE_IN, EASE_IN_OUT, EASE_STANDARD] { say_f(mut out, "ease", ease(t, 0.1, 0.9, curve) * 1000.0) }
+        for bounce in [0.0f32, 0.35, 2.0, -0.5, -9.0] { say_f(mut out, "spring", spring(t, 0.0, 0.5, bounce) * 1000.0) }
+        say_f(mut out, "pulse", pulse(t, 0.1, 0.7) * 1000.0)
+        say_f(mut out, "progress", progress(t, 0.3, 0.0) * 1000.0)
+        say_floats(mut out, "path", path(keys, t, EASE_IN_OUT))
+        out.push_str(" typed=${typed("Héllo — 👋 wörld", t, 0.0, 12.0)}\n")
+    }
+    for from in [AMBER, BLUE, BLACK, fade(WHITE, 0.3)] {
+        for to in [ROSE, WHITE, rgb(0x12ab34, 0.5)] {
+            out.push_str("mix")
+            for i in 0..9u64 { say_bytes(mut out, "c", render.rgba(color_mix(from, to, i.to_f32() / 8.0))) }
+            out.push_str("\n")
+        }
+    }
+    for x in [0.0f32, 1.0, -1.0, 0.1, 0.25, 1.0005, 0.0005, -0.0004, 12345.678, 0.0625, 0.1875, 100.0, 1e7] { out.push_str("number ${number(x)}\n") }
+}

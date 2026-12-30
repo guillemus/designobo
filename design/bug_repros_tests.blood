@@ -1,0 +1,132 @@
+namespace design
+
+// The bugs kept from coming back, under the same numbers.
+
+/// `html` in a frame read from its source, 800×600.
+priv fn load_html(lib: TestLib, html: str) -> Document fails { Error } {
+    let source = "<div id=\"5-0\" data-name=\"Test\" style=\"width: 800px; height: 600px\">$html</div>"
+    let loaded = load_source(lib.env, lib.frames, source, 100)?
+    move loaded.doc
+}
+
+test "bug 04: a table with another display" {
+    let doc = written(no_lib(), r#"<table style="display: block"><tr><td>x</td></tr></table>"#)?.doc
+    let _ = text_with(doc, "x")?
+}
+
+test "bug 05: detach a table without a tbody" {
+    let lib = new_lib()
+    let _ = lib_frame(mut lib, 40, "Prices", [], r#"<table data-name="list"><tr><td>x</td></tr></table>"#)?
+    let screen = lib_frame(mut lib, 41, "Screen", [], r#"<Prices data-name="prices"/>"#)?
+    let detached = detach(lib.env, lib.frames, screen, id_named(screen, "prices")?)?
+    let _ = text_with(detached.doc, "x")?
+}
+
+test "bug 06: detach a lucide icon" {
+    let lib = new_lib()
+    let _ = lib_frame(mut lib, 40, "Next", [], r#"<div data-name="holder"><i data-lucide="arrow-right"></i></div><p>after</p>"#)?
+    let screen = lib_frame(mut lib, 41, "Screen", [], r#"<Next data-name="next"/>"#)?
+    let detached = detach(lib.env, lib.frames, screen, id_named(screen, "next")?)?
+    expect_has(detached.doc.source, r#"data-lucide="arrow-right"></i></div>"#)
+}
+
+/// A table shown as anything but a table has the row group the parser adds as a layer, with an id but nothing in the source.
+priv const ADDED_GROUP: str = r#"<table id="5-1" style="display: block"><tr id="5-2"><td id="5-3">x</td></tr></table>"#
+
+priv fn added_group(doc: Document) -> str needs { std.test.Asserts } fails { Error } {
+    let group = node_with_id(doc, "5-1")?.children[0].base
+    assert group.at.start == group.at.end
+    group.id.clone()
+}
+
+test "bug 07: style an added row group" {
+    let lib = no_lib()
+    let doc = load_html(lib, ADDED_GROUP)?
+    assert !error_of(try styled(lib, doc, added_group(doc)?, [("color", "red")])).is_empty()
+}
+
+test "bug 07: rename an added row group" {
+    let lib = no_lib()
+    let doc = load_html(lib, ADDED_GROUP)?
+    assert !error_of(try rename(lib.env, lib.frames, doc, added_group(doc)?, "Rows")).is_empty()
+}
+
+test "bug 07: duplicate a table with an added row group" {
+    let lib = no_lib()
+    let doc = load_html(lib, ADDED_GROUP)?
+    assert duplicate_to(lib.env, lib.frames, doc, doc, "5-1", .After("5-1"))?.doc.root.children.len() == 2
+}
+
+test "bug 08: colour literals of text that shrinks in lower case" {
+    // The Kelvin sign is 3 bytes, its lowercase k is 1.
+    expect_list(colour_literals("font-family: \u{212A}\u{212A}\u{212A}; color: #ff0000"), ["#ff0000"])
+}
+
+test "bug 08: colour literals of text that grows in lower case" {
+    // Ⱥ is 2 bytes, its lowercase ⱥ is 3.
+    expect_list(colour_literals("font-family: ȺȺȺ; color: #ff0000"), ["#ff0000"])
+}
+
+priv const QUOTED_FONT: str = r##"<p id="5-1" style="font-family: &quot;Inter&quot;; color: #f00">x</p>"##
+
+test "bug 11: remove a quoted font" {
+    let lib = no_lib()
+    expect_lacks(styled(lib, load_html(lib, QUOTED_FONT)?, "5-1", [("font-family", "")])?.doc.source, "Inter")
+}
+
+test "bug 11: set a colour beside a quoted font" {
+    let lib = no_lib()
+    let doc = styled(lib, load_html(lib, QUOTED_FONT)?, "5-1", [("color", "#0000ff")])?.doc
+    let typography = as_text(text_with(doc, "x")?)?.typography
+    assert typography.color == BLUE && typography.font_family == "Inter"
+}
+
+test "bug 13: two spellings of a property" {
+    let lib = no_lib()
+    let doc = load_html(lib, r##"<div id="5-1" style="border: 1px solid #000">x</div>"##)?
+    expect_error(try styled(lib, doc, "5-1", [("border-color", "#ff0000"), ("borderColor", "#0000ff")]), "border-color is set twice")
+}
+
+test "bug 15: a component in an inline box" {
+    let lib = new_lib()
+    let _ = lib_frame(mut lib, 40, "Card", [], "<p>inside</p>")?
+    let screen = lib_frame(mut lib, 41, "Screen", [], r#"<p>a <span style="display: inline-block"><Card/></span></p>"#)?
+    for node in all_nodes(expand_lib(lib, screen).root) { std.test.assert_eq("${node.base.id} is an instance once expanded", node.kind is .Instance(_), false) }
+}
+
+/// The families of a document's controls.
+priv fn control_families(doc: Document) -> Vec<str> {
+    let out: Vec<str> = []
+    for node in all_nodes(doc.root) {
+        if node.kind is .Box(box) { if box.control is .Some(control) { out.push(control.view().typography.font_family.clone()) } }
+    }
+    move out
+}
+
+test "bug 18: instances of a field keep their own family" {
+    let lib = new_lib()
+    let field = lib_frame(mut lib, 40, "Field", [], "<select><option>One</option></select>")?
+    let screen = lib_frame(mut lib, 41, "Screen", [], r#"<div style="font-family: Lora"><Field data-name="lora"/></div><div style="font-family: Inter"><Field data-name="inter"/></div>"#)?
+    assert control_families(expand_lib(lib, screen)) == ["Lora", "Inter"]
+    assert control_families(lib.frames.components.get(40)?.doc) == control_families(field)
+}
+
+test "quirk: a root's styles apply in the order written" {
+    let lib = no_lib()
+    let doc = load_source(lib.env, lib.frames, r##"<div id="5-0" data-name="Test" style="width: 800px; height: 600px; border-color: #ff0000; border: 1px solid #0000ff"></div>"##, 1)?.doc
+    let .Some(stroke) = as_box(doc.root)?.paint.stroke else { return std.test.fail_msg("no stroke") }
+    assert stroke.color == BLUE
+}
+
+test "quirk: a frame's card and the frame read the same size" {
+    let lib = no_lib()
+    let source = r#"<div id="5-0" data-name="Test" data-width="800px" data-height="600px"></div>"#
+    assert frame_size(load_source(lib.env, lib.frames, source, 1)?.doc) == frame_card(source).size
+}
+
+test "quirk: grid-auto-flow: row undoes column" {
+    let lib = no_lib()
+    let changed = load_html(lib, r#"<div id="5-1" style="display: grid; grid-auto-flow: column; grid-auto-flow: row; grid-template-columns: 1fr 1fr"><p>a</p><p>b</p></div>"#)?
+    let plain = load_html(lib, r#"<div id="5-1" style="display: grid; grid-auto-flow: row; grid-template-columns: 1fr 1fr"><p>a</p><p>b</p></div>"#)?
+    assert as_box(node_with_id(changed, "5-1")?)?.grid == as_box(node_with_id(plain, "5-1")?)?.grid
+}

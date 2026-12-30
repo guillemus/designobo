@@ -1,0 +1,567 @@
+namespace design
+
+// Edits. Each takes a document read from its source and gives it read again after changing the
+// source.
+
+/// Where nodes go in a frame.
+@derive(Eq, Show)
+pub enum Target {
+    /// Among a box's children: at an index, or at the end without one.
+    Into(str, Option<i64>)
+    Before(str)
+    After(str)
+}
+
+/// What an HTML write made.
+pub struct Written {
+    pub doc: Document
+    /// The new top-level nodes, in order.
+    pub ids: Vec<str>
+    pub warnings: Vec<Warning>
+}
+
+/// What `update_styles` changed.
+pub struct Styled {
+    pub doc: Document
+    pub warnings: Vec<Warning>
+    /// The frame's new size when the update changed it, for the canvas layout.
+    pub resized: Option<Dimensions>
+}
+
+/// A duplicated or moved subtree: the document it's now in, its id there, and its ids by the old
+/// ones.
+pub struct Copied {
+    pub doc: Document
+    pub id: str
+    pub ids: Map<str, str>
+}
+
+pub struct Deleted { pub doc: Document, pub ids: Vec<str> }
+
+/// Creates a frame for a file that already exists; every node id carries the file id. Width and
+/// height default to 1440×900.
+pub fn new_document(env: Env, library: Library, file_id: i64, name: str, styles: [(str, str)]) -> Loaded fails { Error } {
+    if file_id <= 0 { fail Error { message: "$ERR_INVALID_NODE_ID: file id $file_id" } }
+    let layer = clean_name(name)
+    if layer.is_empty() { layer = "Frame" }
+    let loaded = load_source(env, library, new_source(file_id, layer), 1)?
+    if styles.len() == 0 {
+        loaded.warnings = []
+        return loaded
+    }
+    let styled = update_styles(env, library, loaded.doc, [loaded.doc.root.base.id.clone()], styles)?
+    Loaded { doc: styled.doc.clone(), warnings: styled.warnings.clone() }
+}
+
+/// Moves a document to another frame file, as when the file is duplicated: every id keeps its
+/// number with the new file id. Instances of components moved too follow them.
+pub fn with_file_id(env: Env, library: Library, doc: Document, file_id: i64, components: Map<i64, i64>) -> Document fails { Error } {
+    if file_id <= 0 { fail Error { message: "$ERR_INVALID_NODE_ID: file id $file_id" } }
+    let loaded = reload(env, library, doc, move_ids(doc.source, file_id, components), doc.next_id)?
+    move loaded.doc
+}
+
+/// Finds where a target points: the parent box and the index among its children.
+pub fn tree_resolve(doc: Document, target: Target) -> (Located, u64) fails { Error } {
+    match target {
+        .Into(id, at) => {
+            let parent = tree_box(doc, id)?
+            let count = located_node(doc.root, parent).children.len()
+            let index = std.num.min(std.num.max(at ?? count.to_i64(), 0), count.to_i64())
+            (move parent, index.to_u64())
+        },
+        .Before(id) => tree_besides(doc, id, 0)?,
+        .After(id) => tree_besides(doc, id, 1)?,
+    }
+}
+
+/// Points next to a sibling: offset 0 is before it, 1 after it.
+priv fn tree_besides(doc: Document, id: str, offset: u64) -> (Located, u64) fails { Error } {
+    let sibling = tree_find(doc, id)?
+    if sibling.holder is .Some(holder) {
+        let instance = ancestor(doc.root, sibling, holder).base.id.clone()
+        fail Error { message: "$ERR_INVALID_MOVE: $id holds what instance $instance puts in a slot; write into it instead" }
+    }
+    if sibling.text is .Some(text) {
+        let around = ancestor(doc.root, sibling, text).base.id.clone()
+        fail Error { message: "$ERR_INVALID_MOVE: $id sits in the text $around; place it next to the text, or write the text's html" }
+    }
+    let .Some(parent) = sibling.parent else {
+        fail Error { message: "$ERR_ROOT: $id is the frame root, which has no siblings; target it as the parent" }
+    }
+    (located_ancestor(doc.root, sibling, parent), sibling.index + offset)
+}
+
+pub fn target_id(target: Target) -> str { match target { .Into(id, _) => id.clone(), .Before(id) => id.clone(), .After(id) => id.clone() } }
+
+/// Whether what is at `parent` can be written into: a box with an element in the source.
+priv fn check_written(doc: Document, parent: Located, advice: str) fails { Error } {
+    let node = located_node(doc.root, parent)
+    let none = SourceSpan {}
+    if node.base.at == none { fail Error { message: "$ERR_INVALID_MOVE: ${node.base.id} holds what an instance puts in a slot$advice" } }
+}
+
+/// A parser for HTML going in a document, `replaced` nodes of which are leaving.
+priv fn parser_into(env: view Env, library: view Library, doc: Document, move tree: HtmlTree, replaced: u64, depth: u64) -> DocumentParser from { env, library } {
+    let parser = new_parser(env, library, move tree, doc_file_id(doc), doc.next_id)
+    let count: u64 = 0
+    for node in all_nodes(doc.root) {
+        parser.existing.insert(node.base.id.clone())
+        count += 1
+    }
+    let kept = count - replaced
+    parser.budget = if kept < MAX_NODES { MAX_NODES - kept } else { 0 }
+    parser.depth = depth
+    parser
+}
+
+/// Parses HTML into new nodes placed at `target`.
+pub fn insert_html(env: Env, library: Library, doc: Document, target: Target, html: str) -> Written fails { Error } {
+    let place = tree_resolve(doc, target)?
+    check_written(doc, place.0, "; write into the instance instead")?
+    let parsed = parse_source(html, library)?
+    let parser = parser_into(env, library, doc, move parsed.0, 0, place.0.boxes.len())
+    let parent = located_node(doc.root, place.0)
+    parser.holder = parent.base.id.clone()
+    let scope = Scope {}
+    let nodes = parse_html(mut parser, parsed.1, child_context(env, doc, place.0), mut scope)?
+    settle_warnings(mut scope, parser.tree)
+
+    let source = insert_among(doc.source, parent, place.1, with_ids(html, nodes, Map.new(), Map.new()))
+    let next = reload(env, library, doc, source, parser.next_id)?
+    let warnings = merge_warnings(warnings_result(move scope.warnings), next.warnings)
+    Written { doc: move next.doc, ids: [node.base.id.clone() for node in nodes], warnings: move warnings }
+}
+
+priv fn merge_warnings(move first: Vec<Warning>, second: [Warning]) -> Vec<Warning> {
+    let known = first.len()
+    let merged = move first
+    for warning in second {
+        let repeated = false
+        for i in 0..known {
+            if merged[i].property == warning.property && merged[i].value == warning.value && merged[i].problem == warning.problem { repeated = true }
+        }
+        if !repeated { merged.push(warning.clone()) }
+    }
+    merged
+}
+
+/// Puts the nodes parsed from HTML where `id` is. Elements whose id is in the replaced subtree keep
+/// it, and a single new root keeps the replaced node's id.
+pub fn replace_html(env: Env, library: Library, doc: Document, id: str, html: str) -> Written fails { Error } {
+    let found = tree_find(doc, id)?
+    if found.holder is .Some(holder) {
+        let instance = ancestor(doc.root, found, holder).base.id.clone()
+        fail Error { message: "$ERR_INVALID_MOVE: $id holds what instance $instance puts in a slot; replace its children, or the instance" }
+    }
+    let .Some(parent) = found.parent else {
+        fail Error { message: "$ERR_ROOT: the frame root cannot be replaced; write its children with insert, or change it with update_styles" }
+    }
+
+    let old = located_node(doc.root, found)
+    let parsed = parse_source(html, library)?
+    let parser = parser_into(env, library, doc, move parsed.0, count_nodes(old), found.boxes.len() - 1)
+    parser.holder = ancestor(doc.root, found, parent).base.id.clone()
+    for node in all_nodes(old) { reuse_node(mut parser, node) }
+
+    let scope = Scope {}
+    let nodes = parse_html(mut parser, parsed.1, parent_context(env, doc, found), mut scope)?
+    settle_warnings(mut scope, parser.tree)
+    if nodes.len() == 1 && !parser.used.contains(id) { nodes[0].base.id = id.clone() }
+
+    let written = with_ids(html, nodes, Map.new(), parser.named)
+    let none = SourceSpan {}
+    let source = if old.base.at == none {
+        let holder = element_of(doc, found)?
+        let span = located_node(doc.root, holder).base.at
+        splice(doc.source, span.open_end.to_u64(), span.close_start.to_u64(), written)
+    } else {
+        let span = old.base.at.bounds()
+        splice(doc.source, span.0, span.1, written)
+    }
+    let next = reload(env, library, doc, source, parser.next_id)?
+    let warnings = merge_warnings(warnings_result(move scope.warnings), next.warnings)
+    Written { doc: move next.doc, ids: [node.base.id.clone() for node in nodes], warnings: move warnings }
+}
+
+/// Lets new elements take the place of a node being replaced: its id, and its name.
+priv fn reuse_node(mut p: DocumentParser, node: Node) {
+    let id = node.base.id.clone()
+    let name = node.base.name.clone()
+    p.reusable.insert(id.clone())
+    p.names.insert(id.clone(), name.clone())
+    let is_instance = node.kind is .Instance(_)
+    let same: Vec<OldNode> = []
+    if p.by_name.get_view_str(name) is .Some(known) { for i in 0..known.len() { same.push(OldNode { id: known[i].id.clone(), instance: known[i].instance }) } }
+    same.push(OldNode { id: id.clone(), instance: is_instance })
+    p.by_name.insert(name.clone(), move same)
+
+    if text_of_layer(node) is .Some(layer) {
+        if layer.kind is .Text(text) { if layer.base.name == name && has_derived_name(name, text) { let _ = p.derived.insert(move id) } }
+    }
+}
+
+/// Reads styles as they're to be set: properties and their values, empty to remove them. What sets more goes first and narrower properties refine it,
+/// as an agent means: border-color, then border-bottom, then border-bottom-color. Removals go first,
+/// so a property set anew beside one removed stays, such as border-color beside border.
+pub fn style_updates(styles: [(str, str)]) -> Vec<StyleUpdate> fails { Error } {
+    let updates: Vec<StyleUpdate> = []
+    for style in styles {
+        let prop = normalize_prop(style.0)
+        if prop.is_empty() { fail Error { message: "style names cannot be empty" } }
+        let value = trim_text(style.1).to_owned()
+        for update in updates {
+            if update.prop != prop || update.value == value { continue }
+            let first = if update.value.cmp(value) == .Less { quoted(update.value) } else { quoted(value) }
+            let second = if update.value.cmp(value) == .Less { quoted(value) } else { quoted(update.value) }
+            fail Error { message: "$prop is set twice, to $first and $second: set it once" }
+        }
+        updates.push(StyleUpdate { prop: move prop, value: move value })
+    }
+    updates.sort_by { a, b =>
+        let ranks = (update_rank(a), update_rank(b))
+        if ranks.0 != ranks.1 { ranks.0.cmp(ranks.1) } else { a.prop.cmp(b.prop) }
+    }
+    updates
+}
+
+/// Smaller for what goes earlier.
+priv fn update_rank(update: StyleUpdate) -> i64 {
+    let longhands = longhands_of(update.prop)
+    let is_shorthand = longhands.len() > 1 || (longhands.len() == 1 && longhands[0] != update.prop)
+    let rank = (10000 - removed_by(update.prop).len().to_i64()) * 2 + (if is_shorthand { 0 } else { 1 })
+    if update.value.is_empty() { rank } else { rank + 100000 }
+}
+
+/// Sets CSS properties on nodes' elements; an empty value removes the property. On the frame root,
+/// width and height resize the frame.
+pub fn update_styles(env: Env, library: Library, doc: Document, ids: [str], styles: [(str, str)]) -> Styled fails { Error } {
+    let updates = style_updates(styles)?
+    if ids.len() == 0 { fail Error { message: "$ERR_UNKNOWN_NODE: no node ids given" } }
+
+    let edits: Vec<(SourceSpan, bool)> = []
+    for id in ids {
+        let found = tree_find(doc, id)?
+        if found.holder is .Some(holder) {
+            let instance = ancestor(doc.root, found, holder).base.id.clone()
+            fail Error { message: "$ERR_INVALID_MOVE: $id holds what instance $instance puts in a slot and takes no styles; style the component's slot" }
+        }
+        let element = element_of(doc, found)?
+        let span = located_node(doc.root, element).base.at
+        if !edits.any({ edit => edit.0.start == span.start }) { edits.push((span, element.is_root())) }
+    }
+    edits.sort_by { a, b => b.0.start.cmp(a.0.start) }
+
+    let source = doc.source.clone()
+    for edit in edits {
+        let tag = span_tag(source, edit.0)
+        let own: Vec<StyleUpdate> = []
+        for update in updates {
+            if update.prop == "display" {
+                let display = trim_lower(update.value)
+                if display == "none" {
+                    if !edit.1 { tag = tag_set_bare(tag, "hidden") }
+                    continue
+                }
+                if !display.is_empty() { tag = tag_remove(tag, "hidden") }
+            }
+            let is_side = update.prop == "width" || update.prop == "height"
+            if edit.1 && is_side && !update.value.ends_with("px") && !update.value.is_empty() {
+                let side = if update.prop == "width" { doc.root.base.w.px } else { doc.root.base.h.px }
+                tag = tag_set(tag, "data-${update.prop}", css_format_number(side))
+            }
+            own.push(update.clone())
+        }
+        source = splice_tag(source, edit.0, tag_restyle(tag, own))
+    }
+
+    let next = reload(env, library, doc, source, doc.next_id)?
+    let size = frame_size(next.doc)
+    let resized: Option<Dimensions> = if size != frame_size(doc) { .Some(size) } else { .None }
+    Styled { doc: move next.doc, warnings: move next.warnings, resized }
+}
+
+/// Replaces what the element of a text holds, a box around one text included.
+priv fn source_content(env: Env, library: Library, doc: Document, id: str, html: str, pre_wrap: bool) -> Loaded fails { Error } {
+    let found = tree_find(doc, id)?
+    let element = located_node(doc.root, element_of(doc, found)?)
+    let .Some(layer) = text_of_layer(element) else {
+        fail Error { message: "$ERR_NOT_TEXT: $id is a ${type_of(located_node(doc.root, found))}; set_text only changes text nodes" }
+    }
+
+    let span = element.base.at
+    let source = splice(doc.source, span.open_end.to_u64(), span.close_start.to_u64(), html)
+    let tag = span_tag(source, span)
+    if layer.kind is .Text(text) {
+        if has_derived_name(layer.base.name, text) && tag_value(tag, "data-name") == .Some(escape_attr(layer.base.name)) { tag = tag_remove(tag, "data-name") }
+    }
+    if pre_wrap && !(tag_value(tag, "style") ?? "").contains("white-space") { tag = tag_restyle(tag, [StyleUpdate { prop: "white-space", value: "pre-wrap" }]) }
+    reload(env, library, doc, splice_tag(source, span, tag), doc.next_id)?
+}
+
+/// Replaces a text node's content with plain text or inline-formatted HTML (b, strong, i, em, u, s,
+/// span with color, font-weight, font-style, font-family, text-decoration, br). White space is kept
+/// as written.
+pub fn set_text(env: Env, library: Library, doc: Document, id: str, content: str) -> Loaded fails { Error } {
+    let scope = Scope { element: id.clone() }
+    let probe = parse_rich_text(env, content, root_parent_context(env, doc).inherit, mut scope)?
+    let plain = plain_text(probe)
+    let next = source_content(env, library, doc, id, content, needs_pre_wrap(plain) || plain.contains("\n"))?
+    let warnings = merge_warnings(warnings_result(move scope.warnings), next.warnings)
+    Loaded { doc: move next.doc, warnings: move warnings }
+}
+
+/// The formats of a text's runs as its element holds them, one per span, or one for all of it.
+pub fn text_formats(text: TextNode) -> Vec<Span> {
+    if text.spans.len() > 0 { return text.spans.clone() }
+    if text.folded is .Some(folded) { return [folded.view().span.clone()] }
+    [Span {}]
+}
+
+/// Joins neighbours with the same formatting.
+pub fn merge_spans(spans: [Span]) -> Vec<Span> {
+    let merged: Vec<Span> = []
+    for span in spans {
+        let last = merged.len()
+        if last > 0 {
+            if same_format(merged[last - 1], span) {
+                merged[last - 1].text.push(span.text)
+                continue
+            }
+        }
+        merged.push(span.clone())
+    }
+    merged
+}
+
+/// Sets a text node's content the way the canvas's text editing draws it, for the text `was` it
+/// started from. Spans, when given, are the whole text with each run's formatting, relative to
+/// `text_base`; runs of the same formatting merge. Without spans the text has no formatting but its
+/// element's. White space is kept.
+pub fn edit_text(env: Env, library: Library, doc: Document, id: str, was: str, content: str, spans: Option<Vec<Span>>) -> Document fails { Error } {
+    let node = located_node(doc.root, tree_find(doc, id)?)
+    let .Text(text) = node.kind else { fail Error { message: "$ERR_NOT_TEXT: $id is a ${type_of(node)}" } }
+
+    // A save retried after its answer was lost finds its own text.
+    let current = plain_text(text)
+    if current != was && current != content { fail Error { message: "$ERR_TEXT_CHANGED: $id" } }
+    // Text emptied on the canvas goes, like in Figma, in the same save and undo step.
+    if content.is_empty() {
+        let deleted = delete_nodes(env, library, doc, [id.clone()])?
+        return move deleted.doc
+    }
+
+    let edited = text.clone()
+    if spans is .Some(runs) {
+        edited.spans = merge_spans(runs)
+    } else {
+        edited.text = content.clone()
+        edited.spans = []
+    }
+
+    // Its atomic inlines stay as written, where the edit left their characters.
+    let plain = plain_text(edited)
+    if plain.split(OBJECT_STRING).len() != node.children.len() + 1 {
+        fail Error { message: "$ERR_INVALID: $id holds elements in its text; change its html to remove them" }
+    }
+    let atoms: Vec<str> = []
+    for child in node.children {
+        let span = child.base.at.bounds()
+        atoms.push(doc.source[span.0..span.1].clone())
+    }
+    let next = source_content(env, library, doc, id, rich_text(edited, atoms, ""), needs_pre_wrap(plain))?
+    if next.warnings.len() > 0 { fail Error { message: rejected(next.warnings) } }
+    move next.doc
+}
+
+/// The instance of the frame and its text prop that show `id`, a text drawn from its component;
+/// texts that aren't a text prop of the instance's own component have none.
+pub fn instance_text(library: Library, doc: Document, id: str) -> Option<(Located, Param)> {
+    let slash = index_byte(id, '/') ?? { return .None }
+    let inner = id[slash + 1..id.len()].clone()
+    if inner.is_empty() || inner.contains("/") { return .None }
+    let found = instance_of(doc, id[0..slash]) ?? { return .None }
+    let .Instance(instance) = located_node(doc.root, found).kind else { return .None }
+    let component = lookup(library, instance.component) ?? { return .None }
+    let signature = signature_of(component.doc)
+    for param in signature.params {
+        if param.kind != .Text { continue }
+        let layer = find_path(component.doc.root, param.layer) ?? { continue }
+        if text_of_layer(node_at(component.doc.root, layer)) is .Some(text) { if text.base.id == inner { return .Some((found.clone(), param.clone())) } }
+    }
+    .None
+}
+
+/// Sets the text prop an instance shows in `id`, a text drawn from its component.
+pub fn set_instance_text(env: Env, library: Library, doc: Document, id: str, content: str) -> Document fails { Error } {
+    let .Some(shown) = instance_text(library, doc, id) else { fail Error { message: "$ERR_NOT_TEXT: $id is not a text prop of an instance" } }
+    let span = located_node(doc.root, shown.0).base.at
+    let tag = tag_set(span_tag(doc.source, span), shown.1.name, escape_attr(content))
+    reloaded(env, library, doc, splice_tag(doc.source, span, tag), doc.next_id)?
+}
+
+/// Finds an instance of a frame's own layers.
+pub fn instance_of(doc: Document, id: str) -> Option<Located> {
+    let found = try { tree_find(doc, id)? } catch { Error { .. } => { return .None } }
+    let is_instance = located_node(doc.root, found).kind is .Instance(_)
+    if is_instance { .Some(move found) } else { .None }
+}
+
+/// Sets a node's layer name.
+pub fn rename(env: Env, library: Library, doc: Document, id: str, name: str) -> Document fails { Error } {
+    let layer = clean_name(name)
+    if layer.is_empty() { fail Error { message: "the name of $id cannot be empty" } }
+    let element = element_of(doc, tree_find(doc, id)?)?
+    let span = located_node(doc.root, element).base.at
+    let tag = tag_set(span_tag(doc.source, span), "data-name", escape_attr(layer))
+    let renamed = reloaded(env, library, doc, splice_tag(doc.source, span, tag), doc.next_id)?
+    if element.is_root() { renamed.root.base.name = move layer }
+    renamed
+}
+
+/// Points the document's videos of the file at `old` to the one at `path`; none when it has none.
+pub fn video_relink(env: Env, library: Library, doc: Document, old: str, path: str) -> Option<Document> fails { Error } {
+    let none = SourceSpan {}
+    let spans: Vec<SourceSpan> = []
+    for node in all_nodes(doc.root) { if node.kind is .Image(image) { if image.video == old && node.base.at != none { spans.push(node.base.at) } } }
+    if spans.len() == 0 { return .None }
+    spans.sort_by { a, b => b.start.cmp(a.start) }
+    let source = doc.source.clone()
+    for span in spans { source = splice_tag(source, span, tag_set(span_tag(source, span), "src", escape_attr(path))) }
+    .Some(reloaded(env, library, doc, source, doc.next_id)?)
+}
+
+/// The source ranges deleting nodes removes, last first, each with the white space before it, and
+/// the ids of the nodes in them.
+priv fn cut_ranges(doc: Document, ids: [str]) -> (Vec<(u64, u64)>, Vec<str>) fails { Error } {
+    let ranges: Vec<(u64, u64)> = []
+    let removed: Vec<str> = []
+    for id in ids {
+        let found = tree_find(doc, id)?
+        if found.holder is .Some(holder) {
+            let instance = ancestor(doc.root, found, holder).base.id.clone()
+            fail Error { message: "$ERR_INVALID_MOVE: $id holds what instance $instance puts in a slot; delete its children" }
+        }
+        let root_error = "$ERR_ROOT: the frame root cannot be deleted; delete the frame itself"
+        if found.parent.is_none() { fail Error { message: move root_error } }
+        let place = element_of(doc, found)?
+        if place.is_root() { fail Error { message: move root_error } }
+
+        let element = located_node(doc.root, place)
+        let span = element.base.at.bounds()
+        let start = space_before(doc.source, span.0)
+        let end = span.1
+        if ranges.any({ other => start >= other.0 && end <= other.1 }) { continue }
+        ranges.retain { other => !(other.0 >= start && other.1 <= end) }
+        ranges.push((start, end))
+        for node in all_nodes(element) { removed.push(node.base.id.clone()) }
+    }
+    ranges.sort_by { a, b => b.0.cmp(a.0) }
+    (move ranges, move removed)
+}
+
+/// Removes nodes with their descendants and gives every removed id.
+pub fn delete_nodes(env: Env, library: Library, doc: Document, ids: [str]) -> Deleted fails { Error } {
+    let cuts = cut_ranges(doc, ids)?
+    let source = doc.source.clone()
+    for range in cuts.0 { source = splice(source, range.0, range.1, "") }
+    let next = reloaded(env, library, doc, source, doc.next_id)?
+    Deleted { doc: move next, ids: move cuts.1 }
+}
+
+/// Copies a node of `from` into `to` at `target`, with ids of `to`. They may be the same frame.
+pub fn duplicate_to(env: Env, library: Library, from: Document, to: Document, id: str, target: Target) -> Copied fails { Error } {
+    let found = tree_find(from, id)?
+    if found.holder.is_some() { fail Error { message: "$ERR_INVALID_MOVE: $id holds what an instance puts in a slot" } }
+    let place = element_of(from, found)?
+    if place.is_root() {
+        fail Error { message: "$ERR_ROOT: to copy a whole frame duplicate its file; to copy its content give a parent" }
+    }
+    let element = located_node(from.root, place)
+    let into = tree_resolve(to, target)?
+    check_written(to, into.0, "")?
+    check_fits(to, into.0, element)?
+
+    let none = SourceSpan {}
+    let next_id = to.next_id
+    let file = doc_file_id(to)
+    let ids: Map<str, str> = Map.new()
+    for node in all_nodes(element) {
+        let old = node.base.id.clone()
+        if node.base.at != none {
+            ids.insert(move old, node_id(file, next_id))
+            next_id += 1
+        } else if index_byte(old, '.') is .Some(dot) {
+            let owner = old[0..dot].clone()
+            let own = ids.lookup_str(owner) ?? owner
+            ids.insert(old.clone(), "$own${old[dot..old.len()]}")
+        }
+    }
+
+    let renamed = with_ids(from.source, [element.to_owned()], ids, Map.new())
+    let span = element.base.at.bounds()
+    let html = renamed[span.0..span.1 + renamed.len() - from.source.len()].clone()
+    let source = insert_among(to.source, located_node(to.root, into.0), into.1, html)
+    let next = reloaded(env, library, to, source, next_id)?
+    let own = ids.lookup_str(element.base.id) ?? ""
+    Copied { doc: move next, id: move own, ids: move ids }
+}
+
+/// Copies a node with new ids to `target`, or right after the node without one.
+pub fn duplicate(env: Env, library: Library, doc: Document, id: str, target: Option<Target>) -> Copied fails { Error } {
+    if target is .Some(place) { return duplicate_to(env, library, doc, doc, id, place)? }
+    let found = tree_find(doc, id)?
+    if found.holder.is_some() { fail Error { message: "$ERR_INVALID_MOVE: $id holds what an instance puts in a slot" } }
+    if found.parent.is_none() {
+        fail Error { message: "$ERR_ROOT: to copy a whole frame duplicate its file; to copy its content give a parent" }
+    }
+    let after: Target = .After(id.clone())
+    duplicate_to(env, library, doc, doc, id, after)?
+}
+
+priv fn check_fits(doc: Document, parent: Located, node: Node) fails { Error } {
+    let total = count_nodes(doc.root) + count_nodes(node)
+    if total > MAX_NODES { fail limit_error("the frame would have $total nodes, over the limit of $MAX_NODES; split it into more frames") }
+    let depth = parent.boxes.len() + 1 + subtree_depth(node)
+    if depth > MAX_DEPTH { fail limit_error("nodes would nest $depth levels deep, over the limit of $MAX_DEPTH; flatten the structure") }
+}
+
+/// Places a node at `target` in the same frame; ids do not change.
+pub fn move_node(env: Env, library: Library, doc: Document, id: str, target: Target) -> Document fails { Error } {
+    let found = tree_find(doc, id)?
+    if found.parent.is_none() { fail Error { message: "$ERR_ROOT: $id cannot be moved: it is the frame root, or holds an instance's slot" } }
+    let place = element_of(doc, found)?
+    let element = located_node(doc.root, place)
+    let to = target_id(target)
+    if to == id || to == element.base.id { fail Error { message: "$ERR_INVALID_MOVE: $id cannot be moved relative to itself" } }
+
+    let parent = tree_resolve(doc, target)?.0.clone()
+    if element.kind is .Box(_) && parent.path.len() >= place.path.len() {
+        if parent.path[0..place.path.len()].to_vec() == place.path {
+            fail Error { message: "$ERR_INVALID_MOVE: $id cannot be moved into its own descendant $to" }
+        }
+    }
+    let depth = parent.boxes.len() + 1 + subtree_depth(element)
+    if depth > MAX_DEPTH { fail limit_error("nodes would nest $depth levels deep, over the limit of $MAX_DEPTH") }
+
+    let span = element.base.at.bounds()
+    let html = doc.source[span.0..span.1].clone()
+    let without = reload(env, library, doc, splice(doc.source, space_before(doc.source, span.0), span.1, ""), doc.next_id)?
+    let into = tree_resolve(without.doc, target)?
+    check_written(without.doc, into.0, "")?
+    let source = insert_among(without.doc.source, located_node(without.doc.root, into.0), into.1, html)
+    reloaded(env, library, doc, source, doc.next_id)?
+}
+
+/// Moves a node from `from` to `target` in another frame, where it gets new ids. Gives `from`
+/// without it, and the copy.
+pub fn move_to(env: Env, library: Library, from: Document, to: Document, id: str, target: Target) -> (Document, Copied) fails { Error } {
+    let file = doc_file_id(from)
+    if file == doc_file_id(to) { fail Error { message: "$ERR_INVALID_MOVE: both nodes are in frame $file; use a move within it" } }
+    if tree_find(from, id)?.parent.is_none() {
+        fail Error { message: "$ERR_ROOT: $id cannot be moved: it is the frame root, or holds an instance's slot" }
+    }
+    let copied = duplicate_to(env, library, from, to, id, target)?
+    let left = delete_nodes(env, library, from, [id.clone()])?
+    (move left.doc, move copied)
+}

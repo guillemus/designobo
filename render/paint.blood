@@ -1,0 +1,313 @@
+namespace render
+
+// CSS gradients draw from paint records in the glyph store's bands, which the shader's css_paint reads
+// (gfx.metal): the layer's box, its tile and a COLR-style paint whose color line holds the stops.
+// Records are in CSS px, so zooming reuses them.
+
+priv const PAINT_LINEAR: u32 = 2
+priv const PAINT_RADIAL: u32 = 3
+priv const PAINT_CONIC: u32 = 4
+
+/// Stops a gradient mixing in another colour space gets in all, mixed in that space; at least 4 per
+/// segment.
+priv const SPACE_STEPS: u64 = 64
+
+/// Adds words to the paint storage once, where the shader reads them, and returns their offset.
+priv fn store_words(mut store: text.GlyphStore, words: Vec<u32>) -> u32 {
+    let key = words_hash(words)
+    if store.paints.get_view(key) is .Some(at) { return at }
+
+    let at = store.bands.len().to_u32()
+    store.bands.append_copy(words)
+    store.paints.insert(key, at)
+    at
+}
+
+priv fn words_hash(words: [u32]) -> u64 {
+    let hash: u64 = 0xcbf29ce484222325
+    for word in words {
+        hash = (hash ^ word.to_u64()).wrapping_mul(0x9E3779B97F4A7C15)
+        hash = hash ^ (hash >> 29)
+    }
+    hash
+}
+
+@inline
+priv fn put(mut words: Vec<u32>, value: f32) { words.push(std.f32.to_bits(value)) }
+
+/// Whether a gradient's tile is moved from its box's corner.
+@inline
+priv fn tile_moved(gradient: Gradient) -> bool { gradient.tile_pos[0].value != 0.0 || gradient.tile_pos[1].value != 0.0 }
+
+@inline
+priv fn gradient_center(gradient: Gradient, tile: [f32; 2]) -> [f32; 2] { [gradient.at[0].of(tile[0]), gradient.at[1].of(tile[1])] }
+
+@inline
+priv fn has_corner(gradient: Gradient) -> bool { gradient.corner[0] != 0 || gradient.corner[1] != 0 }
+
+@inline
+priv fn linear_angle(gradient: Gradient, tile: [f32; 2]) -> f32 {
+    if has_corner(gradient) { corner_degrees(gradient.corner, tile[0], tile[1]) } else { gradient.angle }
+}
+
+/// The record for a gradient layer on a box of `size`, whose padding box is inset by `border` (top,
+/// right, bottom, left); its offset in the bands.
+pub fn paint_record(mut store: text.GlyphStore, layer: FillLayer, size: [f32; 2], border: [f32; 4]) -> u32 {
+    let gradient = layer.gradient
+    let origin = [border[3], border[0]]
+    let area = [(size[0] - border[1] - border[3]).max(0.0), (size[1] - border[0] - border[2]).max(0.0)]
+
+    let tile = area
+    if layer.tile.sized {
+        for axis in 0..2 {
+            let length = layer.tile.size[axis]
+            if layer.tile.percent[axis] { length *= area[axis] }
+            if length > 0.0 { tile[axis] = length }
+        }
+    }
+    tile = [tile[0].max(0.01), tile[1].max(0.01)]
+
+    for axis in 0..2 {
+        let offset = gradient.tile_pos[axis].value
+        if gradient.tile_pos[axis].percent { offset = (area[axis] - tile[axis]) * offset + gradient.tile_px[axis] }
+        // Chrome puts a tile that doesn't repeat on whole px.
+        if !layer.tile.repeat[axis] { offset = offset.round() }
+        origin[axis] += offset
+    }
+
+    let (stops, repeats) = resolved_stops(gradient, tile)
+    let kind = PAINT_LINEAR
+    let affine = [1.0f32, 0.0, 0.0, 1.0, 0.0, 0.0]
+    let geometry = [0.0f32; 6]
+    let w = tile[0]
+    let h = tile[1]
+    let center = gradient_center(gradient, tile)
+    match gradient.kind {
+        .Linear => {
+            let radians = linear_angle(gradient, tile) * std.f32.PI / 180.0
+            let dir = [radians.sin(), -radians.cos()]
+            let length = ((w * dir[0]).abs() + (h * dir[1]).abs()).max(1e-3)
+            geometry = [
+                w * 0.5 - dir[0] * length * 0.5, h * 0.5 - dir[1] * length * 0.5,
+                dir[0] / length, dir[1] / length, 0.0, 0.0,
+            ]
+        },
+        .Radial => {
+            kind = PAINT_RADIAL
+            let radius = radial_radius(gradient, center, tile)
+            let rx = radius[0].max(1e-3)
+            let ry = radius[1].max(1e-3)
+            // An ellipse is a circle of radius rx in a space squeezed along y.
+            affine = [1.0, 0.0, 0.0, rx / ry, 0.0, center[1] - center[1] * rx / ry]
+            geometry = [center[0], center[1], 0.0, center[0], center[1], rx]
+        },
+        .Conic => {
+            kind = PAINT_CONIC
+            // Rotated so the from angle lies along +x, where the shader's sweep starts.
+            let turn = (90.0 - gradient.angle) * std.f32.PI / 180.0
+            let c = turn.cos()
+            let s = turn.sin()
+            affine = [
+                c, s, -s, c,
+                center[0] - (c * center[0] - s * center[1]),
+                center[1] - (s * center[0] + c * center[1]),
+            ]
+            geometry = [center[0], center[1], 0.0, 360.0, 0.0, 0.0]
+        },
+    }
+
+    let head = kind | (if repeats { 1u32 << 4 } else { 0u32 }) | stops.len().to_u32() << 16
+    if layer.tile.repeat[0] { head = head | 0x100 }
+    if layer.tile.repeat[1] { head = head | 0x200 }
+    let words: Vec<u32> = [head]
+    for value in [size[0], size[1], origin[0], origin[1], w, h] { put(mut words, value) }
+    for value in affine { put(mut words, value) }
+    for value in geometry { put(mut words, value) }
+    for stop in stops {
+        put(mut words, stop.pos)
+        let c = stop.color
+        words.push(c.r.to_u32() | c.g.to_u32() << 8 | c.b.to_u32() << 16 | c.a.to_u32() << 24)
+    }
+    store_words(mut store, words)
+}
+
+/// Where a radial gradient layer paints, in its node's px: the box round the ellipse past which every
+/// stop is transparent. None when it may paint anywhere in the box.
+priv fn paint_reach(layer: FillLayer, size: [f32; 2]) -> Option<Rect> {
+    let gradient = layer.gradient
+    // A tile smaller than the box, or moved, repeats into it.
+    if gradient.kind != .Radial || gradient.repeating || layer.tile.sized || tile_moved(gradient) { return .None }
+
+    let (stops, _) = resolved_stops(gradient, size)
+    let painted: u64 = 0
+    for i in 0..stops.len() { if stops[i].color.a > 0 { painted = i + 1 } }
+    if painted == stops.len() { return .None }
+    if painted == 0 { return .Some(Rect {}) }
+
+    let center = gradient_center(gradient, size)
+    let radius = radial_radius(gradient, center, size)
+    let end = stops[painted].pos.max(0.0)
+    let rx = radius[0].max(1e-3) * end
+    let ry = radius[1].max(1e-3) * end
+    .Some(Rect { x: center[0] - rx, y: center[1] - ry, w: 2.0 * rx, h: 2.0 * ry })
+}
+
+/// The radii of a radial gradient centred at `center` in a tile, as CSS sizes its ending shape.
+priv fn radial_radius(gradient: Gradient, center: [f32; 2], tile: [f32; 2]) -> [f32; 2] {
+    let sides = [center[0].min(tile[0] - center[0]).abs(), center[1].min(tile[1] - center[1]).abs()]
+    let far = [center[0].max(tile[0] - center[0]), center[1].max(tile[1] - center[1])]
+    match gradient.extent {
+        .Sized => {
+            let rx = gradient.radius[0].of(tile[0])
+            return [rx, if gradient.circle { rx } else { gradient.radius[1].of(tile[1]) }]
+        },
+        .FarthestSide => return if gradient.circle { [far[0].max(far[1]); 2] } else { far },
+        .ClosestSide => return if gradient.circle { [sides[0].min(sides[1]); 2] } else { sides },
+        .ClosestCorner | .FarthestCorner => {},
+    }
+
+    let farthest = gradient.extent == .FarthestCorner
+    let pick = center
+    for corner in [[tile[0] - center[0], center[1]], [center[0], tile[1] - center[1]], [tile[0] - center[0], tile[1] - center[1]]] {
+        let farther = std.f32.hypot(corner[0], corner[1]) > std.f32.hypot(pick[0], pick[1])
+        if farther == farthest { pick = corner }
+    }
+    let reach = std.f32.hypot(pick[0], pick[1])
+    if gradient.circle { return [reach; 2] }
+
+    // The ellipse keeps the aspect of its side extent and passes through the corner.
+    let ratio_sides = if farthest { far } else { sides }
+    if ratio_sides[1] <= 0.0 { return [reach, 0.0] }
+
+    let ratio = ratio_sides[0] / ratio_sides[1]
+    let across = pick[0] / ratio.max(1e-6)
+    let ry = (across * across + pick[1] * pick[1]).sqrt()
+    [ry * ratio, ry]
+}
+
+@derive(Copy)
+priv struct ResolvedStop {
+    pos: f32 = 0.0
+    color: design.Color = design.Color {}
+}
+
+/// The stops at fractions of the line, ray or turn, as CSS fixes them up: missing ends at 0 and 1,
+/// missing ones spread evenly between their neighbours, none before the one before it. And whether
+/// they repeat.
+priv fn resolved_stops(gradient: Gradient, tile: [f32; 2]) -> (Vec<ResolvedStop>, bool) {
+    let length: f32 = 1.0
+    match gradient.kind {
+        .Linear => {
+            let radians = linear_angle(gradient, tile) * std.f32.PI / 180.0
+            length = (tile[0] * radians.sin()).abs() + (tile[1] * radians.cos()).abs()
+        },
+        .Radial => length = radial_radius(gradient, gradient_center(gradient, tile), tile)[0],
+        .Conic => {},
+    }
+    length = length.max(1e-3)
+
+    let count = gradient.stops.len()
+    let stops: Vec<ResolvedStop> = []
+    let highest: f32 = -std.f32.MAX
+    for i in 0..count {
+        let stop = gradient.stops[i]
+        let made = ResolvedStop { color: stop.color }
+        if stop_set(gradient, i) {
+            let pos = stop.pos ?? (if i == 0 { 0.0 } else { 1.0 })
+            if stop.px && stop.pos.is_some() { pos /= length }
+            highest = pos.max(highest)
+            made.pos = highest
+        }
+        stops.push(made)
+    }
+
+    let i: u64 = 0
+    while i < count {
+        if stop_set(gradient, i) {
+            i += 1
+            continue
+        }
+        let run_end = i
+        while !stop_set(gradient, run_end) { run_end += 1 }
+        let from = stops[i - 1].pos
+        let to = stops[run_end].pos
+        let gaps = (run_end - i + 1).to_f32()
+        for k in i..run_end { stops[k].pos = from + (to - from) * (k - i + 1).to_f32() / gaps }
+        i = run_end
+    }
+
+    let mixed = stops_hints_mixed(gradient, stops)
+    let last = mixed.len()
+    let repeats = gradient.repeating && last > 1 && mixed[last - 1].pos > mixed[0].pos
+    if gradient.space == .Srgb || last < 2 { return (move mixed, repeats) }
+
+    let steps = std.num.max(SPACE_STEPS / (last - 1), 4)
+    let spaced: Vec<ResolvedStop> = []
+    for at in 0..last - 1 {
+        let from = mixed[at]
+        let to = mixed[at + 1]
+        for step in 0..steps {
+            let t = step.to_f32() / steps.to_f32()
+            spaced.push(ResolvedStop { pos: from.pos * (1.0 - t) + to.pos * t, color: mix_in_space(from.color, to.color, t, gradient.space) })
+        }
+    }
+    spaced.push(mixed[last - 1])
+    (move spaced, repeats)
+}
+
+/// Whether a stop has a place: the first and the last always do.
+@inline
+priv fn stop_set(gradient: Gradient, at: u64) -> bool { at == 0 || at + 1 == gradient.stops.len() || gradient.stops[at].pos.is_some() }
+
+/// The stops with a color hint's place taken by nine stops along its curve, as Chrome draws it.
+priv fn stops_hints_mixed(gradient: Gradient, stops: Vec<ResolvedStop>) -> Vec<ResolvedStop> {
+    let mixed: Vec<ResolvedStop> = []
+    for i in 0..stops.len() {
+        let stop = stops[i]
+        if !gradient.stops[i].hint {
+            mixed.push(stop)
+            continue
+        }
+
+        let left = stops[i - 1]
+        let right = stops[i + 1]
+        let before = stop.pos - left.pos
+        let after = right.pos - stop.pos
+        if before <= 0.0 {
+            mixed.push(ResolvedStop { pos: stop.pos, color: right.color })
+            continue
+        }
+        if after <= 0.0 {
+            mixed.push(ResolvedStop { pos: stop.pos, color: left.color })
+            continue
+        }
+
+        let positions = [0.0f32; 9]
+        if before > after {
+            for k in 0..7 { positions[k] = left.pos + before * (7 + k).to_f32() / 13.0 }
+            positions[7] = stop.pos + after / 3.0
+            positions[8] = stop.pos + after * 2.0 / 3.0
+        } else {
+            positions[0] = left.pos + before / 3.0
+            positions[1] = left.pos + before * 2.0 / 3.0
+            for k in 0..7 { positions[2 + k] = stop.pos + after * k.to_f32() / 13.0 }
+        }
+
+        let whole = before + after
+        let exponent = 0.5f32.ln() / (before / whole).ln()
+        for pos in positions {
+            let t = ((pos - left.pos) / whole).pow(exponent)
+            mixed.push(ResolvedStop { pos, color: mix_in_space(left.color, right.color, t, gradient.space) })
+        }
+    }
+    move mixed
+}
+
+/// The CSS angle of a gradient toward a corner across a w*h box (design.corner_angle).
+priv fn corner_degrees(corner: [i8; 2], w: f32, h: f32) -> f32 {
+    let toward: f32 = if w > 0.0 && h > 0.0 { std.f32.atan2(h, w) * 180.0 / std.f32.PI } else { 45.0 }
+    if corner[0] == 1 && corner[1] == -1 { return toward }
+    if corner[0] == 1 && corner[1] == 1 { return 180.0 - toward }
+    if corner[0] == -1 && corner[1] == 1 { return 180.0 + toward }
+    360.0 - toward
+}

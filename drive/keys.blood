@@ -1,0 +1,52 @@
+namespace drive
+
+// Keys as steps name them: cmd+shift+z, enter, f2, or a character.
+
+/// The key and its modifiers; no key for modifiers alone. None for a name there isn't.
+pub fn key_parse(spec: str) -> Option<(Option<ui.KeyIn>, ui.Mods)> {
+    let key: Option<ui.KeyIn> = .None
+    let mods = ui.Mods {}
+    for part in spec.lower().split("+") {
+        match part {
+            "cmd" | "mod" => mods.cmd = true
+            "word" | "alt" | "opt" => mods.opt = true
+            "shift" => mods.shift = true
+            "ctrl" => mods.ctrl = true
+            "enter" | "return" | "rename" | "kpenter" => key = .Some(.Enter)
+            "esc" | "escape" => key = .Some(.Escape)
+            "tab" => key = .Some(.Tab)
+            "backspace" => key = .Some(.Backspace)
+            "delete" => key = .Some(.Delete)
+            "insert" => key = .Some(.Insert)
+            "space" => key = .Some(.Space)
+            "left" => key = .Some(.Left)
+            "right" => key = .Some(.Right)
+            "up" => key = .Some(.Up)
+            "down" => key = .Some(.Down)
+            "home" => key = .Some(.Home)
+            "end" => key = .Some(.End)
+            "pageup" => key = .Some(.PageUp)
+            "pagedown" => key = .Some(.PageDown)
+            "top" => { key = .Some(.Up); mods.cmd = true }
+            "bottom" => { key = .Some(.Down); mods.cmd = true }
+            "line-start" => { key = .Some(.Left); mods.cmd = true }
+            "line-end" => { key = .Some(.Right); mods.cmd = true }
+            other => {
+                if other.len() == 1 {
+                    key = .Some(.Char { ch: other.byte(0).to_u32() })
+                } else if other.starts_with("kp") && other.len() == 3 && is_digit(other.byte(2)) {
+                    key = .Some(.Char { ch: other.byte(2).to_u32() })
+                } else if other.starts_with("f") && other.len() <= 3 {
+                    let n = std.num.parse_i64(other[1..other.len()]) ?? 0
+                    if n < 1 || n > 12 { return .None }
+                    key = .Some(.F { n: n.to_u8() })
+                } else { return .None }
+            }
+        }
+    }
+    .Some((key, mods))
+}
+
+fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+fn mods_join(a: ui.Mods, b: ui.Mods) -> ui.Mods { ui.Mods { cmd: a.cmd || b.cmd, shift: a.shift || b.shift, opt: a.opt || b.opt, ctrl: a.ctrl || b.ctrl } }

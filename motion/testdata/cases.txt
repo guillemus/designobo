@@ -1,0 +1,232 @@
+maths
+lockup 1440 900 1
+lockup 1440 900 2
+lockup 900 600 1
+lockup 320 240 2
+lockup 2560 1300 1
+lockup 1000 1400 1
+lockup 2000 700 1
+scene welcome-c 0 1440 900 1 1 0 0
+scene welcome-c 0.55 1440 900 1 1 0 0
+scene welcome-c 1.1 1440 900 1 1 0 0
+scene welcome-c 1.65 1440 900 1 1 0 0
+scene welcome-c 2.2 1440 900 1 1 0 0
+scene welcome-c 2.75 1440 900 1 1 0 0
+scene welcome-c 3.3 1440 900 1 1 0 0
+scene welcome-c 3.85 1440 900 1 1 0 0
+scene welcome-c 4.4 1440 900 1 1 0 0
+scene welcome-c 4.95 1440 900 1 1 0 0
+scene welcome-c 5.5 1440 900 1 1 0 0
+scene welcome-c 6.05 1440 900 1 1 0 0
+scene welcome-c 6.6 1440 900 1 1 0 0
+scene welcome-c 7.15 1440 900 1 1 0 0
+scene welcome-c 7.7 1440 900 1 1 0 0
+scene welcome-c 0.713 1440 900 1 2 0 0
+scene welcome-c 4.563 1440 900 1 2 0 0
+scene welcome-d 0 1440 900 1 1 0 0
+scene welcome-d 0.55 1440 900 1 1 0 0
+scene welcome-d 1.1 1440 900 1 1 0 0
+scene welcome-d 1.65 1440 900 1 1 0 0
+scene welcome-d 2.2 1440 900 1 1 0 0
+scene welcome-d 2.75 1440 900 1 1 0 0
+scene welcome-d 3.3 1440 900 1 1 0 0
+scene welcome-d 3.85 1440 900 1 1 0 0
+scene welcome-d 4.4 1440 900 1 1 0 0
+scene welcome-d 4.95 1440 900 1 1 0 0
+scene welcome-d 5.5 1440 900 1 1 0 0
+scene welcome-d 6.05 1440 900 1 1 0 0
+scene welcome-d 6.6 1440 900 1 1 0 0
+scene welcome-d 7.15 1440 900 1 1 0 0
+scene welcome-d 7.7 1440 900 1 1 0 0
+scene welcome-d 0.713 1440 900 1 2 0 0
+scene welcome-d 4.563 1440 900 1 2 0 0
+scene welcome-e 0 1440 900 1 1 0 0
+scene welcome-e 0.55 1440 900 1 1 0 0
+scene welcome-e 1.1 1440 900 1 1 0 0
+scene welcome-e 1.65 1440 900 1 1 0 0
+scene welcome-e 2.2 1440 900 1 1 0 0
+scene welcome-e 2.75 1440 900 1 1 0 0
+scene welcome-e 3.3 1440 900 1 1 0 0
+scene welcome-e 3.85 1440 900 1 1 0 0
+scene welcome-e 4.4 1440 900 1 1 0 0
+scene welcome-e 4.95 1440 900 1 1 0 0
+scene welcome-e 5.5 1440 900 1 1 0 0
+scene welcome-e 6.05 1440 900 1 1 0 0
+scene welcome-e 6.6 1440 900 1 1 0 0
+scene welcome-e 7.15 1440 900 1 1 0 0
+scene welcome-e 7.7 1440 900 1 1 0 0
+scene welcome-e 0.713 1440 900 1 2 0 0
+scene welcome-e 4.563 1440 900 1 2 0 0
+scene welcome-f 0 1440 900 1 1 0 0
+scene welcome-f 0.55 1440 900 1 1 0 0
+scene welcome-f 1.1 1440 900 1 1 0 0
+scene welcome-f 1.65 1440 900 1 1 0 0
+scene welcome-f 2.2 1440 900 1 1 0 0
+scene welcome-f 2.75 1440 900 1 1 0 0
+scene welcome-f 3.3 1440 900 1 1 0 0
+scene welcome-f 3.85 1440 900 1 1 0 0
+scene welcome-f 4.4 1440 900 1 1 0 0
+scene welcome-f 4.95 1440 900 1 1 0 0
+scene welcome-f 5.5 1440 900 1 1 0 0
+scene welcome-f 6.05 1440 900 1 1 0 0
+scene welcome-f 6.6 1440 900 1 1 0 0
+scene welcome-f 7.15 1440 900 1 1 0 0
+scene welcome-f 7.7 1440 900 1 1 0 0
+scene welcome-f 0.713 1440 900 1 2 0 0
+scene welcome-f 4.563 1440 900 1 2 0 0
+scene welcome-g 0 1440 900 1 1 0 0
+scene welcome-g 0.55 1440 900 1 1 0 0
+scene welcome-g 1.1 1440 900 1 1 0 0
+scene welcome-g 1.65 1440 900 1 1 0 0
+scene welcome-g 2.2 1440 900 1 1 0 0
+scene welcome-g 2.75 1440 900 1 1 0 0
+scene welcome-g 3.3 1440 900 1 1 0 0
+scene welcome-g 3.85 1440 900 1 1 0 0
+scene welcome-g 4.4 1440 900 1 1 0 0
+scene welcome-g 4.95 1440 900 1 1 0 0
+scene welcome-g 5.5 1440 900 1 1 0 0
+scene welcome-g 6.05 1440 900 1 1 0 0
+scene welcome-g 6.6 1440 900 1 1 0 0
+scene welcome-g 7.15 1440 900 1 1 0 0
+scene welcome-g 7.7 1440 900 1 1 0 0
+scene welcome-g 8.25 1440 900 1 1 0 0
+scene welcome-g 8.8 1440 900 1 1 0 0
+scene welcome-g 9.35 1440 900 1 1 0 0
+scene welcome-g 9.9 1440 900 1 1 0 0
+scene welcome-g 3.513 1440 900 1 2 0 0
+scene welcome-g 7.363 1440 900 1 2 0 0
+scene welcome-c 3.6 900 600 1 2 0 0
+scene welcome-d 5.2 900 600 1 1 0 0
+scene welcome-e 6.6 900 600 1 1 0 0
+scene welcome-g 0.4 900 600 1 2 0 0
+scene welcome-c 2.9 1920 1080 1 1 0 0
+scene welcome-d 4.4 1920 1080 1 1 0 0
+scene welcome-e 5.9 1920 1080 1 1 0 0
+scene welcome-f 8 1920 1080 1 1 0 0
+scene welcome-c 1.7 2560 1300 1 1 0 0
+scene welcome-d 3.6 2560 1300 1 1 0 0
+scene welcome-e 5.2 2560 1300 1 1 0 0
+scene welcome-f 6.6 2560 1300 1 1 0 0
+scene welcome-c 0.4 600 1000 1 2 0 0
+scene welcome-d 2.9 600 1000 1 1 0 0
+scene welcome-e 4.4 600 1000 1 1 0 0
+scene welcome-f 5.9 600 1000 1 1 0 0
+scene welcome-g 8 600 1000 1 2 0 0
+scene welcome-d 1.7 320 240 1 1 0 0
+scene welcome-e 3.6 320 240 1 1 0 0
+scene welcome-f 5.2 320 240 1 1 0 0
+scene welcome-g 6.6 320 240 1 2 0 0
+scene welcome-d 0.4 1100 640 1 1 0 0
+scene welcome-e 2.9 1100 640 1 1 0 0
+scene welcome-f 4.4 1100 640 1 1 0 0
+scene welcome-g 5.9 1100 640 1 2 0 0
+scene welcome-c 8 777 555 1 2 0 0
+scene welcome-e 1.7 777 555 1 1 0 0
+scene welcome-f 3.6 777 555 1 1 0 0
+scene welcome-g 5.2 777 555 1 2 0 0
+scene welcome-c 6.2 1440 900 0.63 1 12.3 5
+scene welcome-e 3.4 1440 900 0.4 2 33.5 17.25
+scene welcome-f 4.7 1440 900 0.63 1 12.3 5
+tap -0.5 0 0 1440 900 1
+tap -0.5 4.2 1 1440 900 1
+tap 0.21 0.56 1 1440 900 1
+tap 0.54 0.89 1 1440 900 1
+tap 0.87 1.22 1 1440 900 1
+tap 1.2 1.55 1 1440 900 1
+tap 3.07 3.42 1 1440 900 1
+tap 4.94 5.29 1 1440 900 1
+tap 6.81 7.16 1 1440 900 1
+tap 0.09 3.39 0.6 1440 900 1
+tap 0.42 3.72 0.6 1440 900 1
+tap 0.75 4.05 0.6 1440 900 1
+tap 1.08 4.38 0.6 1440 900 1
+tap 2.39 5.69 0.6 1440 900 1
+tap 4.26 7.56 0.6 1440 900 1
+tap 6.13 9.43 0.6 1440 900 1
+tap 8 11.3 0.6 1440 900 1
+tap 0.3 27.75 1 1440 900 1
+tap 0.63 28.08 1 1440 900 1
+tap 0.96 28.41 1 1440 900 1
+tap 1.71 29.16 1 1440 900 1
+tap 3.58 31.03 1 1440 900 1
+tap 5.45 32.9 1 1440 900 1
+tap 7.32 34.77 1 1440 900 1
+tap -0.5 1.9 0 1200 800 2
+tap 0.06 0.41 1 1200 800 2
+tap 0.39 0.74 1 1200 800 2
+tap 0.72 1.07 1 1200 800 2
+tap 1.05 1.4 1 1200 800 2
+tap 2.22 2.57 1 1200 800 2
+tap 4.09 4.44 1 1200 800 2
+tap 5.96 6.31 1 1200 800 2
+tap 7.83 8.18 1 1200 800 2
+tap 0.27 3.57 0.6 1200 800 2
+tap 0.6 3.9 0.6 1200 800 2
+tap 0.93 4.23 0.6 1200 800 2
+tap 1.54 4.84 0.6 1200 800 2
+tap 3.41 6.71 0.6 1200 800 2
+tap 5.28 8.58 0.6 1200 800 2
+tap 7.15 10.45 0.6 1200 800 2
+tap 0.15 27.6 1 1200 800 2
+tap 0.48 27.93 1 1200 800 2
+tap 0.81 28.26 1 1200 800 2
+tap 1.14 28.59 1 1200 800 2
+tap 2.73 30.18 1 1200 800 2
+tap 4.6 32.05 1 1200 800 2
+tap 6.47 33.92 1 1200 800 2
+tap -0.5 0 0.4 1000 1400 1
+tap -0.5 61.7 0 1000 1400 1
+tap 0.24 0.59 1 1000 1400 1
+tap 0.57 0.92 1 1000 1400 1
+tap 0.9 1.25 1 1000 1400 1
+tap 1.37 1.72 1 1000 1400 1
+tap 3.24 3.59 1 1000 1400 1
+tap 5.11 5.46 1 1000 1400 1
+tap 6.98 7.33 1 1000 1400 1
+tap 0.12 3.42 0.6 1000 1400 1
+tap 0.45 3.75 0.6 1000 1400 1
+tap 0.78 4.08 0.6 1000 1400 1
+tap 1.11 4.41 0.6 1000 1400 1
+tap 2.56 5.86 0.6 1000 1400 1
+tap 4.43 7.73 0.6 1000 1400 1
+tap 6.3 9.6 0.6 1000 1400 1
+tap 0 27.45 1 1000 1400 1
+tap 0.33 27.78 1 1000 1400 1
+tap 0.66 28.11 1 1000 1400 1
+tap 0.99 28.44 1 1000 1400 1
+tap 1.88 29.33 1 1000 1400 1
+tap 3.75 31.2 1 1000 1400 1
+tap 5.62 33.07 1 1000 1400 1
+tap 7.49 34.94 1 1000 1400 1
+tap -0.5 1.9 0.4 2000 700 1
+tap 0.09 0.44 1 2000 700 1
+tap 0.42 0.77 1 2000 700 1
+tap 0.75 1.1 1 2000 700 1
+tap 1.08 1.43 1 2000 700 1
+tap 2.39 2.74 1 2000 700 1
+tap 4.26 4.61 1 2000 700 1
+tap 6.13 6.48 1 2000 700 1
+tap 8 8.35 1 2000 700 1
+tap 0.3 3.6 0.6 2000 700 1
+tap 0.63 3.93 0.6 2000 700 1
+tap 0.96 4.26 0.6 2000 700 1
+tap 1.71 5.01 0.6 2000 700 1
+tap 3.58 6.88 0.6 2000 700 1
+tap 5.45 8.75 0.6 2000 700 1
+tap 7.32 10.62 0.6 2000 700 1
+tap 0.18 27.63 1 2000 700 1
+tap 0.51 27.96 1 2000 700 1
+tap 0.84 28.29 1 2000 700 1
+tap 1.17 28.62 1 2000 700 1
+tap 2.9 30.35 1 2000 700 1
+tap 4.77 32.22 1 2000 700 1
+tap 6.64 34.09 1 2000 700 1
+kit 0 1.5
+kit 0.4 2
+kit 0.8 1
+tunes page.zoom=1.4;pieces.stagger=0.03;fly.turns=1;absorb.grow.peak=2;tap.at=2.5
+scene welcome-g 1.5 1440 900 1 1 0 0
+scene welcome-g 3.1 1440 900 1 1 0 0
+scene welcome-g 5.5 1440 900 1 1 0 0
+tunes tap.at=;page.zoom=1x;nothing;=3
+scene welcome-g 5.5 1440 900 1 1 0 0

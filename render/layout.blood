@@ -1,0 +1,2223 @@
+namespace render
+
+// Flexbox-like layout in four passes over the pre-order nodes, like Clay or a small Yoga:
+//   1. max-content widths bottom-up (text measured unwrapped)
+//   2. final widths top-down (fill shares free space, hug text shrinks to fit), then text wraps
+//   3. content heights bottom-up (wrapped text height feeds hug parents)
+//   4. final heights and positions top-down
+// The children of a box are idx + 1, then each one's end, up to the box's. Sizes are border-box sizes;
+// strokes are paint only and take no layout space.
+
+pub fn layout_frame(mut f: Frame, mut t: text.Text) needs { text.TextLib } {
+    t.pending = false
+    f.laid.glyphs.clear()
+    f.laid.lines.clear()
+    f.laid.decorations.clear()
+    f.grid.clear()
+    f.text_pending = false
+    if f.nodes.len() == 0 { return }
+
+    link_parents(mut f)
+    link_fixed(mut f)
+    percents_reset(mut f)
+    measure_w(mut f, mut t, 0)
+    let root_w = preferred_w(f.nodes[0])
+    resolve_w(mut f, mut t, 0, root_w)
+
+    measure_h(mut f, mut t, 0)
+    let root_h = preferred_h(f.nodes[0])
+    place(mut f, mut t, 0, 0.0, 0.0, root_h)
+    offset_positioned(mut f, 0, 0)
+    layout_markers(mut f, mut t)
+    layout_corners(mut f)
+
+    f.warps.clear()
+    let _ = compute_bounds(mut f, 0, Xform {}, .None)
+    fixed_bounds(mut f)
+    paint_order(mut f)
+    f.text_pending = t.pending
+}
+
+/// Sets each node's parent from the pre-order ends.
+pub fn link_parents(mut f: Frame) {
+    for i in 1..f.nodes.len() {
+        // The node before is this one's parent, or inside a sibling before it.
+        let parent = i - 1
+        while f.nodes[parent].end <= i && parent > 0 { parent = f.nodes[parent].parent }
+        f.nodes[i].parent = parent
+    }
+}
+
+/// Leaves every percentage out until its parent's size is known. A flex basis is the content's until
+/// then.
+priv fn percents_reset(mut f: Frame) {
+    for i in 0..f.percents.len() {
+        let p = f.percents[i]
+        let idx = p.node
+        f.nodes[idx].padding = p.padding_px
+        f.nodes[idx].margin = p.margin_px
+        insets_set(mut f.nodes[idx], p.inset_px)
+        f.nodes[idx].w = p.w_px
+        f.nodes[idx].h = p.h_px
+        f.nodes[idx].min_w = p.min_w_px
+        f.nodes[idx].max_w = p.max_w_px
+        f.nodes[idx].min_h = if p.min_h > 0.0 { 0.0 } else { p.min_h_px }
+        f.nodes[idx].max_h = if p.max_h > 0.0 { std.f32.MAX } else { p.max_h_px }
+        if p.basis > 0.0 { f.nodes[idx].basis_content = true }
+        if p.gap[0] != 0.0 || p.gap[1] != 0.0 {
+            let rows = p.gap_px[0]
+            let columns = p.gap_px[1]
+            gap_set(mut f, idx, 0, rows)
+            gap_set(mut f, idx, 1, columns)
+        }
+    }
+}
+
+priv fn insets_set(mut node: Node, insets: [f32; 4]) {
+    node.y = insets[0]
+    node.right = insets[1]
+    node.bottom = insets[2]
+    node.x = insets[3]
+}
+
+/// Sets a box's gap between its rows (0) or its columns (1).
+priv fn gap_set(mut f: Frame, idx: u64, axis: u64, gap: f32) {
+    let layout = f.nodes[idx].layout
+    if layout == .Grid && axis == 0 {
+        if f.nodes[idx].grid is .Some(at) { f.grids[at].row_gap = gap }
+    } else if (layout == .Column) == (axis == 0) {
+        f.nodes[idx].gap = gap
+    } else {
+        f.nodes[idx].row_gap = gap
+    }
+}
+
+/// Resolves a percentage gap of a box against its content box, `inner` long.
+priv fn gap_resolve(mut f: Frame, idx: u64, axis: u64, inner: f32) {
+    let .Some(at) = f.nodes[idx].percents else { return }
+
+    let share = f.percents[at].gap[axis]
+    if share == 0.0 { return }
+    let gap = (f.percents[at].gap_px[axis] + share * inner).max(0.0)
+    gap_set(mut f, idx, axis, gap)
+}
+
+@inline
+priv fn sides_add(a: [f32; 4], b: [f32; 4]) -> [f32; 4] { [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]] }
+
+@inline
+priv fn sides_scale(a: [f32; 4], by: f32) -> [f32; 4] { [a[0] * by, a[1] * by, a[2] * by, a[3] * by] }
+
+/// Resolves a node's percentages of its containing block's width, `base`.
+priv fn percents_resolve_w(mut f: Frame, idx: u64, base: f32) {
+    let .Some(at) = f.nodes[idx].percents else { return }
+
+    let in_row = f.nodes[f.nodes[idx].parent].layout == .Row
+    let p = f.percents[at]
+    let added = sides_scale(p.padding, base)
+    let old_pad = padding_main(f.nodes[idx], true)
+    let padding = sides_add(p.padding_px, added)
+    for side in mut padding { side = side.max(0.0) }
+    f.nodes[idx].padding = padding
+    f.nodes[idx].margin = sides_add(p.margin_px, sides_scale(p.margin, base))
+    f.nodes[idx].right = p.inset_px[1] + p.inset[1] * base
+    f.nodes[idx].x = p.inset_px[3] + p.inset[3] * base
+
+    let pad = padding_main(f.nodes[idx], true)
+    f.nodes[idx].content_w += pad - old_pad
+    f.nodes[idx].min_content += pad - old_pad
+    f.nodes[idx].min_w = f.nodes[idx].min_w.max(pad)
+    if p.inner {
+        let added_w = added[1] + added[3]
+        let added_h = added[0] + added[2]
+        f.nodes[idx].w = p.w_px + added_w
+        f.nodes[idx].h = p.h_px + added_h
+        f.nodes[idx].min_w = p.min_w_px + added_w
+        f.nodes[idx].min_h = p.min_h_px + added_h
+        if p.max_w_px < std.f32.MAX { f.nodes[idx].max_w = p.max_w_px + added_w }
+        if p.max_h_px < std.f32.MAX { f.nodes[idx].max_h = p.max_h_px + added_h }
+    }
+    f.nodes[idx].min_h = f.nodes[idx].min_h.max(padding_main(f.nodes[idx], false))
+
+    if p.basis > 0.0 && in_row {
+        f.nodes[idx].basis = p.basis_px + p.basis * base
+        f.nodes[idx].basis_content = false
+    }
+}
+
+/// A node's percentage width or height of `base`, within its limits.
+priv fn percent_size(f: Frame, node: Node, horizontal: bool, base: f32) -> f32 {
+    let size = if horizontal { node.percent_w * base + node.offset_w } else { node.percent_h * base + node.offset_h }
+    if node.percents is .Some(at) {
+        let axis: u64 = if horizontal { 0 } else { 1 }
+        size = size.min(f.percents[at].size_hi[axis]).max(f.percents[at].size_lo[axis])
+    }
+    size.max(0.0)
+}
+
+/// Resolves a node's percentages of its containing block's height, when that is known before its
+/// content.
+priv fn percents_resolve_h(mut f: Frame, idx: u64, base: f32, known: bool) {
+    let .Some(at) = f.nodes[idx].percents else { return }
+
+    let in_column = f.nodes[f.nodes[idx].parent].layout == .Column
+    let p = f.percents[at]
+    if p.inset[0] != 0.0 { f.nodes[idx].y = if known { p.inset_px[0] + p.inset[0] * base } else { 0.0 } }
+    if p.inset[2] != 0.0 { f.nodes[idx].bottom = if known { p.inset_px[2] + p.inset[2] * base } else { 0.0 } }
+    if p.min_h > 0.0 {
+        let least = padding_main(f.nodes[idx], false)
+        f.nodes[idx].min_h = if known { least.max(p.min_h_px + p.min_h * base) } else { least }
+    }
+    if p.max_h > 0.0 {
+        f.nodes[idx].max_h = if known { (p.max_h_px + p.max_h * base).max(0.0) } else { std.f32.MAX }
+    }
+    if p.basis > 0.0 && in_column {
+        f.nodes[idx].basis_content = !known
+        if known { f.nodes[idx].basis = p.basis_px + p.basis * base }
+    }
+}
+
+/// Resolves corner radii against the boxes they round, and scales down all of a box's when two of them
+/// don't fit its side, as CSS does.
+priv fn layout_corners(mut f: Frame) {
+    for corners in f.corners {
+        let idx = corners.node
+        // An inline box's corners fit each of its parts as it draws.
+        if f.nodes[idx].inline_box { continue }
+
+        let w = f.nodes[idx].box.w
+        let h = f.nodes[idx].box.h
+        let x = corners.radius
+        let y = corners.radius
+        for i in 0..4 {
+            let percent_y = corners.percent[i]
+            if corners.radius_y[i] != 0.0 || corners.percent_y[i] != 0.0 {
+                percent_y = corners.percent_y[i]
+                y[i] = corners.radius_y[i]
+            }
+            x[i] += corners.percent[i] / 100.0 * w
+            y[i] += percent_y / 100.0 * h
+            if x[i] <= 0.0 || y[i] <= 0.0 {
+                x[i] = 0.0
+                y[i] = 0.0
+            }
+        }
+
+        let fit = 1.0f32
+        let sums = [x[0] + x[1], y[1] + y[2], x[2] + x[3], y[3] + y[0]]
+        let sides = [w, h, w, h]
+        for i in 0..4 { if sums[i] > sides[i] && sums[i] > 0.0 { fit = fit.min(sides[i] / sums[i]) } }
+        x = sides_scale(x, fit)
+        y = sides_scale(y, fit)
+
+        // Circular corners keep the circles' drawing, which clamps them to half of the box.
+        let half = w.min(h) / 2.0 + 0.01
+        let circular = x == y && widest(x) <= half
+        f.nodes[idx].radius = x
+        f.nodes[idx].radius_y = if circular { [0.0; 4] } else { y }
+    }
+}
+
+@inline
+pub fn in_flow(parent: Node, child: Node) -> bool { parent.layout != .None && !child.absolute }
+
+// CSS order: max-width first, then min-width wins.
+@inline
+priv fn clamp_w(node: Node, w: f32) -> f32 { w.min(node.max_w).max(node.min_w) }
+
+@inline
+priv fn clamp_h(node: Node, h: f32) -> f32 { h.min(node.max_h).max(node.min_h) }
+
+/// A filling item with a size (flex: 1; width: 50px) contributes that size, as in CSS.
+priv fn preferred_w(node: Node) -> f32 {
+    let w = node.content_w
+    if node.min_content_w && node.w_mode == .Hug { w = node.min_content }
+    if node.w_mode == .Fixed || (node.w_mode == .Fill && node.w > 0.0) { w = node.w }
+    clamp_w(node, w)
+}
+
+/// The height a node was given. A table's is the least it takes.
+priv fn set_h(node: Node) -> f32 {
+    if node.layout == .Table && node.h_mode == .Fixed { node.h.max(node.content_h) } else { node.h }
+}
+
+priv fn preferred_h(node: Node) -> f32 {
+    let h = node.content_h
+    if node.h_mode == .Fixed || (node.h_mode == .Fill && node.h > 0.0) { h = set_h(node) }
+    clamp_h(node, h)
+}
+
+@inline
+pub fn self_align(parent: Node, child: Node) -> design.Align { child.align_self ?? parent.align }
+
+/// Whether the alignment self_align gives a child is a safe one.
+@inline
+priv fn self_safe(parent: Node, child: Node) -> bool { if child.align_self.is_none() { parent.safe_items } else { child.safe_self } }
+
+// Margins, as on CSS flex items: a child's outer size is its box plus its margins (negative ones
+// shrink it), auto sides count 0 until they take free space.
+@inline
+priv fn margin_x(node: Node) -> f32 { node.margin[1] + node.margin[3] }
+
+@inline
+priv fn margin_y(node: Node) -> f32 { node.margin[0] + node.margin[2] }
+
+priv fn auto_margins_x(node: Node) -> u64 {
+    let left: u64 = if node.margin_auto[3] { 1 } else { 0 }
+    if node.margin_auto[1] { left + 1 } else { left }
+}
+
+priv fn auto_margins_y(node: Node) -> u64 {
+    let top: u64 = if node.margin_auto[0] { 1 } else { 0 }
+    if node.margin_auto[2] { top + 1 } else { top }
+}
+
+/// The margin on a side of a child, with `share` for an auto one.
+@inline
+priv fn margin_at(node: Node, side: u64, share: f32) -> f32 { if node.margin_auto[side] { share } else { node.margin[side] } }
+
+/// CSS main-axis auto margins take a line's positive free space before justify-content does: the share
+/// of each and the space left to justify.
+priv fn auto_share(free: f32, autos: u64) -> (f32, f32) {
+    if autos == 0 || free <= 0.0 { return (0.0, free) }
+    (free / autos.to_f32(), 0.0)
+}
+
+/// The sides an axis starts and ends at.
+@inline
+priv fn axis_sides(horizontal: bool) -> (u64, u64) { if horizontal { (3, 1) } else { (0, 2) } }
+
+/// Offset of a box `size` long from the start of a span `avail` long that holds it with its margins, on
+/// the cross axis of a line or within an area: auto margins share the free space (they win over
+/// alignment, and are 0 when it is negative), else `align` places the margin box.
+priv fn align_in(node: Node, horizontal: bool, align: design.Align, avail: f32, size: f32, safe: bool) -> f32 {
+    let sides = axis_sides(horizontal)
+    let start_margin = node.margin[sides.0]
+    let end_margin = node.margin[sides.1]
+    let start_auto = node.margin_auto[sides.0]
+    let end_auto = node.margin_auto[sides.1]
+    if !start_auto && !end_auto {
+        if safe && avail - start_margin - end_margin < size { return start_margin }
+        return start_margin + cross_offset(align, avail - start_margin - end_margin, size)
+    }
+
+    let free = (avail - size - start_margin - end_margin).max(0.0)
+    if start_auto && end_auto { return free * 0.5 }
+    if start_auto { free } else { start_margin }
+}
+
+/// A node's width over height: its aspect-ratio, else that of its image; 0 for none.
+priv fn ratio_of(node: Node) -> f32 {
+    if node.aspect > 0.0 { return node.aspect }
+    if node.natural[0] > 0.0 && node.natural[1] > 0.0 { return node.natural[0] / node.natural[1] }
+    0.0
+}
+
+/// The padding a node's ratio leaves out, on both axes.
+priv fn ratio_pads(node: Node) -> (f32, f32) {
+    if node.aspect > 0.0 && !node.aspect_inner { return (0.0, 0.0) }
+    (padding_main(node, true), padding_main(node, false))
+}
+
+/// The width a node's ratio gives it from a height, both of its border box.
+priv fn ratio_w(node: Node, h: f32) -> f32 {
+    let pads = ratio_pads(node)
+    (h - pads.1).max(0.0) * ratio_of(node) + pads.0
+}
+
+priv fn ratio_h(node: Node, w: f32) -> f32 {
+    let pads = ratio_pads(node)
+    (w - pads.0).max(0.0) / ratio_of(node) + pads.1
+}
+
+/// Keeps a width that nothing sets within what its height's limits leave by its ratio.
+priv fn ratio_limited(node: Node, from: f32) -> f32 {
+    let w = from
+    if node.max_h < std.f32.MAX { w = w.min(ratio_w(node, node.max_h)) }
+    if node.min_h > padding_main(node, false) { w = w.max(ratio_w(node, node.min_h)) }
+    w
+}
+
+/// The width an image takes on its own: from its height by its ratio when that is known, else its own
+/// width, within what its height's limits leave.
+priv fn natural_w(f: Frame, idx: u64) -> f32 {
+    let node = f.nodes[idx]
+    if known_h(f, idx) is .Some(h) { return ratio_w(node, h) }
+    ratio_limited(node, node.natural[0] + padding_main(node, true))
+}
+
+/// Whether an image's width has a percentage, or its height within a grid: like CSS, it then lets its
+/// parent shrink to nothing instead of asking for its own width.
+priv fn compressible(f: Frame, node: Node) -> bool {
+    if node.natural[0] <= 0.0 { return false }
+    if node.percent_w > 0.0 || node.percent_max_w > 0.0 { return true }
+    if f.nodes[node.parent].layout != .Grid { return false }
+    if node.percent_h > 0.0 || node.percent_min_w > 0.0 { return true }
+    if node.percents is .Some(at) { f.percents[at].max_h > 0.0 } else { false }
+}
+
+/// Replaces the width a box takes from its content by what its aspect-ratio makes of its height, but no
+/// narrower than its content.
+priv fn ratio_measure_w(mut f: Frame, idx: u64) {
+    let node = f.nodes[idx]
+    if node.aspect <= 0.0 { return }
+    // A grid sizes its tracks as if a percentage width were auto.
+    let in_grid = idx > 0 && f.nodes[node.parent].layout == .Grid && !node.absolute
+    if node.percent_w > 0.0 && !in_grid { return }
+
+    let known = known_h(f, idx)
+    if node.w_mode != .Hug && !(node.w_mode == .Fill && node.basis_content) {
+        // With its height known too, a flex item doesn't shrink below what that makes of its width.
+        if known is .Some(h) { f.nodes[idx].min_content = ratio_w(f.nodes[idx], h) }
+        return
+    }
+    let .Some(h) = known else {
+        let content_w = ratio_limited(node, node.content_w)
+        let min_content = ratio_limited(node, node.min_content)
+        f.nodes[idx].content_w = content_w
+        f.nodes[idx].min_content = min_content
+        return
+    }
+
+    let w = ratio_w(node, h)
+    if !node.min_w_set && !node.scroller { w = w.max(node.min_content) }
+    f.nodes[idx].content_w = w
+    f.nodes[idx].min_content = w
+}
+
+/// The width of a box stretched across a block container or a grid's cell: with an aspect-ratio, its
+/// height's when that is known.
+priv fn ratio_stretched_w(f: Frame, parent: Node, idx: u64, stretched: f32) -> f32 {
+    let child = f.nodes[idx]
+    if child.aspect <= 0.0 || child.w_mode != .Hug || !parent.flow { return stretched }
+    if known_h(f, idx).is_some() { return child.content_w }
+    ratio_limited(child, stretched)
+}
+
+/// A node's height when it doesn't depend on its content, before its frame is laid out: set, a
+/// percentage of one that is, or stretched to one.
+priv fn known_h(f: Frame, idx: u64) -> Option<f32> {
+    let node = f.nodes[idx]
+    if node.percent_h == 0.0 && node.h_mode == .Fixed { return .Some(clamp_h(node, node.h)) }
+    if node.aspect > 0.0 && node.percent_h == 0.0 && node.h_mode == .Hug {
+        if node.w_mode == .Fixed && node.percent_w == 0.0 {
+            return .Some(clamp_h(node, ratio_h(node, clamp_w(node, node.w))))
+        }
+    }
+    if idx == 0 { return .None }
+
+    let parent_idx = node.parent
+    // An atomic inline sits in a text, whose own parent holds its line.
+    if f.nodes[parent_idx].kind == .Text { parent_idx = f.nodes[parent_idx].parent }
+    let parent = f.nodes[parent_idx]
+
+    let flows = in_flow(parent, node)
+    let stretchable = node.h_mode == .Hug && auto_margins_y(node) == 0
+    let stretches = flows && parent.layout == .Row && !parent.wrap && stretchable && self_align(parent, node) == .Stretch
+    if flows && parent.layout == .Grid && stretchable && node.natural[0] <= 0.0 {
+        // A box with a ratio keeps it when it is placed, but its cells take the stretched height's.
+        let at_start = node.align_self is .Some(align) && align == .Start
+        let keeps_ratio = node.aspect > 0.0 && parent.align == .Stretch && at_start
+        stretches = self_align(parent, node) == .Stretch || keeps_ratio
+    }
+    let between = !flows && node.natural[0] <= 0.0 && node.anchors.top && node.anchors.bottom
+    let fills = node.h_mode == .Fill && parent.layout != .Column
+    if node.fixed || (node.percent_h == 0.0 && !stretches && !between && !fills) { return .None }
+    if parent.layout == .Grid && flows {
+        let area_h = grid_known_h(f, parent_idx, idx) ?? { return .None }
+        if node.percent_h > 0.0 { area_h = percent_size(f, node, false, area_h) }
+        if stretches { area_h -= margin_y(node) }
+        return .Some(clamp_h(node, area_h.max(0.0)))
+    }
+
+    let parent_h = known_h(f, parent_idx) ?? { return .None }
+    let base = parent_h - padding_main(parent, false)
+    if !flows {
+        let inset = stroke_inset(parent)
+        base = parent_h - inset[0] - inset[2]
+    }
+
+    let h = base
+    if node.percent_h > 0.0 {
+        h = percent_size(f, node, false, base)
+    } else if between {
+        h = base - node.y - node.bottom - margin_y(node)
+    } else if stretches {
+        h = base - margin_y(node)
+    }
+    .Some(clamp_h(node, h.max(0.0)))
+}
+
+pub fn measure_w(mut f: Frame, mut t: text.Text, idx: u64) needs { text.TextLib } {
+    measure_content_w(mut f, mut t, idx)
+
+    for i in 0..2 {
+        let limit = f.nodes[idx].content_limits[i]
+        if limit == .None { continue }
+
+        let size = if limit == .MinContent { f.nodes[idx].min_content } else { f.nodes[idx].content_w }
+        if i == 0 {
+            f.nodes[idx].min_w = size
+            f.nodes[idx].min_w_set = true
+        } else {
+            f.nodes[idx].max_w = size
+        }
+    }
+}
+
+priv fn measure_content_w(mut f: Frame, mut t: text.Text, idx: u64) needs { text.TextLib } {
+    // Like CSS, a percentage width contributes its content to the parent's.
+    if f.nodes[idx].percent_w > 0.0 { f.nodes[idx].w_mode = .Hug }
+    if f.nodes[idx].percent_max_w > 0.0 { f.nodes[idx].max_w = std.f32.MAX }
+    if f.nodes[idx].percent_min_w > 0.0 {
+        f.nodes[idx].min_w = 0.0
+        f.nodes[idx].min_w_set = false
+    }
+
+    match f.nodes[idx].kind {
+        .Text => {
+            measure_text_w(mut f, mut t, idx)
+            return
+        },
+        .Rect | .Image | .Svg => {
+            measure_replaced_w(mut f, idx)
+            return
+        },
+        .Box => {},
+    }
+
+    if f.nodes[idx].layout == .Table {
+        let sizes = table_measure_w(mut f, mut t, idx)
+        f.nodes[idx].content_w = sizes.0
+        f.nodes[idx].min_content = sizes.1
+        return
+    }
+
+    let end = f.nodes[idx].end
+    let pad_x = padding_main(f.nodes[idx], true)
+    let sum = 0.0f32
+    let most = 0.0f32
+    let min_sum = 0.0f32
+    let min_most = 0.0f32
+    let count: u64 = 0
+    let next = idx + 1
+    while next < end {
+        let at = next
+        next = f.nodes[at].end
+        measure_w(mut f, mut t, at)
+        let node = f.nodes[idx]
+        let child = f.nodes[at]
+        if !in_flow(node, child) {
+            // Like CSS, `absolute` children do not size a hug parent. With `layout: none` every child is
+            // placed by hand, so there they do (right-anchored ones follow the parent's size instead of
+            // defining it).
+            if node.layout == .None && !child.anchors.right && child.marker == .None {
+                let reach = child.x + child.margin[3] + preferred_w(child) - pad_x
+                most = most.max(reach)
+                min_most = min_most.max(reach)
+            }
+            continue
+        }
+
+        sum += flex_contribution(child, true) + margin_x(child)
+        most = most.max(preferred_w(child) + margin_x(child))
+        let child_min = min_contribution(child) + margin_x(child)
+        min_sum += child_min
+        min_most = min_most.max(child_min)
+        count += 1
+    }
+
+    let gaps = gaps_of(count, f.nodes[idx].gap)
+    match f.nodes[idx].layout {
+        .Row => {
+            // Wrapping, its max-content is still all items on one line.
+            let min_content = if f.nodes[idx].wrap { min_most } else { min_sum + gaps }
+            f.nodes[idx].content_w = sum + gaps + pad_x
+            f.nodes[idx].min_content = min_content + pad_x
+        },
+        .Column | .None => {
+            f.nodes[idx].content_w = most + pad_x
+            f.nodes[idx].min_content = min_most + pad_x
+        },
+        .Table => {},
+        .Grid => {
+            let sizes = grid_measure_w(mut f, idx)
+            f.nodes[idx].content_w = sizes.0 + pad_x
+            f.nodes[idx].min_content = sizes.1 + pad_x
+        },
+    }
+    ratio_measure_w(mut f, idx)
+}
+
+@inline
+priv fn gaps_of(count: u64, gap: f32) -> f32 { if count > 1 { (count - 1).to_f32() * gap } else { 0.0 } }
+
+priv fn measure_text_w(mut f: Frame, mut t: text.Text, idx: u64) needs { text.TextLib } {
+    let end = f.nodes[idx].end
+    let next = idx + 1
+    while next < end {
+        let at = next
+        next = f.nodes[at].end
+        measure_w(mut f, mut t, at)
+    }
+
+    let .Some(block) = f.nodes[idx].text else { return }
+    text_atoms(f, mut t, idx, .Max)
+    let content_w = text.text_max_content(mut t, f.texts[block].info)
+    text_atoms(f, mut t, idx, .Min)
+    let min_content = text.text_min_content(mut t, f.texts[block].info, content_w)
+    f.nodes[idx].content_w = content_w
+    f.nodes[idx].min_content = min_content
+}
+
+/// The widths of an image, an svg or a rect.
+priv fn measure_replaced_w(mut f: Frame, idx: u64) {
+    if f.nodes[idx].natural[0] > 0.0 {
+        // The content of an image is its own size, whatever the other axis makes of it.
+        let natural_h = f.nodes[idx].natural[1] + padding_main(f.nodes[idx], false)
+        if f.nodes[idx].content_limits[2] != .None {
+            f.nodes[idx].min_h = natural_h
+            f.nodes[idx].min_h_set = true
+        }
+        if f.nodes[idx].content_limits[3] != .None { f.nodes[idx].max_h = natural_h }
+        let w = natural_w(f, idx)
+        f.nodes[idx].content_w = w
+        f.nodes[idx].min_content = if compressible(f, f.nodes[idx]) { padding_main(f.nodes[idx], true) } else { w }
+        return
+    }
+
+    let w = if f.nodes[idx].percent_w > 0.0 { 0.0 } else { f.nodes[idx].w }
+    f.nodes[idx].content_w = w
+    f.nodes[idx].min_content = w
+    ratio_measure_w(mut f, idx)
+}
+
+/// What a child adds to its parent's min-content width: a fixed width as is, else its own min-content,
+/// within its min and max.
+priv fn min_contribution(node: Node) -> f32 { clamp_w(node, if node.w_mode == .Fixed { node.w } else { node.min_content }) }
+
+/// CSS flex items start from a basis on their parent's main axis: their flex-basis when they grow
+/// (flex: 1), max-content when they hug, their size when fixed. Boxes are border-box, so the basis is
+/// never less than padding + border.
+priv fn flex_basis(node: Node, horizontal: bool) -> f32 {
+    let mode = node.w_mode
+    let size = node.w
+    let content = node.content_w
+    if !horizontal {
+        mode = node.h_mode
+        size = set_h(node)
+        content = node.content_h
+    }
+
+    let basis = content
+    if horizontal && node.min_content_w && mode == .Hug { basis = node.min_content }
+    if mode == .Fill || node.basis_set {
+        basis = node.basis
+        if node.basis_content { basis = content }
+        if node.basis_min && horizontal { basis = node.min_content }
+    } else if mode == .Fixed {
+        basis = size
+    }
+    basis.max(padding_main(node, horizontal))
+}
+
+/// Padding (border included) along an axis: what a border-box can't be smaller than.
+@inline
+priv fn padding_main(node: Node, horizontal: bool) -> f32 {
+    if horizontal { node.padding[1] + node.padding[3] } else { node.padding[0] + node.padding[2] }
+}
+
+/// CSS min-width/min-height: auto of a flex item: it does not shrink below its content, unless it clips
+/// (overflow: hidden, and truncated text, which needs it) or sets a min size (min-width: 0). Images,
+/// svgs and rects keep their size.
+priv fn flex_min(node: Node, horizontal: bool) -> f32 {
+    let mode = node.w_mode
+    let size = node.w
+    let content = node.min_content
+    let min_size = node.min_w
+    let max_size = node.max_w
+    let min_set = node.min_w_set
+    if !horizontal {
+        mode = node.h_mode
+        size = set_h(node)
+        content = node.content_h
+        min_size = node.min_h
+        max_size = node.max_h
+        min_set = node.min_h_set
+    }
+    if min_set { return min_size }
+
+    let sized = mode == .Fixed || (mode == .Fill && size > 0.0)
+    let auto_min = content
+    if node.scroller || (node.kind == .Text && node.line_clamped) || node.kind == .Svg {
+        // Browsers give an svg overflow: hidden.
+        auto_min = 0.0
+    } else if node.natural[0] > 0.0 {
+        auto_min = if horizontal { node.content_w } else { node.content_h }
+        if sized { auto_min = size.min(auto_min) }
+    } else if node.aspect > 0.0 && mode == .Hug {
+        auto_min = content
+    } else if node.kind == .Rect || node.kind == .Image {
+        auto_min = size
+    } else if sized {
+        auto_min = size.min(content)
+    }
+    auto_min.min(max_size).max(min_size)
+}
+
+/// What a flex item adds to its parent's max-content size on the main axis: its own, kept to its flex
+/// base size on the sides it can't flex past (CSS flexbox 9.9.1).
+priv fn flex_contribution(node: Node, horizontal: bool) -> f32 {
+    let basis = flex_clamp(node, flex_basis(node, horizontal), horizontal)
+    // A column's own height comes from what its items take before they flex: flex: 1 is a basis of 0%,
+    // which is the content's height there.
+    if !horizontal {
+        if node.h_mode == .Fill && !node.basis_set { return flex_clamp(node, node.content_h, false) }
+        return basis
+    }
+
+    let size = preferred_w(node)
+    // A basis that depends on the content or on the parent doesn't limit it.
+    let basis_known = !node.basis_content && !node.basis_min
+    if node.w_mode != .Fill && basis_known { size = size.min(basis) }
+    if node.shrink == 0.0 { size = size.max(basis) }
+    size
+}
+
+@inline
+priv fn grow_of(node: Node) -> f32 { if node.grow > 0.0 { node.grow } else { 1.0 } }
+
+priv fn flex_clamp(node: Node, size: f32, horizontal: bool) -> f32 {
+    size.min(if horizontal { node.max_w } else { node.max_h }).max(flex_min(node, horizontal))
+}
+
+// An item's size on the main axis while its line is resolved: box.w in a row, box.h in a column.
+@inline
+priv fn main_size(node: Node, horizontal: bool) -> f32 { if horizontal { node.box.w } else { node.box.h } }
+
+@inline
+priv fn main_size_set(mut node: Node, horizontal: bool, size: f32) { if horizontal { node.box.w = size } else { node.box.h = size } }
+
+/// Sizes the in-flow children of a line, from first up to last, like CSS's "resolve flexible lengths":
+/// items that fill grow from their basis by their weights, every item shrinks in proportion to its
+/// basis, and one whose min or max stops it is frozen there while the others share the rest again. Sizes
+/// go into box.w in a row and box.h in a column.
+priv fn resolve_line(mut f: Frame, idx: u64, first: u64, last: u64, inner: f32, horizontal: bool) {
+    let count: u64 = 0
+    let hypothetical = 0.0f32
+    let margins = 0.0f32
+    let next = first
+    while next < last {
+        let child = f.nodes[next]
+        next = child.end
+        if !in_flow(f.nodes[idx], child) { continue }
+
+        hypothetical += flex_clamp(child, flex_basis(child, horizontal), horizontal)
+        margins += if horizontal { margin_x(child) } else { margin_y(child) }
+        count += 1
+    }
+
+    let avail = inner - gaps_of(count, f.nodes[idx].gap) - margins
+    let growing = hypothetical < avail
+
+    let unfrozen: u64 = 0
+    let initial_free = avail
+    next = first
+    while next < last {
+        let at = next
+        next = f.nodes[at].end
+        if !in_flow(f.nodes[idx], f.nodes[at]) { continue }
+
+        let child = f.nodes[at]
+        let basis = flex_basis(child, horizontal)
+        let size = flex_clamp(child, basis, horizontal)
+        let mode = if horizontal { child.w_mode } else { child.h_mode }
+        let frozen = if growing { mode != .Fill || basis > size } else { basis < size || child.shrink == 0.0 }
+        f.nodes[at].frozen = frozen
+        main_size_set(mut f.nodes[at], horizontal, size)
+        if frozen {
+            initial_free -= size
+        } else {
+            initial_free -= basis
+            unfrozen += 1
+        }
+    }
+
+    for _ in 0..count + 1 {
+        if unfrozen == 0 { break }
+
+        let free = avail
+        let factors = 0.0f32
+        let shrink_total = 0.0f32
+        next = first
+        while next < last {
+            let child = f.nodes[next]
+            next = child.end
+            if !in_flow(f.nodes[idx], child) { continue }
+            if child.frozen {
+                free -= main_size(child, horizontal)
+                continue
+            }
+
+            let basis = flex_basis(child, horizontal)
+            free -= basis
+            factors += if growing { grow_of(child) } else { child.shrink }
+            // CSS scales shrinking by the inner (content-box) base size.
+            shrink_total += child.shrink * (basis - padding_main(child, horizontal))
+        }
+
+        // CSS: flex factors that sum below 1 take only that fraction of the free space.
+        if factors < 1.0 {
+            let scaled = initial_free * factors
+            if scaled.abs() < free.abs() { free = scaled }
+        }
+
+        let violation = 0.0f32
+        next = first
+        while next < last {
+            let at = next
+            next = f.nodes[at].end
+            let child = f.nodes[at]
+            if !in_flow(f.nodes[idx], child) || child.frozen { continue }
+
+            let basis = flex_basis(child, horizontal)
+            let target = basis
+            if growing {
+                target += free * grow_of(child) / factors
+            } else if shrink_total > 0.0 {
+                let inner_basis = basis - padding_main(child, horizontal)
+                target += free * child.shrink * inner_basis / shrink_total
+            }
+            violation += flex_clamp(child, target, horizontal) - target
+            main_size_set(mut f.nodes[at], horizontal, target)
+        }
+
+        next = first
+        while next < last {
+            let at = next
+            next = f.nodes[at].end
+            let child = f.nodes[at]
+            if !in_flow(f.nodes[idx], child) || child.frozen { continue }
+
+            let size = main_size(child, horizontal)
+            let clamped = flex_clamp(child, size, horizontal)
+            let change = clamped - size
+            if violation == 0.0 || (violation > 0.0 && change > 0.0) || (violation < 0.0 && change < 0.0) {
+                f.nodes[at].frozen = true
+                main_size_set(mut f.nodes[at], horizontal, clamped)
+                unfrozen -= 1
+            }
+        }
+    }
+}
+
+pub fn resolve_w(mut f: Frame, mut t: text.Text, idx: u64, requested_w: f32) needs { text.TextLib } {
+    let node_w = clamp_w(f.nodes[idx], requested_w)
+    f.nodes[idx].box.w = node_w
+
+    if f.nodes[idx].kind == .Text {
+        resolve_text(mut f, mut t, idx, node_w)
+        return
+    }
+    if f.nodes[idx].kind != .Box { return }
+
+    if f.nodes[idx].layout == .Table {
+        table_resolve_w(mut f, mut t, idx, node_w)
+        return
+    }
+
+    let end = f.nodes[idx].end
+    let inner = (node_w - f.nodes[idx].padding[1] - f.nodes[idx].padding[3]).max(0.0)
+    gap_resolve(mut f, idx, 1, inner)
+    let next = idx + 1
+    while next < end {
+        let at = next
+        next = f.nodes[at].end
+        child_percents(mut f, idx, at, node_w, inner)
+    }
+
+    if f.nodes[idx].layout == .Grid {
+        grid_resolve_w(mut f, mut t, idx, node_w)
+        return
+    }
+
+    if f.nodes[idx].layout == .Row {
+        let first = idx + 1
+        while first < end {
+            let last = if f.nodes[idx].wrap { row_break(f, idx, first, inner) } else { end }
+            resolve_line(mut f, idx, first, last, inner, true)
+            first = last
+        }
+    }
+
+    let is_row = f.nodes[idx].layout == .Row
+    next = idx + 1
+    while next < end {
+        let at = next
+        next = f.nodes[at].end
+        // layout_markers does those.
+        if f.nodes[at].marker != .None { continue }
+
+        let w = 0.0f32
+        if !in_flow(f.nodes[idx], f.nodes[at]) {
+            w = absolute_w(f, f.nodes[idx], f.nodes[at], node_w)
+        } else if is_row {
+            w = f.nodes[at].box.w
+        } else {
+            w = column_child_w(f, idx, at, inner)
+        }
+        resolve_w(mut f, mut t, at, w)
+    }
+}
+
+/// Where the next line of a wrapping row starts: its lines break where the items' flex basis no longer
+/// fits.
+priv fn row_break(f: Frame, idx: u64, first: u64, inner: f32) -> u64 {
+    let node = f.nodes[idx]
+    let last = first
+    let line_w = 0.0f32
+    let items: u64 = 0
+    while last < node.end {
+        let child = f.nodes[last]
+        if in_flow(node, child) {
+            let child_w = flex_clamp(child, flex_basis(child, true), true) + margin_x(child)
+            if items > 0 && line_w + node.gap + child_w > inner + 0.01 { break }
+
+            line_w += if items > 0 { node.gap + child_w } else { child_w }
+            items += 1
+        }
+        last = child.end
+    }
+    last
+}
+
+/// The width of a column's or a block's child.
+priv fn column_child_w(f: Frame, idx: u64, at: u64, inner: f32) -> f32 {
+    let node = f.nodes[idx]
+    let child = f.nodes[at]
+    if child.w_mode == .Fill { return inner }
+
+    let stretches = self_align(node, child) == .Stretch && !node.wrap && child.w_mode != .Fixed
+    if stretches && auto_margins_x(child) == 0 {
+        return ratio_stretched_w(f, node, at, (inner - margin_x(child)).max(0.0))
+    }
+    if child.w_mode == .Hug { return shrink_to_fit(child, inner - margin_x(child)) }
+    preferred_w(child)
+}
+
+/// CSS shrink-to-fit: min(max-content, max(min-content, available)).
+priv fn shrink_to_fit(child: Node, avail: f32) -> f32 {
+    let w = preferred_w(child)
+    if child.max_content_w { w } else { w.min(avail.max(min_contribution(child))) }
+}
+
+/// Resolves the percentages of a box's child in its width, and what follows from them. A grid's items'
+/// are of their cells, which it resolves once it has sized its tracks.
+priv fn child_percents(mut f: Frame, idx: u64, at: u64, node_w: f32, inner: f32) {
+    let flows = in_flow(f.nodes[idx], f.nodes[at])
+    if f.nodes[idx].layout == .Grid && flows { return }
+
+    // Absolute children's percentages are of the padding box.
+    let inset = stroke_inset(f.nodes[idx])
+    let limit_base = if flows { inner } else { (node_w - inset[1] - inset[3]).max(0.0) }
+    let base = if f.nodes[at].fixed { fixed_area(f, f.nodes[at]).w } else { limit_base }
+
+    if f.nodes[at].percents.is_some() {
+        percents_resolve_w(mut f, at, base)
+        // A width that follows from the height by a ratio does from its limits too.
+        if f.nodes[at].natural[0] > 0.0 || f.nodes[at].aspect > 0.0 {
+            let known = known_h(f, idx)
+            let pads = if flows { padding_main(f.nodes[idx], false) } else { inset[0] + inset[2] }
+            percents_resolve_h(mut f, at, ((known ?? 0.0) - pads).max(0.0), known.is_some())
+            if f.nodes[at].natural[0] == 0.0 {
+                ratio_measure_w(mut f, at)
+            } else if f.nodes[at].w_mode == .Hug && f.nodes[at].percent_w == 0.0 {
+                let w = natural_w(f, at)
+                f.nodes[at].content_w = w
+                f.nodes[at].min_content = w
+            }
+        }
+    }
+
+    if f.nodes[at].percent_w > 0.0 {
+        let w = percent_size(f, f.nodes[at], true, base)
+        f.nodes[at].w = w
+        f.nodes[at].w_mode = .Fixed
+        if f.nodes[at].aspect > 0.0 && flows && f.nodes[idx].layout == .Row {
+            if known_h(f, at) is .Some(h) { f.nodes[at].min_content = ratio_w(f.nodes[at], h) }
+        }
+    }
+    limits_resolve_w(mut f.nodes[at], limit_base)
+}
+
+/// Resolves the percentages of a node's min and max width.
+priv fn limits_resolve_w(mut node: Node, base: f32) {
+    if node.percent_max_w > 0.0 { node.max_w = (node.percent_max_w * base + node.offset_max_w).max(0.0) }
+    if node.percent_min_w > 0.0 {
+        node.min_w = (node.percent_min_w * base + node.offset_min_w).max(0.0)
+        node.min_w_set = true
+    }
+}
+
+/// Lays out a text in its final width, its atomic inlines first.
+priv fn resolve_text(mut f: Frame, mut t: text.Text, idx: u64, node_w: f32) needs { text.TextLib } {
+    let .Some(block) = f.nodes[idx].text else { return }
+
+    resolve_atoms(mut f, mut t, idx, node_w)
+    text_atoms(f, mut t, idx, .Laid)
+    let wrap = f.nodes[idx].w_mode != .Hug || node_w < f.nodes[idx].content_w - 0.01
+    t.edit.typed_in = t.edit.node == .Some(idx)
+    let laid = text.layout_text(mut t, f.texts[block].info, node_w, wrap, mut f.laid)
+    f.texts[block].laid = laid
+    f.nodes[idx].content_h = laid.height
+    for atom in t.scratch.atoms {
+        f.nodes[atom.node].cut = atom.cut
+        f.nodes[atom.node].line_x = atom.line_x
+        f.nodes[atom.node].line_y = atom.line_y
+    }
+}
+
+/// Absolute children are placed against the parent's padding box: their offsets come with its border.
+/// left + right with a non-fixed width stretches between them.
+priv fn absolute_w(f: Frame, parent: Node, child: Node, parent_w: f32) -> f32 {
+    if child.w_mode == .Fixed { return child.w }
+    if child.natural[0] > 0.0 && child.w_mode == .Hug { return child.content_w }
+
+    let outer = parent_w
+    let inset = stroke_inset(parent)
+    if child.fixed {
+        outer = fixed_area(f, child).w
+        inset = [0.0; 4]
+    }
+
+    // Without offsets it has the room from its static position to the far side.
+    let left = inset[3]
+    let right = inset[1]
+    if child.anchors.across() {
+        if child.anchors.left { left = child.x }
+        if child.anchors.right { right = child.right }
+    } else if !child.fixed && parent.layout != .Grid {
+        let align = static_align(parent, child, true)
+        if align == .End {
+            right = parent.padding[1]
+        } else if align != .Center {
+            left = parent.padding[3]
+        }
+    }
+
+    let avail = (outer - left - right - margin_x(child)).max(0.0)
+    if (child.anchors.left && child.anchors.right) || child.w_mode == .Fill { return avail }
+    if child.max_content_w { return child.content_w }
+    // CSS shrink-to-fit.
+    child.content_w.min(avail.max(child.min_content))
+}
+
+priv fn absolute_h(child: Node, parent_h: f32) -> f32 {
+    if child.h_mode == .Fixed { return clamp_h(child, set_h(child)) }
+
+    let between = child.anchors.top && child.anchors.bottom && child.natural[0] <= 0.0
+    if between || child.h_mode == .Fill {
+        let top = if child.anchors.top { child.y } else { 0.0 }
+        let bottom = if child.anchors.bottom { child.bottom } else { 0.0 }
+        return clamp_h(child, (parent_h - top - bottom - margin_y(child)).max(0.0))
+    }
+    clamp_h(child, child.content_h)
+}
+
+pub fn measure_h(mut f: Frame, mut t: text.Text, idx: u64) needs { text.TextLib } {
+    measure_content_h(mut f, mut t, idx)
+
+    let content_h = f.nodes[idx].content_h
+    if f.nodes[idx].natural[0] > 0.0 {
+        if f.nodes[idx].content_limits[2] != .None { f.nodes[idx].min_h = f.nodes[idx].min_h.min(content_h) }
+        return
+    }
+    if f.nodes[idx].content_limits[2] != .None {
+        f.nodes[idx].min_h = content_h
+        f.nodes[idx].min_h_set = true
+    }
+    if f.nodes[idx].content_limits[3] != .None { f.nodes[idx].max_h = content_h }
+}
+
+/// The line of a wrapping row being measured.
+@derive(Copy)
+priv struct LineMeasure {
+    w: f32 = 0.0
+    h: f32 = 0.0
+    items: u64 = 0
+    /// Its baseline-aligned items' tallest reach above and below their shared baseline.
+    ascent: f32 = 0.0
+    descent: f32 = 0.0
+}
+
+priv fn measure_content_h(mut f: Frame, mut t: text.Text, idx: u64) needs { text.TextLib } {
+    match f.nodes[idx].kind {
+        // Set by layout_text.
+        .Text => return,
+        .Rect | .Image | .Svg => {
+            let node = f.nodes[idx]
+            let h = if node.percent_h > 0.0 && node.h_mode == .Hug { 0.0 } else { node.h }
+            if node.natural[0] > 0.0 || (node.aspect > 0.0 && node.h_mode == .Hug) { h = ratio_h(node, node.box.w) }
+            f.nodes[idx].content_h = h
+            return
+        },
+        .Box => {},
+    }
+
+    // A grid item's percentage height is of its cells, known when it is placed.
+    let own_h = clamp_h(f.nodes[idx], f.nodes[idx].h)
+    let is_grid = f.nodes[idx].layout == .Grid
+    let known = f.nodes[idx].h_mode == .Fixed && !is_grid
+    if f.nodes[idx].aspect > 0.0 && f.nodes[idx].h_mode == .Hug && f.nodes[idx].percent_h == 0.0 && !is_grid {
+        own_h = clamp_h(f.nodes[idx], ratio_h(f.nodes[idx], f.nodes[idx].box.w))
+        known = true
+    }
+    resolve_percents_h(mut f, idx, own_h, known, false)
+    if f.nodes[idx].h_mode == .Fixed {
+        let inner = (own_h - padding_main(f.nodes[idx], false)).max(0.0)
+        gap_resolve(mut f, idx, 0, inner)
+    }
+
+    if f.nodes[idx].layout == .Table {
+        let h = table_measure_h(mut f, mut t, idx)
+        f.nodes[idx].content_h = h
+        return
+    }
+
+    let end = f.nodes[idx].end
+    let pad_y = padding_main(f.nodes[idx], false)
+    let inner_w = f.nodes[idx].box.w - f.nodes[idx].padding[1] - f.nodes[idx].padding[3]
+    let sum = 0.0f32
+    let tallest = 0.0f32
+    let absolute_reach = 0.0f32
+    let count: u64 = 0
+    let wrapped = 0.0f32
+    let line = LineMeasure {}
+    let next = idx + 1
+    while next < end {
+        let at = next
+        next = f.nodes[at].end
+        measure_h(mut f, mut t, at)
+        let node = f.nodes[idx]
+        let child = f.nodes[at]
+        if !in_flow(node, child) {
+            if node.layout == .None && !child.anchors.bottom && !child.fixed && child.marker == .None {
+                absolute_reach = absolute_reach.max(child.y + child.margin[0] + preferred_h(child) - pad_y)
+            }
+            continue
+        }
+
+        let child_h = preferred_h(child) + margin_y(child)
+        if node.layout == .Row && node.wrap {
+            let child_w = child.box.w + margin_x(child)
+            if line.items > 0 && line.w + node.gap + child_w > inner_w + 0.01 {
+                wrapped += line.h.max(line.ascent + line.descent) + node.row_gap
+                line = LineMeasure {}
+            }
+            line.w += if line.items > 0 { node.gap + child_w } else { child_w }
+            line.h = line.h.max(child_h)
+            line.items += 1
+        }
+        if node.layout == .Row && self_align(node, child) == .Baseline {
+            let child_ascent = child.margin[0] + item_ascent(f, at)
+            line.ascent = line.ascent.max(child_ascent)
+            line.descent = line.descent.max(child_h - child_ascent)
+        }
+
+        sum += flex_contribution(child, false) + margin_y(child)
+        tallest = tallest.max(child_h)
+        count += 1
+    }
+
+    let content = 0.0f32
+    match f.nodes[idx].layout {
+        .Column => content = sum + gaps_of(count, f.nodes[idx].gap),
+        .Row => {
+            let baselines = line.ascent + line.descent
+            content = if f.nodes[idx].wrap { wrapped + line.h.max(baselines) } else { tallest.max(baselines) }
+        },
+        .None | .Table => {},
+        .Grid => content = grid_content_h(mut f, idx),
+    }
+
+    let h = content.max(absolute_reach) + pad_y
+    if f.nodes[idx].aspect > 0.0 { h = ratio_content_h(f, idx, h) }
+    f.nodes[idx].content_h = h
+}
+
+/// The height a box takes from its width by its aspect-ratio, `content_h` tall by its content.
+priv fn ratio_content_h(f: Frame, idx: u64, content_h: f32) -> f32 {
+    let node = f.nodes[idx]
+    let parent = f.nodes[node.parent]
+    let in_column = idx > 0 && parent.layout == .Column && !parent.flow && !node.absolute
+    // A column's item whose width follows from its height keeps its content too.
+    if idx > 0 && node.w_mode == .Hug && self_align(parent, node) != .Stretch { in_column = false }
+
+    let h = ratio_h(node, node.box.w)
+    let auto_min = !node.min_h_set && !node.scroller && node.percent_h == 0.0
+    if auto_min && !in_column { h.max(content_h) } else { h }
+}
+
+/// Percentage heights of the node's children: of its content box (its padding box for absolute children)
+/// when its height is known before its content, as in CSS; they hug otherwise. Once the box is placed,
+/// its height is final for its absolute children.
+priv fn resolve_percents_h(mut f: Frame, idx: u64, h: f32, known: bool, placed: bool) {
+    let inner = (h - f.nodes[idx].padding[0] - f.nodes[idx].padding[2]).max(0.0)
+    let next = idx + 1
+    while next < f.nodes[idx].end {
+        let at = next
+        next = f.nodes[at].end
+        if f.nodes[at].percent_h == 0.0 && f.nodes[at].percents.is_none() { continue }
+
+        let flows = in_flow(f.nodes[idx], f.nodes[at])
+        let inset = stroke_inset(f.nodes[idx])
+        let base = if flows { inner } else { (h - inset[0] - inset[2]).max(0.0) }
+        if f.nodes[at].fixed { base = fixed_area(f, f.nodes[at]).h }
+
+        // A grid item's are of its cells, whose rows are sized as if it had none.
+        let of_cells = f.nodes[idx].layout == .Grid && flows
+        let resolved = (known && !of_cells) || f.nodes[at].fixed || (placed && f.nodes[at].absolute)
+        percents_resolve_h(mut f, at, base, resolved)
+        if f.nodes[at].percent_h == 0.0 { continue }
+
+        if resolved {
+            let size = percent_size(f, f.nodes[at], false, base)
+            f.nodes[at].h = size
+            f.nodes[at].h_mode = .Fixed
+        } else {
+            f.nodes[at].h_mode = .Hug
+        }
+    }
+}
+
+/// Whether a box's height is known before its content, so percentages of it resolve: a set height, or
+/// one its parent stretches it to, which CSS treats as definite (a flex row or grid item stretched on
+/// the cross axis, an absolute box between top and bottom, and an item of a flex column whose own height
+/// is).
+priv fn definite_h(f: Frame, idx: u64) -> bool {
+    let node = f.nodes[idx]
+    if node.h_mode != .Hug || node.aspect > 0.0 { return true }
+    if idx == 0 { return false }
+
+    let parent = f.nodes[node.parent]
+    if !in_flow(parent, node) { return !node.fixed && node.anchors.top && node.anchors.bottom }
+    match parent.layout {
+        .Row | .Grid => self_align(parent, node) == .Stretch && auto_margins_y(node) == 0,
+        .Column => !parent.flow && definite_h(f, node.parent),
+        _ => false,
+    }
+}
+
+/// Cuts a length to the 1/64 px Chrome lays out in, which decides the px a box halfway between two is
+/// drawn on.
+@inline
+priv fn layout_px(length: f32) -> f32 { (length * 64.0).floor() / 64.0 }
+
+priv fn cross_offset(align: design.Align, avail: f32, size: f32) -> f32 {
+    match align {
+        .Center => layout_px((avail - size) * 0.5),
+        .End => avail - size,
+        .Start | .Stretch | .Baseline => 0.0,
+    }
+}
+
+/// The axes a flex box runs backwards on: row-reverse, column-reverse and wrap-reverse.
+@derive(Copy)
+priv struct Flip {
+    x: bool = false
+    y: bool = false
+}
+
+priv fn flipped_axes(node: Node) -> Flip {
+    let is_row = node.layout == .Row
+    Flip {
+        x: (node.reversed && is_row) || (node.wrap_back && !is_row),
+        y: (node.reversed && !is_row) || (node.wrap_back && is_row),
+    }
+}
+
+/// Swaps the margins of a box's items on the axes it runs backwards on, so that they are placed forwards
+/// and then mirrored by children_flip. Twice puts them back.
+priv fn margins_flip(mut f: Frame, idx: u64, flip: Flip) {
+    let next = idx + 1
+    while next < f.nodes[idx].end {
+        let at = next
+        next = f.nodes[at].end
+        if !in_flow(f.nodes[idx], f.nodes[at]) { continue }
+
+        let margin = f.nodes[at].margin
+        let autos = f.nodes[at].margin_auto
+        if flip.x {
+            margin = [margin[0], margin[3], margin[2], margin[1]]
+            autos = [autos[0], autos[3], autos[2], autos[1]]
+        }
+        if flip.y {
+            margin = [margin[2], margin[1], margin[0], margin[3]]
+            autos = [autos[2], autos[1], autos[0], autos[3]]
+        }
+        f.nodes[at].margin = margin
+        f.nodes[at].margin_auto = autos
+    }
+}
+
+priv fn children_flip(mut f: Frame, idx: u64, flip: Flip, content: Rect) {
+    let next = idx + 1
+    while next < f.nodes[idx].end {
+        let at = next
+        next = f.nodes[at].end
+        if !in_flow(f.nodes[idx], f.nodes[at]) { continue }
+
+        let box = f.nodes[at].box
+        shift_subtree(mut f, at, text.Point {
+            x: if flip.x { 2.0 * (content.x - box.x) + content.w - box.w } else { 0.0 },
+            y: if flip.y { 2.0 * (content.y - box.y) + content.h - box.h } else { 0.0 },
+        })
+    }
+}
+
+/// `h` is the final (already clamped) height chosen by the parent.
+pub fn place(mut f: Frame, mut t: text.Text, idx: u64, x: f32, y: f32, h: f32) needs { text.TextLib } {
+    f.nodes[idx].box.x = x
+    f.nodes[idx].box.y = y
+    f.nodes[idx].box.h = h
+
+    if f.nodes[idx].kind == .Text {
+        let next = idx + 1
+        while next < f.nodes[idx].end {
+            let at = next
+            next = f.nodes[at].end
+            let child_x = x + f.nodes[at].line_x
+            let child_y = y + f.nodes[at].line_y
+            let child_h = f.nodes[at].box.h
+            place(mut f, mut t, at, child_x, child_y, child_h)
+        }
+        return
+    }
+    if f.nodes[idx].kind != .Box { return }
+
+    let definite = definite_h(f, idx)
+    resolve_percents_h(mut f, idx, h, definite, true)
+
+    let end = f.nodes[idx].end
+    let padding = f.nodes[idx].padding
+    let content = Rect {
+        x: x + padding[3],
+        y: y + padding[0],
+        w: (f.nodes[idx].box.w - padding[1] - padding[3]).max(0.0),
+        h: (h - padding[0] - padding[2]).max(0.0),
+    }
+
+    // A grid's percentage gap between its rows is of its height even when that comes from them.
+    if definite_h(f, idx) || f.nodes[idx].layout == .Grid { gap_resolve(mut f, idx, 0, content.h) }
+
+    let flip = flipped_axes(f.nodes[idx])
+    if flip.x || flip.y { margins_flip(mut f, idx, flip) }
+
+    let wraps = f.nodes[idx].wrap
+    match f.nodes[idx].layout {
+        .None => {},
+        .Grid => grid_place(mut f, mut t, idx, content),
+        .Table => table_place(mut f, mut t, idx, content),
+        .Column => if wraps { place_columns(mut f, mut t, idx, content) } else { place_column(mut f, mut t, idx, content) },
+        .Row => if wraps { place_wrapped(mut f, mut t, idx, content) } else { place_row(mut f, mut t, idx, content) },
+    }
+
+    if flip.x || flip.y {
+        margins_flip(mut f, idx, flip)
+        children_flip(mut f, idx, flip, content)
+    }
+
+    // Absolutely positioned children (layout none, or `absolute` inside auto layout).
+    let next = idx + 1
+    while next < end {
+        let at = next
+        next = f.nodes[at].end
+        if in_flow(f.nodes[idx], f.nodes[at]) || f.nodes[at].marker != .None { continue }
+        place_absolute(mut f, mut t, idx, at, content)
+    }
+}
+
+/// Places a column's items on its one line.
+priv fn place_column(mut f: Frame, mut t: text.Text, idx: u64, content: Rect) needs { text.TextLib } {
+    let end = f.nodes[idx].end
+    resolve_line(mut f, idx, idx + 1, end, content.h, false)
+
+    let used = 0.0f32
+    let count: u64 = 0
+    let autos: u64 = 0
+    let next = idx + 1
+    while next < end {
+        let child = f.nodes[next]
+        next = child.end
+        if !in_flow(f.nodes[idx], child) { continue }
+
+        count += 1
+        used += child.box.h + margin_y(child)
+        autos += auto_margins_y(child)
+    }
+
+    let free = content.h - used - gaps_of(count, f.nodes[idx].gap)
+    // The content of a block that overflows it stays at its start.
+    if f.nodes[idx].flow { free = free.max(0.0) }
+    let shares = auto_share(free, autos)
+    let start = main_start(f.nodes[idx].justify, f.nodes[idx].safe_main, shares.1, count, f.nodes[idx].gap)
+    let cursor = start.0
+    next = idx + 1
+    while next < end {
+        let at = next
+        next = f.nodes[at].end
+        if !in_flow(f.nodes[idx], f.nodes[at]) { continue }
+
+        let child_h = f.nodes[at].box.h
+        let align = self_align(f.nodes[idx], f.nodes[at])
+        // An image shrunk along the column keeps its ratio, unless it is stretched across it.
+        let own_w = f.nodes[at].w_mode == .Hug && f.nodes[at].percent_w == 0.0
+        if ratio_of(f.nodes[at]) > 0.0 && own_w && align != .Stretch && !f.nodes[idx].flow {
+            let child = f.nodes[at]
+            let w = ratio_w(child, child_h)
+            if child.natural[0] <= 0.0 && !child.min_w_set && !child.scroller { w = w.max(child.min_content) }
+            f.nodes[at].box.w = clamp_w(child, w)
+        }
+
+        let child = f.nodes[at]
+        let safe = self_safe(f.nodes[idx], child)
+        let child_x = content.x + align_in(child, true, align, content.w, child.box.w, safe)
+        cursor += margin_at(child, 0, shares.0)
+        let after = margin_at(child, 2, shares.0)
+        place(mut f, mut t, at, child_x, content.y + cursor, child_h)
+        cursor += child_h + after + start.1
+    }
+}
+
+/// Places a row's items on its one line.
+priv fn place_row(mut f: Frame, mut t: text.Text, idx: u64, content: Rect) needs { text.TextLib } {
+    let end = f.nodes[idx].end
+    let used = 0.0f32
+    let count: u64 = 0
+    let autos: u64 = 0
+    let next = idx + 1
+    while next < end {
+        let child = f.nodes[next]
+        next = child.end
+        if !in_flow(f.nodes[idx], child) { continue }
+
+        used += child.box.w + margin_x(child)
+        autos += auto_margins_x(child)
+        count += 1
+    }
+
+    let free = content.w - used - gaps_of(count, f.nodes[idx].gap)
+    let shares = auto_share(free, autos)
+    let start = main_start(f.nodes[idx].justify, f.nodes[idx].safe_main, shares.1, count, f.nodes[idx].gap)
+    let cursor = start.0
+    next = idx + 1
+    while next < end {
+        let at = next
+        next = f.nodes[at].end
+        let child = f.nodes[at]
+        if !in_flow(f.nodes[idx], child) { continue }
+
+        let align = self_align(f.nodes[idx], child)
+        let child_h = cross_h(child, align, content.h)
+        let safe = self_safe(f.nodes[idx], child)
+        let child_y = content.y + align_in(child, false, align, content.h, child_h, safe)
+        let child_w = child.box.w
+        cursor += margin_at(child, 3, shares.0)
+        let after = margin_at(child, 1, shares.0)
+        place(mut f, mut t, at, content.x + cursor, child_y, child_h)
+        cursor += child_w + after + start.1
+    }
+    align_baselines(mut f, idx, idx + 1, end)
+}
+
+/// Places an absolute child of a box, whose content box is `content`.
+priv fn place_absolute(mut f: Frame, mut t: text.Text, idx: u64, at: u64, content: Rect) needs { text.TextLib } {
+    let outer = f.nodes[idx].box
+    // A fixed node without an offset on an axis stays by its parent there.
+    let area = outer
+    if f.nodes[at].fixed {
+        let block = fixed_area(f, f.nodes[at])
+        if f.nodes[at].anchors.across() {
+            area.x = block.x
+            area.w = block.w
+        }
+        if f.nodes[at].anchors.down() {
+            area.y = block.y
+            area.h = block.h
+        }
+    }
+
+    // In a grid, against the cells it names.
+    let in_cells = grid_places_absolute(f, f.nodes[idx], f.nodes[at])
+    if in_cells {
+        let inset = stroke_inset(f.nodes[idx])
+        let across = grid_absolute_area(f, idx, true, at, outer.w)
+        let down = grid_absolute_area(f, idx, false, at, outer.h)
+        // The anchors and the static position count from a border box around it.
+        area.x = outer.x + across.0 - inset[3]
+        area.y = outer.y + down.0 - inset[0]
+        area.w = across.1 + inset[1] + inset[3]
+        area.h = down.1 + inset[0] + inset[2]
+        percents_resolve_h(mut f, at, down.1, true)
+        if f.nodes[at].percent_h > 0.0 {
+            let size = percent_size(f, f.nodes[at], false, down.1)
+            f.nodes[at].h = size
+            f.nodes[at].h_mode = .Fixed
+        }
+    }
+
+    let node = f.nodes[idx]
+    let child = f.nodes[at]
+    let anchors = child.anchors
+    let w = child.box.w
+    let h = absolute_h(child, area.h)
+    // Between both anchors, auto margins center or push the box as CSS does.
+    let x = area.x + child.x + child.margin[3]
+    if anchors.right && !anchors.left {
+        x = area.x + area.w - child.right - child.margin[1] - w
+    } else if anchors.right {
+        x = area.x + child.x + align_in(child, true, .Start, area.w - child.x - child.right, w, false)
+    }
+
+    let y = area.y + child.y + child.margin[0]
+    if anchors.bottom && !anchors.top {
+        y = area.y + area.h - child.bottom - child.margin[2] - h
+    } else if anchors.bottom {
+        y = area.y + child.y + align_in(child, false, .Start, area.h - child.y - child.bottom, h, false)
+    }
+
+    if !anchors.across() {
+        x = if in_cells {
+            area.x + static_start(node, child, true, area.w, w)
+        } else {
+            outer.x + static_start(node, child, true, outer.w, w)
+        }
+        if node.flow {
+            let align = child.justify_self ?? node.align
+            x = content.x + child.margin[3] + cross_offset(align, content.w - margin_x(child), w)
+        }
+    }
+    if !anchors.down() {
+        y = if in_cells {
+            area.y + static_start(node, child, false, area.h, h)
+        } else {
+            outer.y + static_start(node, child, false, outer.h, h)
+        }
+        // In a block it goes under what comes before, a line without height that align-self places it on.
+        if node.flow {
+            y = static_flow_y(f, idx, at)
+            if child.align_self is .Some(align) {
+                if align == .Center { y -= (h + margin_y(child)) / 2.0 }
+                if align == .End { y -= h + margin_y(child) }
+            }
+        }
+    }
+    place(mut f, mut t, at, x, y, h)
+}
+
+/// Where an absolute child of a block container without top and bottom goes: under the children before
+/// it.
+priv fn static_flow_y(f: Frame, idx: u64, at: u64) -> f32 {
+    let node = f.nodes[idx]
+    let y = node.box.y + node.padding[0]
+    if node.justify != .Start {
+        // align-content moves an empty block's line as it does its content.
+        let content_h = 0.0f32
+        let next = idx + 1
+        while next < node.end {
+            let child = f.nodes[next]
+            next = child.end
+            if in_flow(node, child) { content_h += child.box.h + margin_y(child) }
+        }
+        let free = (node.box.h - padding_main(node, false) - content_h).max(0.0)
+        y += main_start(node.justify, true, free, 1, 0.0).0
+    }
+
+    let next = idx + 1
+    while next < at {
+        let before = f.nodes[next]
+        next = before.end
+        if in_flow(node, before) { y = before.box.y + before.box.h + before.margin[2] }
+    }
+    y + f.nodes[at].margin[0]
+}
+
+/// How a parent aligns an absolute child without insets on an axis, by justify-content or align-items.
+priv fn static_align(parent: Node, child: Node, horizontal: bool) -> design.Align {
+    if parent.layout == .None || parent.layout == .Table { return .Start }
+    if parent.layout == .Grid { return if horizontal { grid_justify(parent, child) } else { self_align(parent, child) } }
+
+    if (parent.layout == .Row) != horizontal {
+        let align = self_align(parent, child)
+        if parent.wrap_back && align == .Start { return .End }
+        if parent.wrap_back && align == .End { return .Start }
+        return align
+    }
+
+    match parent.justify {
+        .Center | .SpaceAround | .SpaceEvenly => return .Center,
+        .End => return if parent.reversed { .Start } else { .End },
+        _ => {},
+    }
+    if parent.reversed { .End } else { .Start }
+}
+
+/// CSS static position of an absolute child without insets on an axis, from its parent's border box
+/// `outer` long: where it would sit as the parent's only item, in its content box (a grid's in its
+/// padding box).
+priv fn static_start(parent: Node, child: Node, horizontal: bool, outer: f32, size: f32) -> f32 {
+    let sides = axis_sides(horizontal)
+    if parent.layout == .None || parent.layout == .Table { return child.margin[sides.0] }
+
+    let inset = if parent.layout == .Grid { stroke_inset(parent) } else { parent.padding }
+    let align = static_align(parent, child, horizontal)
+    // Auto margins only share the room between two insets.
+    let margins = child.margin[sides.0] + child.margin[sides.1]
+    let avail = outer - inset[sides.0] - inset[sides.1] - margins
+    inset[sides.0] + child.margin[sides.0] + cross_offset(align, avail, size)
+}
+
+/// Puts each list item's marker before its first line, outside its content box, with Chrome's sizes for
+/// the bullets.
+priv fn layout_markers(mut f: Frame, mut t: text.Text) needs { text.TextLib } {
+    for idx in 1..f.nodes.len() {
+        if f.nodes[idx].marker == .None { continue }
+
+        let item = f.nodes[idx - 1]
+        let item_y = item.box.y
+        let content = inset_rect(item.box, stroke_inset(item))
+        content.x += item.padding[3]
+        content.y += item.padding[0]
+        let ascent = first_baseline(f, idx - 1)
+        let .Some(block) = f.nodes[idx].text else { continue }
+
+        if f.nodes[idx].marker == .Text {
+            measure_w(mut f, mut t, idx)
+            let w = preferred_w(f.nodes[idx])
+            resolve_w(mut f, mut t, idx, w)
+            let laid = f.texts[block].laid
+            if laid.line_count == 0 { continue }
+
+            // Without a line of its own, the item lines its marker up with its content's top.
+            let top = content.y
+            if ascent is .Some(down) { top = item_y + down - f.laid.lines[laid.line_first.to_u64()].baseline }
+            let h = preferred_h(f.nodes[idx])
+            place(mut f, mut t, idx, content.x - w, top, h)
+            continue
+        }
+
+        let metrics = text.font_metrics(mut t.fonts, f.texts[block].info.font.to_u64())
+        let font_ascent = (metrics.ascent * f.texts[block].info.font_size).round().to_i64()
+        let baseline = if ascent is .Some(down) { item_y + down } else { content.y + font_ascent.to_f32() }
+        let reach = font_ascent * 2 / 3
+        let side = ((reach + 1) / 2).to_f32()
+        let top = baseline - font_ascent.to_f32() + (3 * (font_ascent - reach) / 2).to_f32()
+        f.nodes[idx].box = Rect { x: content.x - reach.to_f32() - 7.0, y: top, w: side, h: side }
+        f.nodes[idx].radius = if f.nodes[idx].marker == .Square { [0.0; 4] } else { [side * 0.5; 4] }
+    }
+}
+
+/// Moves relative nodes by their offsets, and sticky ones as far as it takes to show them that far inside
+/// the scroll port, the nearest clipping box, without leaving their parent. Ancestors move first, so a
+/// sticky node sees where they end up.
+priv fn offset_positioned(mut f: Frame, idx: u64, outer_port: u64) {
+    let port = if f.nodes[idx].clip { idx } else { outer_port }
+    let next = idx + 1
+    while next < f.nodes[idx].end {
+        let at = next
+        next = f.nodes[at].end
+        if f.nodes[at].positioned && !f.nodes[at].absolute {
+            let shift = text.Point {}
+            if f.nodes[at].sticky {
+                shift = sticky_shift(mut f, idx, port, at)
+            } else {
+                let child = f.nodes[at]
+                if child.anchors.left { shift.x = child.x } else if child.anchors.right { shift.x = -child.right }
+                if child.anchors.top { shift.y = child.y } else if child.anchors.bottom { shift.y = -child.bottom }
+            }
+            if shift.x != 0.0 || shift.y != 0.0 { shift_subtree(mut f, at, shift) }
+        }
+        offset_positioned(mut f, at, port)
+    }
+}
+
+/// Moves a subtree, but for the fixed nodes in it, which stay with their containing block.
+pub fn shift_subtree(mut f: Frame, idx: u64, shift: text.Point) {
+    let end = f.nodes[idx].end
+    let i = idx
+    while i < end {
+        if i != idx && f.nodes[i].fixed && !moves_with(f, f.nodes[i], idx) {
+            i = f.nodes[i].end
+            continue
+        }
+
+        f.nodes[i].box.x += shift.x
+        f.nodes[i].box.y += shift.y
+        i += 1
+    }
+}
+
+/// Whether a fixed node's containing block is the node at `idx` or inside it.
+pub fn moves_with(f: Frame, node: Node, idx: u64) -> bool { node.anchor >= idx && node.anchor < f.nodes[idx].end }
+
+/// CSS sticky positioning at scroll offset 0: inside the port's padding box less its insets, within the
+/// parent's content box. Top wins over bottom, and left over right.
+priv fn sticky_shift(mut f: Frame, parent_idx: u64, port_idx: u64, idx: u64) -> text.Point {
+    let view_box = inset_rect(f.nodes[port_idx].box, stroke_inset(f.nodes[port_idx]))
+    if f.nodes[idx].percents is .Some(at) {
+        let px = f.percents[at].inset_px
+        let part = f.percents[at].inset
+        insets_set(mut f.nodes[idx], [
+            px[0] + part[0] * view_box.h,
+            px[1] + part[1] * view_box.w,
+            px[2] + part[2] * view_box.h,
+            px[3] + part[3] * view_box.w,
+        ])
+    }
+
+    let node = f.nodes[idx]
+    let box = node.box
+    let parent = f.nodes[parent_idx]
+    let block = inset_rect(inset_rect(parent.box, stroke_inset(parent)), parent.padding)
+    let lowest = block.y + block.h - box.h - node.margin[2]
+    let highest = block.y + node.margin[0]
+    let rightmost = block.x + block.w - box.w - node.margin[1]
+    let leftmost = block.x + node.margin[3]
+
+    let shift = text.Point {}
+    if node.anchors.bottom {
+        let target = view_box.y + view_box.h - node.bottom - box.h
+        shift.y = clamped(target - box.y, (highest - box.y).min(0.0), 0.0)
+    }
+    if node.anchors.top {
+        let target = view_box.y + node.y
+        if box.y + shift.y < target { shift.y = clamped(target - box.y, shift.y, (lowest - box.y).max(shift.y)) }
+    }
+    if node.anchors.right {
+        let target = view_box.x + view_box.w - node.right - box.w
+        shift.x = clamped(target - box.x, (leftmost - box.x).min(0.0), 0.0)
+    }
+    if node.anchors.left {
+        let target = view_box.x + node.x
+        if box.x + shift.x < target { shift.x = clamped(target - box.x, shift.x, (rightmost - box.x).max(shift.x)) }
+    }
+    shift
+}
+
+@inline
+priv fn clamped(value: f32, low: f32, high: f32) -> f32 { value.max(low).min(high) }
+
+/// The padding box of a fixed node's containing block, which places and sizes it; the frame's box when
+/// that is the root.
+pub fn fixed_area(f: Frame, node: Node) -> Rect {
+    let anchor = f.nodes[node.anchor]
+    if node.anchor == 0 { anchor.box } else { inset_rect(anchor.box, stroke_inset(anchor)) }
+}
+
+/// Each fixed node's containing block: its nearest holds_fixed ancestor, or the root.
+priv fn link_fixed(mut f: Frame) {
+    for idx in 0..f.nodes.len() {
+        if !f.nodes[idx].fixed { continue }
+
+        let anchor = f.nodes[idx].parent
+        while anchor > 0 && !f.nodes[anchor].holds_fixed { anchor = f.nodes[anchor].parent }
+        f.nodes[idx].anchor = anchor
+    }
+}
+
+/// Height of a row item in a line `line_h` tall: stretched unless it has a fixed height or auto cross
+/// margins, as in CSS; height: 100% (fill) ignores its margins.
+priv fn cross_h(child: Node, align: design.Align, line_h: f32) -> f32 {
+    if child.h_mode == .Fill { return clamp_h(child, line_h) }
+    if align == .Stretch && child.h_mode != .Fixed && child.percent_h == 0.0 && auto_margins_y(child) == 0 {
+        return clamp_h(child, (line_h - margin_y(child)).max(0.0))
+    }
+    preferred_h(child)
+}
+
+/// Where the first item starts, and what goes between two. Like CSS, content that overflows spills past
+/// both edges when centered and past the start when at the end; the space-* values fall back to the
+/// start, as browsers do.
+priv fn main_start(justify: design.Justify, safe: bool, free: f32, count: u64, gap: f32) -> (f32, f32) {
+    if safe && free < 0.0 { return (0.0, gap) }
+
+    let space = free.max(0.0)
+    match justify {
+        .Start => (0.0, gap),
+        .Center => (layout_px(free * 0.5), gap),
+        .End => (free, gap),
+        .SpaceBetween => if count > 1 { (0.0, gap + layout_px(space / (count - 1).to_f32())) } else { (0.0, gap) },
+        .SpaceAround => if count > 0 {
+            let slot = layout_px(space / count.to_f32())
+            (layout_px(slot * 0.5), gap + slot)
+        } else {
+            (0.0, gap)
+        },
+        .SpaceEvenly => {
+            let slot = layout_px(space / (count + 1).to_f32())
+            (slot, gap + slot)
+        },
+    }
+}
+
+/// A line of a wrapping box: where the next starts, how long it is across its box (a row's with its
+/// gaps, a column's widest item), a row's height with its baseline-aligned items, and its item and auto
+/// margin counts.
+@derive(Copy)
+priv struct Line {
+    end: u64 = 0
+    w: f32 = 0.0
+    h: f32 = 0.0
+    items: u64 = 0
+    autos: u64 = 0
+}
+
+/// One line of a wrapping row from `start`.
+priv fn wrap_line(f: Frame, idx: u64, start: u64, inner_w: f32) -> Line {
+    let node = f.nodes[idx]
+    let line = Line { end: start }
+    let ascent = 0.0f32
+    let descent = 0.0f32
+    while line.end < node.end {
+        let at = line.end
+        let child = f.nodes[at]
+        if child.absolute {
+            line.end = child.end
+            continue
+        }
+
+        let child_w = child.box.w + margin_x(child)
+        if line.items > 0 && line.w + node.gap + child_w > inner_w + 0.01 { break }
+
+        line.w += if line.items > 0 { node.gap + child_w } else { child_w }
+        let child_h = preferred_h(child) + margin_y(child)
+        line.h = line.h.max(child_h)
+        if self_align(node, child) == .Baseline {
+            let child_ascent = child.margin[0] + item_ascent(f, at)
+            ascent = ascent.max(child_ascent)
+            descent = descent.max(child_h - child_ascent)
+        }
+        line.autos += auto_margins_x(child)
+        line.items += 1
+        line.end = child.end
+    }
+    line.h = line.h.max(ascent + descent)
+    line
+}
+
+/// Where the first of a wrapping box's lines starts, what goes between two, and what each stretches by:
+/// align-content spreads them over the box, and without it (CSS normal) they stretch to share what is
+/// free.
+priv fn lines_start(node: Node, free: f32, lines: u64) -> (f32, f32, f32) {
+    if node.align_content is .Some(justify) {
+        let start = main_start(justify, node.safe_lines, free, lines, node.row_gap)
+        return (start.0, start.1, 0.0)
+    }
+    (0.0, node.row_gap, if free > 0.0 && lines > 0 { free / lines.to_f32() } else { 0.0 })
+}
+
+/// Places a wrapping row's lines in its content box.
+priv fn place_wrapped(mut f: Frame, mut t: text.Text, idx: u64, content: Rect) needs { text.TextLib } {
+    let end = f.nodes[idx].end
+    let total = 0.0f32
+    let lines: u64 = 0
+    let line_start = idx + 1
+    while line_start < end {
+        let line = wrap_line(f, idx, line_start, content.w)
+        total += line.h
+        lines += 1
+        line_start = line.end
+    }
+
+    let free = content.h - total - gaps_of(lines, f.nodes[idx].row_gap)
+    let spread = lines_start(f.nodes[idx], free, lines)
+    let line_y = content.y + spread.0
+    line_start = idx + 1
+    while line_start < end {
+        let line = wrap_line(f, idx, line_start, content.w)
+        let line_h = line.h + spread.2
+        let shares = auto_share(content.w - line.w, line.autos)
+        let start = main_start(f.nodes[idx].justify, f.nodes[idx].safe_main, shares.1, line.items, f.nodes[idx].gap)
+        let item_x = content.x + start.0
+        let next = line_start
+        while next < line.end {
+            let at = next
+            next = f.nodes[at].end
+            let child = f.nodes[at]
+            if child.absolute { continue }
+
+            let align = self_align(f.nodes[idx], child)
+            let child_h = preferred_h(child)
+            if align == .Stretch && child.h_mode != .Fixed && auto_margins_y(child) == 0 {
+                child_h = clamp_h(child, (line_h - margin_y(child)).max(0.0))
+            }
+
+            let child_w = child.box.w
+            item_x += margin_at(child, 3, shares.0)
+            let after = margin_at(child, 1, shares.0)
+            let safe = self_safe(f.nodes[idx], child)
+            let child_y = line_y + align_in(child, false, align, line_h, child_h, safe)
+            place(mut f, mut t, at, item_x, child_y, child_h)
+            item_x += child_w + after + start.1
+        }
+
+        align_baselines(mut f, idx, line_start, line.end)
+        line_y += line_h + spread.1
+        line_start = line.end
+    }
+}
+
+/// One line of a wrapping column from `start`: where the next starts, and the widest of its items.
+priv fn column_line(f: Frame, idx: u64, start: u64, inner_h: f32) -> Line {
+    let node = f.nodes[idx]
+    let line = Line { end: start }
+    while line.end < node.end {
+        let child = f.nodes[line.end]
+        if !in_flow(node, child) {
+            line.end = child.end
+            continue
+        }
+
+        let child_h = flex_clamp(child, flex_basis(child, false), false) + margin_y(child)
+        if line.items > 0 { child_h += node.gap }
+        if line.items > 0 && line.h + child_h > inner_h + 0.01 { break }
+
+        line.h += child_h
+        line.w = line.w.max(child.box.w + margin_x(child))
+        line.items += 1
+        line.end = child.end
+    }
+    line
+}
+
+/// Places a wrapping column's lines side by side in its content box, as place_wrapped does a row's.
+/// row_gap is the gap between them.
+priv fn place_columns(mut f: Frame, mut t: text.Text, idx: u64, content: Rect) needs { text.TextLib } {
+    let end = f.nodes[idx].end
+    let total = 0.0f32
+    let lines: u64 = 0
+    let line_start = idx + 1
+    while line_start < end {
+        let line = column_line(f, idx, line_start, content.h)
+        total += line.w
+        lines += 1
+        line_start = line.end
+    }
+
+    let free = content.w - total - gaps_of(lines, f.nodes[idx].row_gap)
+    let spread = lines_start(f.nodes[idx], free, lines)
+    let line_x = content.x + spread.0
+    line_start = idx + 1
+    while line_start < end {
+        let line = column_line(f, idx, line_start, content.h)
+        let line_w = line.w + spread.2
+        resolve_line(mut f, idx, line_start, line.end, content.h, false)
+
+        let used = 0.0f32
+        let items: u64 = 0
+        let autos: u64 = 0
+        let next = line_start
+        while next < line.end {
+            let child = f.nodes[next]
+            next = child.end
+            if !in_flow(f.nodes[idx], child) { continue }
+
+            used += child.box.h + margin_y(child)
+            autos += auto_margins_y(child)
+            items += 1
+        }
+
+        let gap = f.nodes[idx].gap
+        let shares = auto_share(content.h - used - gaps_of(items, gap), autos)
+        let start = main_start(f.nodes[idx].justify, f.nodes[idx].safe_main, shares.1, items, gap)
+        let item_y = content.y + start.0
+        next = line_start
+        while next < line.end {
+            let at = next
+            next = f.nodes[at].end
+            if !in_flow(f.nodes[idx], f.nodes[at]) { continue }
+
+            let align = self_align(f.nodes[idx], f.nodes[at])
+            let child_h = f.nodes[at].box.h
+            let stretches = align == .Stretch && f.nodes[at].w_mode == .Hug && auto_margins_x(f.nodes[at]) == 0
+            if stretches && f.nodes[at].natural[0] == 0.0 {
+                let child_w = clamp_w(f.nodes[at], (line_w - margin_x(f.nodes[at])).max(0.0))
+                if child_w != f.nodes[at].box.w {
+                    resolve_w(mut f, mut t, at, child_w)
+                    measure_h(mut f, mut t, at)
+                }
+            }
+
+            let child = f.nodes[at]
+            item_y += margin_at(child, 0, shares.0)
+            let after = margin_at(child, 2, shares.0)
+            let safe = self_safe(f.nodes[idx], child)
+            let child_x = line_x + align_in(child, true, align, line_w, child.box.w, safe)
+            place(mut f, mut t, at, child_x, item_y, child_h)
+            item_y += child_h + after + start.1
+        }
+
+        line_x += line_w + spread.1
+        line_start = line.end
+    }
+}
+
+@inline
+priv fn on_baseline(f: Frame, idx: u64, at: u64) -> bool {
+    in_flow(f.nodes[idx], f.nodes[at]) && self_align(f.nodes[idx], f.nodes[at]) == .Baseline
+}
+
+/// CSS baseline alignment: items placed at the cross start move down so their first baselines line up
+/// with the one furthest below its top. Siblings from first up to end.
+priv fn align_baselines(mut f: Frame, idx: u64, first: u64, end: u64) {
+    let baseline = 0.0f32
+    let found = false
+    let next = first
+    while next < end {
+        let at = next
+        next = f.nodes[at].end
+        if on_baseline(f, idx, at) {
+            baseline = baseline.max(f.nodes[at].margin[0] + placed_ascent(f, at))
+            found = true
+        }
+    }
+    if !found { return }
+
+    next = first
+    while next < end {
+        let at = next
+        next = f.nodes[at].end
+        if on_baseline(f, idx, at) {
+            let shift = baseline - f.nodes[at].margin[0] - placed_ascent(f, at)
+            for i in at..next { f.nodes[i].box.y += shift }
+        }
+    }
+}
+
+/// The child whose first baseline is a box's (CSS flex container baselines): a row's first
+/// baseline-aligned item, else the first item.
+priv fn baseline_child(f: Frame, idx: u64) -> Option<u64> {
+    let node = f.nodes[idx]
+    if node.kind != .Box || (node.layout == .None && node.table != .Row) { return .None }
+
+    let first: Option<u64> = .None
+    let next = idx + 1
+    while next < node.end {
+        let at = next
+        let child = f.nodes[at]
+        next = child.end
+        if !in_flow(node, child) { continue }
+        if node.layout == .Row && self_align(node, child) == .Baseline { return .Some(at) }
+
+        // The items of a reversed column start from its bottom.
+        if first.is_none() || (node.reversed && node.layout == .Column) { first = .Some(at) }
+    }
+    first
+}
+
+/// The first baseline of a text node's lines from its top, or the last.
+priv fn text_baseline(f: Frame, node: Node, last: bool) -> Option<f32> {
+    let laid = text_laid(f, node)
+    if laid.line_count == 0 { return .None }
+
+    let line = laid.line_first.to_u64()
+    if last { line += laid.line_count.to_u64() - 1 }
+    .Some(f.laid.lines[line].baseline)
+}
+
+/// Distance from a node's top to its first baseline, before it is placed: a box's items are assumed where
+/// a box as tall as its content puts them. Nodes without text use their bottom edge.
+priv fn item_ascent(f: Frame, idx: u64) -> f32 {
+    let node = f.nodes[idx]
+    if node.kind == .Text { return text_baseline(f, node, false) ?? preferred_h(node) }
+
+    let at = baseline_child(f, idx) ?? { return preferred_h(node) }
+    let child = f.nodes[at]
+    if node.layout == .Table { return node.padding[0] + table_spacing(f, idx).1 + item_ascent(f, at) }
+    if node.table == .Row { return item_ascent(f, at) }
+    if node.layout == .Grid { return node.padding[0] + child.margin[0] + item_ascent(f, at) }
+
+    if node.layout != .Row {
+        // Free height moves the first item down as place does, unless a fill item takes it.
+        let count: u64 = 0
+        let free = preferred_h(node) - node.content_h
+        let next = idx + 1
+        while next < node.end {
+            let item = f.nodes[next]
+            next = item.end
+            if !in_flow(node, item) { continue }
+            count += 1
+            if item.h_mode == .Fill { free = 0.0 }
+        }
+        let start = main_start(node.justify, node.safe_main, free, count, node.gap)
+        return node.padding[0] + start.0 + child.margin[0] + item_ascent(f, at)
+    }
+
+    let align = self_align(node, child)
+    if align == .Baseline {
+        // The row's tallest ascent among its baseline items, which share one baseline.
+        let baseline = 0.0f32
+        let next = idx + 1
+        while next < node.end {
+            let item_idx = next
+            next = f.nodes[item_idx].end
+            if on_baseline(f, idx, item_idx) {
+                baseline = baseline.max(f.nodes[item_idx].margin[0] + item_ascent(f, item_idx))
+            }
+        }
+        return node.padding[0] + baseline
+    }
+
+    let inner = preferred_h(node) - node.padding[0] - node.padding[2]
+    node.padding[0] + align_in(child, false, align, inner, preferred_h(child), false) + item_ascent(f, at)
+}
+
+/// Distance from a placed node's top to its first baseline, or its bottom edge without one.
+priv fn placed_ascent(f: Frame, idx: u64) -> f32 {
+    let node = f.nodes[idx]
+    if node.kind == .Text { return text_baseline(f, node, false) ?? node.box.h }
+
+    let at = baseline_child(f, idx) ?? { return node.box.h }
+    f.nodes[at].box.y - node.box.y + placed_ascent(f, at)
+}
+
+priv enum AtomWidth {
+    /// Its max-content contribution.
+    Max
+    /// Its min-content contribution.
+    Min
+    /// As resolve_atoms sized it.
+    Laid
+}
+
+/// Sets the text scratch's atoms to the atomic inlines of a text, its children, each at the U+FFFC that
+/// stands for it, in order.
+priv fn text_atoms(f: Frame, mut t: text.Text, idx: u64, width: AtomWidth) {
+    t.scratch.atoms.clear()
+    let node = f.nodes[idx]
+    if node.end == idx + 1 { return }
+    let .Some(block) = node.text else { return }
+
+    let bytes: [u8] = f.texts[block].info.text
+    let offset: u64 = 0
+    let next = idx + 1
+    while next < node.end {
+        while offset + 2 < bytes.len() && !(bytes[offset] == 0xEF && bytes[offset + 1] == 0xBF && bytes[offset + 2] == 0xBC) {
+            offset += 1
+        }
+        if offset + 2 >= bytes.len() { break }
+
+        let at = next
+        let child = f.nodes[at]
+        next = child.end
+        let atom = text.Atom {
+            offset,
+            node: at,
+            margin_left: child.margin[3],
+            margin_top: child.margin[0],
+            align: child.inline_align,
+            shift: child.valign_shift,
+        }
+        match width {
+            .Max => atom.w = preferred_w(child) + margin_x(child),
+            .Min => atom.w = min_contribution(child) + margin_x(child),
+            .Laid => {
+                atom.w = child.box.w + margin_x(child)
+                atom.h = child.box.h + margin_y(child)
+                atom.ascent = child.margin[0] + atom_baseline(f, at)
+            },
+        }
+        t.scratch.atoms.push(atom)
+        offset += 3
+    }
+}
+
+/// Sizes the atomic inlines of a text box_w wide, as CSS sizes inline-blocks and replaced elements, and
+/// lays them out where they start, for their baselines.
+priv fn resolve_atoms(mut f: Frame, mut t: text.Text, idx: u64, box_w: f32) needs { text.TextLib } {
+    let end = f.nodes[idx].end
+    if end == idx + 1 { return }
+
+    let holder_idx = f.nodes[idx].parent
+    let holder = known_h(f, holder_idx)
+    let holder_h = ((holder ?? 0.0) - padding_main(f.nodes[holder_idx], false)).max(0.0)
+    let next = idx + 1
+    while next < end {
+        let at = next
+        next = f.nodes[at].end
+        if f.nodes[at].inline_box { break }
+
+        percents_resolve_w(mut f, at, box_w)
+        percents_resolve_h(mut f, at, holder_h, holder.is_some())
+        // An image without a size takes it from the limits of its height too.
+        if f.nodes[at].natural[0] > 0.0 && f.nodes[at].percents.is_some() && f.nodes[at].w_mode == .Hug {
+            let content_w = natural_w(f, at)
+            f.nodes[at].content_w = content_w
+        }
+        if f.nodes[at].percent_w > 0.0 {
+            let size = percent_size(f, f.nodes[at], true, box_w)
+            f.nodes[at].w = size
+            f.nodes[at].w_mode = .Fixed
+        }
+        limits_resolve_w(mut f.nodes[at], box_w)
+        if f.nodes[at].percent_h > 0.0 {
+            f.nodes[at].h_mode = .Hug
+            if known_h(f, at) is .Some(h) {
+                f.nodes[at].h = h
+                f.nodes[at].h_mode = .Fixed
+            }
+        }
+
+        let w = match f.nodes[at].w_mode {
+            .Fixed => preferred_w(f.nodes[at]),
+            .Fill => box_w - margin_x(f.nodes[at]),
+            .Hug => shrink_to_fit(f.nodes[at], box_w - margin_x(f.nodes[at])),
+        }
+        resolve_w(mut f, mut t, at, w)
+        measure_h(mut f, mut t, at)
+        let h = preferred_h(f.nodes[at])
+        place(mut f, mut t, at, 0.0, 0.0, h)
+    }
+}
+
+/// The distance from an atomic inline's top to its baseline: an inline-block's last line's, a flex or
+/// grid container's first, and else, or for an inline-block that scrolls, its bottom margin edge.
+priv fn atom_baseline(f: Frame, idx: u64) -> f32 {
+    let node = f.nodes[idx]
+    let bottom = node.box.h + node.margin[2]
+    if node.kind == .Text { return last_baseline(f, idx) ?? bottom }
+    if node.kind != .Box { return bottom }
+    if node.inline_block { return if node.scroller { bottom } else { last_baseline(f, idx) ?? bottom } }
+
+    // An item without a baseline takes its bottom edge.
+    if baseline_child(f, idx).is_some() { placed_ascent(f, idx) } else { bottom }
+}
+
+/// Distance from a placed node's top to its last baseline: a text's last line's, a block's last child's
+/// with one.
+priv fn last_baseline(f: Frame, idx: u64) -> Option<f32> {
+    let node = f.nodes[idx]
+    if node.kind == .Text { return text_baseline(f, node, true) }
+    if node.kind != .Box || node.layout != .Column { return first_baseline(f, idx) }
+
+    let ascent: Option<f32> = .None
+    let next = idx + 1
+    while next < node.end {
+        let at = next
+        let child = f.nodes[at]
+        next = child.end
+        if !in_flow(node, child) { continue }
+        if last_baseline(f, at) is .Some(inner) { ascent = .Some(child.box.y - node.box.y + inner) }
+    }
+    ascent
+}
+
+/// Distance from a placed node's top to its first baseline.
+priv fn first_baseline(f: Frame, idx: u64) -> Option<f32> {
+    let node = f.nodes[idx]
+    if node.kind == .Text { return text_baseline(f, node, false) }
+
+    let at = baseline_child(f, idx) ?? { return .None }
+    let inner = first_baseline(f, at) ?? { return .None }
+    .Some(f.nodes[at].box.y - node.box.y + inner)
+}

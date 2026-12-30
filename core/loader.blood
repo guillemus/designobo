@@ -1,0 +1,159 @@
+namespace core
+
+// The frames other threads read, parse and lay out, so opening a big page or panning over one doesn't hold
+// the app up. Without them everything is read where it's needed.
+
+/// What the app's thread knows of the reading. `Parsers` has what it shares with the threads, and `parsers_take` and
+/// `parsers_give` bring one up to date with the other.
+pub struct Loader {
+    /// The threads are there.
+    pub running: bool = false
+    pub generation: u64 = 1
+    /// Frames to read, the first wanted most.
+    pub pending: Vec<i64> = []
+    /// Frames being read, or read and not on the canvas yet.
+    pub busy: Map<i64, bool> = Map.new()
+    /// Read frames to put on the canvas.
+    done: Vec<Parsed> = []
+    /// Those whose fonts weren't known when they were read, to lay out now.
+    again: Vec<Parsed> = []
+    installed: Vec<i64> = []
+    /// How much each frame is wanted, 0 the most.
+    rank: Map<i64, u64> = Map.new()
+    /// What the index the threads have was made from.
+    index_of: IndexOf = IndexOf {}
+}
+
+/// A frame as a thread read it.
+pub struct Parsed {
+    generation: u64
+    id: i64
+    fonts: i64
+    names: i64
+    /// The frame, or nothing when it couldn't be read.
+    made: Vec<render.MadeFrame> = []
+    deps: Vec<(i64, i64)> = []
+    /// A component was looked up by its name.
+    named: bool = false
+}
+
+@derive(Copy, Eq)
+struct IndexOf {
+    generation: u64 = 0
+    names: i64 = 0
+    fonts: i64 = 0
+    theme: i64 = 0
+}
+
+pub const LOAD_REQUEST_MAX: u64 = 512
+/// What putting any screen on the canvas costs, in nodes laid out. Without it, small screens make big ones look too
+/// long for a frame.
+priv const INSTALL_BASE_NODES: u64 = 32
+/// A screen that comes laid out is only put in place, which hardly depends on its size. One still waiting for a font is
+/// laid out again when that arrives.
+priv const INSTALL_LAID_OUT_SHARE: u64 = 16
+
+/// Whether the threads can read a frame: one this thread hasn't read.
+pub fn loader_can_parse(a: App, id: i64) -> bool {
+    if !a.load.running { return false }
+    if a.views.get_view(id) is .Some(view) { if view.load_in_place { return false } }
+    let at = design_at(a, id) ?? { return false }
+    unread(a.designs.frames[at])
+}
+
+priv fn unread(frame: library.Design) -> bool { !frame.loaded && !frame.edited && frame.read == .Unread }
+
+fn loader_reset(mut a: App) { a.load = Loader { running: a.load.running, generation: a.load.generation + 1 } }
+
+/// Whether frames are still being read.
+pub fn loader_pending(a: App) -> bool { a.load.pending.len() > 0 || a.load.busy.len() > 0 }
+
+/// Has the threads read these frames, in this order, and no longer the ones asked for before unless `more`.
+fn loader_request(mut a: App, ids: Vec<i64>, more: bool) {
+    if !a.load.running { return }
+    if !more {
+        a.load.pending = []
+        a.load.rank = Map.new()
+    }
+    let rank: u64 = 0
+    for id in ids {
+        a.load.rank.insert(id, rank)
+        rank += 1
+        if !a.load.busy.contains(id) && !(more && a.load.pending.contains(id)) { a.load.pending.push(id) }
+    }
+}
+
+priv fn rank_of(a: App, id: i64) -> u64 { a.load.rank.lookup(id) ?? std.u64.MAX }
+
+priv fn parsed_weight(parsed: Parsed) -> u64 {
+    if parsed.made.len() == 0 { return INSTALL_BASE_NODES }
+    let nodes = parsed.made[0].frame.nodes.len()
+    INSTALL_BASE_NODES + if parsed.made[0].laid_out && !parsed.made[0].frame.text_pending { nodes / INSTALL_LAID_OUT_SHARE } else { nodes }
+}
+
+/// Puts the frames that were read on the canvas while the app's frame has room, the most wanted first.
+pub fn loader_install(mut a: App) needs { Host } {
+    // There's no page to put them on yet.
+    if a.ahead.is_some() { return }
+    while a.load.done.len() > 0 {
+        let best: u64 = 0
+        for i in 1..a.load.done.len() { if rank_of(a, a.load.done[i].id) < rank_of(a, a.load.done[best].id) { best = i } }
+        let weight = parsed_weight(a.load.done[best])
+        if !gfx.sched_room(mut a.c.p.gpu.sched, a.unit_install, weight) {
+            if a.load.done[best].made.len() == 0 || !render.made_wants_maker(mut a.c, mut a.load.done[best].made[0]) { return }
+            let parsed = a.load.done.remove(best) ?? { return }
+            a.load.again.push(move parsed)
+            continue
+        }
+
+        let parsed = a.load.done.remove(best) ?? { return }
+        let _ = a.load.busy.shift_remove(parsed.id)
+        a.load.installed.push(parsed.id)
+        gfx.sched_unit_begin(mut a.c.p.gpu.sched, a.unit_install)
+        install_parsed(mut a, move parsed)
+        gfx.sched_unit_end(mut a.c.p.gpu.sched, weight)
+    }
+}
+
+priv fn install_parsed(mut a: App, move parsed: Parsed) needs { Host } {
+    let id = parsed.id
+    let at = design_at(a, id) ?? { return }
+    if !on_page(a, id) { return }
+    let key = frame_key(id)
+    let slot = a.c.frame_slot(key)
+    let stub = if slot is .Some(s) { a.c.is_stub(s) } else { false }
+    let redraws = a.redraws.contains(id)
+    if redraws && user_busy(a) { return }
+    if !redraws && !stub { return }
+
+    let Parsed { made, deps, named, names, fonts, .. } = move parsed
+    let fresh = fonts == font_hash(a) && library.deps_current(a.designs, deps) && !frames_edited(a, deps) && (!named || names == names_hash(mut a))
+    if !fresh || made.len() == 0 {
+        read_in_place(mut a, id, redraws)
+        return
+    }
+    let good = made.pop() ?? { return }
+
+    let kept_names: i64 = if named { names } else { 0 }
+    let root = frame_root(a, at, key)
+    if !theme_drafted(a) { root.version = drawn_version(deps, fonts, kept_names) }
+    let lazy = stub
+    if slot is .Some(s) { if a.c.frames[s].lazy { lazy = true } }
+    root.lazy = lazy
+    a.c.marks.flash_armed = a.redraws.lookup(id) ?? false
+    let drawn = render.put_made(mut a.c, move good, root)
+    a.c.marks.flash_armed = false
+    frame_drawn(mut a, id, move deps, kept_names)
+    render.frame_set_lazy(mut a.c, drawn, lazy)
+    render.layout_one(mut a.c, drawn)
+    if redraws {
+        let _ = a.redraws.shift_remove(id)
+        prune_selection(mut a)
+    }
+}
+
+/// The frame can't be read elsewhere, so this thread does.
+priv fn read_in_place(mut a: App, id: i64, redraws: bool) needs { Host } {
+    view_edit(mut a, id) { mut view => view.load_in_place = true }
+    if redraws { redraw_now(mut a, id) }
+}

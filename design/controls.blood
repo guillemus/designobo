@@ -1,0 +1,397 @@
+namespace design
+
+// Form controls are boxes that draw what a browser draws for them by default. Their defaults are
+// declarations before the element's style, so the style overrides them. The parts they draw from
+// their state are built at render time (control_children), so they are never document nodes.
+// Export writes the element and its state, and drops the declarations its defaults already give.
+
+const TRANSPARENT: Color = Color { r: 0, g: 0, b: 0, a: 0 }
+pub const ACCENT: Color = Color { r: 0, g: 117, b: 255, a: 255 }
+const PLACEHOLDER_GRAY: Color = Color { r: 117, g: 117, b: 117, a: 255 }
+const DISABLED_ACCENT: Color = Color { r: 209, g: 209, b: 209, a: 255 }
+
+const CHECK_MARK: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 11 11\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M2.5 5.7 4.6 7.8 8.5 3.4\"/></svg>"
+const ARROW_MARK: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 12 7\" fill=\"#000\"><path d=\"M1.75 .25 5 3.5 8.25 .25 9.75 1.75 5 6.5 .25 1.75Z\"/></svg>"
+const ARROW_MARK_DISABLED: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 12 7\" fill=\"#a6a6a6\"><path d=\"M1.75 .25 5 3.5 8.25 .25 9.75 1.75 5 6.5 .25 1.75Z\"/></svg>"
+
+/// What decides the defaults of a control, besides whether it's checked.
+pub struct ControlStyle {
+    pub kind: ControlKind
+    pub type: str = ""
+    /// styled is a control that sets its own background or border.
+    pub styled: bool = false
+    pub disabled: bool = false
+    pub accent: Option<Color> = .None
+}
+
+pub fn control_kind(tag: str) -> Option<ControlKind> {
+    match tag {
+        "button" => .Some(.Button),
+        "input" => .Some(.Input),
+        "textarea" => .Some(.Textarea),
+        "select" => .Some(.Select),
+        _ => .None,
+    }
+}
+
+/// The accent-color a declaration list sets, if any.
+pub fn accent_of(decls: [Decl]) -> Option<Color> {
+    let found: Option<Color> = .None
+    for decl in decls {
+        if decl.prop != "accent-color" { continue }
+        if parse_color(decl.value) is .Some(color) { found = .Some(color) }
+    }
+    found
+}
+
+/// The type an input is drawn as, and false when the design doesn't draw it.
+pub fn input_type(written: str) -> (str, bool) {
+    let type = trim_lower(written)
+    match type {
+        "checkbox" | "radio" | "submit" | "reset" | "button" => (type, true),
+        "search" | "email" | "password" | "url" | "tel" | "number" => (type, true),
+        "range" | "date" | "datetime-local" | "month" | "week" | "time" | "color" | "file" | "image" | "hidden" => (type, false),
+        _ => ("text", true),
+    }
+}
+
+pub fn is_button_input(type: str) -> bool { type is "submit" | "reset" | "button" }
+
+/// Whether declarations set a background or a border, which takes a control out of its native look.
+pub fn styles_frame(decls: [Decl]) -> bool {
+    for decl in decls {
+        if decl.prop.starts_with("background") { return true }
+        if decl.prop.starts_with("border") && decl.prop != "border-radius" { return true }
+    }
+    false
+}
+
+priv fn add_decls(mut decls: Vec<Decl>, more: [(str, str)]) {
+    for decl in more { decls.push(Decl { prop: decl.0.clone(), value: decl.1.clone() }) }
+}
+
+/// The declarations a browser gives a control before its style.
+pub fn control_defaults(own: ControlStyle, checked: bool) -> Vec<Decl> {
+    let decls: Vec<Decl> = []
+    add_decls(
+        mut decls,
+        [
+            ("font-weight", "400"),
+            ("font-style", "normal"),
+            ("line-height", "normal"),
+            ("letter-spacing", "normal"),
+            ("word-spacing", "normal"),
+            ("text-transform", "none"),
+            ("text-indent", "0"),
+            ("text-shadow", "none"),
+        ],
+    )
+    if own.kind == .Button || is_button_input(own.type) {
+        add_decls(
+            mut decls,
+            [
+                ("color", if own.disabled { "#ababab" } else { "#000" }),
+                ("font-size", "13.3333px"),
+                ("text-align", "center"),
+                ("background", if own.disabled { "#eeeeee" } else { "#efefef" }),
+            ],
+        )
+        if own.styled {
+            add_decls(mut decls, [("padding", "1px 6px"), ("border", "2px solid #767676"), ("border-color", "#a8a8a8 #545454 #545454 #a8a8a8")])
+        } else {
+            let edge = if own.disabled { "1px solid #cacaca" } else { "1px solid #767676" }
+            add_decls(mut decls, [("padding", "2px 7px"), ("border", edge), ("border-radius", "3px")])
+        }
+    } else if own.type == "checkbox" || own.type == "radio" {
+        add_decls(
+            mut decls,
+            [
+                ("position", "relative"),
+                ("background", if own.disabled { "#f8f8f8" } else { "#fff" }),
+                ("padding", "0"),
+                ("width", "13px"),
+                ("height", "13px"),
+                ("border", if own.disabled { "1px solid #d1d1d1" } else { "1px solid #767676" }),
+            ],
+        )
+        if own.type == "checkbox" {
+            add_decls(mut decls, [("margin", "3px 3px 3px 4px"), ("border-radius", "3px")])
+        } else {
+            add_decls(mut decls, [("margin", "3px 3px 0 5px"), ("border-radius", "50%")])
+        }
+        if checked {
+            let css = if own.disabled { "#d1d1d1" } else { color_css(own.accent ?? ACCENT) }
+            add_decls(mut decls, [("border-color", css.clone())])
+            if own.type == "checkbox" { add_decls(mut decls, [("background", move css)]) }
+        }
+    } else if own.kind == .Select {
+        add_decls(
+            mut decls,
+            [
+                ("position", "relative"),
+                ("color", if own.disabled { "#a6a6a6" } else { "#000" }),
+                ("font-size", "13.3333px"),
+                ("background", if own.disabled { "#fbfbfb" } else { "#fff" }),
+                // A select's arrow takes 12px.
+                ("padding", "1px 12px 1px 4px"),
+                ("border", if own.disabled { "1px solid #dfdfdf" } else { "1px solid #767676" }),
+            ],
+        )
+        if !own.styled { add_decls(mut decls, [("border-radius", "3px")]) }
+    } else {
+        add_decls(
+            mut decls,
+            [
+                ("position", "relative"),
+                ("color", if own.disabled { "#545454" } else { "#000" }),
+                ("font-size", "13.3333px"),
+                ("background", if own.disabled { "#f8f8f8" } else { "#fff" }),
+            ],
+        )
+        if own.kind == .Input && own.styled {
+            add_decls(mut decls, [("padding", "1px 2px"), ("border", "2px solid #767676"), ("border-color", "#545454 #a8a8a8 #a8a8a8 #545454")])
+        } else {
+            // Chrome reserves 10px past a textarea's columns.
+            let padding = if own.kind == .Textarea { "2px 12px 2px 2px" } else { "2px 3px" }
+            let edge = if own.disabled { "1px solid #d1d1d1" } else { "1px solid #767676" }
+            add_decls(mut decls, [("padding", padding), ("border", edge)])
+            if !own.styled { add_decls(mut decls, [("border-radius", "3px")]) }
+        }
+    }
+    decls
+}
+
+/// An attribute's whole number from 1 up, or `fallback`.
+priv fn count_attr(p: DocumentParser, el: u64, name: str, fallback: i64) -> i64 {
+    let count = css_int(trim_text(p.attr(el, name) ?? "")) ?? 0
+    if count > 0 { count } else { fallback }
+}
+
+/// Builds the box of a form element: its style, its state and, for a button, its content. The rest
+/// of what it draws comes from control_children.
+pub fn parse_control(mut p: DocumentParser, el: u64, own: ControlStyle, mut style: Style, parent: ParentContext, depth: u64, mut scope: Scope) -> Node fails { Error } {
+    let control = Control {
+        kind: own.kind,
+        type: own.type.clone(),
+        styled: own.styled,
+        disabled: own.disabled,
+        accent: own.accent,
+        size: count_attr(p, el, "size", 20),
+        rows: count_attr(p, el, "rows", 2),
+        cols: count_attr(p, el, "cols", 20),
+        checked: p.has_attr(el, "checked"),
+        value: p.attr(el, "value") ?? "",
+        placeholder: p.attr(el, "placeholder") ?? "",
+    }
+    if own.kind == .Textarea { control.value = text_content(p.tree, el) }
+    if own.kind == .Select { collect_options(p, el, mut control) }
+
+    let base = parser_base(mut p, el, box_name(p.tree.nodes[el].data), mut scope)?
+    // A control is as wide as its content even as a block.
+    if style.width.is_none() && parent.flow && !out_of_flow(style.position) {
+        style.width = .Some(SizeSpec { size: SIZE_HUG, fit_content: true })
+    }
+    let box = BoxNode {}
+    apply_box(style, mut base, mut box, parent, mut scope)
+    // A button centers what it holds, unless it lays it out itself.
+    let lays_out = style_is_flex(style) || style_is_grid(style)
+    if own.kind == .Button && !lays_out {
+        box.justify = .Center
+        box.safe_justify = true
+    }
+
+    // The control must be in the box when its children's context is read.
+    box.control = .Some(Box.new(control.clone()))
+    let inside = parser_child_context(base, box, style, parent)
+    control.typography = inherited_typography(inside.inherit)
+    control.transform = inside.inherit.transform
+    box.control = .Some(Box.new(move control))
+
+    let children: Vec<Node> = []
+    if own.kind == .Button && own.type.is_empty() {
+        let outer = std.mem.replace(mut p.holder, base.id.clone())
+        children = parse_content(mut p, html_children(p.tree, el), inside, depth + 1, mut scope)?
+        p.holder = move outer
+    }
+    Node { base: move base, children: move children, kind: .Box(move box) }
+}
+
+/// Reads a select's options, in its optgroups too, and the one it shows.
+priv fn collect_options(p: DocumentParser, el: u64, mut control: Control) {
+    for child in html_children(p.tree, el) {
+        if p.tree.nodes[child].type != .Element { continue }
+        if p.tree.nodes[child].data == "optgroup" {
+            collect_options(p, child, mut control)
+            continue
+        }
+        if p.tree.nodes[child].data != "option" { continue }
+        if p.has_attr(child, "selected") && !control.has_selected {
+            control.selected = control.options.len().to_i64()
+            control.has_selected = true
+        }
+        let label = p.attr(child, "label") ?? text_content(p.tree, child)
+        control.options.push(trim_text(label).to_owned())
+    }
+}
+
+/// The parts a control draws from its state, or none for a box whose own children are what it draws:
+/// one that isn't a control, or a <button>. They are never document nodes.
+pub fn control_parts(node: Node) -> Option<Vec<Node>> {
+    let .Box(box) = node.kind else { return .None }
+    let .Some(held) = box.control else { return .None }
+    let control = held.view()
+    if control.kind == .Button && control.type.is_empty() { return .None }
+
+    let from = PartSource { id: node.base.id.clone(), width: node.base.w.px, padding: box.padding, control: control.to_owned() }
+    let parts: Vec<Node> = []
+    match control.kind {
+        .Button => {
+            let label = if !control.value.is_empty() { control.value.clone() } else if control.type == "submit" { "Submit" } else if control.type == "reset" { "Reset" } else { "" }
+            if !label.is_empty() { parts.push(part_text(from, "label", label, control.typography.color)) }
+        },
+        .Input => {
+            if control.type == "checkbox" || control.type == "radio" {
+                if control.checked { parts.push(checked_mark(from)) }
+            } else {
+                parts.push(size_text(from, width_probe(control.size)))
+                parts.push(shown_overlay(from))
+            }
+        },
+        .Textarea => {
+            parts.push(size_text(from, std.text.join([width_probe(control.cols) for _ in 0..control.rows], "\n")))
+            parts.push(shown_overlay(from))
+        },
+        .Select => {
+            let widest: str = ""
+            for option in control.options { if option.len() > widest.len() { widest = option.clone() } }
+            let size = part_text(from, "size", widest, TRANSPARENT)
+            let _ = edit_text_node(mut size) { mut text =>
+                text.no_wrap = true
+                text.round_up = true
+            }
+            parts.push(move size)
+            parts.push(select_overlay(from))
+            parts.push(arrow_overlay(from))
+        },
+    }
+    .Some(move parts)
+}
+
+/// The control box its parts are built from.
+priv struct PartSource {
+    id: str
+    width: f64
+    padding: [f64; 4]
+    control: Control
+}
+
+priv fn part_base(from: PartSource, part: str, w: Size, h: Size) -> Base { Base { id: "${from.id}~$part", name: part.clone(), part: true, w, h } }
+
+priv fn part_node(from: PartSource, value: str, part: str, color: Color, probe: bool) -> Node {
+    let typography = from.control.typography.clone()
+    typography.color = color
+    let text = TextNode { typography: move typography, transform: from.control.transform, text: value.clone(), size_probe: probe }
+    Node { base: part_base(from, part, SIZE_HUG, SIZE_HUG), kind: .Text(move text) }
+}
+
+/// A text a control draws from its state.
+priv fn part_text(from: PartSource, part: str, value: str, color: Color) -> Node { part_node(from, value, part, color, false) }
+
+/// The text that sizes a field: it is as wide as its size or cols attribute says, and invisible.
+priv fn size_text(from: PartSource, value: str) -> Node { part_node(from, value, "size", TRANSPARENT, true) }
+
+/// n characters of average width, the last one the widest, which sizes a field.
+priv fn width_probe(n: i64) -> str {
+    let out: str = ""
+    for _ in 1..n { out.push("a") }
+    out.push("W")
+    out
+}
+
+/// A box over a control's content box, inside its border, which holds its shown parts so that they
+/// don't size it.
+priv fn part_overlay(from: PartSource, part: str, box: BoxNode, move children: Vec<Node>) -> Node {
+    let base = part_base(from, part, SIZE_HUG, SIZE_HUG)
+    base.positioning = .Absolute
+    base.x = .Some(from.padding[3])
+    base.y = .Some(from.padding[0])
+    base.right = .Some(from.padding[1])
+    base.bottom = .Some(from.padding[2])
+    Node { base: move base, children: move children, kind: .Box(box.clone()) }
+}
+
+/// Shows a text field's value, or its placeholder, or a textarea's text, wrapped.
+priv fn shown_overlay(from: PartSource) -> Node {
+    let box = if from.control.kind == .Textarea {
+        BoxNode { layout: .Column, align: .Start, justify: .Start, clip: true }
+    } else {
+        BoxNode { layout: .Row, align: .Center, clip: true }
+    }
+    let shown: str = from.control.value.clone()
+    if from.control.type == "password" {
+        let dots: str = ""
+        for _ in shown.chars() { dots.push("•") }
+        shown = move dots
+    }
+    let color = from.control.typography.color
+    if shown.is_empty() {
+        shown = from.control.placeholder.clone()
+        color = PLACEHOLDER_GRAY
+    }
+    let children: Vec<Node> = if shown.is_empty() { [] } else { [part_text(from, "shown-text", shown, color)] }
+    part_overlay(from, "shown", box, move children)
+}
+
+/// Shows a select's selected option.
+priv fn select_overlay(from: PartSource) -> Node {
+    let children: Vec<Node> = []
+    let selected = from.control.selected.to_u64()
+    if selected < from.control.options.len() {
+        let shown = part_text(from, "shown-text", from.control.options[selected], from.control.typography.color)
+        let _ = edit_text_node(mut shown) { mut text => text.no_wrap = true }
+        children.push(move shown)
+    }
+    part_overlay(from, "shown", BoxNode { layout: .Row, align: .Center, clip: true }, move children)
+}
+
+priv fn mark_node(from: PartSource, part: str, w: f64, h: f64, markup: str) -> Node {
+    Node { base: part_base(from, part, fixed(w), fixed(h)), kind: .Svg(SvgNode { markup: markup.clone() }) }
+}
+
+/// Shows a select's arrow, which stays at the right edge whatever the padding.
+priv fn arrow_overlay(from: PartSource) -> Node {
+    let arrow = mark_node(from, "arrow", 12.0, 7.0, if from.control.disabled { ARROW_MARK_DISABLED } else { ARROW_MARK })
+    let overlay = part_overlay(from, "arrow-box", BoxNode { layout: .Row, align: .Center, justify: .End, clip: true }, [move arrow])
+    overlay.base.x = .Some(0.0)
+    overlay.base.right = .Some(0.0)
+    overlay
+}
+
+/// Draws a checked checkbox's check mark, or a checked radio's gap and dot. The dot is 0.63 of the
+/// radio less 1.2px, which Chrome draws, and the white gap is what is left inside.
+priv fn checked_mark(from: PartSource) -> Node {
+    let centered = BoxNode { layout: .Row, align: .Center, justify: .Center, clip: true }
+    if from.control.type == "checkbox" { return part_overlay(from, "mark", centered, [mark_node(from, "check", 11.0, 11.0, CHECK_MARK)]) }
+
+    let inner = from.width - from.padding[1] - from.padding[3]
+    let dot = 0.63 * from.width - 1.2
+    let color = if from.control.disabled { DISABLED_ACCENT } else { from.control.accent ?? ACCENT }
+    let mark = Node { base: part_base(from, "dot", fixed(dot), fixed(dot)), kind: .Rect(RectNode { paint: round_paint(color, dot / 2.0) }) }
+    let gap = Node {
+        base: part_base(from, "gap", fixed(inner), fixed(inner)),
+        children: [move mark],
+        kind: .Box(BoxNode { paint: round_paint(WHITE, inner / 2.0), layout: .Row, align: .Center, justify: .Center }),
+    }
+    part_overlay(from, "mark", centered, [move gap])
+}
+
+priv fn round_paint(color: Color, radius: f64) -> Paint { Paint { fill: .Solid(color), radius: [radius, radius, radius, radius] } }
+
+pub fn control_tag(control: Control) -> str {
+    match control.kind {
+        .Button => if control.type.is_empty() { "button" } else { "input" },
+        .Input => "input",
+        .Textarea => "textarea",
+        .Select => "select",
+    }
+}

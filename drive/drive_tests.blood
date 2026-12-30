@@ -1,0 +1,223 @@
+namespace drive
+
+// A small window with one of each control, read the way steps read the app's.
+
+enum TestMsg { Kit(kit.Event), Said(str) }
+
+impl kit.Host for TestMsg { fn from_kit(move e: kit.Event) -> TestMsg { .Kit(e) } }
+
+struct TestApp { kit: kit.State = kit.State {}, dialog: bool = false }
+
+fn test_draw(a: TestApp, mut v: ui.View<TestMsg>) {
+    let wide = kit.Button { width: .Fixed { pt: 100.0 } }
+    kit.root(mut v, a.kit) { mut v =>
+        v.col("page", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            kit.menu_button(mut v, "more", "More", wide, "more")
+            kit.icon_button(mut v, "icon", .Copy, kit.IconButton { tip: "Copy" }, TestMsg.Said("icon"))
+            kit.icon_button(mut v, "add", .Copy, kit.IconButton {}, TestMsg.Said("add"))
+            v.describe(0, "Add padding")
+            kit.field(mut v, a.kit, "name", "one", kit.Field { label: "Name", width: .Fixed { pt: 100.0 } }) { move t => TestMsg.Said(t) }
+            v.row("card", ui.Box { w: .Fixed { pt: 100.0 }, h: .Fixed { pt: 50.0 } }) { mut v => kit.label(mut v, "Card", kit.Text {}) }
+            v.on_click(TestMsg.Said("card"))
+            kit.label(mut v, "Width", kit.Text {})
+            kit.button(mut v, "width", "Width of it", wide, TestMsg.Said("width"))
+            kit.button(mut v, "home", "Home", wide, TestMsg.Said("home"))
+            v.describe(0, "${ROLE_MARK}page Start")
+        }
+        kit.menu(mut v, a.kit, "more", kit.MenuBox {}) { mut m => m.item("Rename", kit.Item { shortcut: "⌘R" }, TestMsg.Said("rename")) }
+        if a.dialog {
+            kit.dialog(mut v, "ask", kit.Dialog { title: "Sure?" }, TestMsg.Said("close")) { mut v => kit.button(mut v, "yes", "Yes", kit.Button {}, TestMsg.Said("yes")) }
+        }
+    }
+}
+
+struct Rig {
+    app: TestApp = TestApp {}
+    w: ui.Scene<TestMsg>
+    sh: ui.FakeShell = ui.FakeShell {}
+    text: ui.OutlineText = ui.OutlineText {}
+}
+
+fn rig(move app: TestApp) -> Rig {
+    let r = Rig { app: move app, w: ui.Scene.new<TestMsg>(600.0, 700.0) }
+    r.draw()
+    r
+}
+
+fn Rig.draw(mut r: Rig) {
+    for _ in 0..3u64 {
+        r.w.invalidate()
+        let _ = r.w.step_with(r.app, mut r.sh, r.text, test_draw)
+        let _ = r.app.kit.after_step(mut r.w)
+    }
+}
+
+fn Rig.targets(r: Rig) -> (Vec<Target>, bool) { window_targets(r.w, r.app.kit, ui.Id.none(), ui.Rect.new(0.0, 0.0, 600.0, 700.0)) }
+
+/// The role and label of what `spec` finds, or nothing.
+fn Rig.finds(r: Rig, spec: str) -> str {
+    let found = find_target(r.targets().0, [], spec)
+    match found { .Some(t) => "${t.role} ${t.label}", .None => "" }
+}
+
+test "controls are found by what they say, their tip or their own name" {
+    let r = rig(TestApp {})
+    let (_, modal) = r.targets()
+    assert !modal
+    assert r.finds("More") == "button More"
+    assert r.finds("copy") == "button Copy"
+    assert r.finds("Add padding") == "button Add padding"
+    assert r.finds("field:Name") == "field Name"
+    assert r.finds("button:Card") == "button Card"
+    assert r.finds("page:Start") == "page Start"
+    assert r.finds("Home") == ""
+    assert r.finds("Nowhere") == ""
+}
+
+test "a control goes before its caption, and a text can still be asked for" {
+    let r = rig(TestApp {})
+    assert r.finds("Width") == "button Width of it"
+    assert r.finds("text:Width") == "text Width"
+    assert r.finds("Width#2") == ""
+}
+
+test "a field says what it holds" { assert window_said(rig(TestApp {}).w, kit.State {}, ui.Id.none()).contains("field \"Name\", one\n") }
+
+test "an open menu's items are targets" {
+    let r = rig(TestApp {})
+    r.app.kit.open("more", ui.Rect.new(0.0, 0.0, 100.0, 30.0))
+    r.draw()
+    assert r.finds("menuitem:Rename") == "menuitem Rename"
+}
+
+test "a dialog hides what's under it" {
+    let r = rig(TestApp { dialog: true })
+    let (_, modal) = r.targets()
+    assert modal
+    assert r.finds("Yes") == "button Yes"
+    assert r.finds("More") == ""
+}
+
+fn target(id: u64, role: str, label: str) -> Target { Target { id, rect: ui.Rect.new(10.0, 20.0, 100.0, 30.0), role: role.clone(), label: label.clone() } }
+
+test "a target is found by its place, its role, and which of several" {
+    let all = [target(1, "button", "Add"), target(2, "button", "Add"), target(3, "field", "Add")]
+    let refs = [Ref { id: 9, role: "field", label: "Add" }, Ref { id: 2, role: "button", label: "Add" }]
+    assert find_target(all, refs, "Add") == .Some(all[0].clone())
+    assert find_target(all, refs, "Add#2") == .Some(all[1].clone())
+    assert find_target(all, refs, "field:add") == .Some(all[2].clone())
+    // e1 is gone, so it's the one called the same.
+    assert find_target(all, refs, "e1") == .Some(all[2].clone())
+    assert find_target(all, refs, "e2") == .Some(all[1].clone())
+    assert find_target(all, refs, "e3") == .None
+}
+
+test "an aim is the middle, or a corner moved by an offset" {
+    let r = ui.Rect.new(10.0, 20.0, 100.0, 30.0)
+    assert aim_read("Box").point(r) == [60.0f32, 35.0]
+    assert aim_read("Box^").point(r) == [13.0f32, 29.0]
+    assert aim_read("Box^5+2").point(r) == [18.0f32, 31.0]
+    assert aim_read("Box~").point(r) == [107.0f32, 41.0]
+    assert aim_read("a^b~").label == "a^b"
+}
+
+/// What key_parse makes of a name, in words.
+fn key_said(spec: str) -> str {
+    match key_parse(spec) {
+        .Some((.Some(k), m)) => "${m.cmd} ${m.shift} ${m.opt} ${m.ctrl} $k"
+        .Some((.None, m)) => "${m.cmd} ${m.shift} ${m.opt} ${m.ctrl}"
+        .None => "no"
+    }
+}
+
+test "keys are read as steps name them" {
+    assert key_said("cmd+shift") == "true true false false"
+    assert key_said("nokey") == "no"
+    assert key_said("f13") == "no"
+    assert key_said("enter") == key_said("Return")
+    assert key_said("top") == key_said("cmd+up")
+    assert key_said("kp7") == key_said("7")
+    assert key_said("cmd+z") != key_said("z")
+}
+
+const POST: str = "POST / HTTP/1.1\r\nHost: 127.0.0.1:47431\r\nX-Designobo-Control: 1\r\nContent-Length: 4\r\n\r\n"
+
+test "steps come as a line, or posted by a program that isn't a web page" {
+    assert request_steps("idle;status\n", 47431) == .Some("idle;status")
+    assert request_steps(" \n", 47431) == .None
+    assert request_steps("${POST}idle", 47431) == .Some("idle")
+    assert request_steps("${POST}idle", 47432) == .None
+    assert request_steps("${POST.replace("X-Designobo-Control: 1\r\n", "")}idle", 47431) == .None
+    assert request_steps("${POST.replace("127.0.0.1", "example.com")}idle", 47431) == .None
+}
+
+test "a request is whole at its line break, or once its body is in" {
+    assert !request_whole(std.bytes.of_str("idle"))
+    assert request_whole(std.bytes.of_str("idle\n"))
+    assert !request_whole(std.bytes.of_str("${POST}id"))
+    assert request_whole(std.bytes.of_str("${POST}idle"))
+}
+
+test "a batch is a JSON list of commands" {
+    let list = batch_parse(std.bytes.of_str("[{\"args\": [\"html\", \"1\"], \"stdin\": \"a\\n\"}, {\"args\": []}]")) ?? []
+    assert list.len() == 2
+    assert list[0].args == ["html", "1"]
+    assert list[0].stdin == "a\n"
+    assert list[1].stdin == ""
+    assert (try batch_parse(std.bytes.of_str("{"))) is .Err(_)
+}
+
+/// Black, with a red block of 3 by 2 at 4,1.
+fn red_block() -> Picture {
+    let rgba: Vec<u8> = Vec.filled(10 * 5 * 4, 0u8)
+    for y in 1..3u64 { for x in 4..7u64 { rgba[(y * 10 + x) * 4] = 255 } }
+    Picture { rgba: move rgba, w: 10, h: 5 }
+}
+
+fn reds(area: [u64; 4]) -> PixelRange { PixelRange { picture: red_block(), area, low: [200, 0, 0], high: [255, 9, 9] } }
+
+test "pixels counts a color and finds a block of it, in a crop too" {
+    assert pixels_count(reds([0, 0, 10, 5])) == 6
+    assert pixels_count(reds([5, 2, 10, 5])) == 2
+    assert pixels_block(reds([0, 0, 10, 5]), 2) == .Some([4u64, 1, 7, 3])
+    assert pixels_block(reds([3, 1, 10, 5]), 2) == .Some([1u64, 0, 4, 2])
+    assert pixels_block(reds([0, 0, 10, 5]), 3) == .None
+}
+
+test "a crop is a box in the picture" {
+    let whole: [u64; 4] = [0, 0, 100, 50]
+    let part: [u64; 4] = [90, 5, 100, 25]
+    assert (crop_box(100, 50, "") ?? [9, 9, 9, 9]) == whole
+    assert (crop_box(100, 50, "[30x20+90+5]") ?? [9, 9, 9, 9]) == part
+    assert (try crop_box(100, 50, "30x20+100+5")) is .Err(_)
+    assert (try crop_box(100, 50, "30x20")) is .Err(_)
+}
+
+test "what's typed and copied" {
+    assert unescape("a\\nb\\tc") == "a\nb\tc"
+    assert clip_matches("https://a.b/c", "https*")
+    assert clip_matches("https://a.b/c", "*/c")
+    assert !clip_matches("https://a.b/c", "/c")
+}
+
+test "a count is a number or a range" {
+    assert in_range(5, "5")
+    assert in_range(20, "0..20")
+    assert !in_range(21, "0..20")
+}
+
+test "steps are split at their semicolons" {
+    let s = Script {}
+    s.add("idle; click:1,2 ;;status")
+    assert s.steps == ["idle", "click:1,2", "status"]
+}
+
+test "a TIFF's header says its size and fills the room for it" {
+    let file: Vec<u8> = Vec.filled(TIFF_HEADER, 255u8)
+    tiff_header(mut file, 2, 300)
+    assert file[0] == 'I' && file[1] == 'I' && file[2] == 42
+    // The values of the first two entries, 12 bytes each after the 10 of the start.
+    assert file[18] == 2 && file[19] == 0
+    assert file[30] == 44 && file[31] == 1
+    assert file[TIFF_HEADER - 2] == 8 && file[TIFF_HEADER - 1] == 0
+}

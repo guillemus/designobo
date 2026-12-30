@@ -1,0 +1,13 @@
+/// A window of the shell with a moving canvas, that says every event it gets.
+Package {
+    name: "shell_demo"
+    version: "0.1.0"
+    entry: "shell_demo.main"
+    deps: [
+        Dep { name: "embed", source: .Path { path: "../../embed" }, allow_ffi: true }
+        Dep { name: "shell", source: .Path { path: ".." }, allow_ffi: true }
+        Dep { name: "gfx", source: .Path { path: "../../gpu" }, allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

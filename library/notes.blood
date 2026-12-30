@@ -1,0 +1,465 @@
+namespace library
+
+// Notes, the same whether written by hand or by an agent: a frame whose text is edited in place. Its
+// lines are paragraphs, headings and list items, each a run of the text. What isn't text, such as an
+// agent's table, is a layer between two of them.
+
+/// A grey as far from the default dark canvas as from white, over 4:1 on both.
+pub const NOTE_COLOR: str = "#7b7d82"
+pub const NOTE_LINE_HEIGHT: f64 = 1.5
+pub const NOTE_ACCENT: str = "#4078e8"
+priv const NOTE_RULE: str = "rgba(123, 125, 130, 0.4)"
+/// Of the text's size.
+priv const NOTE_SMALL: f64 = 0.7
+
+/// Read at 100% like a document.
+pub const HAND_NOTE_SIZE: f64 = 20.0
+pub const HAND_NOTE_W: f64 = 560.0
+/// Read on a board seen from afar: what agents write, and people who are zoomed out.
+pub const BOARD_NOTE_SIZE: f64 = 56.0
+pub const NOTE_W: f64 = 1440.0
+
+pub const NOTE_NAME: str = "Note"
+priv const NOTE_NAME_MAX: u64 = 48
+priv const NOTE_NAME_CUT: u64 = 45
+
+pub const TYPE_DISPLAY: str = "font: 650 200px/1.04 Inter; letter-spacing: -5px"
+pub const TYPE_HEADING: str = "font: 650 128px/1.08 Inter; letter-spacing: -3px"
+pub const TYPE_SUBHEADING: str = "font: 600 72px/1.2 Inter; letter-spacing: -0.5px"
+pub const TYPE_BODY: str = "font: 400 56px/1.4 Inter"
+pub const TYPE_LABEL: str = "font: 600 40px/1.3 Inter; letter-spacing: 4px"
+pub const TYPE_SMALL: str = "font: 400 40px/1.4 Inter"
+
+/// The styles of a note's frame, its width aside.
+pub fn note_root(gap: str, width: str) -> Vec<(str, str)> {
+    [
+        ("display", "flex"),
+        ("flex-direction", "column"),
+        ("gap", gap.clone()),
+        ("background", "transparent"),
+        ("height", "fit-content"),
+        ("width", width.clone()),
+    ].to_vec()
+}
+
+/// Makes a note of `text` with its top left at a point, and says where it is. Text longer than one
+/// element holds is split between lines. `title`: the text is a heading.
+pub fn note_new_at(mut designs: Designs, mut c: db.Conn, page: i64, x: f64, y: f64, size: f64, width: f64, text: str, title: bool = false) -> u64 needs { Data } fails { design.Error } {
+    let html = std.text.Builder.new()
+    let rest = text.clone()
+    while true {
+        let part = text_part(rest, design.MAX_TEXT_BYTES)
+        rest = rest[part.len()..rest.len()].clone()
+        if rest.starts_with("\n") { rest = rest[1..rest.len()].clone() }
+        let content = design.escape_text(part)
+        if title { content = note_heading_html(content, 1, size) }
+        note_text_html(mut html, content, size)
+        if rest == "" { break }
+    }
+
+    let start = NewDesign { styles: note_root("0px", design.css_px(width)), kind: "note" }
+    let at = new_design(mut designs, mut c, page, note_name(text), x.round(), y.round(), move start)?
+    let root = designs.doc(at).root.base.id.clone()
+    match try design.insert_html(designs.env, designs.library, designs.doc(at), .Into(root, .None), html.finish()) {
+        .Ok(written) => { set_doc(mut designs, at, written.doc.clone()) },
+        .Err(error) => {
+            let id = designs.frames[at].id
+            drop_design(mut designs, id)
+            let _ = try db.frame_delete(mut c, id)
+            fail error.clone()
+        },
+    }
+    at
+}
+
+/// Writes a text of a note; `content` is its lines' HTML.
+pub fn note_text_html(mut html: std.text.Builder, content: str, size: f64) {
+    html.push_str("<p data-lists style=\"margin: 0; font: 400 ${float_text(size)}px/${float_text(NOTE_LINE_HEIGHT)} Inter; color: $NOTE_COLOR; white-space: pre-wrap; overflow-wrap: anywhere\">$content</p>")
+}
+
+/// A line of a note as a heading, in a text of `size`.
+pub fn note_heading_html(content: str, level: u64, size: f64) -> str {
+    "<span style=\"font-weight: ${design.HEADING_WEIGHT}; font-size: ${float_text(design.heading_size(level, size))}px\">$content</span>"
+}
+
+/// The start of `text`, up to a line's end if it's longer than `max_bytes`.
+priv fn text_part(text: str, max_bytes: u64) -> str {
+    if text.len() <= max_bytes { return text.clone() }
+
+    let b: [u8] = text
+    let end = max_bytes
+    while end > 0 && b[end - 1] != '\n' { end -= 1 }
+    if end > 1 { return text[0..end - 1].clone() }
+    text[0..text.floor_char_boundary(max_bytes)].clone()
+}
+
+/// What a note of `text` is called: its first line with words, without the marker of a list item.
+pub fn note_name(text: str) -> str {
+    for line in text.lines() {
+        let marker = design.line_marker(line)
+        let after = line[marker.length..line.len()].clone()
+        let words = design.trim_text(after).to_owned()
+        if words == "" { continue }
+        if words.len() <= NOTE_NAME_MAX { return words }
+
+        let head = words[0..words.floor_char_boundary(NOTE_NAME_CUT)].clone()
+        return "${design.trim_text(head)}…"
+    }
+    NOTE_NAME.clone()
+}
+
+/// Names a note after its text when its name came from the text before, `was`.
+pub fn note_rename(mut designs: Designs, at: u64, was: str) {
+    if designs.frames[at].kind != "note" || designs.frames[at].name != note_name(was) { return }
+    let name = note_name(note_text(designs.doc(at)))
+    if name != designs.frames[at].name { set_name(mut designs, at, name) }
+}
+
+pub fn note_text(doc: design.Document) -> str {
+    let lines: Vec<str> = []
+    for node in design.all_nodes(doc.root) { if node.kind is .Text(text) { lines.push(design.plain_text(text)) } }
+    std.text.join(lines, "\n")
+}
+
+/// Whether the text `id`, now empty, was all there was in a note.
+pub fn note_emptied(frame: Design, id: str) -> bool {
+    if frame.kind != "note" { return false }
+    if frame.doc_view() is .Some(doc) { doc.root.children.len() == 1 && doc.root.children[0].base.id == id } else { false }
+}
+
+// A note has a width and the size of its text; its height is what the words take.
+
+/// Whether a frame is made of words that wrap: a disc or a marker isn't.
+pub fn note_has_shape(frame: Design) -> bool { frame.kind is "note" | "title" | "pointer" }
+
+/// The size of a note's text, 0 for a frame without any. What agents wrote before notes were one text
+/// has a size for each line; there it's the first one's.
+pub fn note_size(doc: design.Document) -> f64 {
+    let size = note_body_size(doc)
+    if size > 0.0 { return size }
+    for node in design.all_nodes(doc.root) { if node.kind is .Text(text) { return text.typography.font_size } }
+    0.0
+}
+
+/// The size body text has in a note, 0 if none of its texts says.
+pub fn note_body_size(doc: design.Document) -> f64 {
+    for node in design.all_nodes(doc.root) {
+        if node.kind is .Text(text) { if text.lists { return text.typography.font_size } }
+    }
+    0.0
+}
+
+/// The document of the note at `at` with its text of a size and as wide as `width`, made from `doc`.
+pub fn note_shaped(designs: Designs, at: u64, doc: design.Document, size: f64, width: f64) -> design.Document fails { design.Error } {
+    let shaped = doc.clone()
+    let from = note_size(doc)
+    if from > 0.0 && size != from {
+        let stored = design.StoredFrame { html: design.lengths_scaled(doc.source, from, size), next_id: doc.next_id }
+        shaped = design.load_stored(designs.env, designs.library, stored)?
+        shaped.root.base.name = designs.frames[at].name.clone()
+    }
+    let styles = [("width", design.css_px(width)), ("height", "fit-content")]
+    note_texts_freed(designs, design.update_styles(designs.env, designs.library, shaped, [shaped.root.base.id.clone()], styles)?.doc)?
+}
+
+/// Takes away the width and height a note's texts were given of their own, as words wrap in the width
+/// of the note.
+priv fn note_texts_freed(designs: Designs, doc: design.Document) -> design.Document fails { design.Error } {
+    let texts: Vec<str> = []
+    for child in doc.root.children { if child.kind is .Text(_) { texts.push(child.base.id.clone()) } }
+    if texts.len() == 0 { return doc.clone() }
+    design.update_styles(designs.env, designs.library, doc, texts, [("width", ""), ("height", "")])?.doc.clone()
+}
+
+/// Lets a note be as tall as its words again, if a fixed height was left in it or in its texts.
+pub fn note_height_free(mut designs: Designs, at: u64) {
+    if !note_has_shape(designs.frames[at]) { return }
+
+    let doc = designs.frames[at].doc_cloned()
+    if !doc.hug_h {
+        let root = doc.root.base.id.clone()
+        if (try design.update_styles(designs.env, designs.library, doc, [root], [("height", "fit-content")])) is .Ok(styled) { doc = styled.doc.clone() }
+    }
+    if (try note_texts_freed(designs, doc)) is .Ok(freed) { doc = freed }
+    set_doc(mut designs, at, move doc)
+}
+
+// Links in the text agents give the CLI: [words](address), or [[412]] for a frame by its name.
+
+priv struct NoteLink {
+    /// where it starts and ends in the text
+    start: u64
+    end: u64
+    label: str
+    link: str
+    /// it goes to, 0 for a web page
+    frame: i64
+}
+
+/// The links of a text, in order. Brackets that hold no address are words like any others.
+priv fn note_links(mut c: db.Conn, text: str) -> Vec<NoteLink> needs { Data } {
+    let found: Vec<NoteLink> = []
+    let b: [u8] = text
+    let start: u64 = 0
+    while start < b.len() {
+        if b[start] == '[' {
+            if note_link_at(mut c, text, start) is .Some(link) {
+                start = link.end
+                found.push(link)
+                continue
+            }
+        }
+        start += 1
+    }
+    found
+}
+
+priv fn note_link_at(mut c: db.Conn, text: str, start: u64) -> Option<NoteLink> needs { Data } {
+    if design.starts_at(text, start, "[[") {
+        let end = text.find_from("]]", start) ?? { return .None }
+        let inside = design.trim_in(text, start + 2, end).to_owned()
+        let link = if inside.starts_with(REFERENCE_PREFIX) { inside.clone() } else { "$REFERENCE_PREFIX::$inside" }
+        let frame = link_frame(link)
+        if frame == 0 { return .None }
+        let label = if (try db.frame_stored(mut c, frame)) is .Ok(stored) { stored.name.clone() } else { inside }
+        return .Some(NoteLink { start, end: end + 2, label, link, frame })
+    }
+
+    let middle = text.find_from("](", start) ?? { return .None }
+    if middle < start + 2 { return .None }
+    let label = text[start + 1..middle].clone()
+    if label.contains("[") || label.contains("]") { return .None }
+
+    let b: [u8] = text
+    let end = middle + 2
+    let depth: u64 = 0
+    while end < b.len() && !(b[end] == ')' && depth == 0) {
+        if b[end] == '(' { depth += 1 }
+        if b[end] == ')' { depth -= 1 }
+        end += 1
+    }
+    if end == b.len() { return .None }
+
+    let link = link_target_of(text[middle + 2..end])?
+    let frame = link_frame(link)
+    .Some(NoteLink { start, end: end + 1, label, link, frame })
+}
+
+pub fn html_escape(text: str) -> str {
+    let out = std.text.Builder.new()
+    design.html_escape(mut out, text)
+    move out.finish()
+}
+
+/// The HTML of a line of a note, with its links.
+pub fn note_inline(mut c: db.Conn, text: str) -> str needs { Data } {
+    let out = std.text.Builder.new()
+    let last: u64 = 0
+    for found in note_links(mut c, text) {
+        let link = found.link.clone()
+        if found.frame != 0 {
+            if (try db.frame_place(mut c, found.frame)) is .Ok(place) { link = frame_link(place.0, place.1, found.frame) }
+        }
+        design.html_escape(mut out, text[last..found.start])
+        out.push_str("<a href=\"${design.escape_attr(link)}\" style=\"${design.LINK_CSS}\">${html_escape(found.label)}</a>")
+        last = found.end
+    }
+    design.html_escape(mut out, text[last..text.len()])
+    move out.finish()
+}
+
+/// A line of a note with only the words of its links.
+priv fn note_words(mut c: db.Conn, text: str) -> str needs { Data } {
+    let out: str = ""
+    let last: u64 = 0
+    for found in note_links(mut c, text) {
+        out.push(text[last..found.start])
+        out.push(found.label)
+        last = found.end
+    }
+    out.push(text[last..text.len()])
+    out
+}
+
+/// Fails with a frame that a note links to and isn't there.
+pub fn note_links_check(mut c: db.Conn, text: str) needs { Data } fails { design.Error } {
+    for found in note_links(mut c, text) {
+        if found.frame == 0 { continue }
+        let _ = try { db.frame_place(mut c, found.frame)? } catch { e => { fail lookup_error(c, e, "no frame ${found.frame} to link to") } }
+    }
+}
+
+// What agents write a note with.
+
+/// The lines of a note's text not written yet.
+priv struct NoteLines {
+    html: str = ""
+    bytes: u64 = 0
+    /// at most
+    spans: u64 = 0
+    /// lines, written once more text follows
+    blank: u64 = 0
+}
+
+priv fn note_lines_flush(mut out: std.text.Builder, mut lines: NoteLines, size: f64) {
+    if lines.bytes > 0 { note_text_html(mut out, lines.html, size) }
+    lines = NoteLines {}
+}
+
+/// Adds a line to the text, or starts another if it wouldn't fit in one.
+priv fn note_lines_add(mut out: std.text.Builder, mut lines: NoteLines, line: str, line_html: str, size: f64) {
+    let bytes = line.len() + lines.blank + "•  \n".len()
+    let spans = 2 * tag_count(line_html) + 2
+    if lines.bytes + bytes > design.MAX_TEXT_BYTES || lines.spans + spans > design.MAX_SPANS { note_lines_flush(mut out, mut lines, size) }
+
+    if lines.bytes > 0 { for _ in 0..lines.blank + 1 { lines.html.push("<br>") } }
+    lines.html.push(line_html)
+    lines.bytes += bytes
+    lines.spans += spans
+    lines.blank = 0
+}
+
+priv fn tag_count(html: str) -> u64 {
+    let count: u64 = 0
+    for c in std.bytes.of_str(html) { if c == '<' { count += 1 } }
+    count
+}
+
+/// A heading's text, with the step number it starts with set lighter.
+priv fn note_numeral(mut c: db.Conn, body: str) -> str needs { Data } {
+    let b: [u8] = body
+    let end: u64 = 0
+    while end < b.len() && std.text.is_ascii_digit(b[end]) { end += 1 }
+    if end > 0 && end < b.len() && std.text.is_ascii_lower(b[end]) { end += 1 }
+    if end == 0 || end >= b.len() || b[end] != ' ' { return note_inline(mut c, body) }
+
+    let rest = body[end..body.len()].clone()
+    while rest.starts_with(" ") || rest.starts_with("·") {
+        rest = rest[(if rest.starts_with(" ") { 1 } else { "·".len() })..rest.len()].clone()
+    }
+    "<span style=\"font-weight: 400\">${body[0..end]}  </span>${note_inline(mut c, rest)}"
+}
+
+priv fn table_cells(line: str) -> Vec<str> {
+    let from: u64 = 0
+    let to = line.len()
+    let b: [u8] = line
+    while from < to && b[from] == '|' { from += 1 }
+    while to > from && b[to - 1] == '|' { to -= 1 }
+    let inner = line[from..to].clone()
+    [design.trim_text(cell).to_owned() for cell in design.split_on(inner, '|')]
+}
+
+/// The HTML of a note agents write, and its name: what typing the lines by hand makes, with what
+/// can't be typed, such as a table, between the texts.
+pub fn note_html(mut c: db.Conn, text: str, size: f64) -> (str, str) needs { Data } {
+    let out = std.text.Builder.new()
+    let name: str = ""
+    let note = text.replace("\\n", "\n")
+    let lines: Vec<str> = [design.trim_text(line).to_owned() for line in design.split_on(note, '\n')]
+    let texts = NoteLines {}
+    let i: u64 = 0
+    while i < lines.len() {
+        let line = lines[i].clone()
+        if line == "" {
+            texts.blank += 1
+            i += 1
+            continue
+        }
+        if line.starts_with("$$ ") {
+            note_lines_flush(mut out, mut texts, size)
+            i = note_stats(mut out, lines, i, mut name)
+            continue
+        }
+        if line.starts_with("|") {
+            note_lines_flush(mut out, mut texts, size)
+            i = note_table(mut out, mut c, lines, i)
+            continue
+        }
+        i += 1
+        if line.starts_with("@ ") {
+            note_lines_flush(mut out, mut texts, size)
+            let marker = std.text.upper(line[2..line.len()])
+            out.push_str("<div data-name=\"Marker\" style=\"display: flex; align-self: flex-start; padding: 20px 44px; border: 4px solid $NOTE_COLOR; border-radius: 999px\"><p style=\"margin: 0; $TYPE_LABEL; color: $NOTE_COLOR\">${html_escape(marker)}</p></div>")
+            if name == "" { name = marker }
+            continue
+        }
+        if line.len() >= 3 && line.replace("-", "") == "" {
+            note_lines_flush(mut out, mut texts, size)
+            out.push_str("<div data-name=\"Rule\" style=\"height: 3px; background: $NOTE_RULE\"></div>")
+            continue
+        }
+
+        let (body, inner) = note_line(mut c, line, size)
+        note_lines_add(mut out, mut texts, body, inner, size)
+        if name == "" && !line.starts_with("^ ") { name = note_words(mut c, body) }
+    }
+    note_lines_flush(mut out, mut texts, size)
+    (move out.finish(), note_name(name))
+}
+
+/// A line of text without what says its kind, and its HTML.
+priv fn note_line(mut c: db.Conn, line: str, size: f64) -> (str, str) needs { Data } {
+    let space = line.find(" ") ?? 0
+    let body = line[space + 1..line.len()].clone()
+    match line[0..space] {
+        "###" => { let html = note_numeral(mut c, body); return (body, note_heading_html(html, 3, size)) },
+        "##" => { let html = note_numeral(mut c, body); return (body, note_heading_html(html, 2, size)) },
+        "#" => { let html = note_inline(mut c, body); return (body, note_heading_html(html, 1, size)) },
+        "!" => { let html = note_inline(mut c, body); return (body, note_heading_html(html, 2, size)) },
+        "=" => { let html = note_inline(mut c, body); return (body, "<span style=\"font-weight: ${design.BOLD_WEIGHT}\">$html</span>") },
+        "+" => { let html = note_inline(mut c, body); return (body, html) },
+        "-" => { let html = note_inline(mut c, body); return (body, "•  $html") },
+        ">" => { let html = note_inline(mut c, body); return (body, "<span style=\"font-size: ${float_text((size * NOTE_SMALL).round())}px\">$html</span>") },
+        "^" => {
+            let upper = std.text.upper(body)
+            let html = html_escape(upper)
+            return (upper, "<span style=\"font-weight: 600; font-size: ${float_text((size * NOTE_SMALL).round())}px; color: $NOTE_ACCENT\">$html</span>")
+        },
+        _ => {},
+    }
+    (line.clone(), note_inline(mut c, line))
+}
+
+/// Writes the figures that start at line `i`, and says where they end.
+priv fn note_stats(mut out: std.text.Builder, lines: Vec<str>, i: u64, mut name: str) -> u64 {
+    out.push_str("<div data-name=\"Stats\" style=\"display: flex; gap: 120px; align-items: flex-start\">")
+    let at = i
+    while at < lines.len() && lines[at].starts_with("$$ ") {
+        let line = lines[at].clone()
+        let bar = line.find("|") ?? line.len()
+        let value = design.trim_in(line, 2, bar).to_owned()
+        let yardstick = design.trim_in(line, std.num.min(bar + 1, line.len()), line.len()).to_owned()
+        out.push_str("<div data-name=\"Stat\" style=\"display: flex; flex-direction: column; gap: 12px\">")
+        out.push_str("<p data-name=\"Value\" style=\"margin: 0; $TYPE_DISPLAY; color: $NOTE_COLOR\">${html_escape(value)}</p>")
+        if yardstick != "" { out.push_str("<p data-name=\"Yardstick\" style=\"margin: 0; $TYPE_SMALL; color: $NOTE_COLOR\">${html_escape(yardstick)}</p>") }
+        out.push_str("</div>")
+        if name == "" { name = value }
+        at += 1
+    }
+    out.push_str("</div>")
+    at
+}
+
+/// Writes the table that starts at line `i`, and says where it ends.
+priv fn note_table(mut out: std.text.Builder, mut c: db.Conn, lines: Vec<str>, i: u64) -> u64 needs { Data } {
+    out.push_str("<div data-name=\"Table\" style=\"display: flex; flex-direction: column\">")
+    let is_head = true
+    let at = i
+    while at < lines.len() && lines[at].starts_with("|") {
+        let cells = table_cells(lines[at])
+        at += 1
+        if std.text.join(cells, "").replace("-", "").replace(":", "").replace(" ", "") == "" { continue }
+
+        out.push_str("<div data-name=\"${if is_head { "Head" } else { "Row" }}\" style=\"display: flex; gap: 48px; padding: 20px 0; border-bottom: 2px solid $NOTE_RULE\">")
+        for cell in cells {
+            let cell_html = if is_head { html_escape(std.text.upper(cell)) } else { note_inline(mut c, cell) }
+            let font = if is_head { TYPE_LABEL } else { TYPE_BODY }
+            out.push_str("<p style=\"margin: 0; flex: 1; $font; color: $NOTE_COLOR\">$cell_html</p>")
+        }
+        out.push_str("</div>")
+        is_head = false
+    }
+    out.push_str("</div>")
+    at
+}

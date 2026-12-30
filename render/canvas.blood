@@ -1,0 +1,588 @@
+namespace render
+
+// The canvas: a page's frames, seen by a camera, and what draws them. The app owns one and passes it to
+// everything here.
+
+/// How often images and SVGs no frame uses are looked for, and the time a frame may take over it.
+priv const SWEEP_INTERVAL_MS: f64 = 500.0
+priv const SWEEP_FRAME_MS: f64 = 1.0
+priv const SWEEP_NODES: u64 = 256
+
+@derive(Copy, Eq)
+pub struct NodeRef {
+    pub frame: u64
+    pub node: u64
+}
+
+@derive(Copy, Eq)
+pub struct CanvasOptions {
+    pub hide_labels: bool = false
+    pub hide_highlights: bool = false
+    /// No resize handles.
+    pub readonly: bool = false
+}
+
+/// What the canvas asks the scheduler for time for.
+@derive(Copy)
+priv struct Units {
+    picture: gfx.UnitKind
+    strip: gfx.UnitKind
+    live: gfx.UnitKind
+    sweep: gfx.UnitKind
+    pics: gfx.UnitKind
+}
+
+pub struct Canvas {
+    pub p: Painter
+    pub css_w: f32 = 0.0
+    pub css_h: f32 = 0.0
+    pub camera: Camera = Camera {}
+    /// Where an animation takes the camera; zoom 0 when it isn't moving.
+    pub camera_target: Camera = Camera { zoom: 0.0 }
+    /// The clock in ms, set at the start of each frame.
+    pub now: f64 = 0.0
+    priv frame_start: f64 = 0.0
+
+    pub frames: Vec<Frame> = []
+    priv node_ids: Map<str, NodeRef> = Map.new()
+    pub options: CanvasOptions = CanvasOptions {}
+    /// Draws only the frame holding this node, if any.
+    pub solo: str = ""
+    /// How many screens the page has, loaded or not.
+    pub page_screens: u64 = 0
+    pub ui_font: u64 = 0
+
+    pub marks: Marks = Marks {}
+    pub editor: Editor = Editor {}
+    pub text_edit: TextEdit = TextEdit {}
+    priv broken_runs: Vec<TextRun> = []
+    /// What arrows leave out, in device px.
+    priv label_gaps: Vec<Rect> = []
+    /// Frames drawn without a label, such as notes.
+    priv plain: Map<str, ()> = Map.new()
+
+    /// Something changed that the next frame has to show.
+    pub dirty: bool = false
+    /// The scene changed: look for images and svgs nothing uses.
+    priv sweep: bool = false
+    priv sweep_index: Option<u64> = .None
+    priv swept_at: f64 = 0.0
+    priv next_uid: u64 = 0
+
+    /// Changes with anything drawn, with the frames laid out so far, and with what frames hold.
+    pub scene_gen: u64 = 0
+    /// How many of those were only frames, guides or the marquee moving: see `Canvas.still_gen`.
+    priv shifts: u64 = 0
+    priv layout_gen: u64 = std.u64.MAX
+    priv content_gen: u64 = 0
+    /// The fonts' gen and arrived that text is laid out with.
+    priv fonts_seen: [u64; 2] = [0, 0]
+
+    pub moving: bool = false
+    /// How long after a pan's last step, in ms, its moved recording stays before the scene is recorded again
+    /// where the pan ended: steps come less often than frames. 0 records it in the first frame without one.
+    pub pan_settle_ms: f64 = 0.0
+    /// The pan's steps stopped less than that ago.
+    priv settling: bool = false
+    priv moved_at: f64 = 0.0
+    priv begun_at: f64 = 0.0
+    priv zoom_seen: f64 = 0.0
+    priv camera_seen: Camera = Camera { zoom: 0.0 }
+    priv previous_camera: Camera = Camera { zoom: 0.0 }
+    priv snap: CameraSnap = CameraSnap {}
+
+    /// Where what's drawn goes until canvas_end, and what it starts from until the first pass.
+    priv target: u32 = 0
+    priv clear: Option<design.Color> = .None
+
+    priv units: Units
+    pub cache: SceneCache = SceneCache {}
+    pub previews: Previews = Previews {}
+    pub lives: Lives = Lives {}
+    /// The scene's last pixels are kept to pan them: in the app's window.
+    pub layered: bool = false
+    priv layer: SceneLayer = SceneLayer {}
+    priv spans: Spans = Spans {}
+    priv tints: Tints = Tints {}
+    pub playback: Playback = Playback {}
+    pub video: Video = Video {}
+    pub probe: Probe = Probe {}
+}
+
+pub fn canvas_new(move painter: Painter, css_w: f32, css_h: f32) -> Canvas needs { text.TextLib } {
+    let p = move painter
+    let units = Units {
+        picture: gfx.sched_kind(mut p.gpu.sched, "picture", .{})
+        strip: gfx.sched_kind(mut p.gpu.sched, "strip", .{})
+        live: gfx.sched_kind(mut p.gpu.sched, "live", own_time: true)
+        sweep: gfx.sched_kind(mut p.gpu.sched, "sweep", .{})
+        pics: gfx.sched_kind(mut p.gpu.sched, "pics", reserved: true)
+    }
+    let ui_font = text.font_intern(mut p.text.fonts, "Funnel Display", 500, false)
+    let c = Canvas { p: move p, css_w, css_h, units, ui_font }
+    scene_changed(mut c)
+    move c
+}
+
+pub fn Canvas.node_ref(c: Canvas, id: str) -> Option<NodeRef> { if id.is_empty() { .None } else { c.node_ids.lookup(id) } }
+
+/// The frame whose root id is id.
+pub fn Canvas.frame_slot(c: Canvas, id: str) -> Option<u64> {
+    let .Some(ref) = c.node_ref(id) else { return .None }
+    if ref.node == 0 { .Some(ref.frame) } else { .None }
+}
+
+@inline
+pub fn Frame.id(frame: Frame) -> view str from { frame } { frame.nodes[0].id }
+
+/// What frames hold changed.
+pub fn scene_changed(mut c: Canvas) {
+    c.dirty = true
+    c.scene_gen += 1
+    c.content_gen += 1
+}
+
+/// Frames moved, came or went.
+pub fn scene_moved(mut c: Canvas) {
+    c.dirty = true
+    c.scene_gen += 1
+}
+
+/// Changes with the scene, but not when all that changed is where frames, the guides or the marquee are: for what
+/// shows none of that, as a drag moves them at every step.
+pub fn Canvas.still_gen(c: Canvas) -> u64 { c.scene_gen - c.shifts }
+
+pub fn raise_frames(mut c: Canvas, ids: [str], on: bool) {
+    for frame in mut c.frames { frame.raised = false }
+    if on { for id in ids { if c.node_ref(id) is .Some(ref) { c.frames[ref.frame].raised = true } } }
+    scene_moved(mut c)
+}
+
+/// The frames drawn without a label.
+pub fn set_plain(mut c: Canvas, keys: [str]) {
+    let same = keys.len() == c.plain.len()
+    for key in keys { if !c.plain.contains(key) { same = false } }
+    if same { return }
+
+    c.plain.clear()
+    for key in keys { c.plain.insert(key.clone(), ()) }
+    scene_changed(mut c)
+}
+
+pub fn Canvas.frame_plain(c: Canvas, frame: Frame) -> bool { !c.plain.is_empty() && c.plain.contains(frame.id()) }
+
+// Putting frames on the canvas
+
+/// Where the host puts a frame and what it calls it.
+pub struct FrameRoot {
+    pub id: str = ""
+    pub name: str = ""
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub version: u64 = 0
+    /// Only wanted for its picture: it goes back to a stub once it has one.
+    pub lazy: bool = false
+}
+
+/// Looks up what a frame just made from a document names.
+pub fn refs_intern(mut p: Painter, refs: FrameRefs) -> RefIds needs { text.TextLib } {
+    let ids = RefIds { fonts: text.font_refs_intern(mut p.text.fonts, refs.fonts) }
+    for url in refs.images { ids.images.push(image_intern(mut p.images, url).to_u32()) }
+    for svg in refs.svgs { ids.svgs.push(svg_intern(mut p.svgs, svg.markup, svg.color).to_u32()) }
+    move ids
+}
+
+priv fn frame_root_set(mut frame: Frame, root: FrameRoot) {
+    frame.nodes[0].id = root.id.clone()
+    frame.name = root.name.clone()
+    frame.x = root.x
+    frame.y = root.y
+    frame.version = root.version
+    frame.lazy = root.lazy
+}
+
+/// Draws doc, already expanded, as the frame with root's id, replacing the one there.
+pub fn put_frame(mut c: Canvas, doc: design.Document, root: FrameRoot) -> u64 needs { text.TextLib } {
+    let started = gfx.real_ms()
+    let refs = FrameRefs {}
+    let frame = frame_from_document(mut refs, doc)
+    frame_refs_set(mut frame, refs_intern(mut c.p, refs))
+    frame_root_set(mut frame, root)
+    let slot = install_frame(mut c, move frame)
+    c.p.stats.parse_ms = (gfx.real_ms() - started).to_f32()
+    slot
+}
+
+priv fn install_frame(mut c: Canvas, move new: Frame) -> u64 {
+    let frame = move new
+    let armed = c.marks.flash_armed
+    c.marks.flash_armed = false
+    c.sweep = true
+    if frame.uid == 0 {
+        c.next_uid += 1
+        frame.uid = c.next_uid
+    }
+    if frame.version == 0 { frame.version = fresh_version(mut c.previews) }
+    let id = frame.id().to_owned()
+    frame.pic = screen_attach(mut c.previews, id)
+
+    let slot = c.frames.len()
+    // Not when a stub's own screen loads: that comes with looking around, and changes nothing.
+    let changed = true
+    if c.frame_slot(frame.id()) is .Some(at) {
+        slot = at
+        changed = c.frames[slot].version != frame.version
+        if armed { flash_changed(mut c, slot, frame) }
+        tint_carry(mut frame, c.frames[slot])
+        unindex_frame(mut c, slot)
+        c.frames[slot] = move frame
+    } else {
+        c.frames.push(move frame)
+    }
+
+    index_frame(mut c, slot)
+    sweep_mark(mut c, slot)
+    if changed { retry_failed_resources(mut c) }
+    scene_moved_slot(mut c, slot)
+    slot
+}
+
+/// Puts another frame in a slot, of the same screen.
+priv fn swap_frame(mut c: Canvas, slot: u64, move new: Frame) {
+    let frame = move new
+    tint_carry(mut frame, c.frames[slot])
+    unindex_frame(mut c, slot)
+    c.frames[slot] = move frame
+    index_frame(mut c, slot)
+    sweep_mark(mut c, slot)
+    c.sweep = true
+}
+
+/// Removes every frame, as when leaving a project.
+pub fn clear_frames(mut c: Canvas) {
+    for i in 0..c.frames.len() {
+        let pic = c.frames[i].pic
+        screen_detach(mut c, pic)
+    }
+    tints_forget(mut c.tints)
+    c.frames.clear()
+    c.node_ids.clear()
+    sweep_restart(mut c)
+    c.p.base_gen += 1
+    c.p.resource_gen += 1
+    scene_moved(mut c)
+}
+
+/// The canvas closed: what was kept to come back to a page fast goes. After clear_frames.
+pub fn canvas_closed(mut c: Canvas) needs { gfx.Metal } {
+    previews_forget(mut c)
+    lives_clear(mut c)
+    // One that failed and came once no screen showed it was kept, though the last sweep found no use for it.
+    for id in 0..c.p.images.cache.list.len() {
+        if !c.p.images.used[id] && !c.p.images.held[id] { image_forget(mut c.p, id) }
+        c.p.images.missing[id] = false
+    }
+    images_release(mut c.p)
+    c.sweep = true
+    gfx.buffer_destroy(mut c.p.gpu, mut c.previews.buffer)
+    bakes_trim(mut c.p, true)
+    gfx.renderer_trim(mut c.p.gpu)
+}
+
+/// Puts the frames with these root ids in this paint order, in the slots they hold; others stay.
+pub fn order_frames(mut c: Canvas, ids: [str]) {
+    let from: Vec<u64> = []
+    for id in ids { if c.frame_slot(id) is .Some(slot) { from.push(slot) } }
+    let to = from.clone()
+    to.sort()
+    if to == from { return }
+
+    let moving: Vec<Frame> = []
+    for slot in from { moving.push(std.mem.replace(mut c.frames[slot], Frame {})) }
+    let i: u64 = 0
+    for frame in move moving {
+        c.frames[to[i]] = move frame
+        i += 1
+    }
+    for i in 0..to.len() { reindex_frame(mut c, to[i], from[i]) }
+    c.spans.stale = true
+    scene_moved(mut c)
+}
+
+pub fn move_frame(mut c: Canvas, id: str, x: f64, y: f64) -> bool {
+    let .Some(slot) = c.frame_slot(id) else { return false }
+    if c.frames[slot].x == x && c.frames[slot].y == y { return true }
+    c.frames[slot].x = x
+    c.frames[slot].y = y
+    scene_moved_slot(mut c, slot)
+    c.shifts += 1
+    true
+}
+
+/// Removes the frames with these root ids and gives how many there were. Linear in the nodes of the removed
+/// frames and of those that slide down: leaving a page drops hundreds at once.
+pub fn remove_frames(mut c: Canvas, ids: [str]) -> u64 {
+    let gone: Vec<bool> = std.Vec.filled(c.frames.len(), false)
+    let count: u64 = 0
+    for id in ids {
+        if c.frame_slot(id) is .Some(slot) {
+            if !gone[slot] { count += 1 }
+            gone[slot] = true
+        }
+    }
+    if count == 0 { return 0 }
+
+    let kept: u64 = 0
+    for slot in 0..c.frames.len() {
+        if gone[slot] {
+            unindex_frame(mut c, slot)
+            let pic = c.frames[slot].pic
+            screen_detach(mut c, pic)
+            continue
+        }
+
+        if kept != slot {
+            c.frames[kept] = std.mem.replace(mut c.frames[slot], Frame {})
+            reindex_frame(mut c, kept, slot)
+        }
+        kept += 1
+    }
+    c.frames.truncate(kept)
+
+    sweep_restart(mut c)
+    c.sweep = true
+    scene_moved(mut c)
+    count
+}
+
+// The index of ids
+
+/// A lazy frame is drawn only for its picture and goes back to a stub: the index holds its root alone, like
+/// a stub's, until it stops being lazy.
+priv fn ids_indexed(frame: Frame) -> u64 { if frame.lazy { 1 } else { frame.nodes.len() } }
+
+/// An id another frame already holds keeps pointing there, unless it is this frame's root id.
+priv fn ids_add(mut c: Canvas, slot: u64, first: u64, end: u64) {
+    for node in first..end {
+        let id = c.frames[slot].nodes[node].id
+        if id.is_empty() || (node > 0 && c.node_ids.contains(id)) { continue }
+        c.node_ids.insert(id.clone(), NodeRef { frame: slot, node })
+    }
+}
+
+priv fn ids_drop(mut c: Canvas, slot: u64, first: u64, end: u64) {
+    for node in first..end {
+        let id = c.frames[slot].nodes[node].id
+        if c.node_ids.lookup(id) is .Some(ref) { if ref.frame == slot { let _ = c.node_ids.remove(id) } }
+    }
+}
+
+priv fn index_frame(mut c: Canvas, slot: u64) {
+    let end = ids_indexed(c.frames[slot])
+    ids_add(mut c, slot, 0, end)
+}
+
+priv fn unindex_frame(mut c: Canvas, slot: u64) {
+    let end = ids_indexed(c.frames[slot])
+    ids_drop(mut c, slot, 0, end)
+}
+
+/// Points the index at the frame that moved from one slot to another.
+priv fn reindex_frame(mut c: Canvas, to: u64, from: u64) {
+    for node in 0..ids_indexed(c.frames[to]) {
+        let id = c.frames[to].nodes[node].id
+        if c.node_ids.lookup(id) is .Some(ref) {
+            // Two frames that changed places: one of them already points at the other's old slot.
+            if ref.frame == from && ref.node == node { c.node_ids.insert(id.clone(), NodeRef { frame: to, node }) }
+        }
+    }
+}
+
+pub fn frame_set_lazy(mut c: Canvas, slot: u64, lazy: bool) {
+    if slot >= c.frames.len() { return }
+    c.frames[slot].strip = false
+    if c.frames[slot].lazy == lazy { return }
+
+    let end = c.frames[slot].nodes.len()
+    if lazy { ids_drop(mut c, slot, 1, end) } else { ids_add(mut c, slot, 1, end) }
+    c.frames[slot].lazy = lazy
+}
+
+// Laying frames out
+
+pub fn layout_dirty_frames(mut c: Canvas) needs { text.TextLib } {
+    fonts_sync(mut c)
+    if c.layout_gen == c.scene_gen { return }
+    c.layout_gen = c.scene_gen
+
+    let any_dirty = false
+    let noted = gfx.note_begin(c.p.gpu.sched)
+    let started = gfx.real_ms()
+    for slot in 0..c.frames.len() {
+        if !c.frames[slot].dirty { continue }
+        c.frames[slot].dirty = false
+        if c.frames[slot].stub { continue }
+
+        layout_slot(mut c, slot)
+        // A face the layout opened itself is in it already.
+        fonts_sync(mut c)
+        c.frames[slot].dirty = false
+        any_dirty = true
+    }
+    if any_dirty {
+        gfx.note_end(mut c.p.gpu.sched, "layout", noted)
+        c.scene_gen += 1
+        c.layout_gen = c.scene_gen
+        c.p.stats.layout_ms = (gfx.real_ms() - started).to_f32()
+    }
+}
+
+pub fn layout_one(mut c: Canvas, slot: u64) needs { text.TextLib } {
+    if slot >= c.frames.len() || !c.frames[slot].dirty { return }
+    c.frames[slot].dirty = false
+    if c.frames[slot].stub { return }
+
+    layout_slot(mut c, slot)
+    scene_moved_slot(mut c, slot)
+}
+
+priv fn layout_slot(mut c: Canvas, slot: u64) needs { text.TextLib } {
+    text_edit_capture(mut c, slot)
+    layout_frame(mut c.frames[slot], mut c.p.text)
+    c.p.text.edit.node = .None
+    if c.frames[slot].gen > 0 { c.frames[slot].version = fresh_version(mut c.previews) }
+    c.frames[slot].gen += 1
+}
+
+pub fn mark_all_dirty(mut c: Canvas) {
+    for frame in mut c.frames { frame.dirty = true }
+    scene_changed(mut c)
+}
+
+/// Takes in what changed about the fonts since text was last laid out.
+priv fn fonts_sync(mut c: Canvas) {
+    let fonts = [c.p.text.fonts.gen, c.p.text.fonts.arrived]
+    if fonts == c.fonts_seen { return }
+
+    // Everything shaped, measured or rasterised with another gen is stale; an arrival only changes text that
+    // was waiting for it.
+    let all = fonts[0] != c.fonts_seen[0]
+    c.p.loads += fonts[1] - c.fonts_seen[1]
+    c.fonts_seen = fonts
+    for frame in mut c.frames { if all || frame.text_pending { frame.dirty = true } }
+    scene_changed(mut c)
+}
+
+// Images
+
+/// Takes the images decoded since the last call, as many as the frame has time for; whether any came.
+pub fn images_poll(mut c: Canvas, decoder: std.sync.Shared<media.Decoder>) -> bool needs { gfx.Metal } {
+    let arrived = false
+    while gfx.sched_room(mut c.p.gpu.sched, gfx.UNIT_IMAGE, media.decode_next_weight(decoder)) {
+        let .Some(decoded) = media.decode_take_one(decoder) else { break }
+        arrived = true
+        if image_arrive(mut c.p, decoded) { scene_moved(mut c) }
+    }
+    arrived
+}
+
+/// Loads the image at url again, whose bytes changed, and draws again what shows it.
+pub fn image_changed(mut c: Canvas, url: str) {
+    let .Some(id) = media.image_cache_find(c.p.images.cache, url) else { return }
+    media.image_cache_unload(mut c.p.images.cache, id)
+    images_release(mut c.p)
+    c.p.images.missing[id] = false
+    for i in 0..c.frames.len() {
+        let shows = false
+        for node in c.frames[i].nodes { if node.image == .Some(id.to_u32()) { shows = true } }
+        if shows { c.frames[i].dirty = true }
+    }
+    scene_changed(mut c)
+}
+
+/// A scene change is a chance for resources that failed before (a network blip) to load. Images are asked
+/// for here, as the screens showing them are only drawn again once they have come.
+priv fn retry_failed_resources(mut c: Canvas) {
+    for id in 0..c.p.images.cache.list.len() {
+        let image = c.p.images.cache.list[id]
+        if image.state != .Failed { continue }
+
+        let drawn = image.need.max(image.need_last)
+        c.p.images.cache.list[id].state = .Idle
+        let _ = media.image_cache_draw(mut c.p.images.cache, id, drawn)
+    }
+    text.fonts_retry_failed(mut c.p.text.fonts)
+}
+
+/// Font and image loads still in flight. With canvas_end giving false, this at 0 means the last frame shows
+/// everything that is visible at its final quality.
+pub fn Canvas.pending_loads(c: Canvas) -> u64 { painter_pending(c.p) }
+
+// Mark and sweep over every node: images and svgs no frame references any more give back their textures and
+// registry slots, so replacing scenes over and over stays bounded.
+
+priv fn sweep_start(mut c: Canvas) {
+    c.sweep = false
+    c.sweep_index = .Some(0)
+    for used in mut c.p.images.used { used = false }
+    for svg in mut c.p.svgs.list { svg.used = false }
+}
+
+priv fn sweep_restart(mut c: Canvas) {
+    if c.sweep_index is .None { return }
+    c.sweep_index = .None
+    c.sweep = true
+}
+
+priv fn sweep_mark(mut c: Canvas, slot: u64) {
+    if c.sweep_index is .None { return }
+    frame_mark_used(mut c.p, c.frames[slot])
+}
+
+/// Keeps what a frame uses from the sweep.
+priv fn frame_mark_used(mut p: Painter, frame: Frame) {
+    for node in frame.nodes {
+        if node.image is .Some(image) { p.images.used[image.to_u64()] = true }
+        if node.svg is .Some(svg) { p.svgs.list[svg.to_u64()].used = true }
+    }
+    for fill in frame.fills { if fill.image is .Some(image) { p.images.used[image.to_u64()] = true } }
+}
+
+priv fn sweep_step(mut c: Canvas) needs { media.Svg } {
+    let .Some(at) = c.sweep_index else { return }
+    while at < c.frames.len() {
+        // Most screens are stubs of one node: asking for each would cost more than marking it.
+        let end = at
+        let nodes: u64 = 0
+        while end < c.frames.len() && nodes < SWEEP_NODES {
+            nodes += c.frames[end].nodes.len()
+            end += 1
+        }
+
+        // Without a scheduler, as in tests and the CLI, nothing starts the count over each frame.
+        let sched = c.p.gpu.sched
+        let spent = sched.on && sched.spent_by[c.units.sweep.index] > SWEEP_FRAME_MS
+        if spent || !gfx.sched_room(mut c.p.gpu.sched, c.units.sweep, nodes) {
+            c.p.more_frames = true
+            c.sweep_index = .Some(at)
+            return
+        }
+
+        gfx.sched_unit_begin(mut c.p.gpu.sched, c.units.sweep)
+        for slot in at..end { sweep_mark(mut c, slot) }
+        gfx.sched_unit_end(mut c.p.gpu.sched, nodes)
+        at = end
+    }
+    c.sweep_index = .None
+
+    for id in 0..c.p.images.cache.list.len() {
+        // Pictures of screens that are stubs now may still wait for a missing one.
+        let wanted = c.p.images.used[id] || c.p.images.missing[id] || c.p.images.held[id]
+        if !wanted { image_forget(mut c.p, id) }
+    }
+    images_release(mut c.p)
+    for id in 0..c.p.svgs.list.len() {
+        let svg = c.p.svgs.list[id]
+        if !svg.used && !svg.held && !svg.pinned && !svg.key.is_empty() { svg_release(mut c.p, id) }
+    }
+}

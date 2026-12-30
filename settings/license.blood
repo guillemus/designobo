@@ -1,0 +1,128 @@
+namespace settings
+
+// The licence: read from the prefs, and activated, checked and removed with Polar on a thread.
+
+const BANNER_SNOOZE_DAYS: i64 = 7
+/// How often the days and the banner are worked out again.
+priv const LICENSE_EVERY_S: f64 = 1.0
+
+struct Licensing {
+    loaded: bool = false
+    license: library.License = library.License {}
+    status: library.LicenseStatus = .Personal
+    /// None when they can't be read.
+    trial_days: Option<i64> = .Some(0)
+    banner: bool = false
+    read_at: f64 = -1000.0
+    busy: bool = false
+    error: str = ""
+}
+
+/// What the license is, for the top bar's button.
+pub struct LicenseView {
+    pub status: library.LicenseStatus
+    /// Of the commercial trial that are left, or none when they can't be read.
+    pub trial_days: Option<i64>
+}
+
+pub fn license_view(s: State) -> LicenseView { LicenseView { status: s.license.status, trial_days: s.license.trial_days } }
+
+fn license_reload(mut l: Licensing, mut a: core.App) needs { core.Host } {
+    match try library.license_load(mut a.db) {
+        .Ok(license) => {
+            l.loaded = true
+            l.license = license.clone()
+        }
+        .Err(e) => {
+            l.loaded = false
+            core.toast_failed(mut a, e, "Can't read the license")
+        }
+    }
+    l.read_at = -1000.0
+}
+
+fn license_start(mut s: State, mut a: core.App) needs { core.Host } {
+    license_reload(mut s.license, mut a)
+    if (try library.trial_start(mut a.db)) is .Err(e) { core.toast_failed(mut a, e, "Can't start the trial") }
+    if s.license.loaded && library.license_due(s.license.license) { license_run(mut s, mut a, .Validate { env: a.config.clone(), license: s.license.license.clone() }) }
+}
+
+fn license_tick(mut l: Licensing, mut a: core.App) needs { core.Host } {
+    if a.clock.time - l.read_at < LICENSE_EVERY_S { return }
+    l.read_at = a.clock.time
+    l.status = library.license_status(l.license)
+    l.trial_days = .None
+    l.banner = false
+    if (try library.trial_days_left(mut a.db)) is .Ok(days) {
+        l.trial_days = .Some(days)
+        if days > 0 || l.status == .Active || !l.loaded { return }
+        let snoozed = db.pref_get(mut a.db, "license_snoozed") ?? { return }
+        l.banner = db.now_unix() - (std.num.parse_i64(snoozed) ?? 0) > BANNER_SNOOZE_DAYS * 86400
+    }
+}
+
+fn banner_snooze(mut l: Licensing, mut a: core.App) needs { core.Host } {
+    if (try db.pref_set(mut a.db, "license_snoozed", "${db.now_unix()}")) is .Err(e) { core.toast_failed(mut a, e, "Can't snooze the banner") }
+    l.read_at = -1000.0
+}
+
+fn license_run(mut s: State, mut a: core.App, move job: Job) needs { core.Host } {
+    if s.license.busy { return }
+    if !s.license.loaded {
+        license_reload(mut s.license, mut a)
+        if s.license.loaded { core.toast(mut a, "License reloaded. Please try again.") }
+        return
+    }
+    s.license.busy = true
+    s.license.error = ""
+    s.jobs.push(move job)
+}
+
+fn license_activate_typed(mut s: State, mut a: core.App, typed: str) needs { core.Host } {
+    if s.license.busy { return }
+    let key = design.trim_text(typed).to_owned()
+    if key == "" {
+        s.license.error = "Paste your license key first."
+        return
+    }
+    license_run(mut s, mut a, .Activate { env: a.config.clone(), license: s.license.license.clone(), key })
+}
+
+fn license_remove(mut s: State, mut a: core.App) needs { core.Host } {
+    license_run(mut s, mut a, .Remove { env: a.config.clone(), license: s.license.license.clone() })
+}
+
+/// On a thread: activates a key, and lets go of the one there was.
+fn license_work_activate(env: config.Config, license: library.License, key: str) -> Done needs { library.Native, std.sys.Clock } {
+    let (activated, result) = library.license_activate(env, key)
+    if result == .Ok && license.key != "" && license.activation != activated.activation { let _ = library.license_deactivate(env, license) }
+    .Licensed { kind: .Activate, license: activated, result }
+}
+
+fn license_done(mut s: State, mut a: core.App, kind: LicenseKind, license: library.License, result: library.LicenseResult) needs { core.Host } {
+    s.license.busy = false
+    match kind {
+        .Activate => {
+            if result != .Ok { s.license.error = library.license_result_text(result) } else if license_keep(mut a, license) {
+                s.window.key_text = ""
+                s.window.key_revision += 1
+                core.toast(mut a, "License activated")
+            }
+        }
+        .Validate => if result == .Ok || result == .NotFound { let _ = license_keep(mut a, license) }
+        .Remove => {
+            if result != .Ok { s.license.error = library.license_result_text(result) } else if license_keep(mut a, library.License {}) {
+                core.toast(mut a, "Removed the license from this Mac")
+            }
+        }
+    }
+    license_reload(mut s.license, mut a)
+}
+
+priv fn license_keep(mut a: core.App, license: library.License) -> bool needs { core.Host } {
+    if (try library.license_save(mut a.db, license)) is .Err(e) {
+        core.toast_failed(mut a, e, "Can't save the license")
+        return false
+    }
+    true
+}

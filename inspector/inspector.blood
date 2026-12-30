@@ -1,0 +1,78 @@
+namespace inspector
+
+// The panel on the right: what is selected and its styles. `shown.blood` works out what it shows, when something
+// changed; `panel.blood` and `parts.blood` draw it; and `edits.blood` does what its fields and buttons say.
+
+pub enum Msg {
+    Rename { id: str, was: str, typed: str }
+    /// What was typed in the canvas's colour.
+    PageColor(str)
+    /// What was typed in a field of a layer.
+    Typed { id: str, field: Field, typed: str }
+    /// One style of a layer, from a menu or a button.
+    Style { id: str, prop: str, value: str }
+    /// `set` says it has one to take away, and isn't only hidden.
+    RemoveFill { id: str, set: bool }
+    HideFill(str)
+    ShowFill(str)
+    AddStroke(str)
+    RemoveStroke(str)
+    GoToComponent { component: i64, node: str }
+    Detach(str)
+    OpenFrame { project: i64, page: i64, frame: i64 }
+    Nothing
+}
+
+/// The app's message, which holds these screens'.
+pub trait Host { fn from_inspector(move m: Msg) -> Self }
+
+pub struct State {
+    shown: Shown = .Nothing
+    /// What `shown` was worked out from.
+    seen: Option<Seen> = .None
+    linked: Linked = Linked {}
+    /// The fills hidden with the eye, by layer. They aren't kept anywhere else.
+    hidden: Map<str, HiddenFill> = Map.new()
+    /// The selection scope the panel showed last, for its fields.
+    shown_scope: u64 = 0
+}
+
+/// A fill hidden with the eye: what the layer's style said of its background, to say again, and
+/// what its row shows meanwhile.
+pub struct HiddenFill {
+    pub declared: str = ""
+    pub shown: design.Fill = .None
+}
+
+/// The name of what scrolls in the panel: `k.scroll_rect(inspector.SCROLL)` is the panel.
+pub const SCROLL: str = "inspector"
+
+/// The scope of a selection: its first layer, or its page with none.
+pub fn selection_scope(a: core.App) -> u64 {
+    if a.selection.len() > 0 { return std.hash.fnv1a(a.selection[0]) }
+    a.page.cast_unsigned()
+}
+
+/// Works out what the panel shows, if that changed. Call it once a turn, before the canvas is snapped for drawing.
+pub fn tick(mut s: State, mut a: core.App, mut k: kit.State) needs { core.Host } {
+    if a.screen != .Editor || !core.inspector_shown(a) { return }
+    let scope = selection_scope(a)
+    // A field left by a click that changed the selection, on the canvas or the layers, still
+    // commits to the layer it was typed for: the panel shows that layer until the field lets go.
+    if s.shown_scope != 0 && scope != s.shown_scope && k.editing_in(s.shown_scope) { return }
+    s.shown_scope = scope
+    if s.seen is .Some(seen) && seen == seen_now(a) { return }
+    s.shown = work_out(mut s, mut a)
+    // Laying out to know a layer's place may count as a change too.
+    s.seen = .Some(seen_now(a))
+}
+
+/// The fonts the panel shows.
+pub fn faces(s: State) -> Vec<pickers.FaceWant> {
+    let wants: Vec<pickers.FaceWant> = []
+    if s.shown is .Layer(layer) { if layer.text is .Some(text) { wants.push(pickers.FaceWant { family: text.family.clone() }) } }
+    wants
+}
+
+/// A key nothing took: whether it's one of these screens'.
+pub fn key(mut s: State, mut a: core.App, mut k: kit.State, pressed: core.Shortcut) -> bool needs { core.Host } { false }

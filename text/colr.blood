@@ -1,0 +1,575 @@
+namespace text
+
+// Color glyphs (COLR v1, e.g. Noto Color Emoji): FreeType reads the glyph's paint graph, which is
+// flattened here once per (font, glyph) into a small paint program appended to the glyph store's
+// `bands`. The fragment shader runs the program per pixel over one quad per glyph: each layer is a
+// glyph outline from the vector store (coverage as for vector text, no dilation) filled with a solid
+// color or a gradient and composited in order, so emoji are exact at every zoom and fade as a whole
+// with text opacity.
+//
+// Program words (u32; f = an f32's bits). Header: the absolute index past the ops, the index of the
+// tile grid. The grid splits the glyph box into COLR_GRID² tiles, each listing the top-level ops and
+// groups that reach it, so a pixel runs only those (flags with coats of arms have thousands of
+// layers): box f×4, then per tile (first, count) into the list of op indices. Ops:
+//   LAYER  op | kind << 4 | extend << 8 | stops << 16, band record (NO_VECTOR = fill the clip box),
+//          bbox f×4 (em), G f×6 (em -> glyph em), glyph lo f×2, size f×2, px-per-em scale f×2,
+//          then the paint: solid color (RGBA8, straight alpha) | foreground alpha f |
+//          gradient P f×6 (em -> paint space, font units), geometry f×6, stops (offset f, RGBA8)×n
+//   PUSH   op, jump past the group (0 = never skipped), bbox f×4: starts an empty layer
+//   COMPOSITE  op | mode << 8: source = current layer, backdrop = popped, the result goes over
+//          the next popped one (the layer the composite paints into)
+//   CLIP   op, band record, bbox f×4, G f×6, lo f×2, size f×2, scale f×2: the current layer
+//          masked by a glyph goes over the popped one
+// Affines are (xx, yx, xy, yy, dx, dy): x' = xx·x + xy·y + dx, y' = yx·x + yy·y + dy, y up.
+
+priv const COLR_OP_LAYER: u32 = 0
+priv const COLR_OP_PUSH: u32 = 1
+priv const COLR_OP_COMPOSITE: u32 = 2
+priv const COLR_OP_CLIP: u32 = 3
+
+priv const COLR_SOLID: u32 = 0
+priv const COLR_FOREGROUND: u32 = 1
+priv const COLR_LINEAR: u32 = 2
+priv const COLR_RADIAL: u32 = 3
+priv const COLR_SWEEP: u32 = 4
+
+priv const COLR_MAX_STOPS: u64 = 64
+/// A malformed or absurd glyph is not drawn in color.
+priv const COLR_MAX_WORDS: u64 = 1 << 18
+priv const COLR_MAX_PAINTS: u32 = 1 << 14
+priv const COLR_MAX_PAINT_DEPTH: u32 = 64
+priv const COLR_MAX_TRANSFORMS: u32 = 32
+/// Layers of open groups; the shader's stack holds as many.
+priv const COLR_LAYER_STACK: u32 = 8
+
+/// The shader's color_glyph has the same.
+pub const COLR_GRID: u64 = 16
+/// Ops reach this far past their box through antialiasing when the grid is used (the shader loops over
+/// every op below 16 px per em).
+priv const COLR_GRID_MARGIN: f32 = 0.0625
+
+priv const LAYER_WORDS: u64 = 19
+priv const GRADIENT_LAYER_WORDS: u64 = 30
+priv const PUSH_WORDS: u64 = 6
+priv const COMPOSITE_WORDS: u64 = 1
+priv const CLIP_WORDS: u64 = 18
+
+priv const COMPOSITE_SRC_OVER: u32 = 3
+priv const FOREGROUND_INDEX: u32 = 0xFFFF
+
+// FreeType's formats of a paint (FT_PaintFormat).
+priv const PAINT_COLR_LAYERS: i32 = 1
+priv const PAINT_SOLID: i32 = 2
+priv const PAINT_LINEAR: i32 = 4
+priv const PAINT_RADIAL: i32 = 6
+priv const PAINT_SWEEP: i32 = 8
+priv const PAINT_GLYPH: i32 = 10
+priv const PAINT_COLR_GLYPH: i32 = 11
+priv const PAINT_TRANSFORM: i32 = 12
+priv const PAINT_TRANSLATE: i32 = 14
+priv const PAINT_SCALE: i32 = 16
+priv const PAINT_ROTATE: i32 = 24
+priv const PAINT_SKEW: i32 = 28
+priv const PAINT_COMPOSITE: i32 = 32
+
+/// Empty: any box united with it is that box.
+priv const NO_BOX: [f32; 4] = [std.f32.MAX, std.f32.MAX, -std.f32.MAX, -std.f32.MAX]
+
+@derive(Copy)
+priv struct Affine {
+    xx: f32 = 1.0
+    yx: f32 = 0.0
+    xy: f32 = 0.0
+    yy: f32 = 1.0
+    dx: f32 = 0.0
+    dy: f32 = 0.0
+}
+
+/// b, then a.
+@inline
+priv fn affine_mul(a: Affine, b: Affine) -> Affine {
+    Affine {
+        dx: a.dx + b.dx * a.xx + b.dy * a.xy,
+        dy: a.dy + b.dx * a.yx + b.dy * a.yy,
+        xx: a.xx * b.xx + a.xy * b.yx,
+        xy: a.xx * b.xy + a.xy * b.yy,
+        yx: a.yx * b.xx + a.yy * b.yx,
+        yy: a.yx * b.xy + a.yy * b.yy,
+    }
+}
+
+priv fn affine_inverse(t: Affine) -> Option<Affine> {
+    let det = t.xx * t.yy - t.xy * t.yx
+    if std.f32.abs(det) < 1e-12 { return .None }
+
+    let inverse = Affine { xx: t.yy / det, xy: -t.xy / det, yx: -t.yx / det, yy: t.xx / det }
+    inverse.dx = -(inverse.xx * t.dx + inverse.xy * t.dy)
+    inverse.dy = -(inverse.yx * t.dx + inverse.yy * t.dy)
+    .Some(inverse)
+}
+
+priv fn around_center(transform: Affine, x: f32, y: f32) -> Affine {
+    affine_mul(Affine { dx: x, dy: y }, affine_mul(transform, Affine { dx: -x, dy: -y }))
+}
+
+@inline
+priv fn box_union(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [least(a[0], b[0]), least(a[1], b[1]), most(a[2], b[2]), most(a[3], b[3])]
+}
+
+@inline
+priv fn box_intersect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [most(a[0], b[0]), most(a[1], b[1]), least(a[2], b[2]), least(a[3], b[3])]
+}
+
+@inline
+priv fn box_empty(a: [f32; 4]) -> bool { a[0] >= a[2] || a[1] >= a[3] }
+
+/// A 16.16 number of FreeType's.
+@inline
+priv fn fixed(value: i64) -> f32 { value.to_f32() / 65536.0 }
+
+/// The glyph being flattened into GlyphStore.words, jumps relative to its start.
+@derive(Copy)
+priv struct ColorBuilder {
+    font: u16 = 0
+    face: u64 = 0
+    upem: f32 = 0.0
+    /// em.
+    clip: [f32; 4] = NO_BOX
+    palette_count: u32 = 0
+    /// Of the paint graph's recursion.
+    depth: u32 = 0
+    paints: u32 = 0
+    /// Layers pushed by open groups.
+    stack: u32 = 0
+    failed: bool = false
+    /// A layer is the text color.
+    uses_text_color: bool = false
+}
+
+/// The glyph's paint program, once color_glyph_build has built it. Nothing without COLR paint: its
+/// outline is drawn instead.
+pub fn color_glyph(store: GlyphStore, fonts: FontStore, font: u16, glyph: u32) -> GlyphDraw {
+    if store.colors.get_view(glyph_key(font, glyph)) is .Some(cached) { return draw_of(cached.to_owned()) }
+    draw_unbuilt(fonts, font)
+}
+
+pub fn color_glyph_build(mut store: GlyphStore, fonts: FontStore, font: u16, glyph: u32) -> VectorGlyph needs { TextLib } {
+    let program = color_program(mut store, fonts, font, glyph)
+    store.colors.insert(glyph_key(font, glyph), program)
+    program
+}
+
+priv fn color_program(mut store: GlyphStore, fonts: FontStore, font: u16, glyph: u32) -> VectorGlyph needs { TextLib } {
+    let em = fonts.fonts[font.to_u64()].em_per_unit
+    let face = fonts.fonts[font.to_u64()].face
+    let root = PaintRef {}
+    if face == 0 || TextLib.paint_root(face, glyph, mut root) == 0 { return VectorGlyph {} }
+
+    let palette = TextLib.palette_select(face)
+    if palette == 0 { return VectorGlyph {} }
+
+    let b = ColorBuilder { font, face, upem: std.f32.round(1.0 / em), palette_count: palette - 1 }
+    let corners: [i64; 8] = [0; 8]
+    if TextLib.clip_box(face, glyph, mut corners) != 0 {
+        for i in 0..4 {
+            let x = corners[2 * i].to_f32() / 64.0 * em
+            let y = corners[2 * i + 1].to_f32() / 64.0 * em
+            b.clip = box_union(b.clip, [x, y, x, y])
+        }
+    }
+
+    store.words.clear()
+    store.words.push(0)
+    store.words.push(0)
+    let box = paint_emit(mut store, fonts, mut b, root, Affine { xx: em, yy: em })
+    if !box_empty(b.clip) { box = box_intersect(box, b.clip) }
+    if b.failed || box_empty(box) || store.words.len() > COLR_MAX_WORDS { return VectorGlyph {} }
+
+    // Relative jumps and the end become absolute indices in `bands`.
+    let base = store.bands.len().to_u32()
+    store.words[0] = store.words.len().to_u32() + base
+    let at: u64 = 2
+    while at < store.words.len() {
+        if store.words[at] & 15 == COLR_OP_PUSH && store.words[at + 1] != 0 { store.words[at + 1] += base }
+        at += op_size(store.words[at])
+    }
+
+    build_grid(mut store, box, base)
+    for word in store.words { store.bands.push(word) }
+    VectorGlyph { base, bbox: box, uses_text_color: b.uses_text_color }
+}
+
+priv fn op_size(word: u32) -> u64 {
+    let op = word & 15
+    if op == COLR_OP_PUSH { return PUSH_WORDS }
+    if op == COLR_OP_COMPOSITE { return COMPOSITE_WORDS }
+    if op == COLR_OP_CLIP { return CLIP_WORDS }
+    if word >> 4 & 15 >= COLR_LINEAR { GRADIENT_LAYER_WORDS + 2 * (word >> 16).to_u64() } else { LAYER_WORDS }
+}
+
+priv const LAST_TILE: i32 = 15
+priv const ALL_TILES: [i32; 4] = [0, 0, LAST_TILE, LAST_TILE]
+
+/// The tiles an op's box reaches (x0, y0, x1, y1; x0 > x1 for none).
+priv fn tiles_of(op: [f32; 4], grid: [f32; 4], tile_w: f32, tile_h: f32) -> [i32; 4] {
+    if box_empty(op) { return ALL_TILES }
+
+    let last = LAST_TILE.to_f32()
+    [
+        std.f32.clamp((op[0] - COLR_GRID_MARGIN - grid[0]) / tile_w, 0.0, last).to_i32(),
+        std.f32.clamp((op[1] - COLR_GRID_MARGIN - grid[1]) / tile_h, 0.0, last).to_i32(),
+        std.f32.clamp((op[2] + COLR_GRID_MARGIN - grid[0]) / tile_w, -1.0, last).to_i32(),
+        std.f32.clamp((op[3] + COLR_GRID_MARGIN - grid[1]) / tile_h, -1.0, last).to_i32(),
+    ]
+}
+
+/// Lists, per tile, the ops a pixel there must run, at every depth: a layer whose box reaches the tile,
+/// and the PUSH / COMPOSITE / CLIP ops of the groups whose box does (with their parents').
+priv fn build_grid(mut store: GlyphStore, box: [f32; 4], base: u32) {
+    let ops_end = store.words.len()
+    let tile_w = (box[2] - box[0]) / COLR_GRID.to_f32()
+    let tile_h = (box[3] - box[1]) / COLR_GRID.to_f32()
+
+    // Tiles per op, through a stack of the open groups' tiles.
+    store.tiles.clear()
+    let groups: [[i32; 4]; 16] = [[0; 4]; 16]
+    let depth: u64 = 0
+    let at: u64 = 2
+    while at < ops_end {
+        let op = store.words[at] & 15
+        let tiles = if depth > 0 { groups[depth - 1] } else { ALL_TILES }
+        if op == COLR_OP_LAYER || op == COLR_OP_PUSH {
+            let own = tiles_of(word_box(store.words, at + 2), box, tile_w, tile_h)
+            tiles = [
+                std.num.max(tiles[0], own[0]), std.num.max(tiles[1], own[1]),
+                std.num.min(tiles[2], own[2]), std.num.min(tiles[3], own[3]),
+            ]
+        }
+        if op == COLR_OP_PUSH {
+            groups[std.num.min(depth, 15)] = tiles
+            depth += 1
+        } else if op == COLR_OP_COMPOSITE {
+            depth -= 2
+        } else if op == COLR_OP_CLIP {
+            depth -= 1
+        }
+        store.tiles.push(OpTiles { at: base + at.to_u32(), tiles })
+        at += op_size(store.words[at])
+    }
+
+    store.words[1] = base + store.words.len().to_u32()
+    for value in box { store.words.push(std.f32.to_bits(value)) }
+    let cells = store.words.len()
+    for _ in 0..2 * COLR_GRID * COLR_GRID { store.words.push(0) }
+
+    for tile_y in 0..=LAST_TILE {
+        for tile_x in 0..=LAST_TILE {
+            let cell = cells + 2 * (tile_y * (LAST_TILE + 1) + tile_x).to_u64()
+            let first = store.words.len()
+            store.words[cell] = base + first.to_u32()
+            for op in store.tiles {
+                let reached = op.tiles[0] <= tile_x && tile_x <= op.tiles[2] && op.tiles[1] <= tile_y && tile_y <= op.tiles[3]
+                if reached { store.words.push(op.at) }
+            }
+            store.words[cell + 1] = (store.words.len() - first).to_u32()
+        }
+    }
+}
+
+priv fn word_box(words: [u32], at: u64) -> [f32; 4] {
+    [std.f32.from_bits(words[at]), std.f32.from_bits(words[at + 1]), std.f32.from_bits(words[at + 2]), std.f32.from_bits(words[at + 3])]
+}
+
+@inline
+priv fn put_f32(mut words: Vec<u32>, value: f32) { words.push(std.f32.to_bits(value)) }
+
+priv fn put_box(mut words: Vec<u32>, box: [f32; 4]) { for value in box { put_f32(mut words, value) } }
+
+priv fn put_affine(mut words: Vec<u32>, a: Affine) {
+    for value in [a.xx, a.yx, a.xy, a.yy, a.dx, a.dy] { put_f32(mut words, value) }
+}
+
+@inline
+priv fn is_fill(format: i32) -> bool {
+    format == PAINT_SOLID || format == PAINT_LINEAR || format == PAINT_RADIAL || format == PAINT_SWEEP
+}
+
+@inline
+priv fn is_transform(format: i32) -> bool {
+    format == PAINT_TRANSFORM || format == PAINT_TRANSLATE || format == PAINT_SCALE || format == PAINT_ROTATE || format == PAINT_SKEW
+}
+
+/// Adds the paint's layers, `to_em` mapping its space (font units) to em. Returns their bounds in em.
+priv fn paint_emit(mut store: GlyphStore, fonts: FontStore, mut b: ColorBuilder, at: PaintRef, to_em: Affine) -> [f32; 4] needs { TextLib } {
+    let paint = PaintNode {}
+    if b.failed || TextLib.paint(b.face, at, mut paint) == 0 { return NO_BOX }
+
+    b.depth += 1
+    b.paints += 1
+    if b.depth > COLR_MAX_PAINT_DEPTH || b.paints > COLR_MAX_PAINTS || store.words.len() > COLR_MAX_WORDS {
+        b.failed = true
+        return NO_BOX
+    }
+    let box = node_emit(mut store, fonts, mut b, mut paint, to_em)
+    b.depth -= 1
+    box
+}
+
+priv fn node_emit(mut store: GlyphStore, fonts: FontStore, mut b: ColorBuilder, mut paint: PaintNode, to_em: Affine) -> [f32; 4] needs { TextLib } {
+    if paint.format == PAINT_COLR_LAYERS {
+        let box = NO_BOX
+        let layer = PaintRef {}
+        while TextLib.paint_layer(b.face, mut paint.iterator, mut layer) != 0 {
+            box = box_union(box, paint_emit(mut store, fonts, mut b, layer, to_em))
+        }
+        return box
+    }
+
+    if is_fill(paint.format) {
+        // A fill outside any glyph covers the clip box.
+        if box_empty(b.clip) { return NO_BOX }
+        return emit_layer(mut store, mut b, VectorGlyph {}, to_em, mut paint, to_em)
+    }
+
+    if paint.format == PAINT_GLYPH {
+        let outline = vector_glyph_build(mut store, fonts, b.font, paint.glyph)
+        if outline.base == NO_VECTOR { return NO_BOX }
+
+        // Transforms down to a fill make one layer; anything else is a group masked by the glyph.
+        if follow_transforms(b, paint.child, to_em) is .Some(found) {
+            let fill = found.0
+            return emit_layer(mut store, mut b, outline, to_em, mut fill, found.1)
+        }
+
+        let group = begin_group(mut store, mut b)
+        let content = paint_emit(mut store, fonts, mut b, paint.child, to_em)
+        let box = box_intersect(content, glyph_box(b, outline, to_em))
+        store.words.push(COLR_OP_CLIP)
+        put_glyph(mut store, mut b, outline, to_em, box)
+        end_group(mut store, mut b, group, box)
+        return box
+    }
+
+    if paint.format == PAINT_COLR_GLYPH {
+        let child = PaintRef {}
+        if TextLib.paint_root(b.face, paint.glyph, mut child) == 0 { return NO_BOX }
+        return paint_emit(mut store, fonts, mut b, child, to_em)
+    }
+
+    if is_transform(paint.format) {
+        return paint_emit(mut store, fonts, mut b, paint.child, affine_mul(to_em, paint_transform(paint)))
+    }
+
+    if paint.format != PAINT_COMPOSITE { return NO_BOX }
+
+    // Source over needs no group.
+    if paint.mode == COMPOSITE_SRC_OVER {
+        let backdrop = paint_emit(mut store, fonts, mut b, paint.backdrop, to_em)
+        return box_union(backdrop, paint_emit(mut store, fonts, mut b, paint.child, to_em))
+    }
+
+    let outer = begin_group(mut store, mut b)
+    let backdrop = paint_emit(mut store, fonts, mut b, paint.backdrop, to_em)
+    let inner = begin_group(mut store, mut b)
+    let box = box_union(backdrop, paint_emit(mut store, fonts, mut b, paint.child, to_em))
+    store.words.push(COLR_OP_COMPOSITE | paint.mode << 8)
+    end_group(mut store, mut b, inner, NO_BOX)
+    end_group(mut store, mut b, outer, box)
+    box
+}
+
+/// The transform a paint applies to its child (child space -> paint space).
+priv fn paint_transform(paint: PaintNode) -> Affine {
+    let v = paint.values
+    if paint.format == PAINT_TRANSFORM {
+        return Affine { xx: fixed(v[0]), xy: fixed(v[1]), dx: fixed(v[2]), yx: fixed(v[3]), yy: fixed(v[4]), dy: fixed(v[5]) }
+    }
+    if paint.format == PAINT_TRANSLATE { return Affine { dx: fixed(v[0]), dy: fixed(v[1]) } }
+    if paint.format == PAINT_SCALE {
+        return around_center(Affine { xx: fixed(v[0]), yy: fixed(v[1]) }, fixed(v[2]), fixed(v[3]))
+    }
+    if paint.format == PAINT_ROTATE {
+        let angle = (fixed(v[0]) * std.f32.PI).to_f64()
+        let cosine = std.f64.cos(angle).to_f32()
+        let sine = std.f64.sin(angle).to_f32()
+        return around_center(Affine { xx: cosine, yx: sine, xy: -sine, yy: cosine }, fixed(v[1]), fixed(v[2]))
+    }
+    let tan_x = std.f32.tan(fixed(v[0]) * std.f32.PI)
+    let tan_y = std.f32.tan(fixed(v[1]) * std.f32.PI)
+    around_center(Affine { yx: tan_y, xy: -tan_x }, fixed(v[2]), fixed(v[3]))
+}
+
+/// Follows transforms below a glyph down to a fill, and the affine mapping the fill's space to em.
+priv fn follow_transforms(b: ColorBuilder, from: PaintRef, to_em: Affine) -> Option<(PaintNode, Affine)> needs { TextLib } {
+    let at = from
+    let fill_to_em = to_em
+    for _ in 0..COLR_MAX_TRANSFORMS {
+        let paint = PaintNode {}
+        if TextLib.paint(b.face, at, mut paint) == 0 { return .None }
+        if is_fill(paint.format) { return .Some((paint, fill_to_em)) }
+        if !is_transform(paint.format) { return .None }
+
+        fill_to_em = affine_mul(fill_to_em, paint_transform(paint))
+        at = paint.child
+    }
+    .None
+}
+
+/// Glyph em (the vector store's units) -> em, for a glyph drawn in paint space `to_em`.
+@inline
+priv fn glyph_to_em(b: ColorBuilder, to_em: Affine) -> Affine { affine_mul(to_em, Affine { xx: b.upem, yy: b.upem }) }
+
+priv fn glyph_box(b: ColorBuilder, outline: VectorGlyph, to_em: Affine) -> [f32; 4] {
+    let t = glyph_to_em(b, to_em)
+    let box = NO_BOX
+    for y in [outline.bbox[1], outline.bbox[3]] {
+        for x in [outline.bbox[0], outline.bbox[2]] {
+            let mapped_x = t.dx + x * t.xx + y * t.xy
+            let mapped_y = t.dy + x * t.yx + y * t.yy
+            box = box_union(box, [mapped_x, mapped_y, mapped_x, mapped_y])
+        }
+    }
+    box
+}
+
+/// Band record, bbox, G, glyph lo and size, px-per-em scale: 17 words.
+priv fn put_glyph(mut store: GlyphStore, mut b: ColorBuilder, outline: VectorGlyph, to_em: Affine, box: [f32; 4]) {
+    store.words.push(outline.base)
+    put_box(mut store.words, box)
+
+    if outline.base == NO_VECTOR {
+        put_affine(mut store.words, Affine {})
+        for _ in 0..6 { store.words.push(0) }
+        return
+    }
+
+    let t = glyph_to_em(b, to_em)
+    let inverse = affine_inverse(t)
+    if inverse is .None { b.failed = true }
+    put_affine(mut store.words, inverse ?? Affine { xx: 0.0, yy: 0.0 })
+    put_f32(mut store.words, outline.bbox[0])
+    put_f32(mut store.words, outline.bbox[1])
+    put_f32(mut store.words, outline.bbox[2] - outline.bbox[0])
+    put_f32(mut store.words, outline.bbox[3] - outline.bbox[1])
+
+    // Device px per glyph em along the glyph's axes, per device px per em.
+    put_f32(mut store.words, std.f32.sqrt(t.xx * t.xx + t.yx * t.yx))
+    put_f32(mut store.words, std.f32.sqrt(t.xy * t.xy + t.yy * t.yy))
+}
+
+/// Opens a group; where its PUSH is.
+priv fn begin_group(mut store: GlyphStore, mut b: ColorBuilder) -> u64 {
+    b.stack += 1
+    if b.stack > COLR_LAYER_STACK { b.failed = true }
+
+    let at = store.words.len()
+    store.words.push(COLR_OP_PUSH)
+    store.words.push(0)
+    put_box(mut store.words, NO_BOX)
+    at
+}
+
+/// Closes a group: pixels outside `box` skip it (an empty box: never skipped).
+priv fn end_group(mut store: GlyphStore, mut b: ColorBuilder, group: u64, box: [f32; 4]) {
+    b.stack -= 1
+    if box_empty(box) { return }
+
+    store.words[group + 1] = store.words.len().to_u32()
+    for i in 0..4 { store.words[group + 2 + i] = std.f32.to_bits(box[i]) }
+}
+
+/// A color of the palette as RGBA, and whether it's the text's instead, of which it's the alpha.
+priv fn palette_color(b: ColorBuilder, index: u32, alpha_fixed: i32) -> (u32, bool) needs { TextLib } {
+    let alpha = std.f32.clamp(alpha_fixed.to_f32() / 16384.0, 0.0, 1.0)
+    if index == FOREGROUND_INDEX || index >= b.palette_count {
+        return ((alpha * 255.0 + 0.5).to_u32() << 24, index == FOREGROUND_INDEX)
+    }
+
+    let color = TextLib.palette_color(b.face, index)
+    let scaled = ((color >> 24).to_f32() * alpha + 0.5).to_u32()
+    (color & 0xFF_FFFF | scaled << 24, false)
+}
+
+@derive(Copy)
+priv struct ColorStop {
+    offset: f32 = 0.0
+    rgba: u32 = 0
+}
+
+priv fn emit_layer(mut store: GlyphStore, mut b: ColorBuilder, outline: VectorGlyph, to_em: Affine, mut fill: PaintNode, fill_to_em: Affine) -> [f32; 4] needs { TextLib } {
+    let box = if outline.base != NO_VECTOR { glyph_box(b, outline, to_em) } else { b.clip }
+    if !box_empty(b.clip) { box = box_intersect(box, b.clip) }
+    if box_empty(box) { return NO_BOX }
+
+    if fill.format == PAINT_SOLID {
+        let (rgba, foreground) = palette_color(b, fill.palette_index, fill.alpha)
+        if foreground { b.uses_text_color = true }
+
+        store.words.push(COLR_OP_LAYER | (if foreground { COLR_FOREGROUND } else { COLR_SOLID }) << 4)
+        put_glyph(mut store, mut b, outline, to_em, box)
+        store.words.push(if foreground { std.f32.to_bits((rgba >> 24).to_f32() / 255.0) } else { rgba })
+        return box
+    }
+
+    let .Some(geometry) = gradient_geometry(fill) else { return NO_BOX }
+    let stops = gradient_stops(b, mut fill)
+    if stops.len() == 0 { return NO_BOX }
+
+    let .Some(em_to_fill) = affine_inverse(fill_to_em) else { return NO_BOX }
+
+    let kind = if fill.format == PAINT_LINEAR { COLR_LINEAR } else if fill.format == PAINT_RADIAL { COLR_RADIAL } else { COLR_SWEEP }
+    let extend = std.num.clamp(fill.extend, 0, 2).to_u32()
+    store.words.push(COLR_OP_LAYER | kind << 4 | extend << 8 | stops.len().to_u32() << 16)
+    put_glyph(mut store, mut b, outline, to_em, box)
+    put_affine(mut store.words, em_to_fill)
+    for value in geometry { put_f32(mut store.words, value) }
+    for stop in stops {
+        put_f32(mut store.words, stop.offset)
+        store.words.push(stop.rgba)
+    }
+    box
+}
+
+/// The six numbers the shader draws a gradient from; none for a linear one that goes nowhere.
+priv fn gradient_geometry(fill: PaintNode) -> Option<[f32; 6]> {
+    let v = fill.values
+    if fill.format == PAINT_RADIAL {
+        return .Some([fixed(v[0]), fixed(v[1]), fixed(v[2]), fixed(v[3]), fixed(v[4]), fixed(v[5])])
+    }
+    if fill.format == PAINT_SWEEP {
+        return .Some([fixed(v[0]), fixed(v[1]), fixed(v[2]) * 180.0, fixed(v[3]) * 180.0, 0.0, 0.0])
+    }
+
+    let p0 = Point { x: fixed(v[0]), y: fixed(v[1]) }
+    let direction = minus(Point { x: fixed(v[2]), y: fixed(v[3]) }, p0)
+    let across = minus(Point { x: fixed(v[4]), y: fixed(v[5]) }, p0)
+    // The gradient runs from p0 towards p1 projected onto the normal of p0→p2.
+    let across_squared = dot(across, across)
+    if across_squared > 1e-6 {
+        let normal = curve_normal(across)
+        direction = over(times(normal, dot(direction, normal)), across_squared)
+    }
+    let squared = dot(direction, direction)
+    if squared < 1e-9 { return .None }
+
+    .Some([p0.x, p0.y, direction.x / squared, direction.y / squared, 0.0, 0.0])
+}
+
+priv fn gradient_stops(b: ColorBuilder, mut fill: PaintNode) -> Vec<ColorStop> needs { TextLib } {
+    let stops: Vec<ColorStop> = []
+    let next = PaintStop {}
+    while stops.len() < COLR_MAX_STOPS && TextLib.paint_stop(b.face, mut fill.iterator, mut next) != 0 {
+        let stop = ColorStop { offset: fixed(next.offset), rgba: palette_color(b, next.palette_index, next.alpha).0 }
+        // Stops are meant to be sorted; keep equal offsets in order (hard edges).
+        let at = stops.len()
+        stops.push(stop)
+        while at > 0 && stops[at - 1].offset > stop.offset {
+            stops[at] = stops[at - 1]
+            at -= 1
+        }
+        stops[at] = stop
+    }
+    stops
+}

@@ -542,16 +542,18 @@ def smooth_app(cfg, d, steps, timeout):
     smooth_clone(cfg.source, db)
     with open(f'{d}/steps', 'w') as f:
         f.write(';'.join(steps))
-    env = dict(os.environ, DESIGNOBO_SHOW='1', DESIGNOBO_DB=db, DESIGNOBO_SIZE=SMOOTH_SIZE, DESIGNOBO_FONTS='offline',
-               DESIGNOBO_TRACE=f'{d}/trace.tsv', DESIGNOBO_DO=f'@{d}/steps', SDL_MAC_BACKGROUND_APP='1',
-               SDL_WINDOW_ACTIVATE_WHEN_RAISED='0', SDL_WINDOW_ACTIVATE_WHEN_SHOWN='0')
-    if os.environ.get('PROFILE_HIDDEN'):
-        del env['DESIGNOBO_SHOW']
+    args = [cfg.bin, '--db', db, '--size', SMOOTH_SIZE, '--offline-fonts',
+            '--trace', f'{d}/trace.tsv', '--do', f'@{d}/steps']
+    if not os.environ.get('PROFILE_HIDDEN'):
+        args.append('--show')
     if hz:
-        env['DESIGNOBO_HZ'] = str(hz)
+        args += ['--hz', str(hz)]
+    args.append('app')
+    env = dict(os.environ, SDL_MAC_BACKGROUND_APP='1',
+               SDL_WINDOW_ACTIVATE_WHEN_RAISED='0', SDL_WINDOW_ACTIVATE_WHEN_SHOWN='0')
     with open(f'{d}/app.log', 'w') as log:
         try:
-            code = subprocess.run([cfg.bin], env=env, cwd=d, stdout=log, stderr=subprocess.STDOUT,
+            code = subprocess.run(args, env=env, cwd=d, stdout=log, stderr=subprocess.STDOUT,
                                   timeout=timeout).returncode
         except subprocess.TimeoutExpired:
             code = 'timeout'

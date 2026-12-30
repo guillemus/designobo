@@ -1,0 +1,237 @@
+namespace cli
+
+// A page as a board: where its frames are and how big, for the commands that place notes, sections and
+// views. Frames are named by their ids.
+
+priv const BOARD_FRAME_GAP: f64 = 400.0
+
+priv fn area_union(a: pagemap.Area, b: pagemap.Area) -> pagemap.Area {
+    let x = a.x.min(b.x)
+    let y = a.y.min(b.y)
+    pagemap.Area { x, y, w: (a.x + a.w).max(b.x + b.w) - x, h: (a.y + a.h).max(b.y + b.h) - y }
+}
+
+priv fn area_joined(a: Option<pagemap.Area>, b: pagemap.Area) -> Option<pagemap.Area> { .Some(if a is .Some(known) { area_union(known, b) } else { b }) }
+
+priv fn areas_hit(a: pagemap.Area, b: pagemap.Area, margin: f64 = 0.0) -> bool {
+    a.x < b.x + b.w + margin && b.x < a.x + a.w + margin && a.y < b.y + b.h + margin && b.y < a.y + a.h + margin
+}
+
+pub struct Board {
+    designs: library.Designs
+    page: i64
+    size: Map<i64, [f64; 2]> = Map.new()
+    /// How far down the headings of sections reach.
+    section_heads: Map<i64, f64> = Map.new()
+    /// Where the layers asked for are.
+    nodes: Map<str, pagemap.Area> = Map.new()
+    want_nodes: Vec<str> = []
+    changed: Vec<i64> = []
+}
+
+priv fn board_open(mut s: Session, page: i64) -> Board needs { App } fails { design.Error } {
+    let project = library.page_project(mut s.c, page)?
+    let board = Board { designs: library.load_designs(mut s.c, s.env, project), page }
+    board_measure(mut s, mut board)
+    board
+}
+
+pub fn Board.find(board: Board, id: i64) -> Option<u64> { library.find_design(board.designs, id) }
+
+/// Where frame `id`, which exists, is among the project's.
+pub fn Board.at(board: Board, id: i64) -> u64 { board.find(id) ?? 0 }
+
+pub fn Board.frame(board: Board, id: i64) -> view library.Design from { board } { board.designs.frames[board.at(id)] }
+
+/// The page's frames.
+pub fn Board.frames(board: Board) -> Vec<i64> { [frame.id for frame in board.designs.frames if frame.page == board.page] }
+
+/// The frames whose parent is `id`, on any page.
+pub fn Board.inside(board: Board, id: i64) -> Vec<i64> { [frame.id for frame in board.designs.frames if frame.parent == id] }
+
+pub fn Board.is_section(board: Board, id: i64) -> bool { if board.find(id) is .Some(at) { library.is_section(board.designs.frames[at]) } else { false } }
+
+pub fn Board.is_note(board: Board, id: i64) -> bool { library.is_note(board.frame(id)) }
+
+/// Asks for the sizes again: after what's drawn changed, and was saved.
+priv fn board_measure(mut s: Session, mut board: Board) needs { App } {
+    board.size = Map.new()
+    board.section_heads = Map.new()
+    board.nodes = Map.new()
+
+    // Frames that fit their content, and those holding the layers asked for, are laid out.
+    let measured: Vec<i64> = []
+    for id in board.frames() {
+        let at = board.at(id)
+        if !library.read_design(mut board.designs, mut s.c, at) { continue }
+        match fixed_size(board.designs, at) {
+            .Some(size) => { board.size.insert(id, size) },
+            .None => measured.push(id),
+        }
+    }
+    for node in board.want_nodes {
+        let id = key_frame(node)
+        if board.find(id).is_some() && !measured.contains(id) { measured.push(id) }
+    }
+    if measured.is_empty() { return }
+
+    for id in measured {
+        let at = board.at(id)
+        stage_put(mut s, mut board.designs, at)
+    }
+    stage_lay_out(mut s)
+
+    for id in measured {
+        let area = frame_area(mut s, id) ?? { continue }
+        board.size.insert(id, [area.w, area.h])
+        if board.is_section(id) { board.section_heads.insert(id, section_head_height(mut s, id, area)) }
+    }
+    for node in board.want_nodes { if layer_area(mut s, node) is .Some(area) { board.nodes.insert(node.clone(), area) } }
+}
+
+/// The size of a design that says it; none for one that has to be laid out.
+priv fn fixed_size(designs: library.Designs, at: u64) -> Option<[f64; 2]> {
+    let frame = designs.frames[at]
+    let doc = designs.doc(at)
+    if !library.is_design(frame) || doc.hug_w || doc.hug_h { return .None }
+    let summary = try { design.tree_summary(designs.env, designs.library, doc, doc.root.base.id, 0)? } catch { design.Error { .. } => { return .None } }
+    .Some([summary.w?, summary.h?])
+}
+
+/// The frame a layer's id starts with.
+priv fn key_frame(key: str) -> i64 { library.parse_id(key[0..key.find("-") ?? key.len()]) ?? 0 }
+
+/// How far below a section's top its heading reaches.
+pub fn section_head_height(mut s: Session, id: i64, area: pagemap.Area) -> f64 needs { App } {
+    let height = 0.0
+    for child in render.node_children(mut s.stage.c, design.root_id(id)) {
+        let box = layer_area(mut s, child) ?? { continue }
+        height = height.max(box.y + box.h - area.y)
+    }
+    height
+}
+
+pub fn Board.area(board: Board, id: i64) -> pagemap.Area {
+    let frame = board.frame(id)
+    let size = board.size.lookup(id) ?? [0.0, 0.0]
+    pagemap.Area { x: frame.x, y: frame.y, w: size[0], h: size[1] }
+}
+
+/// A frame with the notes on it.
+pub fn Board.group(board: Board, id: i64) -> pagemap.Area {
+    let area = board.area(id)
+    for other in board.inside(id) { if board.is_note(other) { area = area_union(area, board.area(other)) } }
+    area
+}
+
+/// Everything on or in a frame, however far down.
+pub fn Board.children(board: Board, id: i64) -> Vec<i64> {
+    let queue = [id].to_vec()
+    let next: u64 = 0
+    while next < queue.len() {
+        for child in board.inside(queue[next]) { if !queue.contains(child) { queue.push(child) } }
+        next += 1
+    }
+    queue[1..queue.len()].to_vec()
+}
+
+/// The section a frame is in.
+pub fn Board.section(board: Board, id: i64) -> Option<i64> {
+    let parent = board.frame(id).parent
+    if board.is_section(parent) { .Some(parent) } else { .None }
+}
+
+priv fn touch(mut board: Board, id: i64) { if !board.changed.contains(id) { board.changed.push(id) } }
+
+/// Moves a frame to a point, and what's on or in it as far.
+priv fn move_to(mut board: Board, id: i64, x: f64, y: f64) {
+    let dx = x.round() - board.frame(id).x
+    let dy = y.round() - board.frame(id).y
+    if dx == 0.0 && dy == 0.0 { return }
+
+    let moved = [id].to_vec()
+    for child in board.children(id) { moved.push(child) }
+    for one in moved {
+        let at = board.at(one)
+        board.designs.frames[at].x += dx
+        board.designs.frames[at].y += dy
+        touch(mut board, one)
+    }
+}
+
+priv fn set_parent(mut board: Board, id: i64, parent: i64) {
+    let at = board.at(id)
+    board.designs.frames[at].parent = parent
+    touch(mut board, id)
+}
+
+priv fn set_board_doc(mut board: Board, id: i64, move doc: design.Document) {
+    let at = board.at(id)
+    library.set_doc(mut board.designs, at, move doc)
+    touch(mut board, id)
+}
+
+priv fn board_save(mut s: Session, mut board: Board) needs { App } fails { design.Error, db.Error } {
+    if board.changed.is_empty() { return }
+    pin_title(mut board)
+    let changed: Vec<u64> = [board.at(id) for id in board.changed]
+    library.save_designs(mut board.designs, mut s.c, changed)?
+    board.changed.clear()
+}
+
+priv fn board_save_measured(mut s: Session, mut board: Board) needs { App } fails { design.Error, db.Error } {
+    board_save(mut s, mut board)?
+    board_measure(mut s, mut board)
+}
+
+/// Adds an empty frame right of the page's others.
+priv fn new_board_frame(mut s: Session, mut board: Board, name: str, kind: str, parent: i64 = 0) -> i64 needs { App } fails { design.Error } {
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    for other in board.frames() {
+        if board.frame(other).kind == "title" { continue }
+        let area = board.area(other)
+        x = x.max(area.x + area.w + BOARD_FRAME_GAP)
+        y = y.min(area.y)
+    }
+    let at = library.new_design(mut board.designs, mut s.c, board.page, name, x, y, library.NewDesign { kind: kind.clone(), parent })?
+    let id = board.designs.frames[at].id
+    touch(mut board, id)
+    id
+}
+
+/// Deletes a frame of the board now, with its arrows.
+priv fn drop_frame(mut s: Session, mut board: Board, id: i64) needs { App } fails { db.Error } {
+    db.arrow_delete_by_frame(mut s.c, id)?
+    db.frame_delete(mut s.c, id)?
+    library.drop_design(mut board.designs, id)
+    board.changed.retain({ changed => changed != id })
+}
+
+/// Gives a frame's root these styles, then puts `html` in place of what it held.
+priv fn fill_html(mut s: Session, mut board: Board, id: i64, html: str, styles: Vec<(str, str)>) needs { App } fails { design.Error } {
+    let doc = board.frame(id).doc_cloned()
+    let held: Vec<str> = [child.base.id.clone() for child in doc.root.children]
+    if held.len() > 0 { doc = design.delete_nodes(board.designs.env, board.designs.library, doc, held)?.doc.clone() }
+
+    let root = doc.root.base.id.clone()
+    let styled = design.update_styles(board.designs.env, board.designs.library, doc, [root.clone()], styles)?
+    library.warnings_rejected(styled.warnings)?
+    library.components_read(mut board.designs, mut s.c, html)
+    let written = design.insert_html(board.designs.env, board.designs.library, styled.doc, .Into(root, .None), html)?
+    library.warnings_rejected(written.warnings)?
+    set_board_doc(mut board, id, written.doc.clone())
+}
+
+/// Changes the styles of a frame's root.
+priv fn style_root(mut board: Board, id: i64, styles: Vec<(str, str)>) needs { App } fails { design.Error } {
+    let doc = board.frame(id).doc_cloned()
+    let styled = design.update_styles(board.designs.env, board.designs.library, doc, [doc.root.base.id.clone()], styles)?
+    library.warnings_rejected(styled.warnings)?
+    set_board_doc(mut board, id, styled.doc.clone())
+}
+
+/// Whole pixels, towards 0.
+priv fn px_text(v: f64) -> str { "${v.to_i64()}px" }
+
+priv fn placed_text(board: Board, id: i64) -> str { "${design.quoted(board.frame(id).name)} at ${xy_text(board.frame(id).x, board.frame(id).y)}" }

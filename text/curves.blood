@@ -1,0 +1,618 @@
+namespace text
+
+// Vector glyphs (Slug-style): each glyph's outline as quadratic Béziers in em units plus horizontal
+// and vertical bands listing the curves that cross them, appended per used (font, glyph) to two arrays
+// the renderer uploads as storage buffers. The glyph shader casts one ray per axis through the curves
+// of the pixel's bands and integrates coverage analytically, so edges stay exact at any size. Drawn
+// from VECTOR_MIN_EM device px per em up; below, the bitmap atlas.
+//
+// The caller has a budget for what a frame may build: vector_glyph and its kin only look, and say
+// .Pending for what their _build would make.
+
+pub const VECTOR_MIN_EM: f32 = 40.0
+
+// The store restarts (at the start of a frame) once past either budget; visible glyphs are appended
+// again on demand. Curves are 4 f32 (16 B), bands u32.
+pub const CURVE_BUDGET: u64 = 1 << 20
+pub const BAND_BUDGET: u64 = 4 << 20
+
+priv const MAX_BANDS: u64 = 16
+/// em; bands overlap so float error at a band edge can't drop a curve.
+priv const BAND_EPSILON: f32 = 0.0078125
+/// em; the most the quadratic split is from a cubic.
+priv const CUBIC_TOLERANCE: f32 = 1e-4
+priv const MAX_CUBIC_SPLIT: i64 = 8
+priv const SQRT_3_36: f32 = 0.048112522
+
+/// The base of a glyph without an outline.
+pub const NO_VECTOR: u32 = 0xFFFF_FFFF
+
+@derive(Copy, Eq, Show)
+pub struct VectorGlyph {
+    /// Offset of its record in GlyphStore.bands.
+    pub base: u32 = NO_VECTOR
+    /// em, x0, y0, x1, y1, y up.
+    pub bbox: [f32; 4] = [0.0; 4]
+    /// Color glyphs: some layer is the text color.
+    pub uses_text_color: bool = false
+}
+
+/// What there is to draw of a glyph now.
+@derive(Copy, Eq, Show)
+pub enum GlyphDraw {
+    /// It's blank, or its font isn't there.
+    Nothing
+    /// It isn't built yet.
+    Pending
+    Ready(VectorGlyph)
+}
+
+@derive(Copy, Eq, Hash)
+priv struct StrokeKey {
+    font: u32 = 0
+    glyph: u32 = 0
+    /// The bits of its width, em.
+    width: u32 = 0
+}
+
+/// A curve of the glyph being built.
+@derive(Copy)
+priv struct Curve {
+    /// Index of (p1, p2) in GlyphStore.curves; p3 is the next element's first point.
+    at: u32 = 0
+    p1: Point = Point {}
+    p2: Point = Point {}
+    p3: Point = Point {}
+}
+
+/// How far a curve reaches across the rays of an axis, and where it ends along them.
+@derive(Copy)
+priv struct CurveReach {
+    at: u32 = 0
+    lo: f32 = 0.0
+    hi: f32 = 0.0
+    end: f32 = 0.0
+}
+
+/// An op of a color glyph and the first and last tile it reaches: x0, y0, x1, y1.
+@derive(Copy)
+priv struct OpTiles {
+    at: u32 = 0
+    tiles: [i32; 4] = [0; 4]
+}
+
+pub struct GlyphStore {
+    /// Two points each.
+    pub curves: Vec<[f32; 4]> = []
+    pub bands: Vec<u32> = []
+    priv glyphs: Map<u64, VectorGlyph> = Map.new()
+    /// Outlines of -webkit-text-stroke.
+    priv strokes: Map<StrokeKey, VectorGlyph> = Map.new()
+    /// Color glyph programs (colr.blood): their base is in bands.
+    priv colors: Map<u64, VectorGlyph> = Map.new()
+    /// CSS gradient paint records in bands, by their words' hash: the renderer's.
+    pub paints: Map<u64, u32> = Map.new()
+
+    priv segments: Vec<Segment> = []
+    priv built: Vec<Curve> = []
+    /// The glyph's own, while its stroke is built.
+    priv outline: Vec<Curve> = []
+    priv reaches: Vec<CurveReach> = []
+    /// Those of a band.
+    priv found: Vec<u32> = []
+    /// The color glyph being built, and the tiles each of its ops reaches.
+    priv words: Vec<u32> = []
+    priv tiles: Vec<OpTiles> = []
+}
+
+/// How many glyphs it has, not counting strokes and color ones.
+pub fn vector_glyph_count(store: GlyphStore) -> u64 { store.glyphs.len() }
+
+pub fn GlyphStore.new() -> GlyphStore { GlyphStore {} }
+
+/// Restarts a store past its budget; whether it did, which leaves everything drawn from it stale.
+pub fn glyph_store_begin_frame(mut store: GlyphStore) -> bool {
+    if store.curves.len() <= CURVE_BUDGET && store.bands.len() <= BAND_BUDGET { return false }
+
+    glyph_store_clear(mut store)
+    true
+}
+
+pub fn glyph_store_clear(mut store: GlyphStore) {
+    store.curves.clear()
+    store.bands.clear()
+    store.glyphs.clear()
+    store.strokes.clear()
+    store.colors.clear()
+    store.paints.clear()
+}
+
+@inline
+priv fn glyph_key(font: u16, glyph: u32) -> u64 { font.to_u64() << 48 | glyph.to_u64() }
+
+/// What the cache of a store has of a glyph.
+@inline
+priv fn draw_of(cached: VectorGlyph) -> GlyphDraw { if cached.base == NO_VECTOR { .Nothing } else { .Ready(cached) } }
+
+priv fn draw_unbuilt(fonts: FontStore, font: u16) -> GlyphDraw {
+    if fonts.fonts[font.to_u64()].state == .Ready { .Pending } else { .Nothing }
+}
+
+/// The glyph's curves, once vector_glyph_build has built them.
+pub fn vector_glyph(store: GlyphStore, fonts: FontStore, font: u16, glyph: u32) -> GlyphDraw {
+    if store.glyphs.get_view(glyph_key(font, glyph)) is .Some(cached) { return draw_of(cached.to_owned()) }
+    draw_unbuilt(fonts, font)
+}
+
+pub fn vector_glyph_build(mut store: GlyphStore, fonts: FontStore, font: u16, glyph: u32) -> VectorGlyph needs { TextLib } {
+    let key = glyph_key(font, glyph)
+    if store.glyphs.get_view(key) is .Some(cached) { return cached.to_owned() }
+
+    let start = store.curves.len()
+    let vector = if outline_curves(mut store, fonts.fonts[font.to_u64()], glyph) { vector_from_curves(mut store, start) } else { VectorGlyph {} }
+    store.glyphs.insert(key, vector)
+    vector
+}
+
+/// vector_glyph for the outline of a glyph stroked `width` em wide, centred on it.
+pub fn stroke_glyph(store: GlyphStore, fonts: FontStore, font: u16, glyph: u32, width: f32) -> GlyphDraw {
+    let key = StrokeKey { font: font.to_u32(), glyph, width: std.f32.to_bits(width) }
+    if store.strokes.get_view(key) is .Some(cached) { return draw_of(cached.to_owned()) }
+    draw_unbuilt(fonts, font)
+}
+
+pub fn stroke_glyph_build(mut store: GlyphStore, fonts: FontStore, font: u16, glyph: u32, width: f32) -> VectorGlyph needs { TextLib } {
+    let start = store.curves.len()
+    let vector = VectorGlyph {}
+    if outline_curves(mut store, fonts.fonts[font.to_u64()], glyph) {
+        store.curves.truncate(start)
+        std.mem.swap(mut store.outline, mut store.built)
+        store.built.clear()
+        let outline = std.mem.take(mut store.outline)
+        stroke_curves(mut store, outline, width / 2.0)
+        store.outline = move outline
+        vector = vector_from_curves(mut store, start)
+    }
+    store.strokes.insert(StrokeKey { font: font.to_u32(), glyph, width: std.f32.to_bits(width) }, vector)
+    vector
+}
+
+@inline
+priv fn plus(a: Point, b: Point) -> Point { Point { x: a.x + b.x, y: a.y + b.y } }
+@inline
+priv fn minus(a: Point, b: Point) -> Point { Point { x: a.x - b.x, y: a.y - b.y } }
+@inline
+priv fn times(a: Point, by: f32) -> Point { Point { x: a.x * by, y: a.y * by } }
+@inline
+priv fn over(a: Point, by: f32) -> Point { Point { x: a.x / by, y: a.y / by } }
+@inline
+priv fn dot(a: Point, b: Point) -> f32 { a.x * b.x + a.y * b.y }
+@inline
+priv fn cross(a: Point, b: Point) -> f32 { a.x * b.y - b.x * a.y }
+@inline
+priv fn mix(a: Point, b: Point, t: f32) -> Point { plus(times(a, 1.0 - t), times(b, t)) }
+
+/// A direction, zero for no length.
+@inline
+priv fn normalize(a: Point) -> Point {
+    let length = std.f32.sqrt(dot(a, a))
+    if length == 0.0 { Point {} } else { over(a, length) }
+}
+
+@inline
+priv fn curve_normal(tangent: Point) -> Point { Point { x: -tangent.y, y: tangent.x } }
+
+@inline
+priv fn quad_at(p1: Point, p2: Point, p3: Point, t: f32) -> Point {
+    let u = 1.0 - t
+    plus(plus(times(p1, u * u), times(p2, 2.0 * t * u)), times(p3, t * t))
+}
+
+/// Sine of the turn under which there is no corner to fill.
+priv const SMOOTH_JOIN: f32 = 1e-3
+priv const MITER_LIMIT: f32 = 4.0
+/// The most a part of a curve turns, whose offsets are quadratics too.
+priv const MAX_TURN: f32 = 0.5235988
+
+/// Adds the stroke of a glyph's curves as closed pieces that all wind the same way, so that where they
+/// overlap they are filled once: one for each part of a curve and one for each join.
+priv fn stroke_curves(mut store: GlyphStore, outline: [Curve], reach: f32) {
+    let contour_start: u64 = 0
+    for i in 0..outline.len() {
+        let curve = outline[i]
+        let start_tangent = normalize(minus(curve.p2, curve.p1))
+        let end_tangent = normalize(minus(curve.p3, curve.p2))
+        let turn = std.f32.acos(std.f32.clamp(dot(start_tangent, end_tangent), -1.0, 1.0))
+        let part_count = std.num.max(std.f32.ceil(turn / MAX_TURN).to_i64(), 1)
+        for part in 0..part_count {
+            let from = part.to_f32() / part_count.to_f32()
+            let to = (part + 1).to_f32() / part_count.to_f32()
+            stroke_part(mut store, curve, from, to, reach)
+        }
+
+        let next = i + 1
+        if next == outline.len() || outline[next].p1 != curve.p3 {
+            next = contour_start
+            contour_start = i + 1
+        }
+        let next_tangent = normalize(minus(outline[next].p2, outline[next].p1))
+        let turned = cross(end_tangent, next_tangent)
+        let facing = dot(end_tangent, next_tangent)
+        if std.f32.abs(turned) < SMOOTH_JOIN && facing > 0.0 { continue }
+
+        // The corner is filled on its outer side, right of a left turn.
+        let side = if turned > 0.0 { -reach } else { reach }
+        let corner = curve.p3
+        let before = plus(corner, times(curve_normal(end_tangent), side))
+        let after = plus(corner, times(curve_normal(next_tangent), side))
+        let miter = 1.0 / std.f32.sqrt(most((1.0 + facing) / 2.0, 1e-6))
+        if miter > MITER_LIMIT {
+            stroke_polygon(mut store, [corner, before, after])
+            continue
+        }
+
+        let middle = minus(over(plus(before, after), 2.0), corner)
+        let tip = plus(corner, times(times(middle, miter), miter))
+        stroke_polygon(mut store, [corner, before, tip, after])
+    }
+}
+
+/// A point of a curve and the normal there.
+priv fn curve_at(curve: Curve, t: f32) -> (Point, Point) {
+    let tangent = mix(minus(curve.p2, curve.p1), minus(curve.p3, curve.p2), t)
+    (quad_at(curve.p1, curve.p2, curve.p3, t), curve_normal(normalize(tangent)))
+}
+
+/// Adds the stroke of a curve between two of its parameters.
+priv fn stroke_part(mut store: GlyphStore, curve: Curve, from: f32, to: f32, reach: f32) {
+    let (start, start_normal) = curve_at(curve, from)
+    let (end, end_normal) = curve_at(curve, to)
+    let control = plus(start, times(mix(minus(curve.p2, curve.p1), minus(curve.p3, curve.p2), from), to - from))
+    // The offset of the control point is where the tangents of the offset ends meet.
+    let between = over(plus(start_normal, end_normal), 2.0)
+    let control_offset = over(times(between, reach), most(dot(between, between), 1e-6))
+
+    let left_start = plus(start, times(start_normal, reach))
+    let left_end = plus(end, times(end_normal, reach))
+    let left_control = plus(control, control_offset)
+    let right_start = minus(start, times(start_normal, reach))
+    let right_end = minus(end, times(end_normal, reach))
+    let right_control = minus(control, control_offset)
+
+    let along = minus(end, start)
+    let left_turned = dot(minus(left_end, left_start), along) <= 0.0
+    let right_turned = dot(minus(right_end, right_start), along) <= 0.0
+    if !left_turned && !right_turned {
+        curve_add(mut store, right_start, right_control, right_end)
+        curve_add(mut store, right_end, left_end, left_end)
+        curve_add(mut store, left_end, left_control, left_start)
+        curve_add(mut store, left_start, right_start, right_start)
+        contour_end(mut store, right_start)
+        return
+    }
+
+    // Where the curve bends tighter than the stroke reaches, that side's ends cross: it is two
+    // triangles, before the crossing and after.
+    let turned_start = left_start
+    let turned_end = left_end
+    if left_turned {
+        curve_add(mut store, start, right_start, right_start)
+        curve_add(mut store, right_start, right_control, right_end)
+        curve_add(mut store, right_end, end, end)
+        curve_add(mut store, end, control, start)
+    } else {
+        turned_start = right_start
+        turned_end = right_end
+        curve_add(mut store, start, control, end)
+        curve_add(mut store, end, left_end, left_end)
+        curve_add(mut store, left_end, left_control, left_start)
+        curve_add(mut store, left_start, start, start)
+    }
+    contour_end(mut store, start)
+
+    let start_ray = minus(turned_start, start)
+    let end_ray = minus(turned_end, end)
+    let parallel = cross(start_ray, end_ray)
+    if std.f32.abs(parallel) < 1e-9 { return }
+
+    let crossing = plus(start, over(times(start_ray, cross(along, end_ray)), parallel))
+    stroke_polygon(mut store, [start, end, crossing])
+    stroke_polygon(mut store, [crossing, turned_start, turned_end])
+}
+
+/// Adds a closed polygon counterclockwise.
+priv fn stroke_polygon(mut store: GlyphStore, points: [Point]) {
+    let count = points.len()
+    let area: f32 = 0.0
+    for i in 0..count { area += cross(points[i], points[(i + 1) % count]) }
+
+    if area < 0.0 {
+        for i in 0..count {
+            let next = points[(2 * count - 2 - i) % count]
+            curve_add(mut store, points[count - 1 - i], next, next)
+        }
+        contour_end(mut store, points[count - 1])
+        return
+    }
+    for i in 0..count {
+        let next = points[(i + 1) % count]
+        curve_add(mut store, points[i], next, next)
+    }
+    contour_end(mut store, points[0])
+}
+
+/// How far left and right a glyph's outline reaches between two heights, em, y up; none where it
+/// doesn't reach there.
+pub fn vector_span(store: GlyphStore, vector: VectorGlyph, bottom: f32, top: f32) -> Option<(f32, f32)> {
+    let steps: u64 = 8
+    let left = std.f32.MAX
+    let right = -std.f32.MAX
+    if vector.bbox[1] >= top || vector.bbox[3] <= bottom { return .None }
+
+    let base = vector.base.to_u64()
+    for band in 0..store.bands[base].to_u64() {
+        let first = store.bands[base + 2 + 2 * band].to_u64()
+        let count = store.bands[base + 3 + 2 * band].to_u64()
+        for at in store.bands[first..first + count] {
+            let a = store.curves[at.to_u64()]
+            let b = store.curves[at.to_u64() + 1]
+            let p1 = Point { x: a[0], y: a[1] }
+            let p2 = Point { x: a[2], y: a[3] }
+            let p3 = Point { x: b[0], y: b[1] }
+            if max3(p1.y, p2.y, p3.y) <= bottom || min3(p1.y, p2.y, p3.y) >= top { continue }
+
+            let from = p1
+            for step in 1..=steps {
+                let to = quad_at(p1, p2, p3, step.to_f32() / steps.to_f32())
+                if most(from.y, to.y) > bottom && least(from.y, to.y) < top {
+                    for end in [bottom, top] {
+                        if (from.y - end) * (to.y - end) >= 0.0 { continue }
+                        let x = from.x + (to.x - from.x) * (end - from.y) / (to.y - from.y)
+                        left = least(left, x)
+                        right = most(right, x)
+                    }
+                    for point in [from, to] {
+                        if point.y <= bottom || point.y >= top { continue }
+                        left = least(left, point.x)
+                        right = most(right, point.x)
+                    }
+                }
+                from = to
+            }
+        }
+    }
+    if left > right { .None } else { .Some((left, right)) }
+}
+
+/// std.f32.min and max look for NaN first, which no outline has.
+@inline
+priv fn least(a: f32, b: f32) -> f32 { if b < a { b } else { a } }
+@inline
+priv fn most(a: f32, b: f32) -> f32 { if b > a { b } else { a } }
+@inline
+priv fn min3(a: f32, b: f32, c: f32) -> f32 { least(least(a, b), c) }
+@inline
+priv fn max3(a: f32, b: f32, c: f32) -> f32 { most(most(a, b), c) }
+
+/// Adds a glyph's outline, in em; false without one.
+priv fn outline_curves(mut store: GlyphStore, font: Font, glyph: u32) -> bool needs { TextLib } {
+    store.built.clear()
+    if font.face == 0 { return false }
+
+    let count = TextLib.outline(font.face, glyph)
+    if count == 0 { return false }
+
+    store.segments.truncate(std.num.min(store.segments.len(), count))
+    if store.segments.len() < count {
+        store.segments.reserve(count - store.segments.len())
+        while store.segments.len() < count { store.segments.push(Segment {}) }
+    }
+    TextLib.outline_read(font.face, mut store.segments)
+
+    // FreeType closes every contour with an explicit segment back to its start.
+    let scale = font.em_per_unit
+    let start: Option<Point> = .None
+    let pen = Point {}
+    let curves_start = store.curves.len()
+    for i in 0..count {
+        let segment = store.segments[i]
+        let a = times(segment.a, scale)
+        if segment.kind == 0 {
+            if start is .Some(from) { contour_close(mut store, pen, from) }
+            start = .Some(a)
+            pen = a
+        } else if segment.kind == 1 {
+            curve_add(mut store, pen, a, a)
+            pen = a
+        } else if segment.kind == 2 {
+            let b = times(segment.b, scale)
+            curve_add(mut store, pen, a, b)
+            pen = b
+        } else {
+            let c = times(segment.c, scale)
+            cubic_to_quads(mut store, pen, a, times(segment.b, scale), c)
+            pen = c
+        }
+    }
+    if start is .Some(from) { contour_close(mut store, pen, from) }
+
+    if store.built.len() == 0 {
+        store.curves.truncate(curves_start)
+        return false
+    }
+    true
+}
+
+priv fn contour_close(mut store: GlyphStore, pen: Point, start: Point) {
+    if pen != start { curve_add(mut store, pen, start, start) }
+    contour_end(mut store, start)
+}
+
+@inline
+priv fn contour_end(mut store: GlyphStore, start: Point) { store.curves.push([start.x, start.y, 0.0, 0.0]) }
+
+/// The glyph of the curves added since curves_start, with its bands.
+priv fn vector_from_curves(mut store: GlyphStore, curves_start: u64) -> VectorGlyph {
+    let lo = Point { x: std.f32.MAX, y: std.f32.MAX }
+    let hi = Point { x: -std.f32.MAX, y: -std.f32.MAX }
+    for curve in store.built {
+        lo = Point { x: least(lo.x, min3(curve.p1.x, curve.p2.x, curve.p3.x)), y: least(lo.y, min3(curve.p1.y, curve.p2.y, curve.p3.y)) }
+        hi = Point { x: most(hi.x, max3(curve.p1.x, curve.p2.x, curve.p3.x)), y: most(hi.y, max3(curve.p1.y, curve.p2.y, curve.p3.y)) }
+    }
+    if hi.x - lo.x < 1e-6 || hi.y - lo.y < 1e-6 {
+        store.curves.truncate(curves_start)
+        return VectorGlyph {}
+    }
+
+    // More bands, fewer curves per pixel: one band per ~2 curves, up to MAX_BANDS per axis.
+    let band_count = std.num.clamp(store.built.len() / 2, 1, MAX_BANDS)
+    let base = store.bands.len()
+    // The header's second word is unused; it keeps the bands' offsets the shader reads.
+    store.bands.push(band_count.to_u32())
+    store.bands.push(0)
+    for _ in 0..4 * band_count { store.bands.push(0) }
+
+    // Horizontal bands (split along y, rays along +x), then vertical ones.
+    store.reaches.clear()
+    for curve in store.built { reach_add(mut store.reaches, curve.at, curve.p1.y, curve.p2.y, curve.p3.y, max3(curve.p1.x, curve.p2.x, curve.p3.x)) }
+    bands_add(mut store, base + 2, band_count, lo.y, hi.y)
+    store.reaches.clear()
+    for curve in store.built { reach_add(mut store.reaches, curve.at, curve.p1.x, curve.p2.x, curve.p3.x, max3(curve.p1.y, curve.p2.y, curve.p3.y)) }
+    bands_add(mut store, base + 2 + 2 * band_count, band_count, lo.x, hi.x)
+    VectorGlyph { base: base.to_u32(), bbox: [lo.x, lo.y, hi.x, hi.y] }
+}
+
+/// A straight line parallel to the ray never crosses it.
+@inline
+priv fn reach_add(mut reaches: Vec<CurveReach>, at: u32, a: f32, b: f32, c: f32, end: f32) {
+    if a == b && b == c { return }
+    reaches.push(CurveReach { at, lo: min3(a, b, c), hi: max3(a, b, c), end })
+}
+
+/// Adds the bands of an axis, with their headers from headers on.
+priv fn bands_add(mut store: GlyphStore, headers: u64, band_count: u64, lo: f32, hi: f32) {
+    // Descending along the ray, so the shader stops at the first curve behind the pixel.
+    store.reaches.sort_by { a, b => if a.end > b.end { .Less } else if a.end < b.end { .Greater } else { .Equal } }
+
+    while store.found.len() < store.reaches.len() + 1 { store.found.push(0) }
+
+    let band_size = (hi - lo) / band_count.to_f32()
+    for band in 0..band_count {
+        let start = lo + band.to_f32() * band_size - BAND_EPSILON
+        let end = start + band_size + 2.0 * BAND_EPSILON
+        let first = store.bands.len()
+        // Written always and kept when it counts: which curves reach a band is nothing to predict.
+        let count: u64 = 0
+        for reach in store.reaches {
+            store.found[count] = reach.at
+            count += if reach.hi >= start && reach.lo <= end { 1 } else { 0 }
+        }
+        for i in 0..count { store.bands.push(store.found[i]) }
+        store.bands[headers + 2 * band] = first.to_u32()
+        store.bands[headers + 2 * band + 1] = (store.bands.len() - first).to_u32()
+    }
+}
+
+/// Adds a curve to the glyph being built.
+priv fn curve_add(mut store: GlyphStore, p1: Point, p2: Point, p3: Point) {
+    if p1 == p3 && p2 == p3 { return }
+
+    // A control point on an end point is a straight line. With the control point halfway its derivative
+    // never vanishes, which the shader's edge slope needs.
+    let control = if p2 == p1 || p2 == p3 { times(plus(p1, p3), 0.5) } else { p2 }
+    let at = store.curves.len().to_u32()
+    store.curves.push([p1.x, p1.y, control.x, control.y])
+    store.built.push(Curve { at, p1, p2: control, p3 })
+}
+
+/// CFF outlines are cubic: split into n pieces (error bound ~ √3/36 |P3 − 3P2 + 3P1 − P0| / n³), each
+/// replaced by the quadratic through its end points and mid tangent.
+priv fn cubic_to_quads(mut store: GlyphStore, p0: Point, p1: Point, p2: Point, p3: Point) {
+    let third = minus(plus(minus(p3, times(p2, 3.0)), times(p1, 3.0)), p0)
+    let error = std.f32.sqrt(third.x * third.x + third.y * third.y) * SQRT_3_36
+    let pieces = std.num.clamp(std.f32.ceil(std.f32.cbrt(error / CUBIC_TOLERANCE)).to_i64(), 1, MAX_CUBIC_SPLIT)
+
+    let prev = p0
+    for i in 1..=pieces {
+        let t0 = (i - 1).to_f32() / pieces.to_f32()
+        let t1 = i.to_f32() / pieces.to_f32()
+        let end = if i == pieces { p3 } else { cubic_at(p0, p1, p2, p3, t1) }
+
+        // Control point of the piece's quadratic: (3 (c1 + c2) − a − b) / 4 of its sub-cubic.
+        let tangent_scale = (t1 - t0) / 3.0
+        let c1 = plus(prev, times(cubic_tangent(p0, p1, p2, p3, t0), tangent_scale))
+        let c2 = minus(end, times(cubic_tangent(p0, p1, p2, p3, t1), tangent_scale))
+        let control = over(minus(minus(times(plus(c1, c2), 3.0), prev), end), 4.0)
+        curve_add(mut store, prev, control, end)
+        prev = end
+    }
+}
+
+priv fn cubic_at(p0: Point, p1: Point, p2: Point, p3: Point, t: f32) -> Point {
+    let u = 1.0 - t
+    plus(plus(plus(times(p0, u * u * u), times(p1, 3.0 * u * u * t)), times(p2, 3.0 * u * t * t)), times(p3, t * t * t))
+}
+
+priv fn cubic_tangent(p0: Point, p1: Point, p2: Point, p3: Point, t: f32) -> Point {
+    let u = 1.0 - t
+    times(plus(plus(times(minus(p1, p0), u * u), times(minus(p2, p1), 2.0 * u * t)), times(minus(p3, p2), t * t)), 3.0)
+}
+
+/// A glyph's outline as FreeType's rasteriser takes it, in font units, y up.
+pub struct Outline {
+    /// x and y of each point.
+    pub points: Vec<i32> = []
+    pub tags: Vec<u8> = []
+    /// The last point of each contour.
+    pub contours: Vec<u16> = []
+}
+
+/// Reads a glyph's outline into out; false for a blank one.
+pub fn glyph_outline(fonts: FontStore, font: u16, glyph: u32, mut out: Outline) -> bool needs { TextLib } {
+    let face = fonts.fonts[font.to_u64()].face
+    if face == 0 { return false }
+
+    let counts = TextLib.points(face, glyph)
+    if counts == 0 { return false }
+
+    out.points.truncate(0)
+    for _ in 0..2 * (counts & 0xFFFF_FFFF) { out.points.push(0) }
+    out.tags.resize_u8(counts & 0xFFFF_FFFF, 0)
+    out.contours.truncate(0)
+    for _ in 0..counts >> 32 { out.contours.push(0) }
+    TextLib.points_read(face, mut out.points, mut out.tags, mut out.contours)
+    true
+}
+
+/// Pixels a glyph covers, y down from its baseline.
+@derive(Copy, Eq, Show)
+pub struct CellBox {
+    pub x0: i32 = 0
+    pub y0: i32 = 0
+    pub x1: i32 = 0
+    pub y1: i32 = 0
+}
+
+/// Pixel box covering the outline at `scale` px per font unit, with a margin for antialiasing.
+pub fn outline_box(outline: Outline, scale: f32, shift_x: f32) -> CellBox {
+    let lo = Point { x: std.f32.MAX, y: std.f32.MAX }
+    let hi = Point { x: -std.f32.MAX, y: -std.f32.MAX }
+    for i in 0..outline.points.len() / 2 {
+        let x = outline.points[2 * i].to_f32()
+        let y = outline.points[2 * i + 1].to_f32()
+        lo = Point { x: least(lo.x, x), y: least(lo.y, y) }
+        hi = Point { x: most(hi.x, x), y: most(hi.y, y) }
+    }
+    CellBox {
+        x0: std.f32.floor(lo.x * scale + shift_x).to_i32() - 1,
+        x1: std.f32.ceil(hi.x * scale + shift_x).to_i32() + 2,
+        y0: std.f32.floor(-hi.y * scale).to_i32() - 1,
+        y1: std.f32.ceil(-lo.y * scale).to_i32() + 1,
+    }
+}
+
+/// Rasterises the glyph glyph_outline read last into a w*h cell of `pixels`, `pitch` wide, from the
+/// place `at` on: `cell` is x0, y0 (from the pen, y down), w and h.
+pub fn raster_outline(fonts: FontStore, font: u16, scale: f32, shift_x: f32, cell: [i32; 4], at: u64, pitch: u32, mut pixels: Vec<u8>) needs { TextLib } {
+    TextLib.raster(fonts.library, fonts.fonts[font.to_u64()].face, scale, shift_x, cell, at, pitch, mut pixels)
+}

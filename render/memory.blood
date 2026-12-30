@@ -1,0 +1,218 @@
+namespace render
+
+// What the renderer holds, for the performance panel. Sizes are of what was allocated, not of what's in use, unless
+// their name says so. Frames no longer have an arena, nor gradients a texture: those lines are gone.
+
+@derive(Eq)
+pub struct MemLine {
+    pub area: str
+    pub name: str
+    pub bytes: u64
+    pub count: u64
+}
+
+/// The lines of memory_report as they're found, and the textures counted so far.
+priv struct MemReport {
+    lines: Vec<MemLine> = []
+    seen: Set<u32> = Set.new()
+}
+
+priv fn MemReport.add(mut report: MemReport, area: str, name: str, bytes: u64, count: u64) {
+    report.lines.push(MemLine { area: area.clone(), name: name.clone(), bytes, count })
+}
+
+/// A texture's bytes, the first time it's asked for.
+priv fn MemReport.texture(mut report: MemReport, r: gfx.Renderer, texture: u32) -> u64 { if report.seen.insert(texture) { texture_bytes(r, texture) } else { 0 } }
+
+priv fn MemReport.shelf(mut report: MemReport, r: gfx.Renderer, name: str, shelf: ShelfPages) {
+    let bytes: u64 = 0
+    for page in shelf.pages { bytes += report.texture(r, page.texture) }
+    report.add("gpu", name, bytes, shelf.pages.len())
+}
+
+priv fn texture_bytes(r: gfx.Renderer, texture: u32) -> u64 {
+    let size = gfx.texture_size(r, texture)
+    if size[0] == 0 { return 0 }
+    let pixel: u64 = if r.textures[texture.to_u64()].format == .R8 { 1 } else { 4 }
+    size[0] * size[1] * pixel
+}
+
+/// `target` is what the canvas draws into, and device_bytes what the GPU says it allocated (prof.gpu_allocated).
+pub fn memory_report(c: Canvas, target: u32, device_bytes: u64) -> Vec<MemLine> {
+    let report = MemReport {}
+    gpu_report(mut report, c, target)
+    let total: u64 = 0
+    for line in report.lines { total += line.bytes }
+    report.add("gpu", "total we allocated", total, 0)
+    report.add("gpu", "metal device total", device_bytes, 0)
+
+    frames_report(mut report, c.frames)
+    renderer_report(mut report, c)
+    let MemReport { lines, .. } = move report
+    lines
+}
+
+priv fn gpu_report(mut report: MemReport, c: Canvas, target: u32) {
+    let r = c.p.gpu
+    let _ = report.seen.insert(0)
+    report.add("gpu", "render target", report.texture(r, target), 1)
+    report.add("gpu", "scene instances", c.cache.buffer.capacity, 1)
+    let stream = gfx.stream_buffer_bytes(r)
+    report.add("gpu", "pass instances", stream.instances, 1)
+    report.add("gpu", "curve storage", c.p.curves_sent.storage.capacity + c.p.bands_sent.storage.capacity, 2)
+    report.add("gpu", "upload buffers", stream.uploads, 1)
+
+    let live_count: u64 = 0
+    for entry in c.lives.entries { if entry.screen.is_some() { live_count += 1 } }
+    let bake_bytes: u64 = 0
+    let bake_count: u64 = 0
+    for bake in c.p.bakes.list {
+        bake_bytes += bake.bytes
+        bake_count += bake.blurs.len()
+        for blur in bake.blurs { let _ = report.seen.insert(blur.texture) }
+        for texture in [bake.base.texture, bake.shadows.texture] {
+            if texture == 0 { continue }
+            bake_count += 1
+            let _ = report.seen.insert(texture)
+        }
+    }
+    report.add("gpu", "live screen instances", c.lives.bytes - bake_bytes, live_count)
+    report.add("gpu", "baked blurs", bake_bytes, bake_count)
+    report.add("gpu", "bake target", report.texture(r, c.p.bakes.target), 1)
+
+    report.shelf(r, "glyph atlas", c.p.atlas.shelf)
+    report.shelf(r, "color glyph atlas", c.p.colors.shelf)
+    report.shelf(r, "svg atlas", c.p.svgs.shelf)
+    for tier in [BASE, DETAIL] {
+        let pages = c.previews.tiers[tier].pages
+        let bytes: u64 = 0
+        for page in pages { bytes += report.texture(r, page.texture) }
+        report.add("gpu", if tier == BASE { "frame previews base" } else { "frame previews detail" }, bytes, pages.len())
+    }
+    report.add("gpu", "preview instances", c.previews.buffer.capacity, 1)
+
+    let svg_bytes: u64 = 0
+    let svg_count: u64 = 0
+    for raster in c.p.svgs.entries.values() {
+        if raster.page.is_some() || report.seen.contains(raster.texture) { continue }
+        svg_bytes += report.texture(r, raster.texture)
+        svg_count += 1
+    }
+    report.add("gpu", "svg textures", svg_bytes, svg_count)
+
+    let image_bytes: u64 = 0
+    let image_count: u64 = 0
+    for image in c.p.images.cache.list {
+        if report.seen.contains(image.texture) { continue }
+        image_bytes += report.texture(r, image.texture) * 4 / 3
+        image_count += 1
+    }
+    report.add("gpu", "images with mips", image_bytes, image_count)
+
+    let other_bytes: u64 = 0
+    let other_count: u64 = 0
+    for handle in 0..r.textures.len() {
+        if r.textures[handle].texture == 0 || report.seen.contains(handle.to_u32()) { continue }
+        other_bytes += texture_bytes(r, handle.to_u32())
+        other_count += 1
+    }
+    report.add("gpu", "other textures", other_bytes, other_count)
+}
+
+@inline
+priv fn vec_bytes<T>(v: Vec<T>) -> u64 { v.cap() * std.mem.size_of<T>() }
+
+/// What a string takes besides its own 24 bytes: up to 23 fit in them.
+@inline
+priv fn str_bytes(s: str) -> u64 { if s.len() > 23 { s.len() } else { 0 } }
+
+priv fn frames_report(mut report: MemReport, frames: [Frame]) {
+    let nodes: [u64; 2] = [0, 0]
+    let glyphs: [u64; 2] = [0, 0]
+    let texts: [u64; 2] = [0, 0]
+    let stubs: u64 = 0
+    let lazy: u64 = 0
+    let nodes_cap: u64 = 0
+    let glyphs_cap: u64 = 0
+    let strings: u64 = 0
+    let lines: u64 = 0
+    let decorations: u64 = 0
+    let spans: u64 = 0
+    let fills: u64 = 0
+    let shadows: u64 = 0
+    let transforms: u64 = 0
+    let paint: u64 = 0
+    let grid: u64 = 0
+    for frame in frames {
+        if frame.stub { stubs += 1 } else if frame.lazy { lazy += 1 }
+
+        nodes[0] += frame.nodes.len()
+        nodes_cap += vec_bytes(frame.nodes)
+        texts[0] += frame.texts.len()
+        texts[1] += vec_bytes(frame.texts)
+        glyphs[0] += frame.laid.glyphs.len()
+        glyphs_cap += vec_bytes(frame.laid.glyphs)
+        lines += vec_bytes(frame.laid.lines)
+        decorations += vec_bytes(frame.laid.decorations)
+
+        strings += str_bytes(frame.name)
+        for node in frame.nodes { strings += str_bytes(node.id) + str_bytes(node.name) + str_bytes(node.video) }
+        shadows += vec_bytes(frame.shadows) + vec_bytes(frame.corners) + vec_bytes(frame.percents)
+        for block in frame.texts {
+            strings += str_bytes(block.info.text) + str_bytes(block.info.source) + str_bytes(block.info.family)
+            spans += vec_bytes(block.info.spans) + vec_bytes(block.info.boxes)
+            shadows += vec_bytes(block.info.shadows)
+        }
+
+        fills += vec_bytes(frame.fills)
+        for fill in frame.fills { fills += vec_bytes(fill.gradient.stops) }
+        transforms += vec_bytes(frame.transforms)
+        paint += vec_bytes(frame.paint) + vec_bytes(frame.paint_pos) + vec_bytes(frame.warps)
+
+        grid += vec_bytes(frame.tracks) + vec_bytes(frame.grid) + vec_bytes(frame.grids) + vec_bytes(frame.effects)
+        for info in frame.grids { grid += vec_bytes(info.dropped_columns) + vec_bytes(info.dropped_rows) }
+        for effect in frame.effects {
+            grid += vec_bytes(effect.filters) + vec_bytes(effect.backdrop)
+            if effect.clip is .Some(clip) { grid += vec_bytes(clip.points) }
+        }
+    }
+    nodes[1] = nodes[0] * std.mem.size_of<Node>()
+    glyphs[1] = glyphs[0] * std.mem.size_of<text.Glyph>()
+
+    report.add("frames", "stub frames", 0, stubs)
+    report.add("frames", "lazy frames in full", 0, lazy)
+    report.add("frames", "other frames in full", 0, frames.len() - stubs - lazy)
+    report.add("frames", "nodes (cap)", nodes_cap, nodes[0])
+    report.add("frames", "nodes (len)", nodes[1], nodes[0])
+    report.add("frames", "texts", texts[1], texts[0])
+    report.add("frames", "strings", strings, frames.len())
+    report.add("frames", "glyphs (cap)", glyphs_cap, 0)
+    report.add("frames", "glyphs (len)", glyphs[1], glyphs[0])
+    report.add("frames", "lines", lines, 0)
+    report.add("frames", "decos", decorations, 0)
+    report.add("frames", "spans", spans, 0)
+    report.add("frames", "fills", fills, 0)
+    report.add("frames", "shadows", shadows, 0)
+    report.add("frames", "transforms", transforms, 0)
+    report.add("frames", "paint order", paint, 0)
+    report.add("frames", "grid", grid, 0)
+    let live = nodes_cap + texts[1] + strings + glyphs_cap + lines + decorations + spans + fills + shadows + transforms + paint + grid
+    report.add("frames", "arrays live (cap)", live, frames.len())
+}
+
+priv fn renderer_report(mut report: MemReport, c: Canvas) {
+    report.add("renderer", "batch instances", vec_bytes(c.p.batch.instances), c.p.batch.instances.len())
+    report.add("renderer", "cached scene instances", vec_bytes(c.cache.batch.instances), c.cache.batch.instances.len())
+    report.add("renderer", "upload staging", c.p.gpu.staging.len(), 0)
+    report.add("renderer", "glyph curves + bands", vec_bytes(c.p.glyphs.curves) + vec_bytes(c.p.glyphs.bands), text.vector_glyph_count(c.p.glyphs))
+
+    let mirrors: u64 = 0
+    for page in c.p.atlas.shelf.pages { mirrors += page.data.len() }
+    for page in c.p.colors.shelf.pages { mirrors += page.data.len() }
+    for page in c.p.svgs.shelf.pages { mirrors += page.data.len() }
+    report.add("renderer", "atlas cpu mirrors", mirrors, 0)
+
+    report.add("renderer", "shaped glyph pool", vec_bytes(c.p.text.shaper.pool), text.shaped_count(c.p.text.shaper))
+    let ids = c.node_ids.capacity() * (std.mem.size_of<str>() + std.mem.size_of<NodeRef>())
+    report.add("renderer", "node ids", ids, c.node_ids.len())
+}

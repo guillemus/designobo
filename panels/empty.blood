@@ -1,0 +1,85 @@
+namespace panels
+
+// What a page without frames shows: a prompt to give an agent, so it draws here.
+
+const EMPTY_W: f32 = 440.0
+const EMPTY_MIN_W: f32 = 300.0
+const EMPTY_MIN_H: f32 = 380.0
+const EMPTY_PAD: f32 = 20.0
+const EMPTY_COPIED_S: f64 = 1.6
+
+const EMPTY_TITLE: kit.Text = kit.Text { variant: .Emphasis, weight: .Semibold, size: 18.0 }
+const EMPTY_TEXT: kit.Text = kit.Text { variant: .Compact, tone: .Secondary }
+const PROMPT_TEXT: kit.Text = kit.Text { variant: .Label, tone: .Secondary }
+const EMPTY_HOW: str = "Copy this into Claude Code, Codex or any agent that can run commands, then say what you want."
+
+struct EmptyCanvas {
+    shown: bool = false
+    prompt: str = ""
+    /// The agents can't use Designobo yet.
+    set_up: bool = false
+    copied_at: f64 = 0.0
+    /// The button says so.
+    copied: bool = false
+}
+
+fn empty_tick(mut e: EmptyCanvas, mut a: core.App) needs { core.Host, std.sys.Process } {
+    e.shown = a.frames.len() == 0 && a.tool == .Move
+    if !e.shown { return }
+    let paths = library.setup_paths(a.config)
+    let installed = library.file_there(paths.skill_file)
+    e.set_up = !installed
+    e.prompt = agent_prompt(library.setup_command(), a.project.id, a.page, installed && library.setup_bundled(paths.exe))
+    let age = a.clock.time - e.copied_at
+    e.copied = e.copied_at > 0.0 && age < EMPTY_COPIED_S
+    if e.copied { core.wake_in(mut a, EMPTY_COPIED_S - age + 0.01) }
+}
+
+/// What to tell an agent. skill: it has the skill, with what the app can do.
+fn agent_prompt(command: str, project: i64, page: i64, skill: bool) -> str {
+    let place = "project $project, page $page"
+    if skill { return "Use the designobo skill to design in Designobo $place. If you don't have that skill, run `$command help` first. Design this: " }
+    "Run `$command help` to learn the Designobo command line, and use that command for everything. Then design in Designobo $place. Design this: "
+}
+
+fn empty_canvas<M: Host + kit.Host + std.Clone + std.Storable>(e: EmptyCanvas, a: core.App, mut v: ui.View<M>) {
+    let canvas = core.canvas_rect(a)
+    let w = EMPTY_W.min(canvas.w - 32.0)
+    if !e.shown || w < EMPTY_MIN_W || canvas.h < EMPTY_MIN_H { return }
+
+    let inner = w - EMPTY_PAD * 2.0
+    let how_h = kit.text_height(mut v, EMPTY_HOW, inner, EMPTY_TEXT)
+    let prompt_h = kit.text_height(mut v, e.prompt, inner - 24.0, PROMPT_TEXT) + 20.0
+    let h = EMPTY_PAD * 2.0 + kit.text_line(EMPTY_TITLE) + 6.0 + how_h + 14.0 + prompt_h + 16.0 + core.ROW_H
+    let at = ui.Rect.new(canvas.x + (canvas.w - w) / 2.0, canvas.y + (canvas.h - h) / 2.0, w, h)
+    let style = v.style(floating(a, theme.RADIUS_XL))
+    let quoted = v.style(ui.Style { radius: theme.RADIUS_MD, bg: .Some(kit.ink(theme.SURFACE_RAISED)) })
+    kit.at(mut v, "empty", at, ui.Box { style }) { mut v =>
+        v.col("card", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(EMPTY_PAD) }) { mut v =>
+            kit.label(mut v, "Start with your agent", EMPTY_TITLE)
+            v.spacer("gap", .Fill, .Fixed { pt: 6.0 })
+            kit.text(mut v, EMPTY_HOW, inner, EMPTY_TEXT)
+            v.spacer("gap2", .Fill, .Fixed { pt: 14.0 })
+            v.col("prompt", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(12.0, 10.0), style: quoted }) { mut v => kit.text(mut v, e.prompt, inner - 24.0, PROMPT_TEXT) }
+            v.spacer("gap3", .Fill, .Fixed { pt: 16.0 })
+            v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+                if e.set_up { empty_button(mut v, "Set up agents", .None, false, .SetUpAgents) }
+                empty_button(mut v, if e.copied { "Copied" } else { "Copy prompt" }, if e.copied { .Check } else { .Clipboard }, true, .CopyPrompt)
+            }
+        }
+    }
+}
+
+fn empty_button<M: Host + std.Clone + std.Storable>(mut v: ui.View<M>, text: str, icon: look.Icon, main: bool, move msg: Msg) {
+    let color = if main { theme.CANVAS } else { theme.INK }
+    let style = v.style(ui.Style {
+        radius: theme.RADIUS_MD
+        bg: .Some(kit.ink(if main { theme.INK } else { theme.SURFACE_RAISED }))
+        hover_bg: .Some(kit.ink(if main { theme.WHITE } else { theme.SURFACE_PRESSED }))
+    })
+    v.row(if main { "copy" } else { "set-up" }, ui.Box { w: .Hug, h: .Fixed { pt: core.ROW_H }, pad: ui.Insets.xy(12.0, 0.0), gap: 6.0, align: .Center, style }) { mut v =>
+        if icon != .None { kit.icon(mut v, icon, 14.0, color) }
+        kit.label(mut v, text, kit.Text { variant: .Compact, weight: .Semibold, color })
+    }
+    v.on_click(Host.from_panels<M>(move msg))
+}

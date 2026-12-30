@@ -1,0 +1,253 @@
+namespace anim
+
+// How the mark takes the pieces in, one way for each style.
+
+/// Draws the pieces on their way in; gives how much the goo swells the mark.
+priv fn pieces_absorbed(mut m: Motion, mut p: render.Painter, t: f32, style: Absorb, mut flights: [Flight; 64], when: Times, mark_half: f32, grown: f32, turns: f32) -> f32 needs { gfx.Metal, text.TextLib } {
+    match style {
+        .Goo => {
+            let reach = tune(mut m, "absorb.reach", 45.0)
+            return goo_pieces(mut m, mut p, mut flights, mark_half, grown, reach)
+        },
+        .Tuck => {
+            let tuck = tune(mut m, "absorb.tuck", 0.22)
+            tuck_pieces(mut m, mut p, t, flights, when.arrivals, mark_half, turns, tuck)
+        },
+        .Light => {
+            let lead = tune(mut m, "absorb.lead", 0.45)
+            light_pieces(mut m, mut p, t, flights, when, mark_half, turns, lead)
+        },
+        .Bead => {
+            let lead = tune(mut m, "absorb.lead", 0.4)
+            bead_pieces(mut m, mut p, t, flights, when.arrivals, mark_half, turns, lead)
+        },
+    }
+    0.0
+}
+
+/// Pieces near the mark melt toward it; draw_absorbing draws those over its tile.
+priv fn goo_pieces(mut m: Motion, mut p: render.Painter, mut flights: [Flight; 64], mark_half: f32, grown: f32, reach: f32) -> f32 needs { gfx.Metal, text.TextLib } {
+    let kick: f32 = 0.0
+    for i in 0..PIECES {
+        if !flights[i].visible { continue }
+
+        let half = times(piece_half(i), flights[i].scale)
+        let offset = minus(flights[i].position, m.page.home)
+        let gap = (offset[0].abs() - half[0]).max(offset[1].abs() - half[1]) - mark_half
+        let melt = (1.0 - smooth((gap + 8.0) / reach)) * clamp01(grown * 2.0)
+        flights[i].melt = melt
+        flights[i].position = plus(m.page.home, times(offset, 1.0 - 0.4 * melt))
+        kick += 0.048 * melt * (1.0 - melt)
+        if melt <= 0.0 { draw_flight(mut m, mut p, i, flights[i], flights[i].alpha) }
+    }
+    kick
+}
+
+/// Pieces slide under the mark.
+priv fn tuck_pieces(mut m: Motion, mut p: render.Painter, t: f32, flights: [Flight; 64], arrivals: [f32; 64], mark_half: f32, turns: f32, tuck: f32) needs { gfx.Metal, text.TextLib } {
+    for i in 0..PIECES { if flights[i].visible { draw_flight(mut m, mut p, i, flights[i], flights[i].alpha) } }
+
+    for i in 0..PIECES {
+        let since = t - arrivals[i]
+        if since < 0.0 || since >= tuck { continue }
+
+        let (at, inward) = contact(m.page, i, t, mark_half, turns)
+        let scale = end_scale(i, .Tuck, mark_half)
+        let half = times(piece_half(i), scale)
+        let tucked = since / tuck
+        let depth = (half[0].max(half[1]) + 4.0) * bezier(EASE_IN, tucked)
+        let flight = Flight { position: plus(at, times(inward, depth)), scale: scale * lerp(1.0, 0.7, tucked) }
+        draw_flight(mut m, mut p, i, flight, 1.0)
+    }
+}
+
+/// Pieces turn into lights with a trail.
+priv fn light_pieces(mut m: Motion, mut p: render.Painter, t: f32, flights: [Flight; 64], when: Times, rim: f32, turns: f32, lead: f32) needs { gfx.Metal, text.TextLib } {
+    let fading: f32 = 0.2
+    for i in 0..PIECES {
+        if !flights[i].visible { continue }
+
+        let flight = flights[i]
+        let lit = smooth((t - when.arrivals[i] + lead) / lead)
+        if lit < 1.0 {
+            let shrunk = Flight { scale: flight.scale * lerp(1.0, 0.5, lit), ..flight }
+            draw_flight(mut m, mut p, i, shrunk, flight.alpha * (1.0 - smooth(lit / 0.8)))
+        }
+        if lit > 0.0 { mote(mut m, mut p, i, t, flight.position, lit, when, rim, turns) }
+    }
+
+    for i in 0..PIECES {
+        let since = t - when.arrivals[i]
+        if since < 0.0 || since > fading { continue }
+
+        let (at, _) = contact(m.page, i, t, rim, turns)
+        mote(mut m, mut p, i, t, at, 1.0 - since / fading, when, rim, turns)
+    }
+}
+
+priv fn mote(mut m: Motion, mut p: render.Painter, i: u64, t: f32, position: [f32; 2], amount: f32, when: Times, rim: f32, turns: f32) {
+    let trail: u64 = 80
+    let start = when.starts[i]
+    let arrive = when.arrivals[i]
+    let tint = piece_tint(i)
+    let bite = piece_bite(i).sqrt()
+    let core = lerp(1.8, 3.6, bite)
+
+    for step in 1..=trail {
+        let then = t - step.to_f32() * 0.0018
+        if then <= start || then >= arrive { continue }
+
+        let at = flight_at(m.page, i, then, ease(then, start, arrive - start, FLIGHT), rim, turns)
+        let fall = 1.0 - step.to_f32() / (trail + 1).to_f32()
+        circle(mut m, mut p, at[0], at[1], core * lerp(0.15, 0.8, fall), fade(tint, 0.12 * amount * fall))
+    }
+
+    let size = lerp(10.0, 28.0, bite) * amount
+    glow(mut m, mut p, position[0], position[1], size, size, size * 0.7, fade(tint, 0.45 * amount * piece_glow(i)))
+    circle(mut m, mut p, position[0], position[1], core * amount, color_mix(tint, WHITE, 0.6))
+}
+
+/// Pieces turn into beads, which sink into the mark.
+priv fn bead_pieces(mut m: Motion, mut p: render.Painter, t: f32, flights: [Flight; 64], arrivals: [f32; 64], rim: f32, turns: f32, lead: f32) needs { gfx.Metal, text.TextLib } {
+    let sinking: f32 = 0.16
+    for i in 0..PIECES {
+        if !flights[i].visible { continue }
+
+        let flight = flights[i]
+        let beaded = smooth((t - arrivals[i] + lead) / lead)
+        if beaded < 1.0 {
+            let shrunk = Flight { scale: flight.scale * (1.0 - 0.85 * beaded), ..flight }
+            draw_flight(mut m, mut p, i, shrunk, flight.alpha * (1.0 - smooth((beaded - 0.2) / 0.5)))
+        }
+        if beaded > 0.0 { bead(mut m, mut p, i, flight.position, smooth(beaded / 0.7) * flight.alpha) }
+    }
+
+    for i in 0..PIECES {
+        let since = t - arrivals[i]
+        if since < 0.0 || since > sinking { continue }
+
+        let (at, inward) = contact(m.page, i, t, rim, turns)
+        let sunk = times(times(times(inward, bead_radius(i)), 2.5), bezier(EASE_IN, since / sinking))
+        bead(mut m, mut p, i, plus(at, sunk), 1.0)
+    }
+}
+
+priv fn bead_radius(i: u64) -> f32 { lerp(3.0, 7.5, piece_bite(i).sqrt()) }
+
+priv fn bead(mut m: Motion, mut p: render.Painter, i: u64, position: [f32; 2], amount: f32) {
+    if amount <= 0.0 { return }
+
+    let x = position[0]
+    let y = position[1]
+    let tint = piece_tint(i)
+    let r = bead_radius(i) * amount
+    glow(mut m, mut p, x, y, r * 3.0, r * 3.0, r * 1.8, fade(tint, 0.3 * amount * piece_glow(i)))
+    circle(mut m, mut p, x, y, r, tint)
+    circle(mut m, mut p, x - r * 0.3, y - r * 0.32, r * 0.38, fade(WHITE, 0.45))
+}
+
+/// The light of the hits inside the mark, and the rings of the big ones around it.
+priv fn impacts(mut m: Motion, mut p: render.Painter, t: f32, arrivals: [f32; 64], center: [f32; 2], half: [f32; 2], plan: Plan, light: f32) {
+    let light_time: f32 = 0.6
+    let box = around(center, half)
+    let short = half[0].min(half[1])
+
+    push_clip(mut m, box, tile_radius(half))
+    for i in 0..PIECES {
+        let since = t - arrivals[i]
+        if since < 0.0 || since > light_time { continue }
+
+        let done = since / light_time
+        let (dir, _) = flight_dir(m.page, i, t, 1.0, plan.turns)
+        let edge = (dir[0].abs() / half[0]).max(dir[1].abs() / half[1])
+        let bite = piece_bite(i).sqrt()
+        let size = short * lerp(0.6, 1.1, bite)
+        let alpha = light * smooth(since / 0.04) * (1.0 - done) * (1.0 - done) * lerp(0.12, 0.35, bite) * piece_glow(i)
+        glow(mut m, mut p, center[0] + dir[0] / edge, center[1] + dir[1] / edge, size, size, size * 0.5, fade(piece_tint(i), alpha))
+    }
+    pop_clip(mut m)
+
+    for i in 0..PIECES {
+        let since = t - arrivals[i]
+        if since < 0.0 || since > plan.gulp_time || piece_bite(i) < 0.6 { continue }
+
+        let done = since / plan.gulp_time
+        let eased = bezier(EASE_OUT, done)
+        let spread = RING_SPREAD * eased
+        let area = render.Rect { x: box.x - spread, y: box.y - spread, w: box.w + 2.0 * spread, h: box.h + 2.0 * spread }
+        let round = corner(m.page, short + spread, eased)
+        stroke(mut m, mut p, area, round, 1.2, fade(piece_tint(i), 0.4 * (1.0 - done) * piece_glow(i)))
+    }
+}
+
+/// The mark swallows a piece: a bump that sinks from its edge.
+priv fn draw_gulp(mut m: Motion, mut p: render.Painter, i: u64, gulped: f32, shown: f32, turns: f32) {
+    let offset = squashed_offset(m.page, m.page.spots[i])
+    let angle = std.f32.atan2(offset[1], offset[0]) + turns * std.f32.TAU
+    let dir = [cos(angle), sin(angle) / SPIRAL_SQUASH]
+    let long = dir[0].abs().max(dir[1].abs())
+    let sink = lerp(1.0, 0.62, bezier(EASE_IN_OUT, gulped))
+    let at = plus(m.page.home, times(times([dir[0] / long, dir[1] / long], shown), sink))
+    let bite = piece_bite(i)
+    let radius = shown * lerp(0.14, 0.4, bite)
+
+    push_alpha(mut m, 1.0 - smooth((gulped - 0.45) / 0.4))
+    circle(mut m, mut p, at[0], at[1], radius, LOGO_BG)
+    pop_alpha(mut m)
+    if bite < 0.45 { return }
+
+    let tint = piece_tint(i)
+    let fading = (1.0 - gulped) * (1.0 - gulped)
+    let size = radius * 2.2
+    glow(mut m, mut p, at[0], at[1], size, size, radius * 1.8, fade(tint, 0.55 * fading))
+    circle(mut m, mut p, at[0], at[1], radius * 0.3, fade(tint, 0.85 * fading))
+
+    let ring_half = shown + RING_SPREAD * bezier(EASE_OUT, gulped)
+    let home = m.page.home
+    stroke(mut m, mut p, around(home, [ring_half, ring_half]), ring_half * 2.0 * MARK_ROUND, 1.5, fade(tint, 0.5 * (1.0 - gulped)))
+}
+
+priv fn draw_flight(mut m: Motion, mut p: render.Painter, i: u64, flight: Flight, alpha: f32) needs { gfx.Metal, text.TextLib } {
+    if alpha <= 0.0 { return }
+
+    let at = flight.position
+    push_alpha(mut m, alpha)
+    push_camera(mut m, at[0], at[1], flight.scale)
+    piece(mut m, mut p, i, at[0], at[1])
+    pop_camera(mut m)
+    pop_alpha(mut m)
+}
+
+/// A piece melting into a blob, and the neck of goo between it and the mark.
+priv fn draw_absorbing(mut m: Motion, mut p: render.Painter, i: u64, flight: Flight, mark_half: f32) needs { gfx.Metal, text.TextLib } {
+    let melt = flight.melt
+    let solid = flight.alpha * (1.0 - smooth((melt - 0.2) / 0.4))
+    if solid > 0.0 { draw_flight(mut m, mut p, i, flight, solid) }
+
+    let offset = minus(flight.position, m.page.home)
+    let distance = offset[0].abs().max(offset[1].abs())
+    let half = times(piece_half(i), flight.scale)
+    let collapse = smooth((melt - 0.45) / 0.55)
+    let blob = half[0].min(half[1]).min(11.0) * (1.0 - 0.5 * smooth((melt - 0.7) / 0.3))
+    let size = [lerp(half[0], blob, collapse), lerp(half[1], blob, collapse)]
+    push_alpha(mut m, flight.alpha * smooth(melt / 0.4) * smooth((distance - mark_half + 6.0) / 10.0))
+
+    let neck = smooth((melt - 0.5) / 0.3)
+    let neck_reach = clamp01(1.0 - mark_half * 0.92 / distance.max(1.0))
+    if neck > 0.0 && neck_reach > 0.0 { draw_neck(mut m, mut p, flight.position, offset, neck_reach, blob, neck) }
+
+    let short = size[0].min(size[1])
+    rrect(mut m, mut p, around(flight.position, size), lerp(short.min(7.0), short, collapse), LOGO_BG)
+    pop_alpha(mut m)
+}
+
+/// Beads from a piece back along its offset, thinnest over half way.
+priv fn draw_neck(mut m: Motion, mut p: render.Painter, from: [f32; 2], offset: [f32; 2], reach: f32, blob: f32, neck: f32) {
+    let beads: u64 = 22
+    for step in 1..=beads {
+        let along = step.to_f32() / beads.to_f32()
+        let taper = if along < 0.6 { lerp(1.0, 0.4, along / 0.6) } else { lerp(0.4, 0.85, (along - 0.6) / 0.4) }
+        let at = minus(from, times(offset, along * reach))
+        circle(mut m, mut p, at[0], at[1], blob * taper * neck, LOGO_BG)
+    }
+}

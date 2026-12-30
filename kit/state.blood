@@ -1,0 +1,521 @@
+namespace kit
+
+/// What a widget tells the kit. An app has one message for all of them:
+/// `enum Msg { Kit(kit.Event), .. }`, `impl kit.Host for Msg { fn from_kit(move e: kit.Event) -> Msg { .Kit(e) } }`.
+pub enum Event {
+    /// Open the menu or popover called `name` next to `at`, or close it.
+    Toggle { name: str, at: ui.Rect, how: Opening }
+    /// Open the menu called `name` at a point.
+    OpenAt { name: str, x: f32, y: f32 }
+    Close { name: str }
+    Edit { field: ui.Id, value: str, revision: u64, change: ui.FieldChange }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Opening { Pointer, Key, KeyFromEnd }
+
+pub trait Host { fn from_kit(move e: Event) -> Self }
+
+const ROOT: str = "kit"
+
+/// What the widgets remember between frames. The app owns one per window.
+pub struct State {
+    /// Open menus and popovers, the newest last.
+    layers: Vec<Layer> = []
+    placed: Placed = Placed {}
+    menu: MenuState = MenuState {}
+    edit: Option<Edit> = .None
+    tip: Tip = Tip {}
+    ring: Option<Ring> = .None
+    drag: DragState = DragState {}
+    /// Always shows the scrollbars, as macOS can be told to.
+    pub scrollbars: bool = false
+    bars: Vec<Bar> = []
+    wishes: Vec<ScrollWish> = []
+    toast: str = ""
+    toast_until: u64 = 0
+    /// The next Cancel is the kit's, to end a press.
+    own_cancel: bool = false
+    /// Inputs to send into the window after this frame.
+    queue: Vec<ui.Input> = []
+    slide: Option<Slide> = .None
+    hosts: Vec<Hosted> = []
+    /// When the spinners turn next, zero without any.
+    spin_at: u64 = 0
+    /// The layer the last press closed: a press on its own button leaves it closed.
+    dismissed: str = ""
+    autofocused: Vec<ui.Id> = []
+    areas: Vec<AreaBox> = []
+    /// Where the press fell that's giving an area the focus.
+    area_aim: Option<Aim> = .None
+    /// The last press on an area, to count them.
+    press_at: u64 = 0
+    press_x: f32 = 0.0
+    press_y: f32 = 0.0
+    presses: u64 = 0
+    shift: bool = false
+    blinked: bool = false
+    x: f32 = 0.0
+    y: f32 = 0.0
+    now: u64 = 0
+    view: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+    /// The press being read is the right button's.
+    right: bool = false
+    dirty: bool = false
+    /// Escape left a field. Whoever closes with it, such as a dialog, sets it back.
+    pub escaped: bool = false
+}
+
+struct Layer {
+    name: str
+    at: ui.Rect
+    /// Its size as last drawn; it stays unseen until it's known.
+    size: Option<ui.Size> = .None
+    is_menu: bool = false
+}
+
+@derive(Copy)
+struct Ring {
+    rect: ui.Rect
+    clip: ui.Rect
+    radius: f32
+    width: f32 = 2.0
+    /// The gap between the widget and the ring.
+    offset: f32 = 1.0
+    color: design.Color = theme.ACCENT
+}
+
+@derive(Copy, Eq)
+enum TipPhase { Idle, Waiting, Shown, Held }
+
+struct Tip {
+    target: ui.Id = ui.Id.none()
+    phase: TipPhase = .Idle
+    text: str = ""
+    above: bool = false
+    rect: ui.Rect = ui.Rect.zero()
+    due: u64 = 0
+    /// Until when the next tip shows at once.
+    warm_until: u64 = 0
+}
+
+const MS: u64 = 1_000_000
+const TIP_DELAY: u64 = 450 * MS
+const TIP_GRACE: u64 = 400 * MS
+const TOAST_TIME: u64 = 2500 * MS
+
+/// Whether the menu or popover called `name` is open.
+pub fn State.is_open(s: State, name: str) -> bool { s.layer_ix(name) is .Some(_) }
+
+/// Whether any menu or popover is.
+pub fn State.any_open(s: State) -> bool { s.layers.len() > 0 }
+
+/// Whether a menu is, which takes the arrow keys.
+pub fn State.menu_open(s: State) -> bool { s.layers.len() > 0 && s.layers[s.layers.len() - 1].is_menu }
+
+/// Opens a menu or popover next to `at`, a rectangle of the window.
+pub fn State.open(mut s: State, name: str, at: ui.Rect) { s.open_layer(name, at, .Pointer) }
+
+pub fn State.close(mut s: State, name: str) {
+    let .Some(ix) = s.layer_ix(name) else { return }
+    s.close_from(ix)
+}
+
+pub fn State.close_all(mut s: State) { s.close_from(0) }
+
+/// Whether a field is being edited.
+pub fn State.editing(s: State) -> bool { s.edit is .Some(_) }
+
+/// Whether a field of `scope` is being edited.
+pub fn State.editing_in(s: State, scope: u64) -> bool { scope != 0 && s.edit is .Some(e) && e.scope == scope }
+
+/// The text being edited in a field of `scope`, when one is.
+pub fn State.editing_value(s: State, scope: u64) -> Option<str> {
+    if scope == 0 { return .None }
+    if s.edit is .Some(e) && e.scope == scope { .Some(e.f.value.clone()) } else { .None }
+}
+
+/// The next time `before_input(.Tick)` has something to do, on the window's clock.
+pub fn State.wake_ns(s: State) -> Option<u64> {
+    let at = std.u64.MAX
+    if s.tip.phase == .Waiting { at = s.tip.due }
+    if s.menu.due > 0 && s.menu.due < at { at = s.menu.due }
+    for bar in s.bars { if bar.hide_at > 0 && bar.hide_at < at { at = bar.hide_at } }
+    if s.toast_until > 0 && s.toast_until < at { at = s.toast_until }
+    if s.drag_scrolls() { at = std.num.min(at, s.now + FRAME) }
+    if s.blink_next() is .Some(t) { at = std.num.min(at, t) }
+    if s.spin_at > 0 { at = std.num.min(at, s.spin_at) }
+    if at == std.u64.MAX { .None } else { .Some(at) }
+}
+
+/// Takes what a widget said. Call it from the app's `on`.
+pub fn State.on(mut s: State, move e: Event) {
+    match move e {
+        .Toggle { name, at, how } => {
+            if s.dismissed == name {
+                s.dismissed = ""
+                return
+            }
+            if s.layer_ix(name) is .Some(ix) { s.close_from(ix) } else { s.open_layer(name, at, how) }
+        }
+        .OpenAt { name, x, y } => {
+            s.close_menus()
+            s.open_layer(name, ui.Rect.new(x, y, 0.0, 0.0), .Pointer)
+            s.menu.context = true
+        }
+        .Close { name } => s.close(name)
+        .Edit { field, value, revision, change } => s.edit_field(field, value, revision, move change)
+    }
+}
+
+fn State.layer_ix(s: State, name: str) -> Option<u64> {
+    for i in 0..s.layers.len() {
+        if s.layers[i].name == name { return .Some(i) }
+    }
+    .None
+}
+
+fn State.open_layer(mut s: State, name: str, at: ui.Rect, how: Opening) {
+    if s.layer_ix(name) is .Some(ix) { s.close_from(ix) }
+    // Popovers and menus are exclusive, but one opened from inside another keeps it.
+    let keep: u64 = 0
+    for i in 0..s.layers.len() {
+        let layer = s.layers[i]
+        let size = layer.size ?? ui.Size { w: 0.0, h: 0.0 }
+        let r = s.placed.rect_of(layer.name) ?? ui.Rect.zero()
+        if at.x + at.w / 2.0 >= r.x && at.x + at.w / 2.0 <= r.x + size.w && at.y + at.h / 2.0 >= r.y && at.y + at.h / 2.0 <= r.y + size.h { keep = i + 1 }
+    }
+    s.close_from(keep)
+    s.layers.push(Layer { name: name.clone(), at })
+    s.menu = MenuState { opened: s.now, from_x: s.x, from_y: s.y, aim_x: s.x, aim_y: s.y, light: if how == .Pointer { .None } else { .Some(how) } }
+    s.tip.phase = .Held
+    s.dirty = true
+}
+
+fn State.close_from(mut s: State, ix: u64) {
+    while s.layers.len() > ix {
+        let _ = s.layers.pop() ?? break
+        s.menu = MenuState {}
+        s.dirty = true
+    }
+}
+
+fn State.close_menus(mut s: State) {
+    while s.layers.len() > 0 && s.layers[s.layers.len() - 1].is_menu { s.close_from(s.layers.len() - 1) }
+}
+
+fn inside(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+
+/// Give it every input before the window gets it. When it answers true the kit has used the
+/// input up, and the window shouldn't have it.
+pub fn State.before_input<Msg>(mut s: State, mut w: ui.Scene<Msg>, ev: ui.Input) -> bool {
+    let taken = match ev {
+        .Tick { now_ns } => {
+            s.now = now_ns
+            s.tick(mut w)
+            false
+        }
+        .Move { x, y } => {
+            s.x = x
+            s.y = y
+            let _ = s.menu_move()
+            s.bar_move(mut w) || s.area_move() || s.drag_move(w)
+        }
+        .Down { x, y } => {
+            s.x = x
+            s.y = y
+            s.dismissed = ""
+            s.tip.phase = if s.tip.phase == .Idle { .Idle } else { .Held }
+            s.press_outside()
+            s.menu_press(w)
+            if !s.right { s.grab_thumb(w) }
+            let on_bar = !s.right && s.bar_press()
+            let on_area = !s.right && !on_bar && s.area_press(w, s.shift)
+            if !s.right && !on_bar && !on_area { s.drag_press(w) }
+            on_bar || on_area
+        }
+        .Up { x, y } => {
+            s.x = x
+            s.y = y
+            s.field_release()
+            s.slide = .None
+            s.menu_release(w)
+            s.bar_release() || s.area_release() || s.drag_release()
+        }
+        .Key { key, mods } => s.key_press(mut w, key, mods)
+        .Commit { text, .. } => (s.menu_open() && s.menu_type(text)) || s.area_waits(text)
+        .Wheel { x, y, dy, .. } => {
+            if s.menu_open() && !s.over_layers() { s.close_menus() }
+            s.bar_wheel(mut w, x, y, dy)
+        }
+        .Cancel => {
+            if s.own_cancel { s.own_cancel = false }
+            else {
+                s.close_all()
+                s.drag_cancel()
+            }
+            false
+        }
+        .Resize { .. } => {
+            s.close_all()
+            false
+        }
+        _ => false
+    }
+    if s.dirty {
+        w.invalidate()
+        s.dirty = false
+    }
+    taken
+}
+
+/// `before_input` for a window's raw events, as `shell.Shell.turn` has them.
+pub fn State.before_event<Msg>(mut s: State, mut w: ui.Scene<Msg>, ev: ui.engine.HostEvent) -> bool {
+    let .Some(input) = ev.input(s.x, s.y) else { return false }
+    s.shift = ui.engine.mac_mods(ev.mods).shift
+    s.right = ev.kind == ui.engine.EV_DOWN && ui.engine.button_from_mods(ev.mods) is .Right
+    s.before_input(mut w, input)
+}
+
+fn State.over_layers(s: State) -> bool {
+    for r in s.placed.rects { if inside(r.rect, s.x, s.y) { return true } }
+    false
+}
+
+/// Closes the layers a press fell outside of. The press still goes to what's under it.
+fn State.press_outside(mut s: State) {
+    let keep: u64 = 0
+    for i in 0..s.layers.len() {
+        if s.placed.hit(s.layers[i].name, s.x, s.y) { keep = i + 1 }
+    }
+    if keep >= s.layers.len() { return }
+    let first = s.layers[keep].name.clone()
+    if inside(s.layers[keep].at, s.x, s.y) { s.dismissed = first }
+    s.close_from(keep)
+}
+
+fn State.tick<Msg>(mut s: State, mut w: ui.Scene<Msg>) {
+    if s.tip.phase == .Waiting && s.now >= s.tip.due {
+        s.tip.phase = .Shown
+        s.dirty = true
+    }
+    s.menu_tick()
+    s.bar_tick()
+    s.drag_tick(mut w)
+    if s.area_edit() is .Some(_) && s.blink_on() != s.blinked { s.dirty = true }
+    s.blinked = s.blink_on()
+    if s.spin_at > 0 && s.now >= s.spin_at { s.dirty = true }
+    if s.toast_until > 0 && s.now >= s.toast_until {
+        s.toast_until = 0
+        s.toast = ""
+        s.dirty = true
+    }
+}
+
+fn State.key_press<Msg>(mut s: State, mut w: ui.Scene<Msg>, key: ui.KeyIn, mods: ui.Mods) -> bool {
+    if s.drag.phase == .Active && key is .Escape {
+        s.drag_cancel()
+        return true
+    }
+    if key is .Escape && s.slide is .Some(h) {
+        s.slide = .Some(Slide { given_up: true, ..h })
+        return false
+    }
+    if s.menu_open() { return s.menu_key(key, mods) }
+    if s.area_key(mut w, key, mods) || s.field_key(key, mods) { return true }
+    if key is .Escape && s.layers.len() > 0 {
+        s.close_from(s.layers.len() - 1)
+        return true
+    }
+    if key is .Tab && !mods.cmd && !mods.ctrl && !mods.opt {
+        s.queue.push(.Focus { id: next_focus(w, mods.shift) })
+        return true
+    }
+    false
+}
+
+/// Like the window's own order, but past the buttons that don't take the focus.
+fn next_focus<Msg>(w: ui.Scene<Msg>, back: bool) -> ui.Id {
+    let tabs = w.routing.displayed.tabs
+    let n = tabs.len()
+    let first = ui.Id.none()
+    let seen = w.focused().is_none()
+    for k in 0..n {
+        let id = ui.Id { bits: tabs[if back { n - k - 1 } else { k }].owner.key }
+        if w.control(id) is .None { continue }
+        if id == w.focused() {
+            seen = true
+            continue
+        }
+        if skips_focus(w, id) { continue }
+        if first.is_none() { first = id }
+        if seen { return id }
+    }
+    first
+}
+
+fn skips_focus<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> bool {
+    match value_of(w, id) { .Some(value) => value.starts_with(NO_FOCUS), .None => false }
+}
+
+/// The value `describe` gave a node.
+fn value_of<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> Option<str> {
+    let d = w.slab.v.decl
+    let node = d.find(id)?
+    for mark in d.marks {
+        if mark.node == node && mark.value_len > 0 && !for_drags(d, mark.value_at.to_u64()) { return .Some(bytes_text(d.bytes.view_of(), mark.value_at, mark.value_len)) }
+    }
+    .None
+}
+
+fn for_drags(d: ui.engine.Decl, at: u64) -> bool { d.bytes[at] == 0xe2 && d.bytes[at + 1] == 0x81 && (d.bytes[at + 2] == 0xaa || d.bytes[at + 2] == 0xab) }
+
+/// Shows a line of text at the bottom of the window for a while, in the place of the one before.
+pub fn State.say(mut s: State, text: str) {
+    s.toast = text.clone()
+    s.toast_until = s.now + TOAST_TIME
+    s.dirty = true
+}
+
+/// Call it after each frame is laid out. It answers the inputs to send into the window next;
+/// when there are any, or `w.wants_frame_now()`, step once more.
+pub fn State.after_step<Msg>(mut s: State, mut w: ui.Scene<Msg>) -> Vec<ui.Input> {
+    s.view = w.vp()
+    if w.now_ns > s.now { s.now = w.now_ns }
+    s.read_layers(w)
+    s.read_tip(w)
+    s.read_field(mut w)
+    s.read_areas(mut w)
+    s.read_ring(w)
+    if s.edit is .None { quiet_focus(mut w) }
+    s.read_bars(mut w)
+    s.read_drag(w)
+    s.read_hosts(w)
+    s.spin_at = if marked(w, SPIN_MARK).len() > 0 { (s.now / SPIN_STEP + 1) * SPIN_STEP } else { 0 }
+    if s.dirty {
+        w.invalidate()
+        s.dirty = false
+    }
+    std.mem.take(mut s.queue)
+}
+
+fn State.read_tip<Msg>(mut s: State, w: ui.Scene<Msg>) {
+    let over = if s.dragging_now() { ui.Id.none() } else { w.hovered() }
+    if over == s.tip.target { return }
+    if s.tip.phase == .Shown {
+        s.tip.warm_until = s.now + TIP_GRACE
+        s.dirty = true
+    }
+    s.tip.target = over
+    s.tip.phase = .Idle
+    if over.is_none() { return }
+    let .Some(value) = value_of(w, over) else { return }
+    let text = value.strip_prefix(NO_FOCUS) ?? value
+    let above = text.starts_with(TIP_ABOVE)
+    if !above && !text.starts_with(TIP_BELOW) { return }
+    s.tip.text = text[3..text.len()].clone()
+    s.tip.above = above
+    s.tip.rect = w.rect_of(over) ?? ui.Rect.zero()
+    if s.now < s.tip.warm_until {
+        s.tip.phase = .Shown
+        s.dirty = true
+    } else {
+        s.tip.phase = .Waiting
+        s.tip.due = s.now + TIP_DELAY
+    }
+}
+
+fn State.read_ring<Msg>(mut s: State, w: ui.Scene<Msg>) {
+    let ring = s.find_ring(w)
+    if same_ring(ring, s.ring) { return }
+    s.ring = ring
+    s.dirty = true
+}
+
+fn same_ring(a: Option<Ring>, b: Option<Ring>) -> bool {
+    match (a, b) {
+        (.None, .None) => true
+        (.Some(x), .Some(y)) => x.rect == y.rect && x.clip == y.clip && x.radius == y.radius
+        _ => false
+    }
+}
+
+/// `ui` draws what has the keyboard's focus as if it were pressed.
+fn quiet_focus<Msg>(mut w: ui.Scene<Msg>) {
+    let node = w.slab.v.decl.find(w.focused()) ?? return
+    let i = node.to_u64()
+    if i < w.slab.shown.state.len() { w.slab.shown.state[i] = w.slab.shown.state[i] & (255 ^ ui.engine.FOCUS) }
+}
+
+fn State.find_ring<Msg>(s: State, w: ui.Scene<Msg>) -> Option<Ring> {
+    let id = w.focused()
+    if id.is_none() || !w.focus_visible() || s.menu_open() { return .None }
+    let d = w.slab.v.decl
+    let shown = w.slab.shown
+    let node = d.find(id)?
+    for m in field_marks(w) {
+        if m.id != id { continue }
+        if !m.glow { return .None }
+        let box = d.find(m.box)?.to_u64()
+        return .Some(Ring { rect: shown.presented[box], clip: shown.clip[box], radius: theme.RADIUS_MD, width: 2.0, offset: 0.0, color: alpha(theme.ACCENT, 80) })
+    }
+    // A widget whose ring goes around a part of it has an unseen node there.
+    for i in 0..d.id.len() {
+        let style = d.styles[d.style[i].to_u64()]
+        if style.focus_for != id { continue }
+        if style.border_w == 0.0 { return .None }
+        let halo = style.squircle
+        let tight = style.border_w > 1.0
+        return .Some(Ring {
+            rect: shown.presented[i]
+            clip: shown.clip[i]
+            radius: style.radius
+            width: if halo { 4.0 } else { 2.0 }
+            offset: if halo || tight { 0.0 } else { 1.0 }
+            color: if halo { alpha(theme.ACCENT, 70) } else { theme.ACCENT }
+        })
+    }
+    let i = node.to_u64()
+    .Some(Ring { rect: shown.presented[i], clip: shown.clip[i], radius: d.styles[d.style[i].to_u64()].radius })
+}
+
+/// A line around the widget, one right at its edge, or a wide soft one.
+@derive(Copy, Eq)
+enum RingKind { Around, Tight, Halo }
+
+/// Says which part of the control `id` its focus ring goes around: put it over that part.
+fn focus_shape<Msg: std.Clone>(mut v: ui.View<Msg>, id: ui.Id, radius: f32, kind: RingKind) {
+    let style = v.style(ui.Style { focus_for: id, opacity: 0.0, border_w: if kind == .Tight { 2.0 } else { 1.0 }, radius, squircle: kind == .Halo })
+    v.spacer_styled("focus", .Fill, .Fill, style)
+    v.decorative()
+}
+
+/// Sends a right press into the window, which `ui`'s own events don't have: call it instead of
+/// `w.input_with(mut app, .Down { x, y }, draw, on)`, after `before_input`.
+@inline
+pub fn right_press<A, Msg: std.Clone + std.Storable>(
+    mut w: ui.Scene<Msg>, mut app: A, x: f32, y: f32,
+    draw: |A, mut ui.View<Msg>| -> () from { draw },
+    on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on },
+) {
+    let meta = ui.engine.InputMeta { button: ui.Button.Right, time_ns: w.now_ns }
+    let (drv, pump) = ui.engine.InputDriver.begin_input_with_meta(mut w, .Down { x, y }, 0, meta)
+    let done = false
+    defer { if !done { drv.abort(mut w) } }
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => {
+                draw(app, mut w.draft)
+                pump = drv.after_draw(mut w)
+            }
+            .On { msg } => {
+                let sink = ui.dispatch_prepare(mut w)
+                let sink2 = on(mut app, move msg, move sink)
+                ui.dispatch_enqueue(mut w, move sink2)
+                pump = drv.after_on(mut w)
+            }
+        }
+    }
+    done = true
+}

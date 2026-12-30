@@ -1,0 +1,164 @@
+namespace design
+
+// Compares CSS reading and writing with the recorded golden answers (design/testdata/oracle.tsv).
+
+priv fn cases(kind: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<(str, str)> = []
+    for line in std.sys.Fs.read_text("design/testdata/oracle.tsv")?.split("\n") {
+        let parts = line.split("\t")
+        if parts.len() == 3 && parts[0] == kind { out.push((parts[1].clone(), parts[2].clone())) }
+    }
+    assert out.len() > 0
+    move out
+}
+
+priv fn bits(s: str) -> f64 fails { std.Malformed, std.Overflow } { std.f64.from_bits(std.num.parse_u64(s)?) }
+
+test "numbers are written as the golden fixtures say" {
+    provide { std.sys.Host } {
+        for c in cases("float")? { assert css_format_float(bits(c.0)?) == c.1 }
+        for c in cases("px")? { assert css_px(bits(c.0)?) == c.1 }
+    }
+}
+
+test "numbers are read as the golden fixtures say, but for hex, which isn't CSS" {
+    provide { std.sys.Host } {
+        for c in cases("number")? {
+            if c.0 == "0x10" { assert css_number(c.0) is .None; continue }
+            let got = if css_number(c.0) is .Some(v) { "${std.f64.to_bits(v)}" } else { "-" }
+            std.test.assert_eq(c.0, got, c.1)
+        }
+        for c in cases("int")? {
+            let got = if css_int(c.0) is .Some(v) { "$v" } else { "-" }
+            std.test.assert_eq(c.0, got, c.1)
+        }
+    }
+}
+
+test "list markers match" {
+    provide { std.sys.Host } {
+        for c in cases("marker")? {
+            let m = line_marker(c.0.replace("TAB", "\t"))
+            std.test.assert_eq(c.0, "${m.length} ${m.indent} ${m.tail} ${m.ordered} ${m.number}", c.1)
+        }
+    }
+    let item = "  9.  Milk"
+    assert line_marker_text(item, line_marker(item), 10) == "  10.  "
+}
+
+test "paths flatten to the same points" {
+    provide { std.sys.Host } {
+        for c in cases("path")? {
+            let .Some(points) = path_points(c.0) else {
+                std.test.assert_eq(c.0, "-", c.1)
+                continue
+            }
+            let want = c.1.split(" ")
+            std.test.assert_eq(c.0, points.len(), want.len())
+            for i in 0..points.len() {
+                let xy = want[i].split(",")
+                let dx = points[i].x - std.num.parse_f64(xy[0])?
+                let dy = points[i].y - std.num.parse_f64(xy[1])?
+                if std.f64.abs(dx) > 1e-5 || std.f64.abs(dy) > 1e-5 { std.test.fail_msg("${c.0} at $i") }
+            }
+        }
+    }
+}
+
+test "node ids are read and refused alike" {
+    provide { std.sys.Host } {
+        for c in cases("id")? {
+            std.test.assert_eq(c.0, try { let id = parse_node_id(c.0)?; "${id.file} ${id.number}" } catch { Error { message } => message }, c.1)
+        }
+        for c in cases("file")? { std.test.assert_eq(c.0, try { "${file_id_of(c.0)?}" } catch { Error { message } => message }, c.1) }
+        for c in cases("infile")? { std.test.assert_eq(c.0, id_in_file(c.0, 77), c.1) }
+        for c in cases("layer")? { std.test.assert_eq(c.0, try { check_layer_id(c.0)?; "ok" } catch { Error { message } => message }, c.1) }
+    }
+}
+
+test "a tree is walked, searched and copied" {
+    let leaf = Node { base: Base { id: "5-2" }, kind: .Text(TextNode { text: "Hi" }) }
+    let row = Node { base: Base { id: "5-1" }, children: [move leaf] }
+    let top = Node { base: Base { id: "5-0" }, children: [move row] }
+    let doc = Document { root: top.clone(), next_id: 3 }
+    assert count_nodes(top) == 3 && subtree_depth(top) == 2
+    let path = find_path(top, "5-2") ?? []
+    assert path == [0u64, 0] && node_at(top, path).base.id == "5-2" && find_path(top, "5-9") is .None
+    edit_at(mut top, path) { mut n => n.base.name = "Greeting" }
+    assert node_at(top, path).base.name == "Greeting" && doc.root != top
+    let copy = doc.clone()
+    assert alloc_id(mut copy) == "5-3" && copy.next_id == 4 && doc.next_id == 3
+}
+
+test "a problem is reported once and counts the others" {
+    let w = Warnings {}
+    for id in ["a", "b", "c"] { warnings_add(mut w, Warning { element: id.clone(), property: "color", value: "x", problem: "unknown" }) }
+    for i in 0..45u64 { warnings_add(mut w, Warning { element: "e", property: "p$i", problem: "unknown" }) }
+    let list = warnings_result(move w)
+    assert list.len() == MAX_WARNINGS + 1
+    assert warning_string(list[0]) == "a color: x — unknown (also on 2 more elements)"
+    assert list[MAX_WARNINGS].problem == "6 more warnings were left out"
+}
+
+test "CSS values are read and written as the golden fixtures say" {
+    let lengths = Lengths { font_size: 20.0, viewport: Dimensions { w: 1000.0, h: 800.0 }, percent: .Some(300.0), ch: 9.0 }
+    let current = Color { r: 1, g: 2, b: 3, a: 255 }
+    provide { std.sys.Host } {
+        for c in cases("color")? { std.test.assert_eq(c.0, if parse_color(c.0) is .Some(v) { color_css(v) } else { "-" }, c.1) }
+        for c in cases("math")? {
+            let at = c.0.find(":")?
+            let out: Vec<Decl> = []
+            let limits: Vec<Decl> = []
+            append_math(mut out, mut limits, Decl { prop: c.0[0..at].clone(), value: c.0[at + 1..c.0.len()].clone() }, lengths.viewport, .None)
+            std.test.assert_eq(c.0, "${shown(out)}|${shown(limits)}", c.1)
+        }
+        for c in cases("limited")? {
+            let got = if limited_percent(c.0, lengths.viewport, .Some(lengths)) is .Some(p) { "${calc_css(p.percent)} ${css_format_float(p.lo)} ${css_format_float(p.hi)}" } else { "-" }
+            std.test.assert_eq(c.0, got, c.1)
+        }
+        for c in cases("length")? { std.test.assert_eq(c.0, if lengths_px(lengths, c.0) is .Some(v) { css_format_float(v) } else { "-" }, c.1) }
+        for c in cases("position")? { std.test.assert_eq(c.0, if parse_position(c.0) is .Some(v) { position_css(v) } else { "-" }, c.1) }
+        for c in cases("placed")? {
+            std.test.assert_eq(c.0, if background_position(c.0, lengths) is .Some(p) { background_position_css(p.fraction, p.offset) } else { "-" }, c.1)
+        }
+        for c in cases("gradient")? {
+            std.test.assert_eq(c.0, if parse_gradient(c.0, current, 20.0) is .Some(g) { "${gradient_shown(g.0)} ${g.1}" } else { "-" }, c.1)
+        }
+        for c in cases("shadow")? {
+            let got = "-"
+            if parse_shadows(c.0, lengths, current) is .Some(p) {
+                got = ""
+                for v in p.0 {
+                    got.push("${css_format_float(v.x)} ${css_format_float(v.y)} ${css_format_float(v.blur)} ${css_format_float(v.spread)} ${color_hex(v.color)} ${v.inset},")
+                }
+                got.push(p.1)
+            }
+            std.test.assert_eq(c.0, got, c.1)
+        }
+        for c in cases("style")? {
+            let got = ""
+            for d in parse_style_attr(c.0) { got.push("[${d.prop}=${d.value}]") }
+            std.test.assert_eq(c.0, got, c.1)
+        }
+    }
+}
+
+priv fn shown(decls: Vec<Decl>) -> str {
+    let out = ""
+    for d in decls { out.push("${d.prop}:${d.value};") }
+    move out
+}
+
+priv fn gradient_shown(g: Gradient) -> str {
+    let kind: u64 = match g.kind { .Linear => 0, .Radial => 1, .Conic => 2 }
+    let extent: u64 = match g.extent { .FarthestCorner => 0, .FarthestSide => 1, .ClosestCorner => 2, .ClosestSide => 3, .Sized => 4 }
+    let space: u64 = match g.space { .Srgb => 0, .LinearSrgb => 1, .Oklab => 2, .Oklch => 3 }
+    let out = "$kind ${g.repeating} ${css_format_float(g.angle)} ${g.corner[0]},${g.corner[1]} ${g.circle} $extent"
+    for l in [g.radius[0], g.radius[1], g.at[0], g.at[1]] { out.push(" ${css_format_float(l.value)}${if l.percent { "%" } else { "" }}") }
+    out.push(" $space")
+    for stop in g.stops {
+        let pos = if stop.pos is .Some(p) { css_format_float(p) } else { "" }
+        out.push(" ${color_hex(stop.color)}@$pos${if stop.px { "px" } else { "" }}${if stop.hint { "?" } else { "" }}")
+    }
+    move out
+}

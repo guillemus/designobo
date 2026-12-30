@@ -1,0 +1,92 @@
+namespace prof
+
+priv fn labelled_zone(name: str) needs { Prof } {
+    thread_label(name)
+    let started = zone_begin()
+    zone_end("a zone with a name longer than twenty-three bytes", started)
+}
+
+priv fn events_of(taken: [Zones], id: u64) -> u64 {
+    let count: u64 = 0
+    for track in taken { if track.thread_id == id { count += track.events.len() } }
+    count
+}
+
+test "zones are written down between start and stop" {
+    provide { Prof, std.tasks.PoolTasks } {
+        assert !on()
+        assert zone_begin() == 0
+        zone_add("early", 1, 2)
+
+        start()
+        assert on()
+        zone_add("forgotten", 1, 2)
+        start()
+        zone_add("frame", 10, 25)
+        zone_add("scene build", 12, 15)
+        zone_add("frame", 30, 31)
+        let started = zone_begin()
+        assert started > 0
+        zone_end("timed", started)
+        scope {
+            let first = fork { labelled_zone("prof one") }
+            let second = fork { labelled_zone("prof two") }
+            first.join()
+            second.join()
+        }
+        stop()
+        zone_add("late", 1, 2)
+        zone_end("late", started)
+
+        let taken = take()
+        let mine: u64 = 0
+        let others: u64 = 0
+        for track in taken {
+            if track.thread_id == thread_id() {
+                for event in track.events {
+                    if mine == 0 { assert event.name == "frame" && event.start == 10 && event.duration == 15 }
+                    if mine == 1 { assert event.name == "scene build" && event.start == 12 && event.duration == 3 }
+                    if mine == 2 { assert event.name == "frame" && event.start == 30 && event.duration == 1 }
+                    if mine == 3 { assert event.name == "timed" && event.start == started }
+                    if event.name.starts_with("a zone") { others += 1 } else { mine += 1 }
+                }
+            } else {
+                for event in track.events {
+                    assert event.name == "a zone with a name longer than twenty-three bytes"
+                    assert track.name == "prof one" || track.name == "prof two"
+                    others += 1
+                }
+            }
+        }
+        assert mine == 4
+        assert others == 2
+
+        start()
+        stop()
+        assert events_of(take(), thread_id()) == 0
+    }
+}
+
+test "the process's own counters are those of a running program" {
+    provide { Prof } {
+        thread_label("prof test")
+        let before = thread_cpu_ns()
+        let sum: u64 = 0
+        for i in 0..2_000_000 { sum = sum ^ (i * 7) }
+        assert sum != 1
+        assert thread_cpu_ns() > before
+
+        let mine: u64 = 0
+        for thread in threads() {
+            if thread.id != thread_id() { continue }
+            mine += 1
+            assert thread.name == "prof test"
+            assert thread.cpu_ns > 0
+        }
+        assert mine == 1
+        assert footprint() > 1 << 20 && footprint() < 1 << 36
+        for percent in gpu_stats().utilization { assert percent >= 0 && percent <= 100 }
+        for client in gpu_clients() { assert client.pid > 0 && client.gpu_ns > 0 && client.name.len() > 0 }
+        assert cpu_sampler_command(12, "/a b.txt")[1] == "12"
+    }
+}

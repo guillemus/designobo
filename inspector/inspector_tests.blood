@@ -1,0 +1,154 @@
+namespace inspector
+
+// What the panel works out and what its fields do, on a database of its own. How it looks is checked against pictures.
+
+priv const BOXES: str = "<div data-name=\"Fixed\" style=\"position:absolute;left:20px;top:6px;width:40px;height:20px;background:#00ff00\"></div><p>Hello</p>"
+
+priv const PAINTS: str = r#"<div data-name="Grad" style="width: 100px; height: 100px; background: linear-gradient(90deg, #ff0000, #0000ff); background-size: 50% 50%"></div><div data-name="Pic" style="width: 100px; height: 100px; background: url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=') center / cover no-repeat"></div>"#
+
+/// An app on a project with a frame of an absolute box and a text, and what the panel shows of it.
+priv fn open_app() -> core.App needs { core.Host } fails { db.Error, db.SchemaError, design.Error } { open_boxes(BOXES)? }
+
+priv fn open_boxes(boxes: str) -> core.App needs { core.Host } fails { db.Error, db.SchemaError, design.Error } {
+    let conn = db.open_at(":memory:")?
+    let env = design.Env.new()
+    let made = db.project_create(mut conn, "Shop")?
+    let designs = library.load_designs(mut conn, env, made.0)
+    let at = library.new_design(mut designs, mut conn, made.1, "Home", 0.0, 0.0, library.NewDesign { styles: [("width", "400px"), ("height", "300px")].to_vec() })?
+    let root = designs.doc(at).root.base.id.clone()
+    let written = design.insert_html(designs.env, designs.library, designs.doc(at), .Into(root, .None), boxes)?
+    designs.frames[at].put_doc(written.doc.clone())
+    library.save_designs(mut designs, mut conn, [at])?
+    let painter = render.painter_new(gfx.offscreen_init() ?? gfx.Renderer {}, 2.0)
+    let a = core.app_new(config.Config {}, move conn, render.canvas_new(move painter, 1440.0, 900.0), move env, library.FontFiles {})
+    core.clock_tick(mut a, 1.0)
+    core.prefs_load(mut a)
+    core.open_project(mut a, made.0)
+    for _ in 0..30 {
+        core.clock_tick(mut a, a.clock.time + 0.016)
+        core.load_frames(mut a)
+    }
+    // As the canvas does with those in view.
+    for id in a.frames.clone() { core.draw_in_full(mut a, id, false) }
+    a
+}
+
+/// The ids of the layers right inside the only frame.
+priv fn inside(mut a: core.App) -> Vec<str> needs { core.Host } {
+    let at = core.design_at(a, a.frames[0]) ?? 0
+    let _ = library.read_design(mut a.designs, mut a.db, at)
+    [child.base.id.clone() for child in a.designs.doc(at).root.children]
+}
+
+/// Selects a layer and gives what the panel shows of it.
+priv fn layer_of(mut s: State, mut a: core.App, id: str) -> LayerShown needs { core.Host } {
+    core.select_only(mut a, [id.clone()])
+    let k = kit.State {}
+    tick(mut s, mut a, mut k)
+    if s.shown is .Layer(layer) { layer.clone() } else { LayerShown { id: "", frame: 0, root: false, icon: "", name: "nothing" } }
+}
+
+priv fn styled(field: Field, typed: str) -> str { if style_typed(field, typed) is .Some(style) { "${style.0}: ${style.1}" } else { "-" } }
+
+test "what's typed in a field is a style, unless it isn't a value or it's the same" {
+    assert styled(.X(10.0), "-12.5") == "left: -12.5px"
+    assert styled(.X(10.0), "10") == "-"
+    assert styled(.Y(10.0), "nan") == "-"
+    assert styled(.Y(10.0), "inf") == "-"
+    assert styled(.Gap(8.0), "-3") == "gap: 0"
+    assert styled(.Radius(4.0), "abc") == "-"
+    assert styled(.Opacity, "50") == "opacity: 0.5"
+    assert styled(.Opacity, "85%") == "opacity: 0.85"
+    assert styled(.Opacity, "400") == "opacity: "
+    assert styled(.LineHeight(1.4), "Auto") == "line-height: "
+    assert styled(.LineHeight(1.4), "1.5") == "line-height: 1.5"
+    assert styled(.LineHeight(1.4), "0") == "-"
+    let red = design.Color { r: 255, g: 0, b: 0, a: 255 }
+    assert styled(.Alpha { prop: "color", color: red }, "50") == "color: #ff000080"
+    assert styled(.Hex { prop: "color", color: red }, "ff0000") == "-"
+}
+
+test "a corner of the theme is found however it's written" {
+    assert radius_token("var(--radius-md)") == .Some(1)
+    assert radius_token("calc(var(--radius)-4px)") == .Some(0)
+    assert radius_token("var(--radius)") == .Some(2)
+    assert radius_token("8px") == .None
+}
+
+test "the panel follows the selection and its edits, which undo one by one" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app()?
+        let s = State {}
+        let k = kit.State {}
+        tick(mut s, mut a, mut k)
+        assert s.shown is .Page
+
+        let root = core.frame_key(a.frames[0])
+        let ids = inside(mut a)
+        let frame = layer_of(mut s, mut a, root)
+        assert frame.root && frame.name == "Home"
+        assert frame.size == [400.0, 300.0]
+
+        let box = layer_of(mut s, mut a, ids[0])
+        assert box.name == "Fixed"
+        assert box.place is .Set(_)
+        on(mut s, mut a, mut k, .Typed { id: ids[0].clone(), field: .X(20.0), typed: "33" })
+        on(mut s, mut a, mut k, .Typed { id: ids[0].clone(), field: .Width(40.0), typed: "0" })
+        on(mut s, mut a, mut k, .Rename { id: ids[0].clone(), was: "Fixed", typed: "  " })
+        assert a.undo.len() == 1
+        let moved = layer_of(mut s, mut a, ids[0])
+        assert moved.place is .Set(at) && at[0] == 33.0
+        assert moved.name == "Fixed"
+        core.undo(mut a)
+        let back = layer_of(mut s, mut a, ids[0])
+        assert back.place is .Set(at) && at[0] == 20.0
+
+        core.select_only(mut a, ids.clone())
+        tick(mut s, mut a, mut k)
+        assert s.shown is .Many(n) && n == 2
+    }
+}
+
+test "the eye takes the fill away and gives it back" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app()?
+        let s = State {}
+        let k = kit.State {}
+        let id = inside(mut a)[0].clone()
+        let green = design.Color { r: 0, g: 255, b: 0, a: 255 }
+        on(mut s, mut a, mut k, .HideFill(id.clone()))
+        assert layer_of(mut s, mut a, id).paint is .Some(paint) && paint.fill.kind == .None
+        assert s.hidden.lookup(id) is .Some(hidden) && hidden.declared == "background: #00ff00"
+        on(mut s, mut a, mut k, .ShowFill(id.clone()))
+        assert layer_of(mut s, mut a, id).paint is .Some(paint) && paint.fill.kind == .Solid && paint.fill.color == green
+        assert s.hidden.len() == 0
+    }
+}
+
+test "the eye hides a gradient or an image fill, and shows it again as declared" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_boxes(PAINTS)?
+        let s = State {}
+        let k = kit.State {}
+        let ids = inside(mut a)
+        let grad = ids[0].clone()
+        let pic = ids[1].clone()
+        let at = core.design_at(a, a.frames[0]) ?? 0
+
+        on(mut s, mut a, mut k, .HideFill(grad.clone()))
+        assert layer_of(mut s, mut a, grad.clone()).paint is .Some(paint) && paint.fill.kind == .None
+        assert design.style_declared(a.designs.doc(at), grad.clone(), ["background"]).is_empty()
+        on(mut s, mut a, mut k, .ShowFill(grad.clone()))
+        assert layer_of(mut s, mut a, grad.clone()).paint is .Some(paint) && paint.fill.kind == .Gradient
+        assert !design.style_declared(a.designs.doc(at), grad.clone(), ["background"]).is_empty()
+        assert design.style_declared(a.designs.doc(at), grad.clone(), ["background-size"]) == "50% 50%"
+
+        on(mut s, mut a, mut k, .HideFill(pic.clone()))
+        assert layer_of(mut s, mut a, pic.clone()).paint is .Some(paint) && paint.fill.kind == .None
+        assert design.style_declared(a.designs.doc(at), pic.clone(), ["background"]).is_empty()
+        on(mut s, mut a, mut k, .ShowFill(pic.clone()))
+        assert layer_of(mut s, mut a, pic.clone()).paint is .Some(paint) && paint.fill.kind == .Image
+        assert design.style_declared(a.designs.doc(at), pic.clone(), ["background"]).contains("url(")
+        assert s.hidden.len() == 0
+    }
+}

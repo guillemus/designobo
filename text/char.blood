@@ -1,0 +1,19 @@
+namespace text
+
+/// The character at a byte of UTF-8 text, and its bytes. The text comes from a `str` and is only cut
+/// between characters, so it is well formed.
+@inline
+pub fn char_at(b: [u8], at: u64) -> (u32, u64) {
+    let first = b[at].to_u32()
+    if first < 0x80 { return (first, 1) }
+    if first < 0xE0 { return ((first & 0x1F) << 6 | tail(b, at + 1), 2) }
+    if first < 0xF0 { return ((first & 0x0F) << 12 | tail(b, at + 1) << 6 | tail(b, at + 2), 3) }
+    ((first & 0x07) << 18 | tail(b, at + 1) << 12 | tail(b, at + 2) << 6 | tail(b, at + 3), 4)
+}
+
+@inline
+priv fn tail(b: [u8], at: u64) -> u32 { b[at].to_u32() & 0x3F }
+
+/// Whether a character starts at the byte.
+@inline
+pub fn starts_char(b: u8) -> bool { b & 0xC0 != 0x80 }

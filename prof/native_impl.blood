@@ -1,0 +1,583 @@
+/// The timers of every thread, and the counters macOS keeps of the process.
+namespace prof
+
+@derive(Copy)
+@repr(C)
+priv struct ProfState {
+    lock: u64 = 0
+    enabled: u64 = 0
+    key_track: u64 = 0
+    tracks: u64 = 0
+    tracks_count: u64 = 0
+    tracks_cap: u64 = 0
+    accelerator: u64 = 0
+}
+
+@derive(Copy)
+@repr(C)
+priv struct NameEntry {
+    bytes: u64 = 0
+    size: u64 = 0
+}
+
+@derive(Copy)
+@repr(C)
+priv struct EventEntry {
+    start: u64 = 0
+    duration: u64 = 0
+    name: u64 = 0
+}
+
+@derive(Copy)
+@repr(C)
+priv struct ProfTrack {
+    lock: u64 = 0
+    thread_id: u64 = 0
+    thread_name: [u8; 64] = [0; 64]
+    names: u64 = 0
+    names_count: u64 = 0
+    names_cap: u64 = 0
+    events: u64 = 0
+    events_count: u64 = 0
+    events_cap: u64 = 0
+}
+
+extern service ProfFfi {
+    fn calloc(n: u64, size: u64) -> u64 = "calloc";
+    fn malloc(n: u64) -> u64 = "malloc";
+    fn realloc(p: u64, size: u64) -> u64 = "realloc";
+    fn memcpy(dst: u64, src: u64, n: u64) -> u64 = "memcpy";
+    fn memcmp(a: u64, b: u64, n: u64) -> i32 = "memcmp";
+    fn strlen(s: u64) -> u64 = "strlen";
+    fn memset(dst: u64, c: i32, n: u64) -> u64 = "memset";
+    fn pthread_mutex_init(lock: u64, attr: u64) -> i32 = "pthread_mutex_init";
+    fn pthread_mutex_lock(lock: u64) -> i32 = "pthread_mutex_lock";
+    fn pthread_mutex_unlock(lock: u64) -> i32 = "pthread_mutex_unlock";
+    fn pthread_threadid_np(thread: u64, mut id: u64) -> i32 = "pthread_threadid_np";
+    fn pthread_setname_np(@ptr name: [u8]) -> i32 = "pthread_setname_np";
+    fn pthread_getname_np(thread: u64, @ptr mut name: [u8], len: u64) -> i32 = "pthread_getname_np";
+    fn pthread_self() -> u64 = "pthread_self";
+    fn pthread_key_create(key: u64, destructor: u64) -> i32 = "pthread_key_create";
+    fn pthread_getspecific(key: u64) -> u64 = "pthread_getspecific";
+    fn pthread_setspecific(key: u64, value: u64) -> i32 = "pthread_setspecific";
+    fn os_atomic_add(amount: i64, ptr: u64) -> i64 = "OSAtomicAdd64";
+    fn os_atomic_cas(old: i64, new: i64, ptr: u64) -> u8 = "OSAtomicCompareAndSwap64";
+    fn clock_gettime_nsec_np(clk: u32) -> u64 = "clock_gettime_nsec_np";
+    fn proc_pid_rusage(pid: i32, flavor: i32, @ptr mut buffer: [u8]) -> i32 = "proc_pid_rusage";
+    fn malloc_zone_pressure_relief(zone: u64, goal: u64) -> u64 = "malloc_zone_pressure_relief";
+    fn getpid() -> i32 = "getpid";
+
+    fn cf_release(x: u64) = "CFRelease";
+    fn cf_string_create(alloc: u64, s: std.ffi.CStr, enc: u32) -> u64 = "CFStringCreateWithCString";
+    fn cf_string_get_c_string(s: u64, @ptr mut buf: [u8], max: u64, enc: u32) -> u8 = "CFStringGetCString";
+    fn cf_dict_get_value(d: u64, k: u64) -> u64 = "CFDictionaryGetValue";
+    fn cf_number_get_value(num: u64, kind: i32, mut value: i64) -> u8 = "CFNumberGetValue";
+    fn cf_array_count(a: u64) -> u64 = "CFArrayGetCount";
+    fn cf_array_get_value_at_index(a: u64, i: u64) -> u64 = "CFArrayGetValueAtIndex";
+
+    fn io_service_get_matching_service(main_port: u32, matching: u64) -> u32 = "IOServiceGetMatchingService";
+    fn io_service_matching(name: std.ffi.CStr) -> u64 = "IOServiceMatching";
+    fn io_registry_entry_create_cf_property(entry: u32, key: u64, alloc: u64, options: u32) -> u64 = "IORegistryEntryCreateCFProperty";
+    fn io_registry_entry_get_child_iterator(entry: u32, plane: std.ffi.CStr, mut iter: u32) -> i32 = "IORegistryEntryGetChildIterator";
+    fn io_iterator_next(iter: u32) -> u32 = "IOIteratorNext";
+    fn io_object_conforms_to(obj: u32, cls: std.ffi.CStr) -> u8 = "IOObjectConformsTo";
+    fn io_object_release(obj: u32) -> i32 = "IOObjectRelease";
+
+    fn task_threads(task: u32, mut list: u64, mut count: u32) -> i32 = "task_threads";
+    fn thread_info(thread: u32, flavor: i32, @ptr mut info: [u8], mut count: u32) -> i32 = "thread_info";
+    fn mach_port_deallocate(task: u32, port: u32) -> i32 = "mach_port_deallocate";
+    fn vm_deallocate(task: u32, addr: u64, size: u64) -> i32 = "vm_deallocate";
+
+    @c_symbol("mach_task_self_")
+    fn mach_task_self_ptr() -> std.ffi.Ptr<u32>;
+
+    fn mtl_create_default_device() -> u64 = "MTLCreateSystemDefaultDevice";
+    @objc("currentAllocatedSize")
+    fn current_allocated_size(device: mac.Obj) -> u64;
+}
+
+priv const UTF8: u32 = 0x08000100
+
+priv fn state_key() -> mac.Sel needs { mac.Runtime } { mac.sel_static(std.ffi.cstr_static("dz.prof.state")) }
+
+priv fn load_state(addr: u64) -> ProfState needs { std.Unsafe } {
+    std.ffi.Ptr.from_raw<ProfState>(addr).read()
+}
+priv fn store_state(addr: u64, move st: ProfState) needs { std.Unsafe } {
+    std.ffi.MutPtr.from_raw<ProfState>(addr).write(st)
+}
+priv fn load_track(addr: u64) -> ProfTrack needs { std.Unsafe } {
+    std.ffi.Ptr.from_raw<ProfTrack>(addr).read()
+}
+priv fn store_track(addr: u64, move tr: ProfTrack) needs { std.Unsafe } {
+    std.ffi.MutPtr.from_raw<ProfTrack>(addr).write(tr)
+}
+priv fn read_u64(addr: u64) -> u64 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u64>(addr).read() }
+priv fn write_u64(addr: u64, v: u64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(addr).write(v) }
+priv fn write_u32(addr: u64, v: u32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(addr).write(v) }
+priv fn read_u32(addr: u64) -> u32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u32>(addr).read() }
+priv fn write_i64(addr: u64, v: i64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<i64>(addr).write(v) }
+priv fn write_i32(addr: u64, v: i32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<i32>(addr).write(v) }
+priv fn write_byte(addr: u64, v: u8) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u8>(addr).write(v) }
+priv fn read_byte(addr: u64) -> u8 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u8>(addr).read() }
+
+priv fn enabled_load(addr: u64) -> bool needs { ProfFfi } {
+    ProfFfi.os_atomic_add(0, addr) != 0
+}
+
+priv fn enabled_store(addr: u64, on: bool) needs { ProfFfi } {
+    let want: i64 = if on { 1 } else { 0 }
+    let cur = ProfFfi.os_atomic_add(0, addr)
+    while cur != want {
+        if ProfFfi.os_atomic_cas(cur, want, addr) != 0u8 { break }
+        cur = ProfFfi.os_atomic_add(0, addr)
+    }
+}
+
+/// The process's profiling state, created on first use.
+priv fn state() -> u64 needs { std.Unsafe, mac.Runtime, ProfFfi } {
+    let raw = mac.state_get(state_key())
+    if raw != 0u64 { return raw }
+    mac.state_lock()
+    defer mac.state_unlock()
+    let again = mac.state_get(state_key())
+    if again != 0u64 { return again }
+    let addr = ProfFfi.calloc(1, std.mem.size_of<ProfState>())
+    let lock = ProfFfi.calloc(1, 64)
+    let _ = ProfFfi.pthread_mutex_init(lock, 0)
+    let enabled = ProfFfi.calloc(1, 8)
+    let key_cell = ProfFfi.calloc(1, 8)
+    let _ = ProfFfi.pthread_key_create(key_cell, 0)
+    let key = read_u64(key_cell)
+    let st = ProfState { lock, enabled, key_track: key, tracks: 0, tracks_count: 0, tracks_cap: 0, accelerator: 0 }
+    store_state(addr, st)
+    mac.state_set(state_key(), addr)
+    addr
+}
+
+priv fn grown(list: u64, count: u64, cap: u64, size: u64, first: u64) -> (u64, u64) needs { ProfFfi } {
+    if count < cap { return (list, cap) }
+    let next = if cap == 0u64 { first } else { cap * 2u64 }
+    let grown_ptr = ProfFfi.realloc(list, next * size)
+    (grown_ptr, next)
+}
+
+priv fn name_id(track_addr: u64, mut tr: ProfTrack, name: u64, size: u64) -> u64 needs { std.Unsafe, ProfFfi } {
+    let i: u64 = 0
+    while i < tr.names_count {
+        let at = tr.names + i * std.mem.size_of<NameEntry>()
+        let entry = std.ffi.Ptr.from_raw<NameEntry>(at).read()
+        if entry.size == size && ProfFfi.memcmp(entry.bytes, name, size) == 0 { return i }
+        i += 1
+    }
+    let pair = grown(tr.names, tr.names_count, tr.names_cap, std.mem.size_of<NameEntry>(), 32)
+    tr.names = pair.0
+    tr.names_cap = pair.1
+    let bytes = ProfFfi.malloc(size + 1)
+    let _ = ProfFfi.memcpy(bytes, name, size)
+    let at = tr.names + tr.names_count * std.mem.size_of<NameEntry>()
+    std.ffi.MutPtr.from_raw<NameEntry>(at).write(NameEntry { bytes, size })
+    let id = tr.names_count
+    tr.names_count += 1
+    store_track(track_addr, tr)
+    id
+}
+
+priv fn track_of(st_addr: u64) -> u64 needs { std.Unsafe, mac.Runtime, ProfFfi } {
+    let st = load_state(st_addr)
+    let existing = ProfFfi.pthread_getspecific(st.key_track)
+    if existing != 0u64 { return existing }
+    let track_addr = ProfFfi.calloc(1, std.mem.size_of<ProfTrack>())
+    let lock = ProfFfi.calloc(1, 64)
+    let _ = ProfFfi.pthread_mutex_init(lock, 0)
+    let id = 0u64
+    let _ = ProfFfi.pthread_threadid_np(0, mut id)
+    let name = Vec.filled<u8>(NAME_SIZE, 0u8)
+    let _ = ProfFfi.pthread_getname_np(ProfFfi.pthread_self(), mut name, NAME_SIZE)
+    let tr = ProfTrack {
+        lock, thread_id: id, thread_name: [0; 64], names: 0, names_count: 0, names_cap: 0,
+        events: 0, events_count: 0, events_cap: 0,
+    }
+    let mut_tr = tr
+    for i in 0..NAME_SIZE { mut_tr.thread_name[i] = name[i] }
+    store_track(track_addr, mut_tr)
+
+    let _ = ProfFfi.pthread_mutex_lock(st.lock)
+    let st2 = load_state(st_addr)
+    let pair = grown(st2.tracks, st2.tracks_count, st2.tracks_cap, 8, 16)
+    st2.tracks = pair.0
+    st2.tracks_cap = pair.1
+    write_u64(pair.0 + st2.tracks_count * 8, track_addr)
+    st2.tracks_count += 1
+    store_state(st_addr, st2)
+    let _ = ProfFfi.pthread_mutex_unlock(st.lock)
+    let _ = ProfFfi.pthread_setspecific(st.key_track, track_addr)
+    track_addr
+}
+
+@export("dz_prof_thread_id")
+pub fn dz_prof_thread_id() -> u64 {
+    provide { ProfFfi } {
+        let id = 0u64
+        let _ = ProfFfi.pthread_threadid_np(0, mut id)
+        id
+    }
+}
+
+@export("dz_prof_thread_label")
+pub fn dz_prof_thread_label(name: u64, size: u64) {
+    provide { std.Unsafe, ProfFfi } {
+        let buf = Vec.filled<u8>(NAME_SIZE, 0u8)
+        let n = if size >= NAME_SIZE { NAME_SIZE - 1 } else { size }
+        let i: u64 = 0
+        while i < n { buf[i] = read_byte(name + i); i += 1 }
+        let _ = ProfFfi.pthread_setname_np(buf)
+    }
+}
+
+@export("dz_prof_on")
+pub fn dz_prof_on() -> u32 {
+    provide { std.Unsafe, mac.Runtime, ProfFfi } {
+        let st = load_state(state())
+        if enabled_load(st.enabled) { 1 } else { 0 }
+    }
+}
+
+@export("dz_prof_zone_add")
+pub fn dz_prof_zone_add(name: u64, size: u64, start: u64, end: u64) {
+    provide { std.Unsafe, mac.Runtime, ProfFfi } {
+        let st_addr = state()
+        let st = load_state(st_addr)
+        if !enabled_load(st.enabled) { return }
+        let track_addr = track_of(st_addr)
+        let tr = load_track(track_addr)
+        let _ = ProfFfi.pthread_mutex_lock(tr.lock)
+        let pair = grown(tr.events, tr.events_count, tr.events_cap, std.mem.size_of<EventEntry>(), 4096)
+        tr.events = pair.0
+        tr.events_cap = pair.1
+        let id = name_id(track_addr, mut tr, name, size)
+        let at = tr.events + tr.events_count * std.mem.size_of<EventEntry>()
+        std.ffi.MutPtr.from_raw<EventEntry>(at).write(EventEntry { start, duration: end - start, name: id })
+        tr.events_count += 1
+        store_track(track_addr, tr)
+        let _ = ProfFfi.pthread_mutex_unlock(tr.lock)
+    }
+}
+
+@export("dz_prof_start")
+pub fn dz_prof_start() {
+    provide { std.Unsafe, mac.Runtime, ProfFfi } {
+        let st_addr = state()
+        let st = load_state(st_addr)
+        let _ = ProfFfi.pthread_mutex_lock(st.lock)
+        let i: u64 = 0
+        while i < st.tracks_count {
+            let track_addr = read_u64(st.tracks + i * 8)
+            let tr = load_track(track_addr)
+            let _ = ProfFfi.pthread_mutex_lock(tr.lock)
+            tr.events_count = 0
+            store_track(track_addr, tr)
+            let _ = ProfFfi.pthread_mutex_unlock(tr.lock)
+            i += 1
+        }
+        let _ = ProfFfi.pthread_mutex_unlock(st.lock)
+        enabled_store(st.enabled, true)
+    }
+}
+
+@export("dz_prof_stop")
+pub fn dz_prof_stop() {
+    provide { std.Unsafe, mac.Runtime, ProfFfi } {
+        let st = load_state(state())
+        enabled_store(st.enabled, false)
+    }
+}
+
+@export("dz_prof_take_begin")
+pub fn dz_prof_take_begin() -> u32 {
+    provide { std.Unsafe, mac.Runtime, ProfFfi } {
+        let st_addr = state()
+        let st = load_state(st_addr)
+        let _ = ProfFfi.pthread_mutex_lock(st.lock)
+        st.tracks_count.to_u32()
+    }
+}
+
+@export("dz_prof_take_end")
+pub fn dz_prof_take_end() {
+    provide { std.Unsafe, mac.Runtime, ProfFfi } {
+        let st = load_state(state())
+        let _ = ProfFfi.pthread_mutex_unlock(st.lock)
+    }
+}
+
+priv fn name_out(name: u64, size: u64, out: u64, out_size: u64) -> u64 needs { ProfFfi } {
+    let n = if size > out_size { out_size } else { size }
+    let _ = ProfFfi.memcpy(out, name, n)
+    n
+}
+
+@export("dz_prof_take_track")
+pub fn dz_prof_take_track(index: u32, info: u64, name: u64, name_size: u64) {
+    provide { std.Unsafe, mac.Runtime, ProfFfi } {
+        let st = load_state(state())
+        let track_addr = read_u64(st.tracks + index.to_u64() * 8)
+        let tr = load_track(track_addr)
+        let _ = ProfFfi.pthread_mutex_lock(tr.lock)
+        write_u64(info, tr.thread_id)
+        write_u64(info + 8, tr.events_count)
+        write_u64(info + 16, tr.names_count)
+        let i: u64 = 0
+        while i < NAME_SIZE && tr.thread_name[i] != 0 { i += 1 }
+        let copy = if i > name_size { name_size } else { i }
+        let j: u64 = 0
+        while j < copy { write_byte(name + j, tr.thread_name[j]); j += 1 }
+        write_u64(info + 24, copy)
+    }
+}
+
+@export("dz_prof_take_name_size")
+pub fn dz_prof_take_name_size(index: u32, name: u32) -> u32 {
+    provide { std.Unsafe, mac.Runtime, ProfFfi } {
+        let st = load_state(state())
+        let track_addr = read_u64(st.tracks + index.to_u64() * 8)
+        let tr = load_track(track_addr)
+        let at = tr.names + name.to_u64() * std.mem.size_of<NameEntry>()
+        let entry = std.ffi.Ptr.from_raw<NameEntry>(at).read()
+        entry.size.to_u32()
+    }
+}
+
+@export("dz_prof_take_name")
+pub fn dz_prof_take_name(index: u32, name: u32, out: u64, out_size: u64) {
+    provide { std.Unsafe, mac.Runtime, ProfFfi } {
+        let st = load_state(state())
+        let track_addr = read_u64(st.tracks + index.to_u64() * 8)
+        let tr = load_track(track_addr)
+        let at = tr.names + name.to_u64() * std.mem.size_of<NameEntry>()
+        let entry = std.ffi.Ptr.from_raw<NameEntry>(at).read()
+        let _ = name_out(entry.bytes, entry.size, out, out_size)
+    }
+}
+
+@export("dz_prof_take_events")
+pub fn dz_prof_take_events(index: u32, out: u64, out_count: u64) {
+    provide { std.Unsafe, mac.Runtime, ProfFfi } {
+        let st = load_state(state())
+        let track_addr = read_u64(st.tracks + index.to_u64() * 8)
+        let tr = load_track(track_addr)
+        let i: u64 = 0
+        while i < tr.events_count && i * 3 + 2 < out_count {
+            let at = tr.events + i * std.mem.size_of<EventEntry>()
+            let ev = std.ffi.Ptr.from_raw<EventEntry>(at).read()
+            write_u64(out + i * 24, ev.name)
+            write_u64(out + i * 24 + 8, ev.start)
+            write_u64(out + i * 24 + 16, ev.duration)
+            i += 1
+        }
+    }
+}
+
+@export("dz_prof_take_track_end")
+pub fn dz_prof_take_track_end(index: u32) {
+    provide { std.Unsafe, mac.Runtime, ProfFfi } {
+        let st = load_state(state())
+        let track_addr = read_u64(st.tracks + index.to_u64() * 8)
+        let tr = load_track(track_addr)
+        tr.events_count = 0
+        store_track(track_addr, tr)
+        let _ = ProfFfi.pthread_mutex_unlock(tr.lock)
+    }
+}
+
+@export("dz_prof_thread_cpu_ns")
+pub fn dz_prof_thread_cpu_ns() -> u64 {
+    provide { ProfFfi } { ProfFfi.clock_gettime_nsec_np(16u32) }
+}
+
+@export("dz_prof_footprint")
+pub fn dz_prof_footprint() -> u64 {
+    provide { ProfFfi } {
+        let buf = Vec.filled<u8>(96, 0u8)
+        if ProfFfi.proc_pid_rusage(ProfFfi.getpid(), 0, mut buf) != 0 { return 0 }
+        std.bytes.load_u64_le(buf, 72)
+    }
+}
+
+@export("dz_prof_release_memory")
+pub fn dz_prof_release_memory() {
+    provide { ProfFfi } { let _ = ProfFfi.malloc_zone_pressure_relief(0, 0) }
+}
+
+@export("dz_prof_gpu_allocated")
+pub fn dz_prof_gpu_allocated() -> u64 {
+    provide { mac.Runtime, ProfFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let device = ProfFfi.mtl_create_default_device()
+        if device == 0u64 { return 0 }
+        let size = ProfFfi.current_allocated_size(mac.obj_from(device))
+        mac.release_obj(mac.obj_from(device))
+        size
+    }
+}
+
+priv fn accelerator() -> u32 needs { std.Unsafe, mac.Runtime, ProfFfi } {
+    let st_addr = state()
+    let st = load_state(st_addr)
+    if st.accelerator != 0u64 { return st.accelerator.to_u32() }
+    let _ = ProfFfi.pthread_mutex_lock(st.lock)
+    let st2 = load_state(st_addr)
+    if st2.accelerator == 0u64 {
+        let service = ProfFfi.io_service_get_matching_service(0u32, ProfFfi.io_service_matching(std.ffi.cstr_static("IOAccelerator")))
+        st2.accelerator = service.to_u64()
+        store_state(st_addr, st2)
+    }
+    let _ = ProfFfi.pthread_mutex_unlock(st.lock)
+    st2.accelerator.to_u32()
+}
+
+priv fn number_in(dict: u64, key: std.ffi.CStr) -> i64 needs { ProfFfi } {
+    let cf_key = ProfFfi.cf_string_create(0, key, UTF8)
+    let number = ProfFfi.cf_dict_get_value(dict, cf_key)
+    ProfFfi.cf_release(cf_key)
+    if number == 0u64 { return 0 }
+    let value = 0i64
+    if ProfFfi.cf_number_get_value(number, 4, mut value) != 0u8 { value } else { 0 }
+}
+
+@export("dz_prof_gpu_stats")
+pub fn dz_prof_gpu_stats(out: u64) {
+    provide { std.Unsafe, mac.Runtime, ProfFfi } {
+        let _ = ProfFfi.memset(out, 0, 32)
+        let acc = accelerator()
+        if acc == 0u32 { return }
+        let key = ProfFfi.cf_string_create(0, std.ffi.cstr_static("PerformanceStatistics"), UTF8)
+        let stats = ProfFfi.io_registry_entry_create_cf_property(acc, key, 0, 0)
+        ProfFfi.cf_release(key)
+        if stats == 0u64 { return }
+        write_i64(out, number_in(stats, std.ffi.cstr_static("Device Utilization %")))
+        write_i64(out + 8, number_in(stats, std.ffi.cstr_static("Renderer Utilization %")))
+        write_i64(out + 16, number_in(stats, std.ffi.cstr_static("Tiler Utilization %")))
+        write_i64(out + 24, number_in(stats, std.ffi.cstr_static("In use system memory")))
+        ProfFfi.cf_release(stats)
+    }
+}
+
+priv fn client_gpu_ns(client: u32) -> u64 needs { ProfFfi } {
+    let key = ProfFfi.cf_string_create(0, std.ffi.cstr_static("AppUsage"), UTF8)
+    let usage = ProfFfi.io_registry_entry_create_cf_property(client, key, 0, 0)
+    ProfFfi.cf_release(key)
+    if usage == 0u64 { return 0 }
+    let count = ProfFfi.cf_array_count(usage)
+    let total: u64 = 0
+    let i: u64 = 0
+    while i < count {
+        let item = ProfFfi.cf_array_get_value_at_index(usage, i)
+        let value = number_in(item, std.ffi.cstr_static("accumulatedGPUTime"))
+        total += value.to_u64()
+        i += 1
+    }
+    ProfFfi.cf_release(usage)
+    total
+}
+
+priv fn client_creator(client: u32, mut name: [u8]) -> Option<i32> needs { std.Unsafe, ProfFfi } {
+    let key = ProfFfi.cf_string_create(0, std.ffi.cstr_static("IOUserClientCreator"), UTF8)
+    let creator = ProfFfi.io_registry_entry_create_cf_property(client, key, 0, 0)
+    ProfFfi.cf_release(key)
+    if creator == 0u64 { return .None }
+    let text = Vec.filled<u8>(128, 0u8)
+    let ok = ProfFfi.cf_string_get_c_string(creator, mut text, 128, UTF8)
+    ProfFfi.cf_release(creator)
+    if ok == 0u8 { return .None }
+    let at: u64 = 0
+    if text[0] == 'p' && text[1] == 'i' && text[2] == 'd' && text[3] == ' ' { at = 4 }
+    let start = at
+    let pid: i32 = 0
+    while at < 128 && text[at] >= '0' && text[at] <= '9' {
+        pid = pid * 10 + (text[at] - '0').to_i32()
+        at += 1
+    }
+    if at == start || at >= 128 || text[at] != ',' { return .None }
+    at += 1
+    while at < 128 && text[at] == ' ' { at += 1 }
+    let i: u64 = 0
+    while i < NAME_SIZE && at + i < 128 && text[at + i] != 0 {
+        name[i] = text[at + i]
+        i += 1
+    }
+    .Some(pid)
+}
+
+@export("dz_prof_gpu_clients")
+pub fn dz_prof_gpu_clients(pids: u64, gpu_ns: u64, names: u64, max: u32) -> u32 {
+    provide { std.Unsafe, mac.Runtime, ProfFfi } {
+        let acc = accelerator()
+        if acc == 0u32 { return 0 }
+        let iterator = 0u32
+        if ProfFfi.io_registry_entry_get_child_iterator(acc, std.ffi.cstr_static("IOService"), mut iterator) != 0 { return 0 }
+        let found: u32 = 0
+        while true {
+            let client = ProfFfi.io_iterator_next(iterator)
+            if client == 0u32 { break }
+            let used = if ProfFfi.io_object_conforms_to(client, std.ffi.cstr_static("AGXDeviceUserClient")) != 0u8 { client_gpu_ns(client) } else { 0 }
+            let name = Vec.filled<u8>(NAME_SIZE, 0u8)
+            if used != 0u64 {
+                if client_creator(client, mut name) is .Some(pid) {
+                    let at: u32 = 0
+                    while at < found && read_u32(pids + at.to_u64() * 4) != pid.to_u32() { at += 1 }
+                    if at < found {
+                        let old = read_u64(gpu_ns + at.to_u64() * 8)
+                        write_u64(gpu_ns + at.to_u64() * 8, old + used)
+                    } else if found < max {
+                        write_u32(pids + found.to_u64() * 4, pid.to_u32())
+                        write_u64(gpu_ns + found.to_u64() * 8, used)
+                        let j: u64 = 0
+                        while j < NAME_SIZE { write_byte(names + found.to_u64() * NAME_SIZE + j, name[j]); j += 1 }
+                        found += 1
+                    }
+                }
+            }
+            let _ = ProfFfi.io_object_release(client)
+        }
+        let _ = ProfFfi.io_object_release(iterator)
+        found
+    }
+}
+
+@export("dz_prof_threads")
+pub fn dz_prof_threads(ids: u64, cpu_ns: u64, names: u64, max: u32) -> u32 {
+    provide { std.Unsafe, mac.Runtime, ProfFfi } {
+        let task = ProfFfi.mach_task_self_ptr().read()
+        let list: u64 = 0
+        let count: u32 = 0
+        if ProfFfi.task_threads(task, mut list, mut count) != 0 { return 0 }
+        let found: u32 = 0
+        let i: u32 = 0
+        while i < count {
+            let thread = read_u32(list + i.to_u64() * 4)
+            if found < max {
+                let ident = Vec.filled<u8>(24, 0u8)
+                let ext = Vec.filled<u8>(112, 0u8)
+                let ident_count: u32 = 6
+                let ext_count: u32 = 28
+                let ok1 = ProfFfi.thread_info(thread, 4, mut ident, mut ident_count)
+                let ok2 = ProfFfi.thread_info(thread, 5, mut ext, mut ext_count)
+                if ok1 == 0 && ok2 == 0 {
+                    let f = found.to_u64()
+                    write_u64(ids + f * 8, std.bytes.load_u64_le(ident, 0))
+                    let cpu = std.bytes.load_u64_le(ext, 0) + std.bytes.load_u64_le(ext, 8)
+                    write_u64(cpu_ns + f * 8, cpu)
+                    let j: u64 = 0
+                    while j < NAME_SIZE { write_byte(names + f * NAME_SIZE + j, ext[48 + j]); j += 1 }
+                    found += 1
+                }
+            }
+            let _ = ProfFfi.mach_port_deallocate(task, thread)
+            i += 1
+        }
+        let _ = ProfFfi.vm_deallocate(task, list, count.to_u64() * 4)
+        found
+    }
+}

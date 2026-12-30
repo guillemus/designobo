@@ -1,0 +1,41 @@
+namespace render
+
+// For performance recordings and tests: how each screen in view was drawn.
+
+@derive(Copy, Eq, Show)
+pub enum ProbeKind {
+    None
+    /// Its picture, at the size it's drawn.
+    Sharp
+    /// Its picture, stretched.
+    Soft
+    /// One color.
+    Flat
+    /// Its live recording.
+    Live
+    /// Too small for more than a dot.
+    Dot
+}
+
+@derive(Copy)
+pub struct ProbeNote {
+    pub uid: u64
+    pub slot: u64
+    pub kind: ProbeKind
+    pub rect: Rect
+}
+
+pub struct Probe {
+    pub on: bool = false
+    pub kind: ProbeKind = .None
+    pub notes: Vec<ProbeNote> = []
+    pub builds: u64 = 0
+}
+
+priv fn probe_build(mut probe: Probe) {
+    if !probe.on { return }
+    probe.notes.clear()
+    probe.builds += 1
+}
+
+priv fn probe_note(mut probe: Probe, uid: u64, slot: u64, rect: Rect) { if probe.on { probe.notes.push(ProbeNote { uid, slot, kind: probe.kind, rect }) } }

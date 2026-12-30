@@ -1,0 +1,135 @@
+namespace render
+
+// The average color of each screen's picture, which stands for it before its picture is there: read back
+// from the GPU, for the app to keep.
+
+/// Bytes of picture pages being read back at once.
+priv const TINT_READ_BYTES: u64 = 3145728
+
+@derive(Eq)
+pub struct Tint {
+    pub key: str
+    pub version: u64
+    pub color: design.Color
+}
+
+priv struct TintAsk {
+    key: str
+    screen: u64
+    pic: Pic
+    /// The read on its way.
+    read: Option<u64> = .None
+}
+
+priv struct Tints {
+    asks: Vec<TintAsk> = []
+    reading: Vec<TintAsk> = []
+    done: Vec<Tint> = []
+}
+
+pub fn tint_known(frame: Frame) -> bool { frame.tint_version == frame.version && frame.tint.a > 0 }
+
+priv fn tint_ask(mut c: Canvas, slot: u64, pic: Pic) {
+    let frame = c.frames[slot]
+    if tint_known(frame) || pic.incomplete { return }
+    c.tints.asks.push(TintAsk { key: frame.id().to_owned(), screen: frame.pic, pic })
+}
+
+/// Reads back the pictures asked for, their pixels averaged once the GPU is through.
+priv fn tints_download(mut c: Canvas) needs { gfx.Metal } {
+    if c.tints.asks.is_empty() && c.tints.reading.is_empty() { return }
+
+    reads_arrived(mut c, false)
+
+    let bytes: u64 = 0
+    for ask in c.tints.reading { bytes += ask.pic.w * ask.pic.h * 4 }
+    let waiting: Vec<TintAsk> = []
+    let full = false
+    for ask in move std.mem.take(mut c.tints.asks) {
+        let size = ask.pic.w * ask.pic.h * 4
+        full = full || (bytes > 0 && bytes + size > TINT_READ_BYTES)
+        if full {
+            waiting.push(move ask)
+            continue
+        }
+        if !tint_current(c, ask) { continue }
+
+        let texture = c.previews.tiers[BASE].pages[ask.pic.page].texture
+        let rect = [ask.pic.x.to_u32(), ask.pic.y.to_u32(), ask.pic.w.to_u32(), ask.pic.h.to_u32()]
+        let read = gfx.texture_read_later(mut c.p.gpu, texture, rect) ?? { continue }
+        bytes += size
+        c.tints.reading.push(TintAsk { read: .Some(read), ..ask })
+    }
+    c.tints.asks = move waiting
+}
+
+/// Hands what was read back from the GPU to who asked for it: the tints or the video. wait: until all of it came.
+priv fn reads_arrived(mut c: Canvas, wait: bool) needs { gfx.Metal } {
+    for read in move gfx.texture_read_poll(mut c.p.gpu, wait) { if !video_arrived(mut c.video, mut read) { tint_arrived(mut c, read) } }
+}
+
+priv fn tint_arrived(mut c: Canvas, read: gfx.TextureRead) {
+    let kept: Vec<TintAsk> = []
+    for ask in move std.mem.take(mut c.tints.reading) {
+        if ask.read == .Some(read.id) { tint_found(mut c, ask, read.pixels) } else { kept.push(move ask) }
+    }
+    c.tints.reading = move kept
+}
+
+/// Whether the picture is still where it was when it was asked for.
+priv fn tint_current(c: Canvas, ask: TintAsk) -> bool {
+    if ask.screen >= c.previews.screens.len() { return false }
+    let screen = c.previews.screens[ask.screen]
+    let pic = screen.pics[BASE] ?? { return false }
+    let same_place = pic.page == ask.pic.page && pic.x == ask.pic.x && pic.y == ask.pic.y
+    screen.key == ask.key && same_place && pic.version == ask.pic.version && !pic.incomplete
+}
+
+priv fn tint_found(mut c: Canvas, ask: TintAsk, pixels: [u8]) {
+    let color = average_color(pixels) ?? { return }
+    let slot = c.frame_slot(ask.key) ?? { return }
+    let version = ask.pic.version
+    if c.frames[slot].version != version { return }
+
+    c.frames[slot].tint = color
+    c.frames[slot].tint_version = version
+    c.tints.done.push(Tint { key: ask.key.clone(), version, color })
+}
+
+/// Of straight RGBA, weighted by alpha, as the picture shows it.
+priv fn average_color(pixels: [u8]) -> Option<design.Color> {
+    let sum = [0u64; 4]
+    let i: u64 = 0
+    while i + 4 <= pixels.len() {
+        let alpha = pixels[i + 3].to_u64()
+        for k in 0..3u64 { sum[k] += pixels[i + k].to_u64() * alpha / 255 }
+        sum[3] += alpha
+        i += 4
+    }
+    if sum[3] == 0 { return .None }
+    let mean = sum[3] / (pixels.len() / 4)
+    .Some(design.Color {
+        r: (sum[0] * 255 / sum[3]).to_u8()
+        g: (sum[1] * 255 / sum[3]).to_u8()
+        b: (sum[2] * 255 / sum[3]).to_u8()
+        a: if mean == 0 { 1 } else { mean.to_u8() }
+    })
+}
+
+/// The colors found since the last call.
+/// Waits for the colors on their way.
+pub fn tints_wait(mut c: Canvas) needs { gfx.Metal } { reads_arrived(mut c, true) }
+
+pub fn take_tints(mut c: Canvas) -> Vec<Tint> { std.mem.take(mut c.tints.done) }
+
+priv fn tints_forget(mut tints: Tints) {
+    tints.asks.clear()
+    tints.done.clear()
+}
+
+priv fn tint_carry(mut to: Frame, from: Frame) {
+    if !tint_known(to) && from.tint_version == to.version {
+        to.tint = from.tint
+        to.tint_version = from.tint_version
+    }
+}

@@ -1,0 +1,426 @@
+namespace design
+
+// The text properties, which inherit.
+
+// MAX_FONT_SIZE times MAX_LINE_HEIGHT_MULTIPLE stays within MAX_LENGTH.
+pub const MAX_FONT_SIZE: f64 = 2000.0
+pub const MAX_LINE_HEIGHT_MULTIPLE: f64 = 500.0
+const FONT_SIZE_STEP: f64 = 1.2
+
+priv const COLOUR_HINT: str = "use a hex, rgb(), hsl(), oklch() or color-mix() colour"
+
+pub fn is_text_prop(prop: str) -> bool {
+    prop is "color" | "font-family" | "font-size" | "font-weight" | "font-style" | "line-height" | "letter-spacing" | "word-spacing"
+        | "text-indent" | "text-align-last" | "text-align" | "text-decoration-line" | "text-decoration-style" | "text-decoration-color"
+        | "text-decoration-thickness" | "text-underline-offset" | "text-decoration-skip-ink" | "text-transform" | "white-space"
+        | "text-shadow" | "word-break" | "overflow-wrap" | "word-wrap" | "text-wrap" | "text-wrap-mode" | "text-wrap-style"
+        | "font-variant-numeric" | "font-feature-settings" | "font-variation-settings" | "-webkit-text-stroke-width"
+        | "-webkit-text-stroke-color"
+}
+
+pub fn computer_font_size(c: Computer, mut scope: Scope, decl: Decl, parent_size: f64) -> Option<f64> {
+    let value = keyword(decl)
+    match value {
+        "xx-small" => { return .Some(9.0) },
+        "x-small" => { return .Some(10.0) },
+        "small" => { return .Some(13.0) },
+        "medium" => { return .Some(16.0) },
+        "large" => { return .Some(18.0) },
+        "x-large" => { return .Some(24.0) },
+        "xx-large" => { return .Some(32.0) },
+        "xxx-large" => { return .Some(48.0) },
+        "larger" => { return .Some(round2(parent_size * FONT_SIZE_STEP)) },
+        "smaller" => { return .Some(round2(parent_size / FONT_SIZE_STEP)) },
+        "initial" => { return .Some(DEFAULT_FONT_SIZE) },
+        _ => {},
+    }
+    if is_global(value) { return .None }
+
+    let lengths = Lengths { font_size: parent_size, viewport: c.parent.viewport, percent: .Some(parent_size) }
+    let size = lengths_px(lengths, value) ?? 0.0
+    if size <= 0.0 {
+        warn_unsupported(c, mut scope, decl, "use px, such as 16px")
+        return .None
+    }
+    if size > MAX_FONT_SIZE {
+        warn(mut scope, decl.prop, decl.value, "font sizes go up to ${css_px(MAX_FONT_SIZE)}, ignored", "")
+        return .None
+    }
+    .Some(size)
+}
+
+/// Sets one longhand of the box's own decoration; the others keep what the box set.
+priv fn computer_decoration(mut c: Computer, mut scope: Scope, decl: Decl, value: str) {
+    let decoration = c.style.text.decoration ?? Decoration {}
+    match decl.prop {
+        "text-decoration-line" => {
+            decoration.lines = DecorationLines {}
+            for part in fields(value) {
+                let found = part == "none"
+                for line in DECORATION_LINES {
+                    if line.1 == part {
+                        decoration.lines = with_line(decoration.lines, line.0)
+                        found = true
+                    }
+                }
+                if !found {
+                    warn_unsupported(c, mut scope, decl, "use underline, line-through, overline or none")
+                    return
+                }
+            }
+        },
+
+        "text-decoration-style" => {
+            let found = false
+            for style in DECORATION_STYLES {
+                if style.1 == value {
+                    decoration.style = style.0
+                    found = true
+                }
+            }
+            if !found {
+                warn_unsupported(c, mut scope, decl, "use solid, double, dotted, dashed or wavy")
+                return
+            }
+        },
+
+        "text-decoration-color" => {
+            decoration.color = .None
+            if value != "currentcolor" {
+                decoration.color = parse_color(value)
+                if decoration.color.is_none() {
+                    warn_unsupported(c, mut scope, decl, COLOUR_HINT)
+                    return
+                }
+            }
+        },
+
+        "text-decoration-thickness" => {
+            decoration.thickness = 0.0
+            if value != "auto" && value != "from-font" {
+                decoration.thickness = std.f64.max(computer_length(c, mut scope, decl, .Some(c.font.font_size)) ?? { return }, 0.0)
+            }
+        },
+
+        "text-underline-offset" => {
+            decoration.underline_offset = .None
+            if value != "auto" {
+                decoration.underline_offset = .Some(computer_length(c, mut scope, decl, .Some(c.font.font_size)) ?? { return })
+            }
+        },
+
+        _ => match value {
+            "auto" | "all" => { decoration.skip_ink = .Some(true) },
+            "none" => { decoration.skip_ink = .Some(false) },
+            _ => {
+                warn_unsupported(c, mut scope, decl, "use auto or none")
+                return
+            },
+        },
+    }
+    c.style.text.decoration = .Some(decoration)
+}
+
+/// Applies an inherited text property; it reports whether `decl` is one.
+pub fn text_decl(mut c: Computer, mut scope: Scope, decl: Decl) -> bool {
+    if !is_text_prop(decl.prop) { return false }
+    let value = keyword(decl)
+    if value == "initial" {
+        text_initial(mut c.style, decl.prop)
+        return true
+    }
+    if is_global(value) { return true }
+
+    match decl.prop {
+        "color" => {
+            if value == "currentcolor" { return true }
+            let color = parse_color(value)
+            if color.is_some() { c.style.text.color = color } else { warn_unsupported(c, mut scope, decl, COLOUR_HINT) }
+        },
+
+        "font-family" => {
+            let family = pick_family(c.env.fonts, decl.value, mut scope)
+            if family.is_some() { c.style.text.font_family = move family }
+        },
+
+        "font-weight" => {
+            let weight = font_weight(value, c.parent.inherit.typo.font_weight)
+            if weight.is_some() { c.style.text.font_weight = weight } else { warn_unsupported(c, mut scope, decl, "use 100 to 900") }
+        },
+
+        "font-style" => {
+            if value == "italic" || value.starts_with("oblique") {
+                c.style.text.italic = .Some(true)
+            } else if value == "normal" {
+                c.style.text.italic = .Some(false)
+            } else {
+                warn_unsupported(c, mut scope, decl, "use italic or normal")
+            }
+        },
+
+        "line-height" => {
+            let line_height = computer_line_height(c.font, value)
+            if line_height.is_some() {
+                c.style.text.line_height = line_height
+            } else {
+                warn_unsupported(c, mut scope, decl, "use px, such as 24px, or a multiple such as 1.5")
+            }
+        },
+
+        "letter-spacing" => {
+            let spacing: Option<f64> = if value == "normal" { .Some(0.0) } else { lengths_px(c.font, value) }
+            if spacing.is_some() { c.style.text.letter_spacing = spacing } else { warn_unsupported(c, mut scope, decl, "use px or em, such as -0.02em") }
+        },
+
+        "word-spacing" => {
+            let spacing: Option<f64> = if value == "normal" { .Some(0.0) } else { lengths_px(c.font, value) }
+            if spacing.is_some() { c.style.text.word_spacing = spacing } else { warn_unsupported(c, mut scope, decl, "use px or em, such as 0.25em") }
+        },
+
+        "text-align-last" => match value {
+            "auto" => { c.style.text.text_align_last = .Some(.Auto) },
+            "left" | "start" => { c.style.text.text_align_last = .Some(.Left) },
+            "center" => { c.style.text.text_align_last = .Some(.Center) },
+            "right" | "end" => { c.style.text.text_align_last = .Some(.Right) },
+            "justify" => { c.style.text.text_align_last = .Some(.Justify) },
+            _ => warn_unsupported(c, mut scope, decl, "use auto, left, center, right or justify"),
+        },
+
+        "text-align" => match value {
+            "left" | "start" => { c.style.text.text_align = .Some(.Left) },
+            "center" => { c.style.text.text_align = .Some(.Center) },
+            "right" | "end" => { c.style.text.text_align = .Some(.Right) },
+            "justify" => { c.style.text.text_align = .Some(.Justify) },
+            _ => warn_unsupported(c, mut scope, decl, "use left, center, right or justify"),
+        },
+
+        "text-indent" => {
+            let indent = computer_indent(c.font, value)
+            if indent.is_some() { c.style.text.text_indent = indent } else { warn_unsupported(c, mut scope, decl, "use px, a percentage or calc() of them") }
+        },
+
+        "text-decoration-line" | "text-decoration-style" | "text-decoration-color" | "text-decoration-thickness" | "text-underline-offset"
+            | "text-decoration-skip-ink" => computer_decoration(mut c, mut scope, decl, value),
+
+        "text-transform" => match value {
+            "none" => { c.style.text.text_transform = .Some(.None) },
+            "uppercase" => { c.style.text.text_transform = .Some(.Uppercase) },
+            "lowercase" => { c.style.text.text_transform = .Some(.Lowercase) },
+            "capitalize" => { c.style.text.text_transform = .Some(.Capitalize) },
+            _ => warn_unsupported(c, mut scope, decl, "use uppercase, lowercase, capitalize or none"),
+        },
+
+        "font-variant-numeric" | "font-feature-settings" => {
+            let before = if c.style.text.font_features is .Some(own) { own.clone() } else { c.parent.inherit.typo.font_features.clone() }
+            let features = if decl.prop == "font-variant-numeric" {
+                features_with_numeric(before, value)
+            } else {
+                features_with_settings(before, decl.value.trim_view())
+            }
+            if features.is_some() {
+                c.style.text.font_features = move features
+            } else {
+                warn_unsupported(c, mut scope, decl, "use tabular-nums, slashed-zero or OpenType features such as \"tnum\", \"cv11\" 2")
+            }
+        },
+
+        "font-variation-settings" => {
+            let weight = weight_axis(value)
+            if weight.is_some() { c.style.text.weight_axis = weight } else { warn_unsupported(c, mut scope, decl, "use the weight axis, such as \"wght\" 650") }
+        },
+
+        "-webkit-text-stroke-width" => {
+            let stroke = c.style.text.stroke ?? c.parent.inherit.typo.stroke
+            stroke.width = match value { "thin" => 1.0, "medium" => 3.0, "thick" => 5.0, _ => lengths_px(c.font, value) ?? -1.0 }
+            if stroke.width < 0.0 {
+                warn_unsupported(c, mut scope, decl, "use px or em, such as 1px")
+                return true
+            }
+            c.style.text.stroke = .Some(stroke)
+        },
+
+        "-webkit-text-stroke-color" => {
+            let stroke = c.style.text.stroke ?? c.parent.inherit.typo.stroke
+            stroke.color = .None
+            if value != "currentcolor" {
+                stroke.color = parse_color(value)
+                if stroke.color.is_none() {
+                    warn_unsupported(c, mut scope, decl, COLOUR_HINT)
+                    return true
+                }
+            }
+            c.style.text.stroke = .Some(stroke)
+        },
+
+        "white-space" => match value {
+            "normal" | "pre" | "pre-wrap" | "pre-line" | "break-spaces" => {
+                c.style.nowrap = value == "pre"
+                c.style.nowrap_set = true
+                c.style.white_space = .Some(move value)
+            },
+            "nowrap" => {
+                c.style.white_space = .Some("normal")
+                c.style.nowrap = true
+                c.style.nowrap_set = true
+            },
+            _ => warn_unsupported(c, mut scope, decl, "use normal or pre-wrap"),
+        },
+
+        "text-shadow" => {
+            let color = c.style.text.color ?? c.parent.inherit.typo.color
+            let shadows = parse_text_shadows(decl.value, c.font, color)
+            if shadows.is_some() {
+                c.style.text.shadows = shadows
+            } else {
+                warn_unsupported(c, mut scope, decl, "write up to 4 shadows as x y blur colour, such as 0 1px 2px rgba(0, 0, 0, 0.3)")
+            }
+        },
+
+        _ => computer_wrap(mut c, mut scope, decl, value),
+    }
+    true
+}
+
+/// Reads text-box-edge: the edge above and the one below, both the same when one.
+pub fn text_edges(value: str) -> Option<[TextEdge; 2]> {
+    if value == "auto" { return .Some([.Text, .Text]) }
+    let words = fields(value)
+    if words.len() == 0 || words.len() > 2 { return .None }
+    let above = text_edge(words[0]) ?? { return .None }
+    let below = text_edge(words[words.len() - 1]) ?? { return .None }
+    if above == .Alphabetic || (below != .Text && below != .Alphabetic) { return .None }
+    .Some([above, below])
+}
+
+priv fn text_edge(word: str) -> Option<TextEdge> {
+    match word { "text" => .Some(.Text), "cap" => .Some(.Cap), "ex" => .Some(.Ex), "alphabetic" => .Some(.Alphabetic), _ => .None }
+}
+
+/// Reads font-variation-settings, whose only axis is the weight; 0 is normal.
+pub fn weight_axis(value: str) -> Option<i64> {
+    if value == "normal" { return .Some(0) }
+    let parts = split_top(value, ',')
+    if parts.len() != 1 { return .None }
+    let words = fields(parts[0])
+    if words.len() != 2 || trim_quotes(words[0]) != "wght" { return .None }
+    let weight = css_number(words[1]) ?? { return .None }
+    .Some(std.f64.clamp(std.f64.round(weight), 1.0, 1000.0).to_i64())
+}
+
+/// Reads a text-indent: a length, a percentage, or a calc() of both.
+pub fn computer_indent(font: Lengths, value: str) -> Option<TextIndent> {
+    if is_percent(value) is .Some(percent) { return .Some(TextIndent { pct: round4(percent / 100.0) }) }
+    if value.starts_with("calc(") {
+        let result = eval_math(value, font.viewport, .None, .None) ?? { return .None }
+        return .Some(TextIndent { px: round2(result.value), pct: round4(result.percent / 100.0) })
+    }
+    lengths_px(font, value).map { move px => TextIndent { px } }
+}
+
+/// Sets one part of the box's wrap; the others keep what it inherits or set.
+priv fn computer_wrap(mut c: Computer, mut scope: Scope, decl: Decl, value: str) {
+    let wrap = c.style.text.wrap ?? c.parent.inherit.typo.wrap
+    match decl.prop {
+        "word-break" => match value {
+            "normal" => { wrap.word_break = .Normal },
+            "break-all" => { wrap.word_break = .BreakAll },
+            "keep-all" => { wrap.word_break = .KeepAll },
+            "break-word" => {
+                wrap.word_break = .Normal
+                wrap.overflow_wrap = .Anywhere
+            },
+            _ => {
+                warn_unsupported(c, mut scope, decl, "use normal, break-all or keep-all")
+                return
+            },
+        },
+        "overflow-wrap" | "word-wrap" => match value {
+            "normal" => { wrap.overflow_wrap = .Normal },
+            "anywhere" => { wrap.overflow_wrap = .Anywhere },
+            "break-word" => { wrap.overflow_wrap = .BreakWord },
+            _ => {
+                warn_unsupported(c, mut scope, decl, "use normal, anywhere or break-word")
+                return
+            },
+        },
+        _ => {
+            let modes = decl.prop != "text-wrap-style"
+            let styles = decl.prop != "text-wrap-mode"
+            for part in fields(value) {
+                match part {
+                    "wrap" | "nowrap" => {
+                        if modes {
+                            c.style.nowrap = part == "nowrap"
+                            c.style.nowrap_set = true
+                        }
+                    },
+                    "auto" | "stable" => { if styles { wrap.style = .Auto } },
+                    "balance" => { if styles { wrap.style = .Balance } },
+                    "pretty" => { if styles { wrap.style = .Pretty } },
+                    _ => {
+                        warn_unsupported(c, mut scope, decl, "use wrap, nowrap, balance or pretty")
+                        return
+                    },
+                }
+            }
+        },
+    }
+    c.style.text.wrap = .Some(wrap)
+}
+
+priv fn text_initial(mut style: Style, prop: str) {
+    match prop {
+        "color" => { style.text.color = .Some(BLACK) },
+        "font-family" => { style.text.font_family = .Some("Inter") },
+        "font-weight" => { style.text.font_weight = .Some(DEFAULT_FONT_WEIGHT) },
+        "font-style" => { style.text.italic = .Some(false) },
+        "line-height" => { style.text.line_height = .Some(LineHeight {}) },
+        "letter-spacing" => { style.text.letter_spacing = .Some(0.0) },
+        "word-spacing" => { style.text.word_spacing = .Some(0.0) },
+        "text-indent" => { style.text.text_indent = .Some(TextIndent {}) },
+        "text-align-last" => { style.text.text_align_last = .Some(.Auto) },
+        "text-align" => { style.text.text_align = .Some(.Left) },
+        "text-transform" => { style.text.text_transform = .Some(.None) },
+        "font-variant-numeric" | "font-feature-settings" => { style.text.font_features = .Some("") },
+        "white-space" => {
+            style.white_space = .Some("normal")
+            style.nowrap = false
+            style.nowrap_set = true
+        },
+        "text-shadow" => { style.text.shadows = .Some(TextShadows {}) },
+        "font-variation-settings" => { style.text.weight_axis = .Some(0) },
+        "-webkit-text-stroke-width" | "-webkit-text-stroke-color" => { style.text.stroke = .Some(TextStroke {}) },
+        "word-break" | "overflow-wrap" | "word-wrap" | "text-wrap" | "text-wrap-mode" | "text-wrap-style" => {
+            style.text.wrap = .Some(TextWrap {})
+            if prop == "text-wrap" || prop == "text-wrap-mode" {
+                style.nowrap = false
+                style.nowrap_set = true
+            }
+        },
+        _ => {},
+    }
+}
+
+pub fn font_weight(value: str, parent: i64) -> Option<i64> {
+    match value {
+        "normal" => .Some(400),
+        "bold" => .Some(700),
+        "bolder" => .Some(if parent < 350 { 400 } else if parent < 550 { 700 } else { 900 }),
+        "lighter" => .Some(if parent < 550 { 100 } else if parent < 750 { 400 } else { 700 }),
+        _ => {
+            let weight = css_int(value) ?? 0
+            if weight >= 1 && weight <= 1000 { .Some(weight) } else { .None }
+        },
+    }
+}
+
+pub fn computer_line_height(font: Lengths, value: str) -> Option<LineHeight> {
+    if value == "normal" { return .Some(LineHeight {}) }
+    if css_number(value) is .Some(number) {
+        return if number > 0.0 && number <= MAX_LINE_HEIGHT_MULTIPLE { .Some(LineHeight { value: round4(number) }) } else { .None }
+    }
+    let lengths = font
+    lengths.percent = .Some(font.font_size)
+    let length = lengths_px(lengths, value) ?? { return .None }
+    if length > 0.0 { .Some(LineHeight { value: length, px: true }) } else { .None }
+}

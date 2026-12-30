@@ -1,0 +1,13 @@
+/// A page as a map: the ways its arrows go between its frames, drawing them, and pictures as PNG files.
+Package {
+    name: "pagemap"
+    caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net]
+    deps: [
+        Dep { name: "db", source: .Path { path: "../db" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Net] },
+        Dep { name: "design", source: .Path { path: "../design" } },
+        Dep { name: "gfx", source: .Path { path: "../gpu" }, allow_ffi: true },
+        Dep { name: "library", source: .Path { path: "../library" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net] },
+        Dep { name: "render", source: .Path { path: "../render" }, allow_ffi: true },
+        Dep { name: "text", source: .Path { path: "../text" }, allow_ffi: true },
+    ]
+}

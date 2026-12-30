@@ -1,0 +1,15 @@
+/// The welcome animation, and the kit it's drawn with. Its main draws it offscreen and says every instance,
+/// draw command and what the pixels hash to.
+Package {
+    name: "anim"
+    caps: [.Fs, .Env, .Stdio]
+    test_caps: [.Fs]
+    deps: [
+        Dep { name: "design", source: .Path { path: "../design" } },
+        Dep { name: "gfx", source: .Path { path: "../gpu" }, allow_ffi: true },
+        Dep { name: "media", source: .Path { path: "../media" }, allow_ffi: true },
+        Dep { name: "render", source: .Path { path: "../render" } },
+        Dep { name: "text", source: .Path { path: "../text" }, allow_ffi: true },
+        Dep { name: "theme", source: .Path { path: "../theme" } },
+    ]
+}

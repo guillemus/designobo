@@ -1,0 +1,44 @@
+namespace desktop
+
+/// How long a page may take to come in before it no longer counts as opening: a picture may never arrive.
+const OPENING_S: f64 = 2.0
+
+/// How long the page before stays on screen while the screens of the one just opened come in.
+const HOLD_S: f64 = 0.15
+
+/// The page just opened, while its frames and pictures come in. Only then does a turn wait for the GPU, so each picture of the
+/// page shows in the turn that drew it instead of the next. Any other time that wait would only hold up what the user does.
+struct Opening {
+    page: i64 = 0
+    since: f64 = 0.0
+    on: bool = false
+    /// The window still shows the page before.
+    hold: bool = false
+    /// Since when: going through pages fast counts as one wait.
+    held: f64 = 0.0
+}
+
+/// Before drawing. `page` is the one on screen, or 0 when there's none. `acted`: the turn does something that isn't waiting for
+/// the page, such as typing, which ends the opening.
+fn Opening.turn(mut o: Opening, page: i64, now: f64, acted: bool) {
+    if page != o.page {
+        o = Opening { page, since: now, on: page != 0, hold: page != 0 && o.page != 0, held: if o.hold { o.held } else { now } }
+        return
+    }
+    if acted || now - o.since > OPENING_S { o.on = false }
+    if acted || now - o.held > HOLD_S { o.hold = false }
+}
+
+/// Once drawn, before it's shown. `missing`: a screen in the window has nothing to show yet.
+fn Opening.ready(mut o: Opening, missing: bool) { if !missing { o.hold = false } }
+
+/// After drawing. `coming`: something of the page is still on its way.
+fn Opening.drawn(mut o: Opening, coming: bool) { if !coming { o.on = false } }
+
+/// Whether the turn did something of the user's or another process's, or a video plays or is recorded.
+fn acted(d: Desk, stage: Stage, events: [shell.Event]) -> bool {
+    if d.input.went_down || d.a.c.text_edit.active || d.a.c.video.on || d.a.player.node != "" { return true }
+    if stage.news_at == d.a.clock.time { return true }
+    for event in events { if event is .KeyDown { key: _, code: _, mods: _, repeat: _, taken: _ } { return true } }
+    false
+}

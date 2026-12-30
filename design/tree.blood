@@ -1,0 +1,211 @@
+namespace design
+
+pub const ERR_INVALID_NODE_ID: str = "invalid node id"
+pub const ERR_UNKNOWN_NODE: str = "unknown node"
+pub const ERR_NOT_TEXT: str = "not a text node"
+pub const ERR_NOT_BOX: str = "not a box"
+pub const ERR_ROOT: str = "frame root"
+pub const ERR_INVALID_MOVE: str = "invalid move"
+pub const ERR_NO_NODES: str = "html has no nodes"
+pub const ERR_LIMIT: str = "limit exceeded"
+pub const ERR_INVALID: str = "invalid document"
+pub const ERR_TEXT_CHANGED: str = "the text changed since"
+
+/// Why an operation failed, as the user reads it. The ERR_ constants start the ones callers may
+/// recognise.
+@derive(Eq, Show)
+pub struct Error { pub message: str }
+
+// Node ids are "<frame file id>-<n>", so an id alone locates its frame.
+
+@derive(Copy, Eq, Show)
+pub struct NodeId { pub file: i64, pub number: i64 }
+
+pub fn node_id(file_id: i64, node_number: i64) -> str { "${file_id}-${node_number}" }
+
+pub fn root_id(file_id: i64) -> str { node_id(file_id, 0) }
+
+priv fn invalid_id(id: str) -> Error { Error { message: "$ERR_INVALID_NODE_ID \"$id\": node ids look like 12-3" } }
+
+/// Reads a number written the one way ids are: digits, with no zeros in front.
+priv fn id_number(text: view str) -> Option<i64> {
+    let b: [u8] = text
+    if b.len() == 0 || !std.text.is_ascii_digit(b[0]) || (b[0] == '0' && b.len() > 1) { return .None }
+    css_int(text)
+}
+
+/// Where `sep` first is in `s`.
+priv fn index_of(s: str, sep: u8) -> Option<u64> { std.text.find_byte_from(s, 0) { c => c == sep } }
+
+pub fn parse_node_id(id: str) -> NodeId fails { Error } {
+    let b: [u8] = id
+    let head = index_of(id, '.') ?? b.len()
+    if head < b.len() {
+        if head + 1 == b.len() { fail invalid_id(id) }
+        for c in b[head + 1..b.len()] {
+            if !std.text.is_ascii_alnum(c) && c != '-' && c != '_' && c != '.' { fail invalid_id(id) }
+        }
+    }
+    let dash = index_of(id, '-') ?? head
+    if dash >= head { fail invalid_id(id) }
+    let .Some(file) = id_number(id[0..dash]) else { fail invalid_id(id) }
+    let .Some(number) = id_number(id[dash + 1..head]) else { fail invalid_id(id) }
+    if file == 0 { fail invalid_id(id) }
+    NodeId { file, number }
+}
+
+/// A node id with another frame file's id, its number and inner part kept.
+pub fn id_in_file(id: str, file_id: i64) -> str {
+    let ok = try { let _ = parse_node_id(id)?; true } catch { Error { .. } => false }
+    if !ok { return id.clone() }
+    let dash = index_of(id, '-') ?? 0
+    "${file_id}-${id[dash + 1..id.len()]}"
+}
+
+/// The id of the frame file a node id belongs to, derived ids included.
+pub fn file_id_of(node_id: str) -> i64 fails { Error } {
+    let own = node_id.trim_view()
+    let end = index_of(own, '/') ?? own.len()
+    try { parse_node_id(own[0..end])?.file } catch { Error { .. } => fail invalid_id(node_id) }
+}
+
+// A layer of an expanded instance has a derived id: the instance's id, then the layer's id in its
+// component, such as 12-7/40-3. Derived ids are only in what is drawn, never stored.
+
+pub fn derived_id(instance_id: str, inner: str) -> str { "${instance_id}/${inner}" }
+
+/// Checks a node id or a derived one.
+pub fn check_layer_id(id: str) fails { Error } {
+    for part in id.split("/") {
+        try { let _ = parse_node_id(part)? } catch { Error { .. } => fail invalid_id(id) }
+    }
+}
+
+pub fn doc_file_id(doc: Document) -> i64 { file_id_of(doc.root.base.id) ?? 0 }
+
+pub fn alloc_id(mut doc: Document) -> str {
+    let id = node_id(doc_file_id(doc), doc.next_id)
+    doc.next_id += 1
+    id
+}
+
+pub fn type_of(node: Node) -> str {
+    match node.kind {
+        .Box(_) => "box"
+        .Rect(_) => "rect"
+        .Text(_) => "text"
+        .Image(n) => if n.video.is_empty() { "image" } else { "video" }
+        .Svg(_) => "svg"
+        .Instance(_) => "instance"
+    }
+}
+
+/// Visits `node` and its descendants depth first; returning false skips a node's children.
+pub fn walk(node: Node, visit: |Node, u64| -> bool, depth: u64 = 0) {
+    if !visit(node, depth) { return }
+    for child in node.children { walk(child, visit, depth + 1) }
+}
+
+/// Where a node is under another: which child to take at each level, none for the node itself.
+/// Code that would keep a pointer to a node keeps its path.
+pub fn find_path(node: Node, id: str) -> Option<Vec<u64>> {
+    let path: Vec<u64> = []
+    if path_into(node, id, mut path) { .Some(move path) } else { .None }
+}
+
+priv fn path_into(node: Node, id: str, mut path: Vec<u64>) -> bool {
+    if node.base.id == id { return true }
+    for i in 0..node.children.len() {
+        path.push(i)
+        if path_into(node.children[i], id, mut path) { return true }
+        path.truncate(path.len() - 1)
+    }
+    false
+}
+
+pub fn node_at(node: Node, path: [u64]) -> view Node from { node } {
+    if path.len() == 0 { return node }
+    node_at(node.children[path[0]], path[1..path.len()])
+}
+
+/// Changes the node at `path` in place.
+pub fn edit_at(mut node: Node, path: [u64], edit: |mut Node| -> ()) {
+    if path.len() == 0 {
+        edit(mut node)
+        return
+    }
+    edit_at(mut node.children[path[0]], path[1..path.len()], edit)
+}
+
+pub fn count_nodes(node: Node) -> u64 {
+    let total: u64 = 1
+    for child in node.children { total += count_nodes(child) }
+    total
+}
+
+pub fn subtree_depth(node: Node) -> u64 {
+    let deepest: u64 = 0
+    for child in node.children { deepest = std.num.max(deepest, subtree_depth(child) + 1) }
+    deepest
+}
+
+pub fn warning_string(w: Warning) -> str {
+    let out = w.element.clone()
+    if !w.property.is_empty() {
+        out.push(" ${w.property}")
+        if !w.value.is_empty() { out.push(": ${w.value}") }
+    }
+    out.push(" — ${w.problem}")
+    if !w.suggestion.is_empty() { out.push("; ${w.suggestion}") }
+    if w.more == 1 {
+        out.push(" (also on 1 more element)")
+    } else if w.more > 1 {
+        out.push(" (also on ${w.more} more elements)")
+    }
+    out
+}
+
+pub fn problem_key(w: Warning) -> str {
+    let place: view str = if w.node_id.is_empty() { w.element } else { w.node_id }
+    "${place}\0${w.property}\0${w.value}\0${w.problem}\0${w.more}"
+}
+
+pub fn rejected(warnings: [Warning]) -> str {
+    if warnings.len() == 0 { return "" }
+    let out: str = if warnings.len() == 1 {
+        "rejected, nothing was written: 1 problem. Fix it and write again:"
+    } else {
+        "rejected, nothing was written: ${warnings.len()} problems. Fix them and write again:"
+    }
+    for w in warnings { out.push("\n  ${warning_string(w)}") }
+    out
+}
+
+/// Collects warnings, each problem once.
+pub struct Warnings {
+    pub list: Vec<Warning> = []
+    pub index: Map<str, u64> = Map.new()
+    pub dropped: u64 = 0
+}
+
+pub fn warnings_add(mut warnings: Warnings, move warning: Warning) {
+    let key = "${warning.property}\0${warning.value}\0${warning.problem}"
+    if warnings.index.lookup(key) is .Some(at) {
+        if warnings.list[at].element != warning.element { warnings.list[at].more += 1 }
+        return
+    }
+    if warnings.list.len() >= MAX_WARNINGS {
+        warnings.dropped += 1
+        return
+    }
+    warnings.index.insert(move key, warnings.list.len())
+    warnings.list.push(move warning)
+}
+
+pub fn warnings_result(move warnings: Warnings) -> Vec<Warning> {
+    let Warnings { list, dropped, .. } = move warnings
+    if dropped > 0 {
+        list.push(Warning { element: "html", problem: "$dropped more warnings were left out" })
+    }
+    move list
+}

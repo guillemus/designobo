@@ -1,0 +1,100 @@
+namespace design
+
+// An HTML5 fragment parser and renderer that follows golang.org/x/net/html, which the Go engine
+// used, so documents parse to the same trees. It parses as inside <body>; tables, templates and
+// selects are simplified, since the design engine rejects them anyway.
+//
+// html_tokens.blood reads the tokens, html_parse.blood builds the tree, html_check.blood finds what
+// isn't written as a tree and html_render.blood writes one.
+
+@derive(Copy, Eq, Show)
+pub enum HtmlType { Text, Element, Comment, Doctype, Marker }
+
+@derive(Eq)
+pub struct HtmlAttr {
+    pub r#namespace: str = ""
+    pub key: str = ""
+    pub value: str = ""
+}
+
+@derive(Eq)
+pub struct HtmlNode {
+    pub type: HtmlType = .Element
+    pub data: str = ""
+    pub r#namespace: str = ""
+    pub attrs: Vec<HtmlAttr> = []
+    /// These are places in the tree's nodes.
+    pub parent: Option<u64> = .None
+    pub first_child: Option<u64> = .None
+    pub last_child: Option<u64> = .None
+    pub prev_sibling: Option<u64> = .None
+    pub next_sibling: Option<u64> = .None
+    pub at: SourceSpan = SourceSpan {}
+    /// svg_inner is what an <svg> holds, as written, when that alone settles how it draws
+    /// (written_svg).
+    pub svg_inner: str = ""
+}
+
+/// A tree of nodes that name each other by their place in `nodes`. Node 0 is the root: an element
+/// that isn't written, around the top level nodes. Nodes taken out of the tree stay in `nodes`.
+pub struct HtmlTree { pub nodes: Vec<HtmlNode> = [] }
+
+/// Adds a node, in no element yet.
+pub fn html_add(mut tree: HtmlTree, move node: HtmlNode) -> u64 {
+    tree.nodes.push(move node)
+    tree.nodes.len() - 1
+}
+
+pub fn html_append_child(mut tree: HtmlTree, parent: u64, child: u64) {
+    let last = tree.nodes[parent].last_child
+    if last is .Some(l) {
+        tree.nodes[l].next_sibling = .Some(child)
+    } else {
+        tree.nodes[parent].first_child = .Some(child)
+    }
+    tree.nodes[parent].last_child = .Some(child)
+    tree.nodes[child].parent = .Some(parent)
+    tree.nodes[child].prev_sibling = last
+}
+
+pub fn html_remove_child(mut tree: HtmlTree, parent: u64, child: u64) {
+    let prev = tree.nodes[child].prev_sibling
+    let next = tree.nodes[child].next_sibling
+    if prev is .Some(p) { tree.nodes[p].next_sibling = next } else { tree.nodes[parent].first_child = next }
+    if next is .Some(n) { tree.nodes[n].prev_sibling = prev } else { tree.nodes[parent].last_child = prev }
+    tree.nodes[child].parent = .None
+    tree.nodes[child].prev_sibling = .None
+    tree.nodes[child].next_sibling = .None
+}
+
+/// A copy of `node` alone, in no element.
+pub fn html_clone(mut tree: HtmlTree, node: u64) -> u64 {
+    let from = tree.nodes[node]
+    let clone = HtmlNode { type: from.type, data: from.data.clone(), r#namespace: from.namespace.clone(), attrs: from.attrs.clone() }
+    html_add(mut tree, move clone)
+}
+
+/// The children of `node`, in order.
+pub fn html_children(tree: HtmlTree, node: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let at = tree.nodes[node].first_child
+    while at is .Some(child) {
+        out.push(child)
+        at = tree.nodes[child].next_sibling
+    }
+    out
+}
+
+pub fn html_attr(node: HtmlNode, name: str) -> Option<view str> from { node } {
+    for i in 0..node.attrs.len() {
+        if node.attrs[i].key == name && node.attrs[i].namespace.is_empty() { return .Some(node.attrs[i].value) }
+    }
+    .None
+}
+
+pub fn html_is_void(tag: str) -> bool {
+    match tag {
+        "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "keygen" | "link" | "meta" | "param" | "source" | "track" | "wbr" => true,
+        _ => false,
+    }
+}

@@ -1,0 +1,1286 @@
+namespace design
+
+// The model of a frame document: the tree of nodes the canvas draws, the HTML subset agents
+// write and read (and the database stores), and every edit the CLI and the canvas make.
+//
+// Invariants: a Document's root is a box with a fixed size whose id is "<file id>-0"; every node
+// id is "<file id>-<n>" with n below next_id and unique, and numbers are never reused. Text nodes
+// carry their resolved text style (the renderer has no inheritance) while boxes keep what they
+// declare in text_style, so text written into them later inherits like CSS. Operations never
+// mutate their input documents and either fail whole or return a document within the limits.
+
+pub const MAX_NODES: u64 = 5000
+pub const MAX_DEPTH: u64 = 40
+pub const MAX_HTML_BYTES: u64 = 512 << 10
+pub const MAX_SVG_BYTES: u64 = 128 << 10
+pub const MAX_TEXT_BYTES: u64 = 16 << 10
+pub const MAX_SPANS: u64 = 200
+pub const MAX_NAME_RUNES: u64 = 100
+pub const MAX_FRAME_SIDE: u64 = 20000
+pub const MAX_SHADOWS: u64 = 8
+pub const MAX_GRADIENT_STOPS: u64 = 32
+pub const MAX_FILLS: u64 = 8
+pub const MAX_TREE_DEPTH: u64 = 10
+pub const MAX_WARNINGS: u64 = 40
+pub const DEFAULT_FRAME_W: f64 = 1440.0
+pub const DEFAULT_FRAME_H: f64 = 900.0
+
+/// Document is one frame: its root box and the counter that numbers new node ids.
+@derive(Eq)
+pub struct Document {
+    /// The root is always a box.
+    pub root: Node = Node {}
+    pub next_id: i64 = 0
+    /// hug_w and hug_h make instances fit their content on that axis (the root's width:
+    /// fit-content) unless they set a size; the root keeps its px size for the canvas card.
+    pub hug_w: bool = false
+    pub hug_h: bool = false
+    /// source is the frame's HTML as written, with ids added; each node's at points into it. A
+    /// document without one, such as an expanded frame, is only drawn.
+    pub source: str = ""
+    /// problems are the warnings the source reads with, which an edit does not add to.
+    pub problems: Vec<str> = []
+    pub dark: bool = false
+}
+
+/// Source_Span is where an element is in its frame's source: its start tag, content and end tag.
+@derive(Copy, Eq, Show)
+pub struct SourceSpan {
+    pub start: i64 = 0
+    pub open_end: i64 = 0
+    pub close_start: i64 = 0
+    pub end: i64 = 0
+}
+
+/// Percents are the percentages of a node's style whose base only the layout knows, each added to
+/// the px of the field it is named after. Sides go top, right, bottom, left.
+@derive(Copy, Eq)
+pub struct Percents {
+    pub inset: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub padding: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub margin: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub min_h: f64 = 0.0
+    pub max_h: f64 = 0.0
+    pub basis: f64 = 0.0
+    /// gap is a box's own row and column gaps, of its own content box.
+    pub gap: [f64; 2] = [0.0, 0.0]
+    /// inner is box-sizing: content-box, whose sizes grow by the padding.
+    pub inner: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum ContentSize {
+    None
+    MinContent
+    MaxContent
+    FitContent
+}
+
+/// Base holds what every node kind has: identity, size and placement in its parent.
+@derive(Eq)
+pub struct Base {
+    pub id: str = ""
+    /// at is where the node's element is in its frame's source; zero without one.
+    pub at: SourceSpan = SourceSpan {}
+    pub name: str = ""
+    pub w: Size = Size {}
+    pub h: Size = Size {}
+    pub positioning: Positioning = .Static
+    /// x, y, right and bottom anchor an absolute node to its parent's border box, or a fixed one
+    /// to the frame; they move a relative or sticky one from where it flows.
+    pub x: Option<f64> = .None
+    pub y: Option<f64> = .None
+    pub right: Option<f64> = .None
+    pub bottom: Option<f64> = .None
+    pub min_w: Option<f64> = .None
+    pub max_w: Option<f64> = .None
+    /// min_w_pct and max_w_pct are fractions of the parent's width, plus the px calc() adds.
+    pub min_w_pct: f64 = 0.0
+    pub max_w_pct: f64 = 0.0
+    pub min_w_offset: f64 = 0.0
+    pub max_w_offset: f64 = 0.0
+    pub min_h: Option<f64> = .None
+    pub max_h: Option<f64> = .None
+    pub percents: Percents = Percents {}
+    /// content_limits are min-width, max-width, min-height and max-height set to content sizes.
+    pub content_limits: [ContentSize; 4] = [.None, .None, .None, .None]
+    /// basis_min is flex-basis: min-content.
+    pub basis_min: bool = false
+    /// grow weighs a node that fills its parent's main axis against its siblings, as flex-grow;
+    /// 0 counts as 1.
+    pub grow: f64 = 0.0
+    pub basis: Option<Size> = .None
+    /// aspect is an aspect-ratio (width over height), which the layout applies to the side that
+    /// hugs; 0 for none.
+    pub aspect: f64 = 0.0
+    /// aspect_inner makes the ratio that of the content box: box-sizing: content-box, or auto beside
+    /// the ratio.
+    pub aspect_inner: bool = false
+    /// min_content_w is width: min-content on a hugging width.
+    pub min_content_w: bool = false
+    /// max_content_w is width: max-content, likewise.
+    pub max_content_w: bool = false
+    /// text_trim is text-box: what the first line's top and the last line's bottom are cut to.
+    pub text_trim: [TextEdge; 2] = [.None, .None]
+    pub shrink: Option<f64> = .None
+    pub align_self: Option<Align> = .None
+    pub opacity: Option<f64> = .None
+    /// prop names the layer as a parameter of its frame used as a component (data-prop).
+    pub prop: str = ""
+    /// Hidden layers are left out wherever the frame is drawn; props show them.
+    pub hidden: bool = false
+    /// invisible is visibility: hidden: the layer keeps its space but its own paint isn't drawn.
+    pub invisible: bool = false
+    /// to is where a click on the layer goes when the frame plays (data-to).
+    pub to: str = ""
+    pub margin: Margin = Margin {}
+    pub z: Option<i64> = .None
+    pub isolate: bool = false
+    pub transforms: Vec<TransformFn> = []
+    pub origin: Option<[Length; 2]> = .None
+    /// perspective is the CSS property: the distance its children's 3D transforms are seen from,
+    /// 0 for none.
+    pub perspective: f64 = 0.0
+    pub perspective_origin: Option<[Length; 2]> = .None
+    pub backface_hidden: bool = false
+    pub effects: Effects = Effects {}
+    pub grid_column: GridPlace = GridPlace {}
+    pub grid_row: GridPlace = GridPlace {}
+    pub justify_self: Option<Align> = .None
+    /// safe_align_self and safe_justify_self keep an item bigger than its space at its start.
+    pub safe_align_self: bool = false
+    pub safe_justify_self: bool = false
+    /// marker is what a list item draws before itself.
+    pub marker: Option<Box<Marker>> = .None
+    /// part marks a node a control draws from its state (control_children); it is drawn, but it is
+    /// not a node of the document, so no layer or edit reaches it.
+    pub part: bool = false
+    /// valign is vertical-align on an atomic inline, a child of a text that sits on its lines.
+    pub valign: VerticalAlign = VerticalAlign {}
+    /// outside marks an absolute layer of a component that goes against a box around the component,
+    /// until expanding it puts it there.
+    pub outside: bool = false
+    /// switches are what shows and hides an absolute layer placed outside the element it is written
+    /// in: its own prop, then that of each element around it which has one or is hidden. It shows
+    /// when all of them do.
+    pub switches: Vec<Switch> = []
+    /// in_slots are the ids of the slot boxes an absolute layer is written in but placed outside of:
+    /// it goes when one of them is filled.
+    pub in_slots: Vec<str> = []
+    /// made_relative is whether expanding positioned the layer for the absolute ones in it.
+    pub made_relative: bool = false
+}
+
+/// Switch is a prop that shows and hides a layer, if any, and how it is without a value.
+@derive(Eq)
+pub struct Switch {
+    pub prop: str = ""
+    pub hidden: bool = false
+}
+
+/// Table_Part is what a box is in a table: the table itself, one of its rows or one of a row's cells.
+@derive(Copy, Eq, Show)
+pub enum TablePart {
+    None
+    Table
+    Row
+    Cell
+    Caption
+}
+
+@derive(Copy, Eq, Show)
+pub enum Valign {
+    Top
+    Middle
+    Bottom
+    Baseline
+}
+
+/// Col is a table column element's span and px width, 0 when the column is auto.
+@derive(Copy, Eq)
+pub struct Col {
+    pub span: i64 = 0
+    pub width: f64 = 0.0
+    /// percent is a percentage of the table's width.
+    pub percent: f64 = 0.0
+}
+
+/// Cell is a table cell's spans and vertical alignment; header marks a th.
+@derive(Copy, Eq)
+pub struct Cell {
+    pub col_span: i64 = 0
+    pub row_span: i64 = 0
+    pub valign: Valign = .Top
+    pub header: bool = false
+}
+
+/// Vertical_Align places an atomic inline on its line: its baseline raised by shift px, or by a
+/// keyword.
+@derive(Copy, Eq)
+pub struct VerticalAlign {
+    pub shift: f64 = 0.0
+    pub align: Option<InlineAlign> = .None
+}
+
+/// Paint is the paint of a box-shaped node.
+@derive(Eq)
+pub struct Paint {
+    pub fill: Fill = .None
+    pub stroke: Option<Stroke> = .None
+    pub radius: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub radius_y: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    /// radius_pct are the corners set as percentages of a box whose size the layout finds.
+    pub radius_pct: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    /// radius_pct_y are their vertical radii when they differ, with radius_y.
+    pub radius_pct_y: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub under: Color = Color {}
+    /// layers are the background layers under fill, the top one first, as CSS lists them.
+    pub layers: Vec<Fill> = []
+    pub shadows: Vec<Shadow> = []
+    /// text_clip is background-clip: text, the background shown only through the text inside.
+    pub text_clip: bool = false
+    /// bg_clip is background-clip: the box the background colour is drawn inside.
+    pub bg_clip: BackgroundClip = .BorderBox
+    /// fill_clips and fill_origins are the boxes fill, then each of layers, is drawn inside and
+    /// sized and placed in.
+    pub fill_clips: [BackgroundClip; 8] = [.BorderBox, .BorderBox, .BorderBox, .BorderBox, .BorderBox, .BorderBox, .BorderBox, .BorderBox]
+    pub fill_origins: [BackgroundOrigin; 8] = [.PaddingBox, .PaddingBox, .PaddingBox, .PaddingBox, .PaddingBox, .PaddingBox, .PaddingBox, .PaddingBox]
+    /// outline is a CSS outline the stroke can't hold: one beside a border, or at another offset.
+    pub outline: Option<Outline> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum BackgroundClip {
+    BorderBox
+    PaddingBox
+    ContentBox
+}
+
+@derive(Copy, Eq, Show)
+pub enum BackgroundOrigin {
+    PaddingBox
+    BorderBox
+    ContentBox
+}
+
+@derive(Copy, Eq)
+pub struct Outline {
+    pub color: Color = Color {}
+    pub width: f64 = 0.0
+    pub style: StrokeStyle = .Solid
+    pub offset: f64 = 0.0
+}
+
+@derive(Eq)
+pub struct BoxNode {
+    pub paint: Paint = Paint {}
+    pub layout: Layout = .None
+    pub gap: f64 = 0.0
+    pub padding: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub align: Align = .Start
+    pub justify: Justify = .Start
+    pub wrap: bool = false
+    /// reversed is flex-direction: row-reverse or column-reverse, and wrap_back wrap-reverse.
+    pub reversed: bool = false
+    pub wrap_back: bool = false
+    /// safe_justify and safe_content are the safe of justify-content and align-content.
+    pub safe_justify: bool = false
+    pub safe_content: bool = false
+    /// safe_align is that of align-items.
+    pub safe_align: bool = false
+    pub clip: bool = false
+    /// clip_only is overflow: clip, which clips but, not being a scroll container, keeps a flex
+    /// item's automatic minimum size.
+    pub clip_only: bool = false
+    /// clip_x and clip_y are the axes of overflow: clip when it clips just one.
+    pub clip_x: bool = false
+    pub clip_y: bool = false
+    /// text_style is what the box declares for the text inside it, as CSS inheritance would pass
+    /// it down. It is not painted.
+    pub text_style: TextStyle = TextStyle {}
+    /// slot marks a box of a component that takes an instance's children (data-slot), by name.
+    pub slot: Option<str> = .None
+    pub grid: Grid = Grid {}
+    /// table is the box's part of a table: its table (layout Table, whose children are rows), a
+    /// row (whose children are cells) or a cell.
+    pub table: TablePart = .None
+    /// spacing is border-spacing, horizontal then vertical, of a table; collapse is
+    /// border-collapse: collapse and fixed_layout is table-layout: fixed.
+    pub spacing: [f64; 2] = [0.0, 0.0]
+    pub collapse: bool = false
+    pub fixed_layout: bool = false
+    pub cell: Cell = Cell {}
+    pub cols: Vec<Col> = []
+    /// control is set on a form control. Its document children are its content (a button's
+    /// label); the parts it draws from its state come from control_children.
+    pub control: Option<Box<Control>> = .None
+    /// inline_block is display: inline-block on a box in a text: its baseline is its last line's,
+    /// or its bottom margin edge when it has none or scrolls.
+    pub inline_block: bool = false
+    /// flow marks a block container (display: block, not flex or grid), which paints the boxes in it
+    /// before their text.
+    pub flow: bool = false
+    /// flow_text marks a block container of just the text in it.
+    pub flow_text: bool = false
+}
+
+/// Control_Kind is the form element a control box is: it is written back as that element.
+@derive(Copy, Eq, Show)
+pub enum ControlKind {
+    Button
+    Input
+    Textarea
+    Select
+}
+
+/// Control is what a form element says besides its style. Its visible parts are built from it at
+/// render time (control_children), so export writes only the element and its state.
+@derive(Eq)
+pub struct Control {
+    pub kind: ControlKind = .Button
+    /// disabled is the disabled attribute: the control is drawn greyed.
+    pub disabled: bool = false
+    /// typography is the text style the control's text is set in, resolved at import.
+    pub typography: Typography = Typography {}
+    pub transform: TextTransform = .None
+    /// styled is a control that sets its own background or border, which loses the native look
+    /// for the default frame of its kind.
+    pub styled: bool = false
+    /// type is an input's type: text, search, email, password, url, tel, number, checkbox, radio,
+    /// or submit, reset and button (which draw as a button). A <button> has none.
+    pub r#type: str = ""
+    pub value: str = ""
+    pub placeholder: str = ""
+    pub checked: bool = false
+    /// accent is accent-color, which a checked checkbox or radio is drawn in; nil for the default.
+    pub accent: Option<Color> = .None
+    /// size is the default width of an input, in characters.
+    pub size: i64 = 0
+    /// rows and cols are a textarea's default size.
+    pub rows: i64 = 0
+    pub cols: i64 = 0
+    /// options are a select's option texts; selected is the one it shows.
+    pub options: Vec<str> = []
+    pub selected: i64 = 0
+    pub has_selected: bool = false
+}
+
+@derive(Eq)
+pub struct Grid {
+    pub columns: Vec<Track> = []
+    pub rows: Vec<Track> = []
+    /// auto_rows and auto_columns size the tracks past those, in turns.
+    pub auto_rows: Vec<Track> = []
+    pub auto_columns: Vec<Track> = []
+    /// sub_columns and sub_rows are subgrid: the tracks of the grid this one is an item of.
+    pub sub_columns: bool = false
+    pub sub_rows: bool = false
+    /// flow_column is grid-auto-flow: column, which fills each column before the next.
+    pub flow_column: bool = false
+    /// dense fills the holes earlier items left.
+    pub dense: bool = false
+    pub row_gap: Option<f64> = .None
+    pub justify_items: Align = .Start
+    pub safe_items: bool = false
+    pub align_content: Option<Justify> = .None
+}
+
+@derive(Copy, Eq)
+pub struct Track {
+    pub min: TrackSize = TrackSize {}
+    pub max: TrackSize = TrackSize {}
+    pub repeat: AutoRepeat = .None
+}
+
+@derive(Copy, Eq)
+pub struct TrackSize {
+    pub unit: TrackUnit = .Auto
+    pub value: f64 = 0.0
+    /// offset is the px a Percent size adds, from calc(50% - 10px).
+    pub offset: f64 = 0.0
+}
+
+@derive(Copy, Eq, Show)
+pub enum TrackUnit {
+    Auto
+    Px
+    Percent
+    Fr
+    MinContent
+    MaxContent
+    /// Fit_Content is fit-content(value px): max-content, at most value.
+    FitContent
+}
+
+@derive(Copy, Eq, Show)
+pub enum AutoRepeat {
+    None
+    Fill
+    Fit
+}
+
+@derive(Copy, Eq)
+pub struct GridPlace {
+    pub start: i64 = 0
+    pub end: i64 = 0
+    pub span: i64 = 0
+}
+
+@derive(Eq)
+pub struct RectNode {
+    pub paint: Paint = Paint {}
+}
+
+/// Text is a leaf with its fully resolved style. Spans, when present, replace text.
+@derive(Eq)
+pub struct TextNode {
+    pub typography: Typography = Typography {}
+    pub text: str = ""
+    pub spans: Vec<Span> = []
+    pub max_lines: i64 = 0
+    /// own are the properties written on the text itself.
+    pub own: TextProps = TextProps {}
+    /// transform is CSS text-transform in effect, which text and spans hold untransformed.
+    pub transform: TextTransform = .None
+    pub no_wrap: bool = false
+    /// size_probe is a control's size text, which sizes it as its size or cols attribute does.
+    pub size_probe: bool = false
+    /// round_up makes the text's width whole px, as a select's size text is.
+    pub round_up: bool = false
+    /// link is where the element itself, or one around it, goes as a link; its spans' are inside it.
+    pub link: str = ""
+    /// folded is the format all of the text shares, which typography has too; nil when none.
+    pub folded: Option<Box<FoldedFormat>> = .None
+    /// lists hangs the lines a list item of the text wraps to under its words (data-lists).
+    pub lists: bool = false
+    /// boxes are the inline boxes around parts of the text, each after the one that holds it.
+    pub boxes: Vec<SpanBox> = []
+}
+
+/// Span_Box is an inline element with a box of its own: a background, border, padding or margin
+/// that flows with the text and is cut where its line breaks.
+@derive(Eq)
+pub struct SpanBox {
+    pub paint: Paint = Paint {}
+    /// parent is 1 + the box around this one in Text.boxes, 0 for none.
+    pub parent: i64 = 0
+    /// format is the element's own format, whose font gives the box its height.
+    pub format: Span = Span {}
+    /// padding includes the border, as a Box's does.
+    pub padding: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub margin_left: f64 = 0.0
+    pub margin_right: f64 = 0.0
+}
+
+/// Folded_Format is a format inside a text's element that its whole text shares: base is the
+/// element's own style, which the span's fields are relative to.
+@derive(Eq)
+pub struct FoldedFormat {
+    pub base: Typography = Typography {}
+    pub span: Span = Span {}
+}
+
+@derive(Eq)
+pub struct ImageNode {
+    pub paint: Paint = Paint {}
+    pub src: str = ""
+    /// video is the absolute path of a video file: a <video>. src is then its poster, or without one
+    /// STILL_PREFIX and the path.
+    pub video: str = ""
+    pub fit: Fit = .Cover
+    pub position: [f64; 2] = [0.0, 0.0]
+    /// offset is px added to the position, as in Image_Fill.
+    pub offset: [f64; 2] = [0.0, 0.0]
+    /// natural is the size of the image itself in px, which its width and height follow where the
+    /// style leaves them; 0 when unknown.
+    pub natural: Dimensions = Dimensions {}
+    /// padding includes the border, as a box's.
+    pub padding: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+}
+
+/// SVG keeps the sanitised markup; color is its currentColor.
+@derive(Eq)
+pub struct SvgNode {
+    pub paint: Paint = Paint {}
+    pub markup: str = ""
+    /// padding includes the border, as a box's.
+    pub padding: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    /// natural is its size where the style leaves it: its width and height, else its viewBox's.
+    pub natural: Dimensions = Dimensions {}
+    pub color: Color = Color {}
+    pub own_color: bool = false
+}
+
+/// Instance draws another frame of the project, its component, with its props and what goes in
+/// its slots. What it shows of the component is only what those set.
+@derive(Eq)
+pub struct InstanceNode {
+    pub component: i64 = 0
+    pub tag: str = ""
+    pub props: Map<str, str> = Map.new()
+    /// css is what the tag's style sets on the component's root beyond its place and size.
+    pub css: Map<str, str> = Map.new()
+    pub sized_w: bool = false
+    pub sized_h: bool = false
+    /// placed is where the tag was read, for reading its component there.
+    pub placed: Option<Box<Placement>> = .None
+}
+
+/// Placement is an instance's place as its frame's source gives it: the parent it sits in, what its
+/// tag's style writes, and the margins it had before collapsing with its neighbours'.
+@derive(Eq)
+pub struct Placement {
+    pub parent: ParentContext = ParentContext {}
+    pub decls: Vec<Decl> = []
+    pub margin: Margin = Margin {}
+    /// atom is whether it sits on a line of text.
+    pub atom: bool = false
+    /// part is the part of a table it is, if any; valign is what its row or row group aligns cells to,
+    /// and row_fill what its row group paints on it.
+    pub part: PlacedPart = .None
+    pub valign: Option<Valign> = .None
+    pub row_fill: Fill = .None
+    /// containing is what the children of the nearest positioned layer around it resolve against.
+    pub containing: ParentContext = ParentContext {}
+}
+
+@derive(Copy, Eq, Show)
+pub enum PlacedPart {
+    None
+    RowGroup
+    Row
+    Cell
+    Caption
+}
+
+@derive(Copy, Eq, Show)
+pub enum SizeMode {
+    Hug
+    Fixed
+    Fill
+    Percent
+}
+
+@derive(Copy, Eq, Show)
+pub struct Size {
+    pub mode: SizeMode = .Hug
+    pub px: f64 = 0.0
+    pub percent: f64 = 0.0
+    /// offset is the px calc() adds to a percentage.
+    pub offset: f64 = 0.0
+    /// lo and hi are what max(), min() and clamp() keep a percentage between, 0 for none. They
+    /// apply only where the percentage does.
+    pub lo: f64 = 0.0
+    pub hi: f64 = 0.0
+}
+
+@derive(Copy, Eq)
+pub struct Margin {
+    pub px: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub auto: [bool; 4] = [false, false, false, false]
+}
+
+@derive(Copy, Eq)
+pub struct TransformFn {
+    pub kind: TransformKind = .Translate
+    pub x: Length = Length {}
+    pub y: Length = Length {}
+    pub z: f64 = 0.0
+    pub angle: f64 = 0.0
+}
+
+@derive(Copy, Eq, Show)
+pub enum TransformKind {
+    Translate
+    Scale
+    Rotate
+    Skew
+    /// x is the distance, px
+    Perspective
+    /// x is degrees
+    RotateX
+    RotateY
+    /// x is px
+    TranslateZ
+    /// x is the factor
+    ScaleZ
+    /// about the axis (x, y, z), normalised, by angle degrees
+    Rotate3D
+}
+
+@derive(Copy, Eq, Show)
+pub struct Length {
+    pub value: f64 = 0.0
+    pub percent: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Positioning {
+    Static
+    Relative
+    Absolute
+    Sticky
+    Fixed
+}
+
+@derive(Copy, Eq, Show)
+pub enum Layout {
+    None
+    Row
+    Column
+    Grid
+    Table
+}
+
+@derive(Copy, Eq, Show)
+pub enum Align {
+    Start
+    Center
+    End
+    Stretch
+    Baseline
+}
+
+@derive(Copy, Eq, Show)
+pub enum Justify {
+    Start
+    Center
+    End
+    SpaceBetween
+    SpaceAround
+    SpaceEvenly
+}
+
+@derive(Copy, Eq, Show)
+pub enum Fit {
+    Cover
+    Contain
+    Fill
+    None
+    ScaleDown
+}
+
+@derive(Copy, Eq, Show)
+pub enum StrokeAlign {
+    Inside
+    Center
+    Outside
+}
+
+@derive(Copy, Eq, Show)
+pub enum StrokeStyle {
+    Solid
+    Dashed
+    Dotted
+    Double
+    Groove
+    Ridge
+    Inset
+    Outset
+}
+
+@derive(Copy, Eq, Show)
+pub enum TextAlign {
+    Left
+    Center
+    Right
+    Justify
+}
+
+/// Text_Align_Last is text-align-last: Auto takes text-align, except that justify starts the line.
+@derive(Copy, Eq, Show)
+pub enum TextAlignLast {
+    Auto
+    Left
+    Center
+    Right
+    Justify
+}
+
+@derive(Copy, Eq)
+pub struct Decoration {
+    pub lines: DecorationLines = DecorationLines {}
+    pub style: DecorationStyle = .Solid
+    pub color: Option<Color> = .None
+    pub thickness: f64 = 0.0
+    /// underline_offset is text-underline-offset in px; nil is auto.
+    pub underline_offset: Option<f64> = .None
+    /// skip_ink is false for text-decoration-skip-ink: none, a line through the descenders; nil is
+    /// auto.
+    pub skip_ink: Option<bool> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum DecorationLine {
+    Underline
+    LineThrough
+    Overline
+}
+
+@derive(Copy, Eq, Show)
+pub enum DecorationStyle {
+    Solid
+    Double
+    Dotted
+    Dashed
+    Wavy
+}
+
+@derive(Copy, Eq, Show)
+pub enum TextTransform {
+    None
+    Uppercase
+    Lowercase
+    Capitalize
+}
+
+/// Text_Wrap is where lines may break: word-break, overflow-wrap and text-wrap-style.
+@derive(Copy, Eq)
+pub struct TextWrap {
+    pub word_break: WordBreak = .Normal
+    pub overflow_wrap: OverflowWrap = .Normal
+    pub style: WrapStyle = .Auto
+}
+
+@derive(Copy, Eq, Show)
+pub enum WordBreak {
+    Normal
+    BreakAll
+    KeepAll
+}
+
+@derive(Copy, Eq, Show)
+pub enum OverflowWrap {
+    Normal
+    Anywhere
+    BreakWord
+}
+
+@derive(Copy, Eq, Show)
+pub enum WrapStyle {
+    Auto
+    Balance
+    Pretty
+}
+
+@derive(Copy, Eq, Show)
+pub struct Color {
+    pub r: u8 = 0
+    pub g: u8 = 0
+    pub b: u8 = 0
+    pub a: u8 = 0
+}
+
+@derive(Copy, Eq)
+pub struct Solid {
+    pub color: Color = Color {}
+}
+
+@derive(Copy, Eq, Show)
+pub enum GradientKind {
+    Linear
+    Radial
+    Conic
+}
+
+/// Radial_Extent is how far a radial gradient's ending shape reaches; Sized takes radius.
+@derive(Copy, Eq, Show)
+pub enum RadialExtent {
+    FarthestCorner
+    FarthestSide
+    ClosestCorner
+    ClosestSide
+    Sized
+}
+
+/// Gradient is a CSS gradient image. Angles are CSS degrees: 0 points up, 90 to the right; a
+/// linear one's corner (to top right: {1, -1}) takes its angle from the box it paints. A
+/// background gradient is one tile the size of the box unless sized, like an image.
+@derive(Eq)
+pub struct Gradient {
+    pub kind: GradientKind = .Linear
+    pub repeating: bool = false
+    pub angle: f64 = 0.0
+    pub corner: [i8; 2] = [0, 0]
+    pub circle: bool = false
+    pub extent: RadialExtent = .FarthestCorner
+    pub radius: [Length; 2] = [Length {}, Length {}]
+    pub at: [Length; 2] = [Length {}, Length {}]
+    pub stops: Vec<Stop> = []
+    pub space: ColorSpace = .Srgb
+    pub tile: Tile = Tile {}
+}
+
+/// Color_Space is where a gradient mixes its stops.
+@derive(Copy, Eq, Show)
+pub enum ColorSpace {
+    Srgb
+    LinearSrgb
+    Oklab
+    Oklch
+}
+
+/// Stop is a colour at a fraction of the gradient's line, ray or turn; px stops are lengths.
+@derive(Copy, Eq)
+pub struct Stop {
+    pub color: Color = Color {}
+    pub pos: Option<f64> = .None
+    pub px: bool = false
+    /// no colour of its own: where the ones around it are mixed evenly
+    pub hint: bool = false
+}
+
+/// Tile is where a background layer sits in its box (a percentage of the room left, or px) and
+/// whether it repeats; sized layers take size, a percentage on an axis in size_pct, else they
+/// fill the box.
+@derive(Copy, Eq)
+pub struct Tile {
+    pub position: [Length; 2] = [Length {}, Length {}]
+    pub sized: bool = false
+    pub size: [f64; 2] = [0.0, 0.0]
+    pub size_pct: [bool; 2] = [false, false]
+    pub repeat: [bool; 2] = [false, false]
+    /// offset is px added to a position that is a percentage.
+    pub offset: [f64; 2] = [0.0, 0.0]
+}
+
+@derive(Eq)
+pub struct ImageFill {
+    pub src: str = ""
+    pub fit: Fit = .Cover
+    pub position: [f64; 2] = [0.0, 0.0]
+    /// offset is px added to the position, from lengths and edge offsets such as right 12px.
+    pub offset: [f64; 2] = [0.0, 0.0]
+    pub sized: bool = false
+    pub size: [f64; 2] = [0.0, 0.0]
+    pub size_pct: [bool; 2] = [false, false]
+    pub repeat: [bool; 2] = [false, false]
+}
+
+@derive(Copy, Eq)
+pub struct Stroke {
+    pub color: Color = Color {}
+    pub side_colors: Option<[Color; 4]> = .None
+    pub width: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub align: StrokeAlign = .Inside
+    pub style: StrokeStyle = .Solid
+    pub side_styles: Option<[StrokeStyle; 4]> = .None
+}
+
+@derive(Copy, Eq)
+pub struct Shadow {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub blur: f64 = 0.0
+    pub spread: f64 = 0.0
+    pub color: Color = Color {}
+    pub inset: bool = false
+}
+
+/// Text_Indent is text-indent: px plus a fraction of the containing block's width.
+@derive(Copy, Eq)
+pub struct TextIndent {
+    pub px: f64 = 0.0
+    pub pct: f64 = 0.0
+}
+
+/// Typography is a text node's resolved style. line_height is a multiple of font_size, 0 for normal.
+@derive(Eq)
+pub struct Typography {
+    pub color: Color = Color {}
+    pub font_family: str = ""
+    pub font_size: f64 = 0.0
+    pub font_weight: i64 = 0
+    pub italic: bool = false
+    pub line_height: f64 = 0.0
+    /// line_height_px: it was set in px, so spans of another size keep it as is.
+    pub line_height_px: bool = false
+    pub letter_spacing: f64 = 0.0
+    pub word_spacing: f64 = 0.0
+    pub text_indent: TextIndent = TextIndent {}
+    pub text_align: TextAlign = .Left
+    pub text_align_last: TextAlignLast = .Auto
+    pub decoration: Decoration = Decoration {}
+    pub font_features: str = ""
+    pub wrap: TextWrap = TextWrap {}
+    pub shadows: TextShadows = TextShadows {}
+    pub stroke: TextStroke = TextStroke {}
+    /// weight_axis is font-variation-settings' "wght", drawn whatever font_weight is; 0 for none.
+    pub weight_axis: i64 = 0
+}
+
+/// Text_Stroke is -webkit-text-stroke, centred on the outline of the glyphs; no colour is the text's.
+@derive(Copy, Eq)
+pub struct TextStroke {
+    pub width: f64 = 0.0
+    pub color: Option<Color> = .None
+}
+
+/// Text_Edge is where text-box-trim cuts a side of a text to: the font's ascent or descent, the top
+/// of its capitals or of its x, or the baseline.
+@derive(Copy, Eq, Show)
+pub enum TextEdge {
+    None
+    Text
+    Cap
+    Ex
+    Alphabetic
+}
+
+/// Text_Style is what a box declares; absent fields inherit from its parent.
+@derive(Eq)
+pub struct TextStyle {
+    pub color: Option<Color> = .None
+    pub font_family: Option<str> = .None
+    pub font_size: Option<f64> = .None
+    pub font_weight: Option<i64> = .None
+    pub italic: Option<bool> = .None
+    pub line_height: Option<LineHeight> = .None
+    pub letter_spacing: Option<f64> = .None
+    pub word_spacing: Option<f64> = .None
+    pub text_indent: Option<TextIndent> = .None
+    pub text_align: Option<TextAlign> = .None
+    pub text_align_last: Option<TextAlignLast> = .None
+    pub decoration: Option<Decoration> = .None
+    pub text_transform: Option<TextTransform> = .None
+    pub font_features: Option<str> = .None
+    pub wrap: Option<TextWrap> = .None
+    pub shadows: Option<TextShadows> = .None
+    pub stroke: Option<TextStroke> = .None
+    pub weight_axis: Option<i64> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum TextProp {
+    Color
+    FontFamily
+    FontSize
+    FontWeight
+    Italic
+    LineHeight
+    LetterSpacing
+    WordSpacing
+    TextIndent
+    TextAlign
+    TextAlignLast
+    Decoration
+    Transform
+    FontFeatures
+    Wrap
+    Shadows
+    Stroke
+    WeightAxis
+}
+
+/// Line_Height is a multiple of the font size, or px; the zero value is normal.
+@derive(Copy, Eq)
+pub struct LineHeight {
+    pub value: f64 = 0.0
+    pub px: bool = false
+}
+
+/// Span is a run of rich text; absent fields use the text node's style.
+@derive(Eq)
+pub struct Span {
+    pub text: str = ""
+    pub font_family: Option<str> = .None
+    pub font_weight: Option<i64> = .None
+    pub italic: Option<bool> = .None
+    pub color: Option<Color> = .None
+    pub decoration: Option<Decoration> = .None
+    pub font_features: Option<str> = .None
+    pub font_size: Option<f64> = .None
+    pub line_height: Option<LineHeight> = .None
+    pub letter_spacing: Option<f64> = .None
+    pub word_spacing: Option<f64> = .None
+    pub shadows: Option<TextShadows> = .None
+    pub stroke: Option<TextStroke> = .None
+    pub weight_axis: Option<i64> = .None
+    /// shift raises the span's baseline in px (vertical-align: super, sub or a length).
+    pub shift: Option<f64> = .None
+    /// align places the span by the font metrics of the text or the line (vertical-align: middle,
+    /// text-top, text-bottom, top, bottom).
+    pub align: Option<InlineAlign> = .None
+    /// link is where the run's <a href> goes, "" for none. The run's look is its own style.
+    pub link: str = ""
+    /// box is 1 + the innermost of Text.boxes the run is in, 0 for none.
+    pub box: i64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum InlineAlign {
+    Middle
+    TextTop
+    TextBottom
+    Top
+    Bottom
+}
+
+@derive(Copy, Eq, Show)
+pub struct Dimensions {
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+}
+
+/// Effects draw a node and its subtree offscreen, then back through CSS filter, mask-image,
+/// clip-path and mix-blend-mode; backdrop-filter filters what is under it. Each one makes the node
+/// a stacking context.
+@derive(Eq)
+pub struct Effects {
+    pub filter: Vec<FilterFn> = []
+    pub backdrop: Vec<FilterFn> = []
+    pub blend: BlendMode = .Normal
+    pub clip: Option<ClipPath> = .None
+    /// A gradient whose alpha masks the node, tiled by mask-size, -position and -repeat.
+    pub mask: Fill = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum FilterKind {
+    Blur
+    Brightness
+    Contrast
+    DropShadow
+    Grayscale
+    HueRotate
+    Invert
+    Opacity
+    Saturate
+    Sepia
+}
+
+/// Filter_Fn is one CSS filter function: amount is blur's radius in px, hue-rotate's degrees and
+/// the others' factor; drop-shadow has shadow.
+@derive(Copy, Eq)
+pub struct FilterFn {
+    pub kind: FilterKind = .Blur
+    pub amount: f64 = 0.0
+    pub shadow: Shadow = Shadow {}
+}
+
+@derive(Copy, Eq, Show)
+pub enum BlendMode {
+    Normal
+    Multiply
+    Screen
+    Overlay
+    Darken
+    Lighten
+    ColorDodge
+    ColorBurn
+    HardLight
+    SoftLight
+    Difference
+    Exclusion
+    Hue
+    Saturation
+    Color
+    Luminosity
+    PlusLighter
+}
+
+@derive(Copy, Eq, Show)
+pub enum ClipKind {
+    Inset
+    Circle
+    Ellipse
+    Polygon
+    Path
+    Rect
+    Xywh
+}
+
+/// Clip_Extent is a circle's or ellipse's radius on an axis: a length, or a keyword.
+@derive(Copy, Eq, Show)
+pub enum ClipExtent {
+    Length
+    ClosestSide
+    FarthestSide
+}
+
+/// Clip_Path is a CSS basic shape over the border box.
+@derive(Eq)
+pub struct ClipPath {
+    pub kind: ClipKind = .Inset
+    /// inset() and rect(): top, right, bottom, left, rect()'s from the top left corner; xywh(): its
+    /// values in order. round are their corners in px.
+    pub inset: [Length; 4] = [Length {}, Length {}, Length {}, Length {}]
+    pub round: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    /// circle() uses radius[0]; ellipse() both.
+    pub radius: [Length; 2] = [Length {}, Length {}]
+    pub extent: [ClipExtent; 2] = [.Length, .Length]
+    pub at: [Length; 2] = [Length {}, Length {}]
+    pub points: Vec<[Length; 2]> = []
+    pub evenodd: bool = false
+    /// path is path()'s data, which points are flattened from, with PATH_BREAK between subpaths.
+    pub path: str = ""
+}
+
+/// Text_Shadows are CSS text-shadow, the first on top.
+@derive(Copy, Eq)
+pub struct TextShadows {
+    pub count: i64 = 0
+    pub shadows: [Shadow; 4] = [Shadow {}, Shadow {}, Shadow {}, Shadow {}]
+}
+
+/// A display: list-item element draws a marker before its first line, outside its content box, in
+/// the text style it has. list-style-type inherits, so Marker_Kind's zero is CSS's initial disc.
+@derive(Copy, Eq, Show)
+pub enum MarkerKind {
+    Disc
+    Circle
+    Square
+    Decimal
+    DecimalLeadingZero
+    LowerAlpha
+    UpperAlpha
+    LowerRoman
+    UpperRoman
+    None
+}
+
+@derive(Eq)
+pub struct Marker {
+    pub kind: MarkerKind = .Disc
+    pub number: i64 = 0
+    pub typography: Typography = Typography {}
+}
+
+/// Grid_Cells is what a grid's children know of their cells before layout: the column width when
+/// every column has the same size, which follows from the grid's width.
+@derive(Copy, Eq)
+pub struct GridCells {
+    pub column_w: f64 = 0.0
+    pub gap: f64 = 0.0
+    pub count: i64 = 0
+    pub justify: Align = .Start
+}
+
+/// Inherited is the text style in effect at a point of the tree, as CSS inheritance computes it.
+@derive(Eq)
+pub struct Inherited {
+    pub typo: Typography = Typography {}
+    pub line_height: LineHeight = LineHeight {}
+    pub transform: TextTransform = .None
+    /// white_space only flows down while parsing; nodes do not store it.
+    pub white_space: str = ""
+    /// nowrap is white-space: nowrap or pre, or text-wrap-mode: nowrap, which children inherit.
+    pub nowrap: bool = false
+    /// shift is how far vertical-align raises the baseline of inline text here, in px.
+    pub shift: f64 = 0.0
+    /// align is the vertical-align keyword of the element itself; children do not inherit it.
+    pub align: Option<InlineAlign> = .None
+    pub list_style: MarkerKind = .Disc
+    pub list_depth: i64 = 0
+    /// invisible is visibility: hidden or collapse, which children inherit.
+    pub invisible: bool = false
+    pub dark: bool = false
+    /// link is the href of the <a> around what is parsed.
+    pub link: str = ""
+}
+
+/// Parent_Context is what a node's styles resolve against: its parent's inherited text style, layout
+/// direction and content size.
+@derive(Eq)
+pub struct ParentContext {
+    pub inherit: Inherited = Inherited {}
+    /// layout is .None when there is no parent (the frame root).
+    pub layout: Layout = .None
+    pub align: Align = .Start
+    pub inner_w: Option<f64> = .None
+    pub inner_h: Option<f64> = .None
+    /// The padding box, what absolute children's percentages are of.
+    pub outer_w: Option<f64> = .None
+    pub outer_h: Option<f64> = .None
+    /// border is the parent's stroke widths, which absolute offsets start inside of in CSS.
+    pub border: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub viewport: Dimensions = Dimensions {}
+    /// justify_items is how a grid aligns its items along the row.
+    pub justify_items: Align = .Start
+    /// flow marks a block container (not flex), where inline content runs together into text.
+    pub flow: bool = false
+    /// grid is what the children of a grid know of their cells' widths.
+    pub grid: Option<GridCells> = .None
+    /// inline marks an inline-level box in a block container: CSS sizes it to its content and
+    /// places it by the parent's text-align instead of stretching it.
+    pub inline: bool = false
+    pub wrap: bool = false
+    /// wrap_back marks a wrap-reverse parent, whose lines end where they start in others.
+    pub wrap_back: bool = false
+    /// positioned marks a parent that is the containing block of its absolute children.
+    pub positioned: bool = false
+    /// areas are the named areas of a grid parent.
+    pub areas: Map<str, [i64; 4]> = Map.new()
+    /// span_box is 1 + the inline box of a text its inline content is in, 0 for none.
+    pub span_box: i64 = 0
+}
+
+@derive(Eq)
+pub struct Decl {
+    pub prop: str = ""
+    pub value: str = ""
+}
+
+@derive(Eq)
+pub struct Component {
+    pub file: i64 = 0
+    pub name: str = ""
+    pub doc: Document = Document {}
+}
+
+@derive(Eq)
+pub struct StoredFrame {
+    pub html: str = ""
+    pub next_id: i64 = 0
+}
+
+/// Warning is input that was not converted exactly, with what an agent needs to fix it.
+@derive(Eq)
+pub struct Warning {
+    /// element describes where it happened: the tag with its id or name, or a node id.
+    pub element: str = ""
+    pub node_id: str = ""
+    pub property: str = ""
+    pub value: str = ""
+    pub problem: str = ""
+    pub suggestion: str = ""
+    /// more counts other elements with the same problem, reported once.
+    pub more: i64 = 0
+}
+
+/// One layer of a frame, which owns its children. Only boxes, instances and texts have any: a
+/// text's are the atomic inlines on its lines, each where the text has an OBJECT_CHAR.
+@derive(Eq)
+pub struct Node {
+    pub base: Base = Base {}
+    pub children: Vec<Node> = []
+    pub kind: Kind = box_kind()
+}
+
+priv fn box_kind() -> Kind { .Box(BoxNode {}) }
+
+/// What a node is, and what only that kind has.
+@derive(Eq)
+pub enum Kind {
+    Box(BoxNode)
+    Rect(RectNode)
+    Text(TextNode)
+    Image(ImageNode)
+    Svg(SvgNode)
+    Instance(InstanceNode)
+}
+
+@derive(Eq)
+pub enum Fill { None, Solid(Color), Gradient(Gradient), Image(ImageFill) }
+
+/// A set of `TextProp`s, a bit each.
+@derive(Copy, Eq)
+pub struct TextProps { pub bits: u32 = 0 }
+
+/// A set of `DecorationLine`s, a bit each.
+@derive(Copy, Eq)
+pub struct DecorationLines { pub bits: u8 = 0 }
+
+/// Stands in a text for each of its children, atomic inlines, in order.
+pub const OBJECT_CHAR: u32 = 0xFFFC
+pub const OBJECT_STRING: str = "\u{FFFC}"

@@ -1,0 +1,524 @@
+namespace render
+
+// SVG nodes are parsed once by resvg and rasterised at the size they cover on screen. Small rasters share
+// RGBA atlas pages so a screen full of icons stays one draw call; large ones get their own texture under a
+// byte budget. Both are evictable.
+
+pub const SVG_PAGE_SIZE: u64 = 1024
+/// 6 RGBA pages = 24 MiB.
+priv const SVG_MAX_PAGES: u64 = 6
+/// Rasters with a side above this get a dedicated texture.
+priv const SVG_ATLAS_MAX: u64 = 256
+/// Up to here rasters match the on-screen size to the device pixel.
+priv const SVG_EXACT_MAX: f32 = 128.0
+/// Above this the raster is magnified.
+priv const SVG_RASTER_CAP: f32 = 2048.0
+priv const SVG_BIG_BUDGET: u64 = 64 << 20
+priv const SVG_BIG_KEEP: u64 = 16 << 20
+priv const SVG_BIG_IDLE: u64 = 60
+/// A new dedicated raster that replaces an older size is drawn in bands of about this many pixels, as many
+/// as the frame has room for; the old raster stays up meanwhile. One full-screen svg with gradients takes
+/// tens of ms, which made zooming stutter.
+priv const SVG_BAND_PX: u64 = 32 << 10
+/// Pixels rasterised per unit of scheduler weight.
+priv const SVG_PIXELS_PER_WEIGHT: u64 = 4096
+priv const SVG_MAX_ENTRIES: u64 = 20_000
+priv const SVG_SWEEP_EVERY: u64 = 30
+
+pub struct Svg {
+    pub markup: str = ""
+    /// What currentColor is.
+    pub color: design.Color = design.Color {}
+    /// Its key in SvgStore.ids; empty for a free place.
+    pub key: str = ""
+    /// Parsed on first draw; 0 before and when the markup failed.
+    priv doc: u64 = 0
+    priv failed: bool = false
+    /// Some frame uses it.
+    pub used: bool = false
+    /// Something besides the frames uses it, such as a picture being drawn.
+    pub held: bool = false
+    /// The app's chrome draws it: no frame holds it, the sweep keeps it.
+    pub pinned: bool = false
+    /// The newest raster's key, drawn scaled while over the raster budget.
+    priv latest: u64 = 0
+    priv band_ms: f64 = 0.0
+    /// Its labels, read on first draw.
+    priv text: Option<design.SvgText> = .None
+    /// The viewBox's size, which the drawing keeps the ratio of; 0 to fill the box.
+    priv view: [f32; 2] = [0.0, 0.0]
+}
+
+@derive(Copy)
+priv struct SvgRaster {
+    texture: u32 = 0
+    /// None for a texture of its own.
+    page: Option<u64> = .None
+    gen: u32 = 0
+    x: u64 = 0
+    y: u64 = 0
+    w: u64 = 0
+    h: u64 = 0
+    /// Drawn so far; the raster is complete at h.
+    rows: u64 = 0
+    last_frame: u64 = 0
+    band_ms: f64 = 0.0
+}
+
+/// A raster for an atlas page, waiting in SvgStore.pixels for the frame's flush.
+@derive(Copy)
+priv struct SvgUpload {
+    texture: u32
+    x: u64
+    y: u64
+    w: u64
+    h: u64
+    at: u64
+}
+
+pub struct SvgStore {
+    pub list: Vec<Svg> = []
+    priv ids: Map<str, u64> = Map.new()
+    priv free: Vec<u64> = []
+    pub shelf: ShelfPages = ShelfPages { max_pages: SVG_MAX_PAGES, size: SVG_PAGE_SIZE, format: .Rgba8 }
+    priv entries: Map<u64, SvgRaster> = Map.new()
+    priv big_bytes: u64 = 0
+    priv uploads: Vec<SvgUpload> = []
+    priv pixels: Vec<u8> = []
+    priv band: Vec<u8> = []
+}
+
+pub fn svg_intern(mut svgs: SvgStore, markup: str, color: design.Color) -> u64 {
+    let key = "${color.r},${color.g},${color.b},${color.a} ${markup}"
+    if svgs.ids.lookup(key) is .Some(id) {
+        svgs.list[id].used = true
+        return id
+    }
+
+    let id = svgs.free.pop() ?? svgs.list.len()
+    if id == svgs.list.len() { svgs.list.push(Svg {}) }
+    svgs.ids.insert(key.clone(), id)
+    svgs.list[id] = Svg { markup: markup.clone(), color, key: move key, used: true }
+    id
+}
+
+pub fn svg_release(mut p: Painter, id: u64) needs { media.Svg } {
+    for key in p.svgs.entries.keys() { if key >> 40 == id { raster_forget(mut p, key) } }
+    if p.svgs.list[id].doc != 0 { media.Svg.free(p.svgs.list[id].doc) }
+    let _ = p.svgs.ids.remove(p.svgs.list[id].key)
+    p.svgs.list[id] = Svg {}
+    p.svgs.free.push(id)
+}
+
+/// Drops a raster and the texture it has of its own.
+priv fn raster_forget(mut p: Painter, key: u64) {
+    let .Some(raster) = p.svgs.entries.remove(key) else { return }
+    if raster.page is .Some(_) { return }
+
+    gfx.texture_destroy(mut p.gpu, raster.texture)
+    p.resource_gen += 1
+    p.svgs.big_bytes -= raster.w * raster.h * 4
+}
+
+/// Raster size for a box of device px: exact pixels for icon sizes so they map 1:1 onto the screen, then
+/// 2^(1/8) steps rounded up (at most ~9% minification), capped. And whether it is exact.
+priv fn svg_raster_size(box_w: f32, box_h: f32) -> (u64, u64, bool) {
+    let longest = box_w.max(box_h)
+    if longest <= SVG_EXACT_MAX { return (box_w.round().max(1.0).to_u64(), box_h.round().max(1.0).to_u64(), true) }
+
+    let steps = std.f32.ceil(std.f32.log2(longest / SVG_EXACT_MAX) * 8.0)
+    let scale = (SVG_EXACT_MAX * 2.0f32.pow(steps / 8.0)).min(SVG_RASTER_CAP) / longest
+    ((box_w * scale).round().max(1.0).to_u64(), (box_h * scale).round().max(1.0).to_u64(), false)
+}
+
+priv fn raster_valid(svgs: SvgStore, raster: SvgRaster) -> bool {
+    match raster.page { .None => true, .Some(page) => svgs.shelf.pages[page].gen == raster.gen }
+}
+
+/// Keeps a raster, or its page, for this frame.
+priv fn raster_touch(mut p: Painter, key: u64) {
+    let .Some(raster) = p.svgs.entries.lookup(key) else { return }
+    if raster.page is .Some(page) { p.svgs.shelf.pages[page].last_frame = p.frame_index }
+    p.svgs.entries.insert(key, SvgRaster { last_frame: p.frame_index, ..raster })
+}
+
+/// Keeps the rasters with a texture of their own that a kept drawing uses.
+priv fn svgs_touch(mut svgs: SvgStore, touched: [bool], now: u64) {
+    for (key, raster) in svgs.entries.entries() {
+        if raster.page is .Some(_) { continue }
+        let texture = raster.texture.to_u64()
+        if texture >= touched.len() || !touched[texture] { continue }
+        svgs.entries.insert(key, SvgRaster { last_frame: now, ..raster })
+    }
+}
+
+/// The newest complete raster of an svg, and its key.
+priv fn svg_latest(p: Painter, id: u64) -> Option<(u64, SvgRaster)> {
+    let key = p.svgs.list[id].latest
+    if key == 0 { return .None }
+    let raster = p.svgs.entries.lookup(key) ?? { return .None }
+    if raster_valid(p.svgs, raster) { .Some((key, raster)) } else { .None }
+}
+
+/// A raster of the svg at w*h, drawing it if needed. While over the per-frame raster budget, or while a
+/// new big raster is still being drawn, it is the newest complete raster of any size and another frame is
+/// asked.
+priv fn svg_raster(mut p: Painter, id: u64, w: u64, h: u64) -> Option<SvgRaster> needs { gfx.Metal, media.Svg } {
+    let key = id << 40 | w << 20 | h
+    if p.svgs.entries.lookup(key) is .Some(cached) {
+        if raster_valid(p.svgs, cached) {
+            raster_touch(mut p, key)
+            if cached.rows == cached.h { return .Some(cached) }
+            return svg_draw_bands(mut p, id, key)
+        }
+    }
+
+    let pinned = p.svgs.list[id].pinned
+    if svg_latest(p, id) is .Some((latest_key, latest)) {
+        if zoom_reuse(p, w.to_f32(), latest.w.to_f32()) {
+            raster_touch(mut p, latest_key)
+            p.more_frames = true
+            return .Some(latest)
+        }
+    }
+    // The app's own icons are few and cheap, and a stale size of one that's growing is a blur.
+    if !pinned && raster_budget_spent(mut p, gfx.UNIT_SVG) {
+        if svg_latest(p, id) is .Some((latest_key, latest)) {
+            raster_touch(mut p, latest_key)
+            return .Some(latest)
+        }
+        p.cell_gap = true
+        return .None
+    }
+
+    if w > SVG_ATLAS_MAX || h > SVG_ATLAS_MAX {
+        svg_evict_big(mut p, w * h * 4)
+        let texture = gfx.texture_create(mut p.gpu, w, h, .Rgba8)
+        p.svgs.entries.insert(key, SvgRaster { texture, w, h, last_frame: p.frame_index })
+        p.svgs.big_bytes += w * h * 4
+        if !pinned { return svg_draw_bands(mut p, id, key) }
+
+        svg_draw_rows(mut p, id, key, h)
+        p.svgs.list[id].latest = key
+        return p.svgs.entries.lookup(key)
+    }
+
+    let place = shelf_alloc(mut p.svgs.shelf, mut p.gpu, p.frame_index, w, h) ?? { return .None }
+    if place.recycled { p.resource_gen += 1 }
+    p.svgs.shelf.pages[place.page].last_frame = p.frame_index
+    let raster = SvgRaster { texture: p.svgs.shelf.pages[place.page].texture, page: .Some(place.page), gen: p.svgs.shelf.pages[place.page].gen, x: place.x, y: place.y, w, h, last_frame: p.frame_index }
+    p.svgs.entries.insert(key, raster)
+    svg_draw_rows(mut p, id, key, h)
+    p.svgs.list[id].latest = key
+    p.svgs.entries.lookup(key)
+}
+
+/// Draws bands of an unfinished raster while the frame has room and gives it once complete, the newest
+/// complete one until then.
+priv fn svg_draw_bands(mut p: Painter, id: u64, key: u64) -> Option<SvgRaster> needs { gfx.Metal, media.Svg } {
+    let raster = p.svgs.entries.lookup(key) ?? { return .None }
+    let band = std.num.max(SVG_BAND_PX / raster.w, 1)
+    while raster.rows < raster.h {
+        let estimate = if raster.band_ms > 0.0 { raster.band_ms } else { p.svgs.list[id].band_ms }
+        let room = if estimate > 0.0 {
+            gfx.sched_room_ms(mut p.gpu.sched, estimate * 1.25)
+        } else {
+            gfx.sched_room(mut p.gpu.sched, gfx.UNIT_SVG, band * raster.w / SVG_PIXELS_PER_WEIGHT)
+        }
+        if !room { break }
+
+        svg_draw_rows(mut p, id, key, band)
+        raster = p.svgs.entries.lookup(key) ?? { return .None }
+    }
+    if raster.rows == raster.h {
+        p.svgs.list[id].latest = key
+        return .Some(raster)
+    }
+
+    p.more_frames = true
+    p.partial = true
+    if svg_latest(p, id) is .Some((latest_key, latest)) {
+        raster_touch(mut p, latest_key)
+        return .Some(latest)
+    }
+    p.cell_gap = true
+    .None
+}
+
+/// Rasterises the next rows of a raster and uploads them, atlas ones with the frame's flush.
+priv fn svg_draw_rows(mut p: Painter, id: u64, key: u64, rows: u64) needs { gfx.Metal, media.Svg } {
+    let .Some(found) = p.svgs.entries.lookup(key) else { return }
+    let raster = found
+    let count = std.num.min(rows, raster.h - raster.rows)
+    let started = gfx.real_ms()
+    gfx.sched_unit_begin(mut p.gpu.sched, gfx.UNIT_SVG)
+
+    p.svgs.band.clear()
+    p.svgs.band.resize_u8(raster.w * count * 4, 0)
+    let doc = p.svgs.list[id].doc
+    if !media.svg_render(doc, raster.w.to_u32(), raster.h.to_u32(), raster.rows.to_u32(), count.to_u32(), mut p.svgs.band) {
+        p.svgs.list[id].failed = true
+    }
+
+    let y = raster.y + raster.rows
+    if raster.page is .Some(_) {
+        // Uploaded together: an upload to a page waits for the GPU to finish the last frame that reads
+        // it, a wait the scheduler would otherwise take for the cost of a raster.
+        p.svgs.uploads.push(SvgUpload { texture: raster.texture, x: raster.x, y, w: raster.w, h: count, at: p.svgs.pixels.len() })
+        p.svgs.pixels.append_copy(p.svgs.band)
+    } else {
+        gfx.texture_upload(mut p.gpu, raster.texture, 0, y, raster.w, count, p.svgs.band)
+    }
+    gfx.sched_unit_end(mut p.gpu.sched, count * raster.w / SVG_PIXELS_PER_WEIGHT)
+
+    raster.rows += count
+    raster.band_ms = gfx.real_ms() - started
+    p.svgs.entries.insert(key, raster)
+    p.svgs.list[id].band_ms = (p.svgs.list[id].band_ms * 0.8).max(raster.band_ms)
+    p.stats.raster_us += (raster.band_ms * 1000.0).to_u64()
+    p.stats.raster_px += raster.w * count
+    if raster.rows == raster.h { p.stats.svgs_rastered += 1 }
+}
+
+priv fn svgs_upload(mut p: Painter) needs { gfx.Metal } {
+    for upload in p.svgs.uploads {
+        let pixels = p.svgs.pixels[upload.at..upload.at + upload.w * upload.h * 4]
+        gfx.texture_upload(mut p.gpu, upload.texture, upload.x, upload.y, upload.w, upload.h, pixels)
+    }
+    p.svgs.uploads.clear()
+    p.svgs.pixels.clear()
+}
+
+/// Deletes the least recently drawn dedicated rasters until `need` more bytes fit the budget.
+priv fn svg_evict_big(mut p: Painter, need: u64) {
+    while p.svgs.big_bytes + need > SVG_BIG_BUDGET {
+        let oldest: Option<u64> = .None
+        let oldest_frame = p.frame_index
+        for (key, raster) in p.svgs.entries.entries() {
+            if raster.page is .None && raster.last_frame < oldest_frame {
+                oldest = .Some(key)
+                oldest_frame = raster.last_frame
+            }
+        }
+        let .Some(key) = oldest else { return }
+        raster_forget(mut p, key)
+    }
+}
+
+/// Entries whose page was recycled are dead; drops them all once the map gets large, and big rasters
+/// nothing drew for a while.
+priv fn svgs_begin_frame(mut p: Painter) {
+    if p.svgs.entries.len() > SVG_MAX_ENTRIES {
+        for key in p.svgs.entries.keys() { raster_forget(mut p, key) }
+        shelf_pages_reset(mut p.svgs.shelf, mut p.gpu)
+        p.resource_gen += p.svgs.shelf.pages.len()
+        for i in 0..p.svgs.list.len() { p.svgs.list[i].latest = 0 }
+    }
+    if p.zooming || p.svgs.big_bytes <= SVG_BIG_KEEP || p.frame_index % SVG_SWEEP_EVERY != 0 { return }
+
+    for (key, raster) in p.svgs.entries.entries() {
+        if raster.page is .None && raster.last_frame + SVG_BIG_IDLE < p.frame_index { raster_forget(mut p, key) }
+    }
+}
+
+priv fn draw_svg(mut p: Painter, look: Look, box: Rect, draw: BoxDraw) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let .Some(of) = look.svg else { return }
+
+    // It is laid out in the box's exact size, then stretched to that size in whole px from the box's
+    // corner, as Chrome does: the box itself can end a px off.
+    let density = p.density()
+    let content = box
+    let fit = [box.w, box.h]
+    let drawn_w = edge_snapped(look.box.x + look.box.w, density) - edge_snapped(look.box.x, density)
+    let drawn_h = edge_snapped(look.box.y + look.box.h, density) - edge_snapped(look.box.y, density)
+    if drawn_w > 0.0 && drawn_h > 0.0 {
+        let inner = inset_rect(look.box, look.padding)
+        let scale_x = box.w / drawn_w * edge_snapped(look.box.w, density) / look.box.w
+        let scale_y = box.h / drawn_h * edge_snapped(look.box.h, density) / look.box.h
+        content = Rect {
+            x: box.x + look.padding[3] * scale_x
+            y: box.y + look.padding[0] * scale_y
+            w: inner.w * scale_x
+            h: inner.h * scale_y
+        }
+        fit = [inner.w, inner.h]
+    }
+    if content.w <= 0.0 || content.h <= 0.0 { return }
+
+    draw_svg_id(mut p, of.to_u64(), content, draw.clip, draw.opacity, fit)
+    draw_svg_text(mut p, of.to_u64(), content, draw.clip, draw.opacity)
+}
+
+/// An svg's markup without its width and height, which resvg then draws at the size of its viewBox, and
+/// that size. Only when the drawing goes centred and whole into its box, the default.
+priv fn svg_sizeless(markup: str) -> (str, [f32; 2]) {
+    let whole = (markup.clone(), [0.0f32, 0.0])
+    let tag_end = markup.find(">") ?? { return move whole }
+    let tag = markup[0..tag_end].clone()
+    if tag.contains("preserveAspectRatio=") { return move whole }
+
+    let start = (tag.find(" viewBox=\"") ?? { return move whole }) + 10
+    let end = tag.find_from("\"", start) ?? start
+    let view = design.view_box_size(tag[start..end]) ?? { return move whole }
+
+    for prefix in [" width=\"", " height=\""] {
+        let at = tag.find(prefix) ?? { continue }
+        let close = tag.find_from("\"", at + prefix.len()) ?? { continue }
+        tag = "${tag[0..at]}${tag[close + 1..tag.len()]}"
+    }
+    ("${tag}${markup[tag_end..markup.len()]}", [view.w.to_f32(), view.h.to_f32()])
+}
+
+@inline
+priv fn near_whole(value: f32) -> bool { (value - value.round()).abs() < 0.05 }
+
+priv fn whole_rect(r: Rect) -> bool { near_whole(r.x) && near_whole(r.y) && near_whole(r.w) && near_whole(r.h) }
+
+/// Draws an svg into box, which stretches one of the size `fit` it is laid out in.
+pub fn draw_svg_id(mut p: Painter, id: u64, into: Rect, clip: ClipFrame, opacity: f32, fit: [f32; 2]) needs { gfx.Metal, media.Svg } {
+    if p.svgs.list[id].doc == 0 && !p.svgs.list[id].failed {
+        let (markup, view) = svg_sizeless(p.svgs.list[id].markup)
+        let c = p.svgs.list[id].color
+        let color = c.r.to_u32() << 24 | c.g.to_u32() << 16 | c.b.to_u32() << 8 | c.a.to_u32()
+        p.svgs.list[id].view = view
+        p.svgs.list[id].doc = media.Svg.parse(std.bytes.of_str(markup), color)
+        p.svgs.list[id].failed = p.svgs.list[id].doc == 0
+    }
+    if p.svgs.list[id].doc == 0 || p.svgs.list[id].failed { return }
+
+    let box = into
+    let view = p.svgs.list[id].view
+    if view[0] > 0.0 && view[1] > 0.0 {
+        let scale = (fit[0] / view[0]).min(fit[1] / view[1])
+        let w = view[0] * scale * box.w / fit[0]
+        let h = view[1] * scale * box.h / fit[1]
+        box = Rect { x: box.x + (box.w - w) / 2.0, y: box.y + (box.h - h) / 2.0, w, h }
+    }
+
+    let (raster_w, raster_h, exact) = svg_raster_size(box.w, box.h)
+    let raster = svg_raster(mut p, id, raster_w, raster_h) ?? { return }
+    if p.recording && raster.w > 0 { p.cell_magnification = p.cell_magnification.max(raster_w.to_f32() / raster.w.to_f32()) }
+
+    let w = raster.w.to_f32()
+    let h = raster.h.to_f32()
+    let rect = rect_array(box)
+    if exact && raster.w == raster_w && raster.h == raster_h {
+        if whole_rect(into) && !whole_rect(box) {
+            // A drawing that ends between px in a box that doesn't is left there, as an edge is. Only
+            // moved, by whole steps of the sampler's weights: it draws the same from anywhere on its page.
+            rect = [((box.x + (box.w - w) / 2.0) * 64.0).round() / 64.0, ((box.y + (box.h - h) / 2.0) * 64.0).round() / 64.0, w, h]
+        } else {
+            // Same size as the screen: snap to device pixels so the raster is not resampled.
+            rect = [box.x.round(), box.y.round(), w, h]
+        }
+    }
+
+    let paged = raster.page.is_some()
+    let texture_w = if paged { SVG_PAGE_SIZE.to_f32() } else { w }
+    let texture_h = if paged { SVG_PAGE_SIZE.to_f32() } else { h }
+    let slot = gfx.batch_slot(mut p.batch, raster.texture)
+    let x = raster.x.to_f32()
+    let y = raster.y.to_f32()
+    gfx.batch_push(mut p.batch, clipped(gfx.Instance {
+        rect
+        uv: [x / texture_w, y / texture_h, (x + w) / texture_w, (y + h) / texture_h]
+        params: [1.0, 0.0, 0.0, opacity]
+        meta: [gfx.InstanceKind.Rect.code(), FILL_IMAGE, slot, 0]
+    }, clip))
+}
+
+/// The labels of an svg, drawn with the app's fonts over the raster, which resvg draws without text.
+priv fn draw_svg_text(mut p: Painter, id: u64, box: Rect, clip: ClipFrame, opacity: f32) needs { gfx.Metal, text.TextLib } {
+    if p.svgs.list[id].text is .None {
+        let markup = p.svgs.list[id].markup
+        let read = if markup.contains("<text") { design.svg_text(markup) } else { design.SvgText {} }
+        p.svgs.list[id].text = .Some(move read)
+    }
+    // Put back below: drawing glyphs changes the painter.
+    let .Some(labels) = std.mem.take(mut p.svgs.list[id].text) else { return }
+    if labels.labels.len() > 0 { draw_labels_of(mut p, labels, p.svgs.list[id].color, box, clip, opacity) }
+    p.svgs.list[id].text = .Some(move labels)
+}
+
+priv fn draw_labels_of(mut p: Painter, read: design.SvgText, current: design.Color, box: Rect, clip: ClipFrame, opacity: f32) needs { gfx.Metal, text.TextLib } {
+    // User units to the box, as the svg's viewBox and preserveAspectRatio place them.
+    let scale = [1.0f32, 1.0]
+    let offset = [box.x, box.y]
+    let view = [read.view[0].to_f32(), read.view[1].to_f32(), read.view[2].to_f32(), read.view[3].to_f32()]
+    if view[2] > 0.0 && view[3] > 0.0 {
+        scale = [box.w / view[2], box.h / view[3]]
+        if !read.stretch { scale = if read.slice { [scale[0].max(scale[1]); 2] } else { [scale[0].min(scale[1]); 2] } }
+        offset[0] += (box.w - view[2] * scale[0]) * read.align[0].to_f32() - view[0] * scale[0]
+        offset[1] += (box.h - view[3] * scale[1]) * read.align[1].to_f32() - view[1] * scale[1]
+    } else if read.size[0] > 0.0 && read.size[1] > 0.0 {
+        scale = [box.w / read.size[0].to_f32(), box.h / read.size[1].to_f32()]
+    }
+
+    let labels = read.labels
+    let widths: Vec<f32> = []
+    let fonts: Vec<u64> = []
+    for label in labels {
+        let font = text.font_intern(mut p.text.fonts, label.family, label.weight.to_i32(), label.italic)
+        fonts.push(font)
+        let em = label.size.to_f32() * scale[1]
+        let shaped = text.shape_plain(mut p.text.fonts, mut p.text.shaper, font, label.text)
+        let glyphs = text.shaped_glyphs(p.text.shaper, shaped)
+        let width: f32 = 0.0
+        for i in 0..glyphs.len() { width += text.glyph_adv(glyphs, i, em, label.letter_spacing.to_f32() * scale[0], 0.0) }
+        widths.push(width)
+    }
+
+    let start: u64 = 0
+    while start < labels.len() {
+        let end = start + 1
+        let chunk = widths[start]
+        while end < labels.len() && labels[end].follows {
+            chunk += widths[end] + labels[end].x.to_f32() * scale[0]
+            end += 1
+        }
+
+        let pen_x = offset[0] + labels[start].x.to_f32() * scale[0]
+        match labels[start].anchor {
+            .Start => {},
+            .Middle => pen_x -= chunk / 2.0,
+            .End => pen_x -= chunk,
+        }
+        for i in start..end {
+            if labels[i].follows { pen_x += labels[i].x.to_f32() * scale[0] }
+            pen_x = draw_svg_label(mut p, labels[i], fonts[i], pen_x, offset[1], scale, current, clip, opacity)
+        }
+        start = end
+    }
+}
+
+/// Draws a label from pen_x on; gives where the pen ends.
+priv fn draw_svg_label(mut p: Painter, label: design.SvgLabel, font: u64, from_x: f32, offset_y: f32, scale: [f32; 2], current: design.Color, clip: ClipFrame, opacity: f32) -> f32 needs { gfx.Metal, text.TextLib } {
+    let em = label.size.to_f32() * scale[1]
+    let letter = label.letter_spacing.to_f32() * scale[0]
+    let shaped = text.shape_plain(mut p.text.fonts, mut p.text.shaper, font, label.text)
+    let state = p.text.fonts.styles[font].state
+    if shaped.pending || state == .Loading || state == .Idle { p.unready += 1 }
+
+    let metrics = text.font_metrics(mut p.text.fonts, font)
+    let baseline = offset_y + label.y.to_f32() * scale[1]
+    match label.baseline {
+        .Auto => {},
+        .Middle | .Central => baseline += (metrics.ascent - metrics.descent) / 2.0 * em,
+        .Hanging => baseline += metrics.ascent * 0.8 * em,
+        .TextTop => baseline += metrics.ascent * em,
+        .TextBottom => baseline -= metrics.descent * em,
+    }
+
+    let pen_x = from_x
+    let glyphs = text.shaped_glyphs(p.text.shaper, shaped).to_vec()
+    for i in 0..glyphs.len() {
+        let glyph = glyphs[i]
+        if !glyph.has(text.HIDDEN) && !glyph.has(text.SPACE) {
+            let x = pen_x + glyph.offset_x * em
+            let y = baseline - glyph.offset_y * em
+            push_glyph(mut p, glyph.font, glyph.id, em, x, y, label.color ?? current, clip, opacity * label.opacity.to_f32())
+        }
+        pen_x += text.glyph_adv(glyphs, i, em, letter, 0.0)
+    }
+    pen_x
+}

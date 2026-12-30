@@ -1,0 +1,123 @@
+/// Registers Designobo's variable font for this process, under names nothing else uses, with an
+/// instance for each weight the app has. The font has none at 650, so its 800 one becomes that.
+namespace kit
+
+extern service KitFonts {
+    fn register(bytes: [u8]) -> i32 = "dz_kit_font_register";
+}
+
+/// Puts Designobo's font, read from its .ttf file, in the window's face slots.
+/// Call it once per window, before the first frame.
+pub fn fonts(mut sh: ui.Window, file: [u8]) -> bool needs { ui.WindowHost, KitFonts } {
+    if KitFonts.register(file) == 0 { return false }
+    let names = [
+        "DesignoboFont-Light_Regular", "DesignoboFont-Light_Medium", "DesignoboFont-Light_SemiBold",
+        "DesignoboFont-Light_ExtraBold", "DesignoboFont-Light_Bold",
+    ]
+    let ok = true
+    let at: u8 = 0
+    for name in names {
+        if !sh.font(ui.FACE_USER + at, name, 0) { ok = false }
+        at = at + 1
+    }
+    ok
+}
+
+extern service FontsFfi {
+    fn cf_release(handle: u64) = "CFRelease";
+    fn cf_error_get_code(error: u64) -> i64 = "CFErrorGetCode";
+    fn ct_register_fonts(url: u64, scope: u32, mut error: u64) -> bool = "CTFontManagerRegisterFontsForURL";
+    @objc("writeToURL:atomically:")
+    fn data_write_url(data: mac.Obj, url: mac.Obj, atomically: bool) -> bool;
+}
+
+priv fn be32(p: [u8], at: u64) -> u32 {
+    (p[at].to_u32() << 24) | (p[at + 1].to_u32() << 16) | (p[at + 2].to_u32() << 8) | p[at + 3].to_u32()
+}
+
+priv fn be16(p: [u8], at: u64) -> u32 {
+    (p[at].to_u32() << 8) | p[at + 1].to_u32()
+}
+
+priv fn same_at(p: [u8], at: u64, text: [u8], wide: u64) -> bool {
+    let n = text.len()
+    for j in 0..n {
+        if p[at + j * wide + (wide - 1)] != text[j] { return false }
+        if wide == 2 && p[at + j * 2] != 0u8 { return false }
+    }
+    true
+}
+
+priv fn rename_at(mut p: [u8], at: u64, text: [u8], to: [u8], wide: u64) {
+    for j in 0..text.len() {
+        p[at + j * wide + (wide - 1)] = to[j]
+    }
+}
+
+priv fn rename_font(mut p: [u8], at: u64, size: u64) {
+    let from = b"FunnelDisplay"
+    let spaced = b"Funnel Display"
+    let to = b"DesignoboFont"
+    let spaced_to = b"Designobo Font"
+    let i: u64 = 0
+    while i < size {
+        for wide in 1..3u64 {
+            if same_at(p, i, from, wide) && i + from.len() * wide <= size { rename_at(mut p, i, from, to, wide) }
+            if same_at(p, i, spaced, wide) && i + spaced.len() * wide <= size { rename_at(mut p, i, spaced, spaced_to, wide) }
+        }
+        i += 1
+    }
+}
+
+@export("dz_kit_font_register")
+pub fn dz_kit_font_register(bytes: [u8], size: u64) -> i32 {
+    provide { mac.Runtime, mac.Foundation, FontsFfi } {
+        if size < 12 { return 0 }
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let p = Vec.filled<u8>(size, 0u8)
+        for i in 0..size { p[i] = bytes[i] }
+        let tables = be16(p, 4)
+        let i: u64 = 0
+        while i < tables && 12 + 16 * (i + 1) <= size {
+            let t = 12 + 16 * i
+            let at = be32(p, t + 8).to_u64()
+            let len = be32(p, t + 12).to_u64()
+            if at + len <= size {
+                if p[t] == 'n' && p[t + 1] == 'a' && p[t + 2] == 'm' && p[t + 3] == 'e' {
+                    rename_font(mut p, at, len)
+                }
+                if p[t] == 'f' && p[t + 1] == 'v' && p[t + 2] == 'a' && p[t + 3] == 'r' && len >= 16 {
+                    let axes = be16(p, at + 4).to_u64()
+                    let axis_n = be16(p, at + 8).to_u64()
+                    let axis_size = be16(p, at + 10).to_u64()
+                    let n = be16(p, at + 12).to_u64()
+                    let step = be16(p, at + 14).to_u64()
+                    let k: u64 = 0
+                    while k < n {
+                        let place = axes + axis_n * axis_size + k * step + 4
+                        if place + 4 > len { break }
+                        if be16(p, at + place) == 800 {
+                            p[at + place] = 2u8
+                            p[at + place + 1] = 138u8
+                        }
+                        k += 1
+                    }
+                }
+            }
+            i += 1
+        }
+        let data = mac.nsdata_from_bytes(p)
+        defer mac.release_obj(data)
+        let dir = mac.nsstring_to_str(mac.temp_directory())
+        let name = mac.nsstring_str("${dir}/designobo-font-${mac.getpid()}.ttf") ?? { return 0 }
+        defer mac.release_obj(name)
+        let url = mac.url_file(name) ?? { return 0 }
+        if !FontsFfi.data_write_url(data, url, true) { return 0 }
+        let error = 0u64
+        let ok = FontsFfi.ct_register_fonts(mac.obj_raw(url), 1u32, mut error)
+        if !ok && error != 0 && FontsFfi.cf_error_get_code(error) == 105 { return 1 }
+        if error != 0 { FontsFfi.cf_release(error) }
+        if ok { 1 } else { 0 }
+    }
+}

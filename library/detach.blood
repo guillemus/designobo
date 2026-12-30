@@ -1,0 +1,176 @@
+namespace library
+
+// Detaching: a frame stops placing a component and holds the layers it drew instead. Deleting a
+// frame, or moving it to another project, detaches it in the frames that place it, so no instance
+// ever points at nothing.
+
+pub struct Detaching {
+    /// The ids of the frames detached in, in order, and what they become.
+    pub frames: Vec<i64> = []
+    pub docs: Map<i64, design.Document> = Map.new()
+    /// The layer ids each detach gave, by frame, in order, for arrows into them.
+    pub moved: Map<i64, Vec<Map<str, str>>> = Map.new()
+}
+
+/// The file of a layer id.
+pub fn file_of(id: str) -> Option<i64> {
+    try { .Some(design.parse_node_id(id)?.file) } catch { design.Error { .. } => .None }
+}
+
+/// Detaches the instance `instance_id` of the frame at `at`, into what detaching makes of it.
+pub fn detach_in(mut designs: Designs, mut c: db.Conn, at: u64, instance_id: str, mut detaching: Detaching) needs { Data } fails { design.Error } {
+    let id = designs.frames[at].id
+    let named = "frame $id ${design.quoted(short_name(designs.frames[at].name))}"
+    if !read_design(mut designs, mut c, at) { fail failure("$named can't be read (${designs.frames[at].err}); fix or delete it first") }
+
+    let detached = try { design.detach(designs.env, designs.library, detaching_doc(designs, detaching, at), instance_id)? } catch {
+        design.Error { message } => { fail failure("$named: detaching $instance_id: $message") },
+    }
+    if !detaching.docs.contains(id) { detaching.frames.push(id) }
+    detaching.docs.insert(id, detached.doc.clone())
+    let moved = detaching.moved.lookup(id) ?? []
+    moved.push(detached.ids.clone())
+    detaching.moved.insert(id, move moved)
+}
+
+/// The frame's document as far as it's detached.
+priv fn detaching_doc(designs: Designs, detaching: Detaching, at: u64) -> design.Document {
+    detaching.docs.lookup(designs.frames[at].id) ?? designs.frames[at].doc_cloned()
+}
+
+/// Gives the frames what detaching made of them; they are the frames to save.
+pub fn detached_frames(mut designs: Designs, detaching: Detaching) -> Vec<u64> {
+    let changed: Vec<u64> = []
+    for id in detaching.frames {
+        let at = find_design(designs, id) ?? { continue }
+        let doc = detaching.docs.lookup(id) ?? { continue }
+        set_doc(mut designs, at, move doc)
+        changed.push(at)
+    }
+    changed
+}
+
+/// The frames that place one of `files` and aren't among them.
+pub fn users_of(designs: Designs, mut c: db.Conn, files: Vec<i64>) -> Vec<i64> needs { Data } fails { db.Error } {
+    let users = [placer.0 for placer in placers(mut c, designs.project, files)? if !files.contains(placer.0)]
+    users.sort()
+    users
+}
+
+/// How many files are looked up a query each; past it, one pass reads every instance in the project,
+/// as a big one takes a while to search through.
+priv const PLACERS_BY_FILE: u64 = 4
+
+/// The frames of `project` that place one of `files`, each with the first one it places.
+pub fn placers(mut c: db.Conn, project: i64, files: Vec<i64>) -> Vec<(i64, i64)> needs { Data } fails { db.Error } {
+    let found: Map<i64, i64> = Map.new()
+    if files.len() <= PLACERS_BY_FILE {
+        for file in files {
+            for host in db.frame_list_placing(mut c, project, placed_as(file)) ?? [] {
+                if !found.contains(host) { found.insert(host, file) }
+            }
+        }
+        return found.entries()
+    }
+
+    db.frame_each_html(mut c, project, "of=\"", { host, html =>
+        if found.contains(host) { return }
+        for file in files_placed(html) {
+            if files.contains(file) && !found.contains(host) { found.insert(host, file) }
+        }
+    })?
+    found.entries()
+}
+
+/// The files that stored `html` says its instances are of.
+priv fn files_placed(html: str) -> Vec<i64> {
+    let files: Vec<i64> = []
+    let from: u64 = 0
+    while (html.find_from("of=\"", from) ?? html.len()) < html.len() {
+        let start = (html.find_from("of=\"", from) ?? 0) + "of=\"".len()
+        let end = html.find_from("\"", start) ?? { break }
+        if file_of(html[start..end]) is .Some(id) { files.push(id) }
+        from = end
+    }
+    files
+}
+
+/// Detaches the frames `gone` in every frame that places them and stays. Detaching one can bring out
+/// instances of another frame gone, which are detached in turn. No frame changes until
+/// `detached_frames`.
+pub fn detach_users(mut designs: Designs, mut c: db.Conn, gone: Vec<i64>, mut detaching: Detaching) needs { Data } fails { design.Error, db.Error } {
+    for id in users_of(designs, mut c, gone)? {
+        let at = find_design(designs, id) ?? { continue }
+        for _ in 0..design.MAX_NODES {
+            if !read_design(mut designs, mut c, at) { detach_in(mut designs, mut c, at, "", mut detaching)? }
+            let instance = placed_instance(detaching_doc(designs, detaching, at), gone) ?? { break }
+            detach_in(mut designs, mut c, at, instance, mut detaching)?
+        }
+    }
+}
+
+/// The first instance in `doc` of one of `files`.
+priv fn placed_instance(doc: design.Document, files: Vec<i64>) -> Option<str> {
+    for node in written_instances(doc) { if files.contains(node.1) { return .Some(node.0.clone()) } }
+    .None
+}
+
+/// The instances that `doc` itself writes, by id, and the file each is of.
+priv fn written_instances(doc: design.Document) -> Vec<(str, i64)> {
+    let unwritten = design.SourceSpan {}
+    let out: Vec<(str, i64)> = []
+    for node in design.all_nodes(doc.root) {
+        if node.kind is .Instance(instance) {
+            if node.base.at != unwritten { out.push((node.base.id.clone(), instance.component)) }
+        }
+    }
+    out
+}
+
+/// Points the arrows into detached layers at the layers they became.
+pub fn move_detached_arrows(designs: Designs, mut c: db.Conn, detaching: Detaching) needs { Data } fails { db.Error } {
+    for id in detaching.frames {
+        let at = find_design(designs, id) ?? { continue }
+        let moves = detaching.moved.lookup(id) ?? { continue }
+        for arrow in db.arrow_list(mut c, designs.frames[at].page) ?? [] {
+            if arrow.to_frame != id || arrow.to_node == "" { continue }
+            let moved = arrow.clone()
+            for ids in moves { if design.detached_id(ids, moved.to_node) is .Some(became) { moved.to_node = became.clone() } }
+            if moved.to_node != arrow.to_node { db.arrow_update(mut c, moved)? }
+        }
+    }
+}
+
+/// Fails with the first instance that would point at no frame once `gone` are deleted and `changed`
+/// are written: placed by a frame that stays or written in a changed one.
+priv fn dangling(designs: Designs, mut c: db.Conn, changed: [u64], gone: Vec<i64>) needs { Data } fails { design.Error, db.Error } {
+    let rewritten = [designs.frames[at].id for at in changed if designs.frames[at].edited]
+    for placer in placers(mut c, designs.project, gone)? {
+        if gone.contains(placer.0) || rewritten.contains(placer.0) { continue }
+        fail failure("frame ${placer.0} still places frame ${placer.1}, which is deleted")
+    }
+
+    for id in rewritten {
+        if gone.contains(id) { continue }
+        let at = find_design(designs, id) ?? { continue }
+        for node in written_instances(designs.doc(at)) {
+            let file = node.1
+            if gone.contains(file) { fail failure("frame $id still places frame $file, which is deleted") }
+            if find_design(designs, file).is_some() { continue }
+            // One the frame already had is doctor's to report, not a reason to refuse an edit.
+            if (db.frame_html(mut c, id) ?? "").contains(placed_as(file)) { continue }
+            fail failure("frame $id places frame $file, which isn't in the project")
+        }
+    }
+}
+
+/// Says where detaching detached, a line per frame.
+pub fn detached_lines(designs: Designs, detaching: Detaching) -> str {
+    let out = ""
+    for id in detaching.frames {
+        let at = find_design(designs, id) ?? { continue }
+        let count = (detaching.moved.lookup(id) ?? []).len()
+        out.push("detached $count instance${if count == 1 { "" } else { "s" }} in frame $id ${design.quoted(short_name(designs.frames[at].name))}\n")
+    }
+    out
+}

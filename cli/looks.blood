@@ -1,0 +1,139 @@
+namespace cli
+
+// Frames of a page that show the same thing. Whole screens of a flow often differ only in a detail that's
+// lost zoomed out, so the page's picture says which look alike, and those are compared at full size.
+
+priv const LOOK_MIN_W: i64 = 40
+priv const LOOK_MIN_H: i64 = 24
+priv const LOOK_SIZE_SLACK: i64 = 2
+priv const LOOK_PIXEL_DIFF: i32 = 40
+priv const LOOK_EDGE_DIFF: i32 = 24
+priv const LOOK_SAME_SHARE: f64 = 0.05
+
+/// Where a frame is in the page's picture, in pixels.
+priv struct Pictured {
+    at: u64
+    x: i64
+    y: i64
+    w: i64
+    h: i64
+}
+
+/// A frame's pixels, blurred, and where its edges are.
+priv struct Look {
+    w: u64
+    h: u64
+    blur: Vec<[i32; 3]>
+    edges: Vec<bool>
+}
+
+priv fn board_rects(mut s: Session, designs: library.Designs, page: pagemap.PageScene, only: str) -> Vec<Pictured> needs { App } {
+    let pictured = pictured_frames(designs, page, only)
+    let rects: Vec<Pictured> = []
+    for at in page.frames {
+        let frame = designs.frames[at]
+        if !library.is_design(frame) || !pictured.contains(frame.id) { continue }
+        let area = frame_area(mut s, frame.id) ?? { continue }
+        let x = s.stage.c.device_x(area.x)
+        let y = s.stage.c.device_y(area.y)
+        let w = s.stage.c.device_x(area.x + area.w) - x
+        let h = s.stage.c.device_y(area.y + area.h) - y
+        rects.push(Pictured { at, x: x.round().to_i64(), y: y.round().to_i64(), w: w.round().to_i64(), h: h.round().to_i64() })
+    }
+    rects
+}
+
+priv fn look_pixel(picture: pagemap.Pixels, x: u64, y: u64) -> [i32; 3] {
+    let at = (y * picture.w + x) * 4
+    [picture.bytes[at].to_i32(), picture.bytes[at + 1].to_i32(), picture.bytes[at + 2].to_i32()]
+}
+
+priv fn far(a: [i32; 3], b: [i32; 3], limit: i32) -> bool { (a[0] - b[0]).abs() > limit || (a[1] - b[1]).abs() > limit || (a[2] - b[2]).abs() > limit }
+
+/// None for a frame too small or not all in the picture.
+priv fn look_at(picture: pagemap.Pixels, frame: Pictured) -> Option<Look> {
+    let whole = frame.x >= 0 && frame.y >= 0 && frame.x + frame.w <= picture.w.to_i64() && frame.y + frame.h <= picture.h.to_i64()
+    if !whole || frame.w < LOOK_MIN_W || frame.h < LOOK_MIN_H { return .None }
+
+    let left = frame.x.to_u64()
+    let top = frame.y.to_u64()
+    let w = frame.w.to_u64()
+    let h = frame.h.to_u64()
+    let look = Look { w, h, blur: Vec.filled(w * h, [0i32; 3]), edges: Vec.filled(w * h, false) }
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let sum = [0i32; 3]
+            for by in top + y - 1..top + y + 2 {
+                for bx in left + x - 1..left + x + 2 {
+                    let near = look_pixel(picture, bx, by)
+                    for channel in 0..3u64 { sum[channel] += near[channel] }
+                }
+            }
+            look.blur[y * w + x] = [sum[0] / 9, sum[1] / 9, sum[2] / 9]
+
+            let here = look_pixel(picture, left + x, top + y)
+            look.edges[y * w + x] = far(here, look_pixel(picture, left + x + 1, top + y), LOOK_EDGE_DIFF) || far(here, look_pixel(picture, left + x, top + y + 1), LOOK_EDGE_DIFF)
+        }
+    }
+    .Some(move look)
+}
+
+/// The pairs of frames too alike to tell apart in the page's picture, as places in `frames`.
+priv fn look_alikes(picture: pagemap.Pixels, frames: Vec<Pictured>) -> Vec<(u64, u64)> {
+    let pairs: Vec<(u64, u64)> = []
+    let looks = [look_at(picture, frame) for frame in frames]
+    for i in 0..frames.len() {
+        for j in i + 1..frames.len() {
+            let same_size = (frames[i].w - frames[j].w).abs() <= LOOK_SIZE_SLACK && (frames[i].h - frames[j].h).abs() <= LOOK_SIZE_SLACK
+            if !same_size { continue }
+            if looks[i] is .Some(a) { if looks[j] is .Some(b) { if look_alike(a, b) { pairs.push((i, j)) } } }
+        }
+    }
+    pairs
+}
+
+/// Whether hardly any pixel differs from those round its place in the other, against how much detail
+/// there is.
+priv fn look_alike(a: Look, b: Look) -> bool {
+    let differing: u64 = 0
+    let detail: u64 = 0
+    for y in 2..std.num.min(a.h, b.h) - 2 {
+        for x in 2..std.num.min(a.w, b.w) - 2 {
+            if a.edges[y * a.w + x] || b.edges[y * b.w + x] { detail += 1 }
+            if !look_near(b, a.blur[y * a.w + x], x, y) { differing += 1 }
+        }
+    }
+    differing.to_f64() / std.num.max(detail, 1).to_f64() < LOOK_SAME_SHARE
+}
+
+priv fn look_near(look: Look, here: [i32; 3], x: u64, y: u64) -> bool {
+    for by in y - 1..y + 2 {
+        for bx in x - 1..x + 2 { if !far(here, look.blur[by * look.w + bx], LOOK_PIXEL_DIFF) { return true } }
+    }
+    false
+}
+
+/// The frames among `pairs` that draw the same at full size.
+priv fn duplicate_issues(mut s: Session, mut designs: library.Designs, frames: Vec<Pictured>, pairs: Vec<(u64, u64)>) -> Vec<str> needs { App } fails { design.Error } {
+    let found: Vec<str> = []
+    let drawn: Map<u64, pagemap.Pixels> = Map.new()
+    for pair in pairs {
+        for i in [pair.0, pair.1] {
+            if drawn.contains(i) { continue }
+            let at = frames[i].at
+            let picture = try { frame_picture(mut s, designs, at, PictureShape {})? } catch { design.Error { message } => { fail bad("can't draw frame ${designs.frames[at].id}: $message") } }
+            drawn.insert(i, move picture)
+        }
+        if !same_picture(drawn, pair.0, pair.1) { continue }
+        let first = designs.frames[frames[pair.0].at]
+        let second = designs.frames[frames[pair.1].at]
+        found.push("frame ${first.id} ${design.quoted(first.name)} and frame ${second.id} ${design.quoted(second.name)} show exactly the same thing: delete one, or show in it what it's there for")
+    }
+    found
+}
+
+priv fn same_picture(drawn: Map<u64, pagemap.Pixels>, a: u64, b: u64) -> bool {
+    let first = drawn.get_view(a) ?? { return false }
+    let second = drawn.get_view(b) ?? { return false }
+    first.w == second.w && first.h == second.h && first.bytes == second.bytes
+}

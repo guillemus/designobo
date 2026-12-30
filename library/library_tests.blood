@@ -1,0 +1,114 @@
+namespace library
+
+test "numbers in arguments" {
+    assert parse_id("1_200") == .Some(1200) && parse_id("-7") == .Some(-7)
+    assert parse_id("0x10").is_none() && parse_id("").is_none() && parse_id("12a").is_none()
+    assert parse_id("99999999999999999999").is_none()
+    assert parse_int("0x1F") == .Some(31) && parse_int("-0b11") == .Some(-3) && parse_int("0z10") == .Some(12)
+}
+
+test "numbers in messages have an exponent when they're long" {
+    assert float_text(1.5) == "1.5" && float_text(-200.0) == "-200"
+    assert float_text(0.00001) == "1e-05" && float_text(std.f64.NAN) == "NaN"
+}
+
+test "a reference names a project, a page and frames or layers" {
+    let reference = reference_parse(" designobo:7:28:412,413-5 ") ?? { fail failure("not read") }
+    assert reference.project == 7 && reference.page == 28 && reference.items.len() == 2
+    assert reference_item_frame(reference.items[1]) == .Some(413) && reference_is_layer(reference.items[1])
+    assert reference_text(reference) == "designobo:7:28:412,413-5"
+
+    for text in ["designobo:", "designobo:x", "designobo:1:2:3:4", "designobo:1:2:a", "7:28"] { assert reference_parse(text).is_none() }
+    assert link_frame(frame_link(1, 2, 3)) == 3 && link_frame("https://example.com") == 0
+}
+
+test "links are web pages, mail and references" {
+    assert link_target_of(" HTTPS://a.b ") == .Some("HTTPS://a.b") && link_target_of("designobo:1").is_some()
+    assert link_target_of("https://").is_none() && link_target_of("https://a b").is_none() && link_target_of("file:///a").is_none()
+}
+
+test "a page's images are its url() and src values, not a video's file" {
+    let html = "<div style=\"background: url('/a.png')\"><img src=/b.png><video src=\"/c.mp4\" poster=\"/d.png\"></video></div>"
+    let refs = [html[span.0..span.1].clone() for span in image_ref_spans(html)]
+    assert std.text.join(refs, " ") == "/a.png /b.png /d.png"
+    assert image_ref_spans("src=").len() == 1 && image_ref_spans("url(").len() == 1
+}
+
+test "image paths and names" {
+    assert local_image_path("file:///a%20b.png") == .Some("/a b.png") && local_image_path("/a.png") == .Some("/a.png")
+    assert local_image_path("//host/a.png").is_none() && local_image_path("a.png").is_none()
+    assert percent_decode("100%").is_none() && percent_decode("%zz").is_none()
+    assert image_name("/x/photo.final.png") == "photo.final" && image_name("/x/.png") == "Image"
+}
+
+test "the weight CSS picks" {
+    let some: Vec<i64> = [300, 700]
+    assert nearest_weight(some, 400) == 300 && nearest_weight(some, 600) == 700 && nearest_weight(some, 900) == 700
+    assert nearest_weight([500, 900], 400) == 500 && nearest_weight([], 450) == 450
+}
+
+test "setting up in an empty home, then again, then without an agent" {
+    provide { std.sys.Host, Native, embed.Assets } {
+        let dir = std.r#test.TempDir.with_prefix("setup")?
+        defer dir.close_quiet()
+        let env = config.Config { home: dir.path() }
+        std.sys.Fs.make_dir_all("${env.home}/.claude")?
+
+        for _ in 0..2 {
+            let report = setup_run(env, ["claude-code"], true)
+            assert report.link.ok && report.skill.ok
+            assert report.agents[0].linked && report.agents[0].found && !report.agents[1].linked
+        }
+        assert setup_check(env).agents[0].linked
+        assert !setup_run(env, [], true).agents[0].linked
+    }
+}
+
+test "setting up leaves what isn't Designobo's" {
+    provide { std.sys.Host, Native, embed.Assets } {
+        let dir = std.r#test.TempDir.with_prefix("setup")?
+        defer dir.close_quiet()
+        let env = config.Config { home: dir.path() }
+        let paths = setup_paths(env)
+        std.sys.Fs.make_dir_all(paths.skill_dir)?
+        std.sys.Fs.write(paths.skill_file, std.bytes.of_str("mine"))?
+        let report = setup_run(env, ["claude-code"], false)
+        assert report.skill.err == "~/.agents/skills/designobo already exists" && !report.agents[0].linked
+    }
+}
+
+test "paths in a shell command" {
+    assert setup_quoted("/a/b-c.d") == "/a/b-c.d" && setup_quoted("/it's") == "'/it'\\''s'"
+}
+
+test "native helpers: http, notify, host info, and embedded assets" {
+    provide { std.sys.Host, Native, embed.Assets } {
+        let dir = std.r#test.TempDir.with_prefix("libnative")?
+        defer dir.close_quiet()
+
+        // Embedded assets and fonts
+        assert theme_presets().len() == 4
+        assert bundled_fonts().len() == 4
+        for font in bundled_fonts() { assert font.len() > 1000 }
+
+        // Host info
+        assert cores() >= 1
+        assert machine_name().len() > 0
+
+        // libcurl http_get on a local file:// URL
+        let sample = "${dir.path()}/hello.txt"
+        std.sys.Fs.write(sample, std.bytes.of_str("hello-blood-curl"))?
+        let got = http_get("file://$sample") ?? { fail failure("http_get file:// failed") }
+        assert std.text.from_utf8_lossy(got) == "hello-blood-curl"
+
+        // Local notify socket round-trip
+        let env = config.Config { notify: 49111 }
+        let db_path = "${dir.path()}/dev.db"
+        std.sys.Fs.write(db_path, [])?
+        let resolved = notify_db_file(db_path)
+        let listener = notify_listen(env, db_path) ?? { fail failure("notify_listen failed") }
+        defer std.sys.Net.close_quiet(move listener)
+        notify_post(env, db_path)
+        assert notify_next(listener, resolved)
+    }
+}

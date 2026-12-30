@@ -1,0 +1,35 @@
+namespace db
+
+// Compares html reading with the recorded golden answers (testdata/oracle.tsv).
+
+priv fn escaped(text: str) -> str { text.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t") }
+
+/// `escaped` undone, for text without a U+0001.
+priv fn unescaped(text: str) -> str {
+    text.replace("\\\\", "\u{1}").replace("\\n", "\n").replace("\\t", "\t").replace("\u{1}", "\\")
+}
+
+priv fn span_text(span: Option<Span>) -> str { if span is .Some(s) { "${s.start}-${s.end}" } else { "0-0" } }
+
+test "html reads as the golden fixtures say" {
+    provide { std.sys.Host } {
+        let checked = 0u64
+        for line in std.sys.Fs.read_text("db/testdata/oracle.tsv")?.split("\n") {
+            let parts = line.split("\t")
+            if parts.len() != 3 { continue }
+            let html = unescaped(parts[1])
+            let got = match parts[0] {
+                "words" => html_words(html),
+                "links" => "${link_targets(html)}",
+                "images" => std.text.join(image_names(html), " "),
+                "videos" => std.text.join(video_paths(html), "|"),
+                "attribute" => attribute_text(html),
+                "tags" => std.text.join(video_tags(html).map({ t => "${span_text(.Some(t.tag))} ${span_text(t.src)} ${span_text(t.poster)} " }), ""),
+                _ => "no such case",
+            }
+            std.test.assert_eq("${parts[0]} ${parts[1]}", escaped(got), parts[2])
+            checked += 1
+        }
+        assert checked == 1200
+    }
+}

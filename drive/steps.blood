@@ -1,0 +1,185 @@
+namespace drive
+
+// Designobo's own steps.
+
+/// What running steps needs.
+pub bundle Drive = { core.Host, Native, perf.Native, shell.Native, ui.WindowHost, prof.Prof, std.sys.Process, std.sys.Stdio }
+
+const OPEN_IDLE_MAX_S: u64 = 60
+const PAN_FPS: f32 = 30.0
+const PAN_MS: f32 = 400.0
+const CAMON_TRIES: u64 = 600
+
+/// Runs one of Designobo's steps; none if there's no such step.
+fn Script.run_app<Msg>(mut s: Script, mut a: core.App, k: kit.State, mut sh: shell.Shell, w: ui.Scene<Msg>, p: Pending, name: str, arg: str) -> Option<Then> needs { Drive } {
+    let numbers: Vec<f32> = [std.num.parse_f32(part.trim_view()) ?? 0.0 for part in arg.split(",")]
+    match name {
+        "shot" => { return .Some(s.shoot(sh, p, arg)) }
+        "snapshot" => s.say_snapshot(mut a, k, sh, w, p)
+        "see" => {
+            let absent = arg.starts_with("!")
+            let spec = if absent { arg[1..arg.len()].clone() } else { arg.clone() }
+            if spec.starts_with("@") { spec = spec[1..spec.len()].clone() }
+            match find_target(screen_targets(mut a, k, w, sh.canvas), s.refs, spec) {
+                .Some(found) => if absent { s.fail("${found.role} ${design.quoted(found.label)} is on screen") }
+                .None => if !absent { s.fail("nothing on screen matches ${design.quoted(spec)}") }
+            }
+        }
+        "whole" => {
+            let spec = if arg.starts_with("@") { arg[1..arg.len()].clone() } else { arg.clone() }
+            match find_target(screen_targets(mut a, k, w, sh.canvas), s.refs, spec) {
+                .Some(found) => if target_cut_short(sh.window.host_handle(), w, found.rect) { s.fail("${found.role} ${design.quoted(found.label)} is cut short") }
+                .None => s.fail("nothing on screen matches ${design.quoted(spec)}")
+            }
+        }
+        "status" => s.say_status(mut a, sh, p)
+        "focus-mode" => core.set_focus(mut a, arg != "off")
+        "memory" => s.say_memory(a)
+        "layers" => s.say_layers(a)
+        "home" => core.open_dashboard(mut a)
+        "open" => {
+            let id = find_named(a.projects, { one => one.row.name.clone() }, { one => one.row.id }, arg)
+            if id == 0 {
+                if a.screen != .Dashboard { core.open_dashboard(mut a) }
+                id = find_named(a.projects, { one => one.row.name.clone() }, { one => one.row.id }, arg)
+            }
+            if id == 0 { s.say("no project ${design.quoted(arg)}") } else {
+                core.open_project(mut a, id)
+                s.later("idle:$OPEN_IDLE_MAX_S")
+            }
+        }
+        "link" => shell.script_open(arg)
+        "page" | "visit" => {
+            let id = find_named(a.pages, { one => one.row.name.clone() }, { one => one.row.id }, arg)
+            if id == 0 { s.say("no page ${design.quoted(arg)}") } else {
+                core.open_page(mut a, id)
+                // `visit` goes on without waiting for it to settle.
+                if name == "page" { s.later("idle:$OPEN_IDLE_MAX_S") }
+            }
+        }
+        "select" => core.select_only(mut a, arg.split(","))
+        "deselect" => core.clear_selection(mut a)
+        "tool" => match arg {
+            "move" => a.tool = .Move
+            "hand" => a.tool = .Hand
+            "note" => a.tool = .Note
+            _ => {}
+        }
+        "frame" => {
+            let id = find_named(a.frames, { one => frame_name(a, one) }, { one => one }, arg)
+            if id == 0 { s.say("no frame ${design.quoted(arg)}") } else { core.select_only(mut a, [core.frame_key(id)]) }
+        }
+        "fit" => core.fit_view(mut a)
+        "cam" | "camfit" => if numbers.len() == 3 { camera_on_page(mut a, numbers[0].to_f64(), numbers[1].to_f64(), numbers[2].to_f64(), name == "camfit") }
+        "camon" => { return .Some(s.camera_on(mut a, arg, numbers)) }
+        "pan" => {
+            if numbers.len() < 2 {
+                s.fail("pan:$arg wants dx,dy[,ms]")
+                return .Some(.Next)
+            }
+            let ms = if numbers.len() > 2 { numbers[2] } else { PAN_MS }
+            let steps = std.num.max((ms.max(0.0) / 1000.0 * PAN_FPS).to_u64(), 1)
+            let at = "${s.pointer[0]},${s.pointer[1]}"
+            for _ in 0..steps {
+                if numbers[0] != 0.0 { s.later("hwheel:$at|${numbers[0] / steps.to_f32()}") }
+                if numbers[1] != 0.0 { s.later("wheel:$at|${numbers[1] / steps.to_f32()}") }
+            }
+        }
+        "coast" => {
+            if numbers.len() < 3 {
+                s.fail("coast:$arg wants dx,dy,frames")
+                return .Some(.Next)
+            }
+            render.camera_pan_by(mut a.c, numbers[0].to_f64(), numbers[1].to_f64())
+            s.tries += 1
+            if s.tries.to_f32() < numbers[2] { return .Some(.Again) }
+            s.tries = 0
+        }
+        "record-real" => s.real_start(arg)
+        "record-real-stop" => s.real_stop()
+        "video" => {
+            // A frame no one has touched yet has only its root in the renderer's index.
+            if a.c.frame_slot(core.frame_key(core.key_frame(arg))) is .Some(slot) { render.frame_set_lazy(mut a.c, slot, false) }
+            if render.video_of(mut a.c, arg) is .Some(video) { core.player_toggle(mut a, arg, video.path) } else { s.say("no video in $arg") }
+        }
+        "video-say" => {
+            if a.player.node == "" { s.say("no video") } else {
+                let state = if a.player.playing { "playing" } else { "paused" }
+                let sound = if a.player.muted { "muted" } else { "sound on" }
+                s.say("${a.player.node} $state at ${fixed(a.player.time, 2)} of ${fixed(a.player.seconds, 2)}, $sound, ${a.c.playback.shown} frames shown")
+            }
+        }
+        "pick-file" => shell.script_pick_files([arg.clone()])
+        "quit" => {
+            s.real_stop()
+            s.leaving = true
+            s.at = s.steps.len()
+        }
+        _ => { return .None }
+    }
+    .Some(.Next)
+}
+
+/// The id of the first item whose name contains `wanted`, whatever the case; 0 for none.
+fn find_named<T>(items: [T], name: |T| -> str from {}, id: |T| -> i64 from {}, wanted: str) -> i64 {
+    let low = wanted.lower()
+    for item in items { if name(item).lower().contains(low) { return id(item) } }
+    0
+}
+
+fn camera_place(mut a: core.App, x: f64, y: f64, zoom: f64) {
+    let canvas = core.canvas_rect(a)
+    render.camera_set_view(mut a.c, x - (canvas.x + canvas.w / 2.0).to_f64() / zoom, y - (canvas.y + canvas.h / 2.0).to_f64() / zoom, zoom)
+    a.glide.active = false
+    a.smooth = core.CameraSmooth {}
+}
+
+/// Centres the canvas on a point of the page's bounds.
+fn camera_on_page(mut a: core.App, u: f64, v: f64, zoom: f64, of_fit: bool) needs { core.Host } {
+    if a.c.frames.len() == 0 { return }
+    core.fit_view(mut a, false)
+    let shown = if of_fit { a.c.camera.zoom * zoom } else { zoom }
+
+    let (x0, y0, x1, y1) = (std.f64.MAX, std.f64.MAX, -std.f64.MAX, -std.f64.MAX)
+    for frame in a.c.frames {
+        let box = frame.nodes[0].box
+        x0 = x0.min(frame.x + box.x.to_f64())
+        y0 = y0.min(frame.y + box.y.to_f64())
+        x1 = x1.max(frame.x + (box.x + box.w).to_f64())
+        y1 = y1.max(frame.y + (box.y + box.h).to_f64())
+    }
+    camera_place(mut a, x0 + (x1 - x0) * u, y0 + (y1 - y0) * v, shown)
+}
+
+/// camon:n,zoom centres the page's nth screen; camon:4918-36,30 a node.
+fn Script.camera_on(mut s: Script, mut a: core.App, arg: str, numbers: [f32]) -> Then needs { Drive } {
+    let (key, zoom_words) = cut(arg, ",")
+    if key.contains("-") && arg.contains(",") {
+        let zoom = std.num.parse_f64(zoom_words) ?? 0.0
+        if zoom > 0.0 {
+            if render.node_world_rect(mut a.c, key) is .Some(box) {
+                s.tries = 0
+                camera_place(mut a, box[0] + box[2] / 2.0, box[1] + box[3] / 2.0, zoom)
+                return .Next
+            }
+        }
+        // A frame only drawn as a picture indexes its root alone: selecting the node loads the rest. Look at the frame
+        // and wait for it; the node stays selected.
+        if s.tries == 0 { core.select_only(mut a, [key.clone()]) }
+        s.tries += 1
+        let frame = render.node_world_rect(mut a.c, core.frame_key(core.key_frame(key)))
+        if frame is .Some(box) && zoom > 0.0 && s.tries <= CAMON_TRIES {
+            camera_place(mut a, box[0] + box[2] / 2.0, box[1] + box[3] / 2.0, 1.0)
+            return .Again
+        }
+        s.tries = 0
+        s.fail("camon:$arg wants a node id on the page and a zoom")
+        return .Next
+    }
+    if numbers.len() != 2 || a.frames.len() == 0 { return .Next }
+    let at = std.num.min(numbers[0].max(0.0).to_u64(), a.frames.len() - 1)
+    if render.node_world_rect(mut a.c, core.frame_key(a.frames[at])) is .Some(box) {
+        camera_place(mut a, box[0] + box[2] / 2.0, box[1] + box[3] / 2.0, numbers[1].to_f64())
+    }
+    .Next
+}

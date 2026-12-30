@@ -1,0 +1,8 @@
+/// Compares whole pages with the golden fixtures: what they read as, how they're written and drawn, and
+/// what edits make of them.
+Package {
+    name: "pages"
+    caps: [.Fs, .Env, .Stdio]
+    test_caps: [.Fs]
+    deps: [Dep { name: "design" }]
+}

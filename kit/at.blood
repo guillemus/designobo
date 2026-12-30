@@ -1,0 +1,11 @@
+namespace kit
+
+/// Puts a box at a place of the window, under the menus and dialogs: a panel over the canvas, or a control over
+/// something drawn on it. Give it inside a stack that fills the window. What's around the box lets the pointer
+/// through to what's below.
+pub fn at<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, rect: ui.Rect, box: ui.Box, body: |mut ui.View<Msg>| -> ()) {
+    let place = v.style(ui.Style { pad: ui.Insets { left: rect.x, top: rect.y } })
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: place }) { mut v =>
+        v.stack("box", ui.Box { w: .Fixed { pt: rect.w }, h: .Fixed { pt: rect.h }, ..box }) { mut v => body(mut v) }
+    }
+}

@@ -1,0 +1,302 @@
+namespace kit
+
+/// One of a few choices, side by side and as wide as each other. `picked` gets the number of the new one.
+@inline
+pub fn segmented<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, names: [str], on: u64, picked: |u64| -> Msg) {
+    let id = v.scope_id().child(key)
+    let n = names.len()
+    let back = v.style(ui.Style { radius: 7.0, bg: .Some(ink(theme.SURFACE)), border_w: 1.0, border: .Some(ink(theme.LINE)) })
+    let lit = v.style(ui.Style { radius: 5.0, bg: .Some(ink(theme.SELECTED)) })
+    let clear = v.style(ui.Style { radius: 5.0 })
+    let line = text_line(Text { variant: .Label })
+    v.row(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(3.0), style: back }) { mut v =>
+        for i in 0..n {
+            v.stack_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: line + 8.0 }, style: if i == on { lit } else { clear } }) { mut v =>
+                v.row("name", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(8.0, 4.0), justify: .Center }) { mut v =>
+                    label(mut v, names[i], Text { variant: .Label, tone: if i == on { .Ink } else { .Secondary } })
+                }
+                if i == on { focus_shape(mut v, id, 5.0, .Around) }
+            }
+            role(mut v, "radio", names[i])
+        }
+    }
+    v.on_input { move e =>
+        let to: Option<u64> = match e.kind {
+            // Letting go picks, also over another one than the one pressed.
+            .Up { .. } => segment_at(e, n)
+            .Key { key, .. } => if e.mods == (ui.Mods {}) { segment_key(key, on, n) } else { .None }
+            _ => .None
+        }
+        if to is .Some(i) && i != on { .Send(picked(i)) }
+        else if to is .Some(_) || e.kind is .Down { .. } { .Take }
+        else { .Pass }
+    }
+}
+
+fn segment_at(e: ui.InputEvent, n: u64) -> Option<u64> {
+    let each = (e.rect.w - 6.0) / n.to_f32()
+    if e.y < 3.0 || e.y >= e.rect.h - 3.0 || e.x < 3.0 || e.x >= e.rect.w - 3.0 || each <= 0.0 { return .None }
+    .Some(std.num.min(((e.x - 3.0) / each).to_u64(), n - 1))
+}
+
+fn segment_key(key: ui.KeyIn, on: u64, n: u64) -> Option<u64> {
+    match key {
+        .Right | .Down => .Some((on + 1) % n)
+        .Left | .Up => .Some((on + n - 1) % n)
+        .Home => .Some(0)
+        .End => .Some(n - 1)
+        _ => .None
+    }
+}
+
+pub struct Checkbox {
+    /// Neither on nor off: a dash.
+    pub mixed: bool = false
+    pub disabled: bool = false
+    /// Only shows a state: the row it's in takes the clicks.
+    pub indicator: bool = false
+    pub text: Text = Text { line: 20.0 }
+}
+
+/// A box to tick, with its text after it unless that's empty. `msg` says to turn it over.
+pub fn checkbox<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, text: str, on: bool, c: Checkbox, move msg: Msg) {
+    let id = v.scope_id().child(key)
+    let full = on || c.mixed
+    let fill = if !full { CLEAR } else if c.disabled { theme.FILL_STRONG } else { theme.ACCENT }
+    let line = if full { CLEAR } else if c.disabled { half(theme.LINE_STRONG) } else { theme.LINE_STRONG }
+    let mark = if c.disabled { theme.INK_SECONDARY } else { theme.WHITE }
+    let live = !c.disabled && !c.indicator
+    let pressed = ink(quarter(fill, line))
+    let style = v.style(ui.Style {
+        radius: theme.RADIUS_SM
+        bg: some_ink(fill)
+        pressed_bg: if live { .Some(pressed) } else { some_ink(fill) }
+        hover_bg: some_ink(fill)
+        inherit_hover: live
+        border_w: 1.0
+        border: .Some(ink(line))
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        v.stack("box", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, style }) { mut v =>
+            if c.mixed { v.canvas_static("mixed", ui.Size { w: 16.0, h: 16.0 }) { mut g => paint_dash(mut g, ink(mark)) } }
+            else if on { v.row("tick", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(2.0) }) { mut v => icon(mut v, .Check, 12.0, mark) } }
+            if live { focus_shape(mut v, id, theme.RADIUS_SM, .Tight) }
+        }
+        if text.len() > 0 { label(mut v, text, if c.disabled && !full { Text { color: half(text_color(c.text)), ..c.text } } else { c.text }) }
+    }
+    v.describe((if on { ui.CHECKED } else { 0 }) | (if c.disabled { ui.DISABLED } else { 0 }), "")
+    if live { v.on_click(move msg) }
+}
+
+fn half(c: design.Color) -> design.Color { alpha(c, c.a / 2) }
+
+/// `a` with a quarter of `b`, transparency included.
+fn quarter(a: design.Color, b: design.Color) -> design.Color {
+    design.Color { r: mixed(a.r, b.r, 0.25), g: mixed(a.g, b.g, 0.25), b: mixed(a.b, b.b, 0.25), a: mixed(a.a, b.a, 0.25) }
+}
+
+fn paint_dash(mut c: ui.canvas.Ctx, color: ui.Color) {
+    c.line(ui.canvas.Pt { x: 4.5, y: 8.0 }, ui.canvas.Pt { x: 11.5, y: 8.0 }, ui.canvas.StrokeStyle { width: 1.5, ink: color, caps: ui.CAP_ROUND })
+}
+
+const KNOB_SHADOW: theme.Shadow = theme.Shadow { offset: [0.0, 1.0], blur: 3.0, color: theme.SHADOW_DIALOG.color }
+
+pub struct Toggle {
+    /// What a screen reader calls it.
+    pub label: str = ""
+    pub disabled: bool = false
+}
+
+/// A switch. `msg` says to turn it over.
+pub fn toggle<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, on: bool, t: Toggle, move msg: Msg) {
+    let track = v.style(ui.Style { radius: 10.0, bg: .Some(ink(if on { theme.ACCENT } else { theme.LINE })) })
+    let knob = v.style(shadowed(ui.Style { radius: 8.0, bg: .Some(ink(theme.SURFACE)) }, KNOB_SHADOW))
+    let id = v.scope_id().child(key)
+    v.stack(key, ui.Box { w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 20.0 }, style: track }) { mut v =>
+        v.row("track", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(2.0), justify: if on { .End } else { .Start } }) { mut v =>
+            v.rect("knob", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, style: knob })
+        }
+        focus_shape(mut v, id, 10.0, .Tight)
+    }
+    v.describe((if on { ui.CHECKED } else { 0 }) | (if t.disabled { ui.DISABLED } else { 0 }), t.label)
+    if !t.disabled { v.on_click(move msg) }
+}
+
+pub struct Slider {
+    pub min: f32 = 0.0
+    pub max: f32 = 100.0
+    /// Zero is a hundredth of the way.
+    pub step: f32 = 0.0
+    /// What a double click on the thumb goes back to.
+    pub default: Option<f32> = .None
+    pub width: ui.Sizing = .Fill
+    pub track: f32 = 6.0
+    pub thumb: f32 = 16.0
+    /// What a screen reader says it's at.
+    pub label: str = ""
+}
+
+/// The slider whose thumb is held.
+@derive(Copy)
+struct Slide {
+    id: ui.Id
+    /// How far from its middle the thumb was taken, and whether it was the thumb.
+    grab: f32
+    on_thumb: bool
+    was: f32
+    /// Escape was pressed: the rest of the drag does nothing.
+    given_up: bool = false
+}
+
+/// Whether the slider called `key` in this scope is held.
+pub fn sliding<Msg>(v: ui.View<Msg>, k: State, key: str) -> bool { k.slide is .Some(s) && s.id == v.scope_id().child(key) }
+
+/// Whether some slider is held.
+pub fn State.any_sliding(k: State) -> bool { k.slide.is_some() }
+
+/// A value picked along a line. `changed` gets the new one, while it's dragged too.
+@inline
+pub fn slider<Msg: std.Clone>(mut v: ui.View<Msg>, k: State, key: str, value: f32, s: Slider, changed: |f32| -> Msg) {
+    let id = v.scope_id().child(key)
+    slider_face(mut v, key, value, s, id)
+    v.on_input { move e =>
+        let to: Option<f32> = slider_value(k, e, id, value, s)
+        if to is .Some(x) && x != value { .Send(changed(x)) }
+        else if to is .Some(_) || e.kind is .Down { .. } { .Take }
+        else { .Pass }
+    }
+}
+
+fn slider_face<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, value: f32, s: Slider, id: ui.Id) {
+    let t = ((value - s.min) / (s.max - s.min).max(0.0001)).min(1.0).max(0.0)
+    let mid: ui.Box = ui.Box { w: .Fill, h: .Fill, align: .Center }
+    let r = s.track / 2.0
+    let track = v.style(ui.Style { radius: r, bg: .Some(ink(theme.SURFACE_RAISED)) })
+    let left = v.style(ui.Style { radii: .Some(ui.CornerRadii.new(r, 0.0, 0.0, r)), bg: .Some(ink(theme.ACCENT)) })
+    let fill = v.style(ui.Style { bg: .Some(ink(theme.ACCENT)) })
+    let thumb = v.style(shadowed(ui.Style { radius: s.thumb / 2.0, bg: .Some(ink(theme.SURFACE)), border_w: 2.0, border: .Some(ink(theme.ACCENT)) }, KNOB_SHADOW))
+    let half = s.thumb / 2.0
+    let h: ui.Sizing = .Fixed { pt: s.track }
+    v.stack(key, ui.Box { w: s.width, h: .Fixed { pt: 20.0 } }) { mut v =>
+        note(mut v, THUMB_MARK, "$value")
+        v.row("track", mid) { mut v => v.rect("track", ui.Box { w: .Fill, h, style: track }) }
+        let cols: [ui.GridTrack; 4] = [.Fr { n: t.max(0.0001) }, .Fixed { pt: half }, .Fixed { pt: half }, .Fr { n: (1.0 - t).max(0.0001) }]
+        v.col("fill", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: 10.0 - r } }) { mut v =>
+            v.grid("fill", ui.Box { w: .Fill, h }, cols) { mut v =>
+                v.rect("left", ui.Box { w: .Fill, h, style: left })
+                v.rect("right", ui.Box { w: .Fill, h, style: fill })
+            }
+        }
+        let cols2: [ui.GridTrack; 3] = [.Fr { n: t.max(0.0001) }, .Fixed { pt: s.thumb }, .Fr { n: (1.0 - t).max(0.0001) }]
+        v.col("thumb", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: 10.0 - half } }) { mut v =>
+            v.grid("thumb", ui.Box { w: .Fill, h: .Fixed { pt: s.thumb } }, cols2) { mut v =>
+                v.spacer("before", .Fill, .Fill)
+                v.stack("thumb", ui.Box { w: .Fill, h: .Fixed { pt: s.thumb }, style: thumb }) { mut v => focus_shape(mut v, id, half, .Halo) }
+            }
+        }
+    }
+    v.describe(0, if s.label.len() > 0 { s.label } else { "$value" })
+    if s.label != "" { role(mut v, "slider", s.label) }
+}
+
+fn slider_value(k: State, e: ui.InputEvent, id: ui.Id, value: f32, s: Slider) -> Option<f32> {
+    let step = if s.step > 0.0 { s.step } else { (s.max - s.min) / 100.0 }
+    let big = step.max((s.max - s.min) / 10.0)
+    let held = k.slide is .Some(h) && h.id == id
+    let to = match e.kind {
+        .Down { button, clicks } => {
+            if !(button is .Left) { return .None }
+            if held && clicks == 2 && k.slide is .Some(h) && h.on_thumb && s.default is .Some(x) { return .Some(x) }
+            slider_at(k, e, s, step)
+        }
+        .Move => {
+            let .Some(h) = k.slide else { return .None }
+            if h.id != id || h.given_up { return .None }
+            slider_at(k, e, s, step)
+        }
+        .Key { key, .. } => {
+            if e.mods.cmd || e.mods.ctrl || e.mods.opt { return .None }
+            let by = if e.mods.shift { big } else { step }
+            match key {
+                .Escape => if k.slide is .Some(h) && h.id == id { h.was } else { return .None }
+                .Right | .Up => value + by
+                .Left | .Down => value - by
+                .PageUp => value + big
+                .PageDown => value - big
+                .Home => s.min
+                .End => s.max
+                _ => return .None
+            }
+        }
+        _ => return .None
+    }
+    .Some(to.min(s.max).max(s.min))
+}
+
+fn slider_at(k: State, e: ui.InputEvent, s: Slider, step: f32) -> f32 {
+    let grab = match k.slide { .Some(h) => h.grab, .None => 0.0 }
+    let t = ((e.x - grab - s.thumb / 2.0) / (e.rect.w - s.thumb).max(1.0)).min(1.0).max(0.0)
+    s.min + std.f32.round(t * (s.max - s.min) / step) * step
+}
+
+/// Notes which slider a press takes, and where on its thumb.
+fn State.grab_thumb<Msg>(mut s: State, w: ui.Scene<Msg>) {
+    s.slide = .None
+    let d = w.slab.v.decl
+    for m in marked(w, THUMB_MARK) {
+        let node = d.parent[m.node].to_u64()
+        if !holds_press(w, node, s.x, s.y) { continue }
+        let id = d.id[node]
+        let r = w.rect_of(id.child("thumb").child("thumb").child("thumb")) ?? continue
+        let on_thumb = inside(r, s.x, s.y)
+        s.slide = .Some(Slide { id, grab: if on_thumb { s.x - r.x - r.w / 2.0 } else { 0.0 }, on_thumb, was: std.num.parse_f32(m.text) ?? 0.0 })
+    }
+}
+
+pub struct Choice {
+    pub on: bool = false
+    /// The one the keyboard is at.
+    pub lit: bool = false
+    /// Smaller, at the end.
+    pub hint: str = ""
+    pub icon: look.Icon = .None
+}
+
+/// A row of a list to pick from.
+pub fn option<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, text: str, c: Choice, move msg: Msg) {
+    let raised = ink(theme.SURFACE_RAISED)
+    let style = v.style(ui.Style { radius: theme.RADIUS_SM, bg: if c.on || c.lit { .Some(raised) } else { .None }, hover_bg: .Some(raised) })
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.xy(8.0, 6.0), align: .Center, style }) { mut v =>
+        if c.icon != .None { icon(mut v, c.icon, 16.0, theme.MUTED) }
+        label(mut v, text, Text { width: .Fill, line: 20.0 })
+        if c.hint.len() > 0 { label(mut v, c.hint, Text { variant: .Label, tone: .Muted, line: 17.0 }) }
+    }
+    v.describe(if c.on { ui.SELECTED } else { 0 }, "")
+    role(mut v, "option", text)
+    v.on_click(move msg)
+}
+
+const SPIN_LINES: u64 = 12
+const SPIN_STEP: u64 = 1_000_000_000 / 12
+
+/// Something is going on.
+pub fn spinner<Msg: std.Clone>(mut v: ui.View<Msg>, k: State, size: f32, color: design.Color) {
+    let head = (k.now / SPIN_STEP) % SPIN_LINES
+    let g = v.open_stack_ix(auto_ix(v), ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } })
+    note(mut v, SPIN_MARK, "")
+    v.canvas("spin", ui.Size { w: size, h: size }) { mut c, _ =>
+        let r = size / 2.0
+        let from = r * 0.5 - 0.4
+        let to = r + 0.4
+        for i in 0..SPIN_LINES {
+            let turn = i.to_f32() / 12.0 * 2.0 * PI - PI / 2.0
+            let behind = ((head + SPIN_LINES - i) % SPIN_LINES).to_f32() / 12.0
+            let faded = alpha(color, (color.a.to_f32() * (1.0 - behind * 0.8)).to_u8())
+            let x = std.f32.cos(turn)
+            let y = std.f32.sin(turn)
+            c.line(ui.canvas.Pt { x: r + x * from, y: r + y * from }, ui.canvas.Pt { x: r + x * to, y: r + y * to },
+                ui.canvas.StrokeStyle { width: r * 0.2, ink: ink(faded) })
+        }
+    }
+    v.end(move g)
+}

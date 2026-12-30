@@ -1,0 +1,110 @@
+namespace kit
+
+/// How a text looks. `size` scales the variant's line height with it; `color` wins over `tone`.
+@derive(Copy)
+pub struct Text {
+    pub variant: look.Variant = .Body
+    pub weight: look.Weight = .Regular
+    pub tone: look.Tone = .Ink
+    pub color: design.Color = CLEAR
+    pub size: f32 = 0.0
+    /// How tall a line is, when it isn't its variant's.
+    pub line: f32 = 0.0
+    /// A font of the app's own: a `ui` face slot it filled, from `ui.FACE_USER + 5` on.
+    pub face: u8 = 0
+    pub align: ui.TextAlign = .Left
+    /// `.Fill` takes the room left in a row and cuts the text there. `.Hug` is as wide as the text.
+    pub width: ui.Sizing = .Hug
+}
+
+pub const CLEAR: design.Color = design.Color { r: 0, g: 0, b: 0, a: 0 }
+
+pub fn alpha(color: design.Color, a: u8) -> design.Color { design.Color { a, ..color } }
+
+fn text_look(t: Text) -> look.Style { look.resolve(look.Text { variant: t.variant, weight: t.weight, tone: t.tone, color: t.color, size: t.size }) }
+
+pub fn text_color(t: Text) -> design.Color { text_look(t).color }
+
+/// How tall a line of it is.
+pub fn text_line(t: Text) -> f32 { if t.line > 0.0 { t.line } else { text_look(t).line } }
+
+/// The `ui` face slot of a weight: `fonts` fills them.
+pub fn face(weight: look.Weight) -> u8 {
+    let place: u8 = match weight { .Regular => 0, .Medium => 1, .Semibold => 2, .Heading => 3, .Bold => 4 }
+    ui.FACE_USER + place
+}
+
+pub fn text_font(t: Text) -> ui.Font { ui.Font.aligned(text_look(t).size, if t.face > 0 { t.face } else { face(t.weight) }, t.align) }
+
+/// `ui` blends in linear light and Designobo's colours were chosen for blending as sRGB, so a
+/// translucent colour needs other numbers: right over the app's dark surfaces.
+pub fn ink(c: design.Color) -> ui.Color {
+    let a = c.a.to_f32() / 255.0
+    if c.a == 0 { return ui.Color.clear() }
+    if c.a == 255 { return ui.Color.srgb(c.r, c.g, c.b, 1.0) }
+    if c.r.to_u32() + c.g.to_u32() + c.b.to_u32() == 0 { return dimming(a) }
+    let under = theme.SURFACE_RAISED
+    let over = ui.Color.srgb(mixed(under.r, c.r, a), mixed(under.g, c.g, a), mixed(under.b, c.b, a), 1.0)
+    let dark = ui.Color.srgb(under.r, under.g, under.b, 1.0)
+    let full = ui.Color.srgb(c.r, c.g, c.b, 1.0)
+    // As see-through as each channel lets it be, with the other two making up for it.
+    let share = needed(dark.r, over.r, full.r).max(needed(dark.g, over.g, full.g)).max(needed(dark.b, over.b, full.b)).max(0.001)
+    ui.Color { r: made_up(dark.r, over.r, share), g: made_up(dark.g, over.g, share), b: made_up(dark.b, over.b, share), a: share }
+}
+
+/// `c` as it looks laid over the opaque colour `under`.
+pub fn ink_over(under: design.Color, c: design.Color) -> ui.Color {
+    let a = c.a.to_f32() / 255.0
+    ui.Color.srgb(mixed(under.r, c.r, a), mixed(under.g, c.g, a), mixed(under.b, c.b, a), 1.0)
+}
+
+priv fn needed(under: f32, over: f32, full: f32) -> f32 {
+    if over > under { (over - under) / (full - under).max(0.0001) } else { (under - over) / under.max(0.0001) }
+}
+
+priv fn made_up(under: f32, over: f32, share: f32) -> f32 { ((over - (1.0 - share) * under) / share).max(0.0).min(1.0) }
+
+priv fn mixed(a: u8, b: u8, t: f32) -> u8 { (a.to_f32() + (b.to_f32() - a.to_f32()) * t + 0.5).to_u8() }
+
+/// Black at `a`, right over white and over the canvas's dark, so everything between is close.
+priv fn dimming(a: f32) -> ui.Color {
+    let c = theme.CANVAS
+    let dark = ui.Color.srgb(c.r, c.g, c.b, 1.0).g
+    let dark_to = ui.Color.srgb(mixed(c.r, 0, a), mixed(c.g, 0, a), mixed(c.b, 0, a), 1.0).g
+    let white_to = ui.Color.srgb(mixed(255, 0, a), 0, 0, 1.0).r
+    let keep = (white_to - dark_to) / (1.0 - dark)
+    let over = ((white_to - keep) / (1.0 - keep)).max(0.0)
+    ui.Color { r: over, g: over, b: over, a: 1.0 - keep }
+}
+
+/// A shadow's alpha, right over the canvas's dark: a shadow has no colour to correct it with.
+priv fn shadow_alpha(a: f32) -> f32 {
+    let c = theme.CANVAS
+    1.0 - ui.Color.srgb(0, mixed(c.g, 0, a), 0, 1.0).g / ui.Color.srgb(0, c.g, 0, 1.0).g
+}
+
+fn some_ink(c: design.Color) -> Option<ui.Color> { if c.a > 0 { .Some(ink(c)) } else { .None } }
+
+fn shadowed(style: ui.Style, s: theme.Shadow) -> ui.Style {
+    if s.color.a == 0 { return style }
+    ui.Style {
+        shadow_blur: s.blur
+        shadow_dy: s.offset[1]
+        shadow_alpha: shadow_alpha(s.color.a.to_f32() / 255.0)
+        ..style
+    }
+}
+
+/// A surface's fill, line, corners and shadow as a `ui.Style`.
+pub fn surface(kind: look.Surface) -> ui.Style {
+    let s = look.surface_style(kind)
+    shadowed(ui.Style {
+        radius: s.radius
+        bg: some_ink(s.fill)
+        border_w: if s.line.a > 0 { 1.0 } else { 0.0 }
+        border: some_ink(s.line)
+    }, s.shadow)
+}
+
+/// The `ui` theme for windows that show the kit.
+pub fn window_theme() -> ui.tokens.Theme { ui.tokens.Theme.Dark }

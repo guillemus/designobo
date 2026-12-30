@@ -1,0 +1,43 @@
+namespace anim
+
+/// What the golden fixtures say for testdata/cases.txt (answers.nu), all of a case in one text.
+priv fn wanted_answers() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let parts = std.sys.Fs.read_text("motion/testdata/answers.txt")?.split("#### ")
+    [part.clone() for part in parts if !part.is_empty()]
+}
+
+// In the file's order: glyphs kept from the cases before change a few pixels. The pixels are the golden fixtures', but
+// for the cases marked ~, where they're a level or two of 255 off.
+test "the animation is drawn as the golden fixtures say, to the pixel" {
+    provide { std.sys.Host, text.TextLib, gfx.Metal, media.Svg } {
+        let host = host_open("assets/fonts")?
+        let stage = stage_open()
+        assert stage.p.gpu.device != 0
+        let checked: u64 = 0
+        for wanted in wanted_answers()? {
+            let line = wanted[0..wanted.find("\n")?]
+            let out = std.text.Builder.new()
+            out.push_str("$line\n")
+            if say_case(mut out, mut stage, host, line) { out.push_str("pixels ${std.hash.fnv1a(stage_pixels(mut stage))}\n") }
+            if move out.finish() != wanted.replace(" ~\n", "\n") { std.test.fail_msg("$line differs from the golden fixtures") }
+            checked += 1
+        }
+        assert checked > 200
+    }
+}
+
+test "tunes give what's set, or what was asked for" {
+    let m = motion_new()
+    assert tune(mut m, "size", 2.0) == 2.0
+    assert tune_missing(m.tunes).starts_with("size ")
+    assert m.tunes.values.is_empty()
+
+    tune_parse(mut m.tunes, "size = 3 # bigger\nspeed=0.5\nbroken = x\n")
+    assert tune(mut m, "size", 2.0) == 3.0
+    assert m.tunes.values.lookup("speed") == .Some(0.5f32)
+    assert !m.tunes.values.contains("broken")
+    assert tune_missing(m.tunes) == ""
+
+    m.tunes = Tunes {}
+    assert tune(mut m, "size", 2.0) == 2.0
+}

@@ -1,0 +1,431 @@
+namespace design
+
+// Colour spaces for color-mix(), relative colours (rgb(from var(--x) r g b / 50%)), lab(),
+// lch() and color(). Colours travel as sRGB channels 0..1 and alpha; each space converts from
+// and to them.
+
+@derive(Copy, Eq, Show)
+pub enum MixSpace { Srgb, SrgbLinear, DisplayP3, XyzD65, XyzD50, Lab, Lch, Oklab, Oklch, Hsl, Hwb }
+
+/// Which channel of the space is a hue.
+pub fn space_hue(space: MixSpace) -> Option<u64> {
+    if space is .Lch | .Oklch { .Some(2) } else if space is .Hsl | .Hwb { .Some(0) } else { .None }
+}
+
+pub fn mix_space(name: str) -> Option<MixSpace> {
+    match name {
+        "srgb" => .Some(.Srgb),
+        "srgb-linear" => .Some(.SrgbLinear),
+        "display-p3" => .Some(.DisplayP3),
+        "xyz" | "xyz-d65" => .Some(.XyzD65),
+        "xyz-d50" => .Some(.XyzD50),
+        "lab" => .Some(.Lab),
+        "lch" => .Some(.Lch),
+        "oklab" => .Some(.Oklab),
+        "oklch" => .Some(.Oklch),
+        "hsl" => .Some(.Hsl),
+        "hwb" => .Some(.Hwb),
+        _ => .None,
+    }
+}
+
+pub fn rgba_of(color: Color) -> [f64; 4] {
+    [color.r.to_f64() / 255.0, color.g.to_f64() / 255.0, color.b.to_f64() / 255.0, color.a.to_f64() / 255.0]
+}
+
+pub fn color_of(rgba: [f64; 4]) -> Color {
+    Color { r: channel(rgba[0]), g: channel(rgba[1]), b: channel(rgba[2]), a: channel(rgba[3]) }
+}
+
+priv fn linear_of(v: f64) -> f64 {
+    let magnitude = std.f64.abs(v)
+    if magnitude <= 0.04045 { v / 12.92 } else { std.f64.copysign(std.f64.pow((magnitude + 0.055) / 1.055, 2.4), v) }
+}
+
+priv fn unlinear(v: f64) -> f64 {
+    let magnitude = std.f64.abs(v)
+    if magnitude <= 0.0031308 { v * 12.92 } else { std.f64.copysign(1.055 * std.f64.pow(magnitude, 1.0 / 2.4) - 0.055, v) }
+}
+
+priv fn linear3(v: [f64; 3]) -> [f64; 3] { [linear_of(v[0]), linear_of(v[1]), linear_of(v[2])] }
+
+priv fn unlinear3(v: [f64; 3]) -> [f64; 3] { [unlinear(v[0]), unlinear(v[1]), unlinear(v[2])] }
+
+priv fn mat_mul(m: [f64; 9], v: [f64; 3]) -> [f64; 3] {
+    [
+        m[0] * v[0] + m[1] * v[1] + m[2] * v[2],
+        m[3] * v[0] + m[4] * v[1] + m[5] * v[2],
+        m[6] * v[0] + m[7] * v[1] + m[8] * v[2],
+    ]
+}
+
+priv const SRGB_TO_XYZ: [f64; 9] = [
+    0.41239079926595934, 0.357584339383878, 0.1804807884018343,
+    0.21263900587151027, 0.715168678767756, 0.07219231536073371,
+    0.01933081871559182, 0.11919477979462598, 0.9505321522496607,
+]
+priv const XYZ_TO_SRGB: [f64; 9] = [
+    3.2409699419045226, -1.537383177570094, -0.4986107602930034,
+    -0.9692436362808796, 1.8759675015077202, 0.04155505740717559,
+    0.05563007969699366, -0.20397695888897652, 1.0569715142428786,
+]
+priv const P3_TO_XYZ: [f64; 9] = [
+    0.4865709486482162, 0.26566769316909306, 0.1982172852343625,
+    0.2289745640697488, 0.6917385218365064, 0.079286914093745,
+    0.0, 0.04511338185890264, 1.043944368900976,
+]
+priv const XYZ_TO_P3: [f64; 9] = [
+    2.493496911941425, -0.9313836179191239, -0.40271078445071684,
+    -0.8294889695615747, 1.7626640603183463, 0.023624685841943577,
+    0.03584583024378447, -0.07617238926804182, 0.9568845240076872,
+]
+priv const D65_TO_D50: [f64; 9] = [
+    1.0479298208405488, 0.022946793341019088, -0.05019222954313557,
+    0.029627815688159344, 0.990434484573249, -0.01707382502938514,
+    -0.009243058152591178, 0.015055144896577895, 0.7518742899580008,
+]
+priv const D50_TO_D65: [f64; 9] = [
+    0.9554734527042182, -0.023098536874261423, 0.0632593086610217,
+    -0.028369706963208136, 1.0099954580058226, 0.021041398966943008,
+    0.012314001688319899, -0.020507696433477912, 1.3303659366080753,
+]
+priv const D50_X: f64 = 0.3457 / 0.3585
+priv const D50_Z: f64 = (1.0 - 0.3457 - 0.3585) / 0.3585
+
+priv fn xyz65_of(rgb: [f64; 3]) -> [f64; 3] { mat_mul(SRGB_TO_XYZ, linear3(rgb)) }
+
+priv fn rgb_of_xyz65(xyz: [f64; 3]) -> [f64; 3] { unlinear3(mat_mul(XYZ_TO_SRGB, xyz)) }
+
+priv fn to_polar(v: [f64; 3]) -> [f64; 3] {
+    let degrees = std.f64.atan2(v[2], v[1]) * 180.0 / std.f64.PI
+    [v[0], std.f64.hypot(v[1], v[2]), if degrees < 0.0 { degrees + 360.0 } else { degrees }]
+}
+
+priv fn from_polar(v: [f64; 3]) -> [f64; 3] {
+    let radians = v[2] * std.f64.PI / 180.0
+    [v[0], v[1] * std.f64.cos(radians), v[1] * std.f64.sin(radians)]
+}
+
+priv fn max3(v: [f64; 3]) -> f64 { std.f64.max(std.f64.max(v[0], v[1]), v[2]) }
+
+priv fn min3(v: [f64; 3]) -> f64 { std.f64.min(std.f64.min(v[0], v[1]), v[2]) }
+
+priv fn rgb_to_hsl(rgb: [f64; 3]) -> [f64; 3] {
+    let hi = max3(rgb)
+    let lo = min3(rgb)
+    let l = (hi + lo) / 2.0
+    let d = hi - lo
+    if !(d > 0.0) { return [0.0, 0.0, l * 100.0] }
+    let s = if l == 0.0 || l == 1.0 { 0.0 } else { (hi - l) / std.f64.min(l, 1.0 - l) }
+    let h = if hi == rgb[0] {
+        (rgb[1] - rgb[2]) / d + (if rgb[1] < rgb[2] { 6.0 } else { 0.0 })
+    } else if hi == rgb[1] {
+        (rgb[2] - rgb[0]) / d + 2.0
+    } else {
+        (rgb[0] - rgb[1]) / d + 4.0
+    }
+    [h * 60.0, s * 100.0, l * 100.0]
+}
+
+priv fn lab_curve(t: f64) -> f64 { if t > 216.0 / 24389.0 { std.f64.cbrt(t) } else { (24389.0 / 27.0 * t + 16.0) / 116.0 } }
+
+priv fn lab_uncurve(f: f64) -> f64 { if f * f * f > 216.0 / 24389.0 { f * f * f } else { (116.0 * f - 16.0) / (24389.0 / 27.0) } }
+
+/// Converts sRGB channels into a space, in the units its CSS function takes (hsl's s and l
+/// 0..100, lab's l 0..100, oklab's l 0..1).
+pub fn into_space(rgb: [f64; 3], space: MixSpace) -> [f64; 3] {
+    match space {
+        .Srgb => rgb,
+        .SrgbLinear => linear3(rgb),
+        .DisplayP3 => unlinear3(mat_mul(XYZ_TO_P3, xyz65_of(rgb))),
+        .XyzD65 => xyz65_of(rgb),
+        .XyzD50 => mat_mul(D65_TO_D50, xyz65_of(rgb)),
+        .Lab | .Lch => {
+            let xyz = mat_mul(D65_TO_D50, xyz65_of(rgb))
+            let fx = lab_curve(xyz[0] / D50_X)
+            let fy = lab_curve(xyz[1])
+            let fz = lab_curve(xyz[2] / D50_Z)
+            let lab = [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+            if space == .Lch { to_polar(lab) } else { lab }
+        },
+        .Oklab | .Oklch => {
+            let l = linear3(rgb)
+            let lms = [
+                std.f64.cbrt(0.4122214708 * l[0] + 0.5363325363 * l[1] + 0.0514459929 * l[2]),
+                std.f64.cbrt(0.2119034982 * l[0] + 0.6806995451 * l[1] + 0.1073969566 * l[2]),
+                std.f64.cbrt(0.0883024619 * l[0] + 0.2817188376 * l[1] + 0.6299787005 * l[2]),
+            ]
+            let lab = [
+                0.2104542553 * lms[0] + 0.7936177850 * lms[1] - 0.0040720468 * lms[2],
+                1.9779984951 * lms[0] - 2.4285922050 * lms[1] + 0.4505937099 * lms[2],
+                0.0259040371 * lms[0] + 0.7827717662 * lms[1] - 0.8086757660 * lms[2],
+            ]
+            if space == .Oklch { to_polar(lab) } else { lab }
+        },
+        .Hsl => rgb_to_hsl(rgb),
+        .Hwb => [rgb_to_hsl(rgb)[0], min3(rgb) * 100.0, (1.0 - max3(rgb)) * 100.0],
+    }
+}
+
+/// Converts a space's channels back to sRGB.
+pub fn out_of(v: [f64; 3], space: MixSpace) -> [f64; 3] {
+    match space {
+        .Srgb => v,
+        .SrgbLinear => unlinear3(v),
+        .DisplayP3 => rgb_of_xyz65(mat_mul(P3_TO_XYZ, linear3(v))),
+        .XyzD65 => rgb_of_xyz65(v),
+        .XyzD50 => rgb_of_xyz65(mat_mul(D50_TO_D65, v)),
+        .Lab | .Lch => {
+            let lab = if space == .Lch { from_polar(v) } else { v }
+            let fy = (lab[0] + 16.0) / 116.0
+            let fx = fy + lab[1] / 500.0
+            let fz = fy - lab[2] / 200.0
+            let y = if lab[0] > 8.0 { lab_uncurve(fy) } else { lab[0] / (24389.0 / 27.0) }
+            rgb_of_xyz65(mat_mul(D50_TO_D65, [lab_uncurve(fx) * D50_X, y, lab_uncurve(fz) * D50_Z]))
+        },
+        .Oklab | .Oklch => {
+            let lab = if space == .Oklch { from_polar(v) } else { v }
+            oklab_to_rgb(lab[0], lab[1], lab[2])
+        },
+        .Hsl => hsl_to_rgb(turn(v[0]), v[1] / 100.0, v[2] / 100.0),
+        .Hwb => hwb_to_rgb(turn(v[0]), v[1] / 100.0, v[2] / 100.0),
+    }
+}
+
+/// Reads the arguments of color-mix(in SPACE [HUE hue], A [P%], B [P%]).
+pub fn color_mix(args: str) -> Option<[f64; 4]> {
+    let parts = split_top(args, ',')
+    if parts.len() != 3 { return .None }
+    let head = lower(parts[0])
+    let words = fields(head)
+    if words.len() < 2 || words[0] != "in" { return .None }
+
+    let .Some(space) = mix_space(words[1]) else { return .None }
+    let hue_at = space_hue(space)
+    let hue_method = if words.len() == 4 && words[3] == "hue" && hue_at.is_some() {
+        words[2].to_owned()
+    } else if words.len() == 2 {
+        "shorter"
+    } else {
+        return .None
+    }
+
+    let colors = [[0.0f64; 4]; 2]
+    let weights: [Option<f64>; 2] = [.None, .None]
+    for i in 0..2u64 {
+        let found = false
+        for token in split_top(parts[i + 1], ' ') {
+            if is_percent(token) is .Some(percent) {
+                if percent < 0.0 || percent > 100.0 { return .None }
+                weights[i] = .Some(percent / 100.0)
+                continue
+            }
+            let .Some(color) = parse_color(token) else { return .None }
+            if found { return .None }
+            colors[i] = rgba_of(color)
+            found = true
+        }
+        if !found { return .None }
+    }
+
+    let p1 = weights[0] ?? (if weights[1] is .Some(p) { 1.0 - p } else { 0.5 })
+    let p2 = weights[1] ?? (1.0 - p1)
+    let total = p1 + p2
+    if total <= 0.0 { return .None }
+    let alpha_scale = std.f64.min(total, 1.0)
+    p1 = p1 / total
+    p2 = p2 / total
+
+    let a = into_space([colors[0][0], colors[0][1], colors[0][2]], space)
+    let b = into_space([colors[1][0], colors[1][1], colors[1][2]], space)
+    let alpha_a = colors[0][3]
+    let alpha_b = colors[1][3]
+    if hue_at is .Some(h) {
+        // A grey has no hue: it takes the other colour's. The chroma is always channel 1.
+        if a[1] < 1e-6 { a[h] = b[h] }
+        if b[1] < 1e-6 { b[h] = a[h] }
+        let delta = b[h] - a[h]
+        match hue_method {
+            "shorter" => {
+                if delta > 180.0 { a[h] += 360.0 }
+                if delta < -180.0 { b[h] += 360.0 }
+            },
+            "longer" => {
+                if 0.0 < delta && delta < 180.0 { a[h] += 360.0 }
+                if -180.0 < delta && delta <= 0.0 { b[h] += 360.0 }
+            },
+            "increasing" => { if delta < 0.0 { b[h] += 360.0 } },
+            "decreasing" => { if delta > 0.0 { a[h] += 360.0 } },
+            _ => { return .None },
+        }
+    }
+
+    let alpha = alpha_a * p1 + alpha_b * p2
+    let mixed = [0.0f64; 3]
+    for i in 0..3u64 {
+        if hue_at == .Some(i) {
+            mixed[i] = a[i] * p1 + b[i] * p2
+        } else if alpha > 0.0 {
+            mixed[i] = (a[i] * alpha_a * p1 + b[i] * alpha_b * p2) / alpha
+        }
+    }
+    let rgb = out_of(mixed, space)
+    .Some([rgb[0], rgb[1], rgb[2], alpha * alpha_scale])
+}
+
+priv fn color_space(name: str) -> Option<MixSpace> {
+    let .Some(space) = mix_space(name) else { return .None }
+    if space is .Lab | .Lch | .Oklab | .Oklch | .Hsl | .Hwb { .None } else { .Some(space) }
+}
+
+/// Reads FUNCTION(from COLOR c1 c2 c3 [/ alpha]), whose channels may name the origin colour's
+/// (r g b, h s l, l c h...) and calc() them.
+pub fn relative_color(name: str, args: str) -> Option<[f64; 4]> {
+    let vars: Vec<ChannelVar> = []
+    let spaced = args[4..args.len()].clone().replace("/", " / ")
+    let tokens = split_top(spaced, ' ')
+    if tokens.len() < 4 { return .None }
+
+    let named: Option<(MixSpace, str)> = match name {
+        "rgb" | "rgba" => .Some((.Srgb, "rgb")),
+        "hsl" | "hsla" => .Some((.Hsl, "hsl")),
+        "hwb" => .Some((.Hwb, "hwb")),
+        "lab" => .Some((.Lab, "lab")),
+        "lch" => .Some((.Lch, "lch")),
+        "oklab" => .Some((.Oklab, "lab")),
+        "oklch" => .Some((.Oklch, "lch")),
+        "color" => color_space(lower(tokens[1])).map { move s => (s, if s is .XyzD50 | .XyzD65 { "xyz" } else { "rgb" }) },
+        _ => .None,
+    }
+    let .Some(found) = named else { return .None }
+    let space = found.0
+    let scale = if name == "rgb" || name == "rgba" { 255.0 } else { 1.0 }
+    let origin = rgba_of(parse_color(tokens[0]) ?? { return .None })
+
+    let first: u64 = if name == "color" { 2 } else { 1 }
+    let count = tokens.len() - first
+    let has_alpha = count == 5 && tokens[first + 3] == "/"
+    if !has_alpha && count != 3 { return .None }
+
+    let values = into_space([origin[0], origin[1], origin[2]], space)
+    for i in 0..3u64 { vars.push(ChannelVar { name: found.1[i..i + 1].clone(), value: values[i] * scale }) }
+    vars.push(ChannelVar { name: "alpha", value: origin[3] })
+
+    let out = [0.0f64; 3]
+    for i in 0..3u64 { out[i] = (channel_value(tokens[first + i], vars, space, i) ?? { return .None }) / scale }
+    let alpha = (if has_alpha { channel_value(tokens[first + 4], vars, space, 3) } else { Option.Some(origin[3]) }) ?? { return .None }
+    let rgb = out_of(out, space)
+    .Some([rgb[0], rgb[1], rgb[2], std.f64.min(std.f64.max(alpha, 0.0), 1.0)])
+}
+
+pub struct ChannelVar { pub name: str, pub value: f64 }
+
+/// Reads one channel of a relative colour: a channel name, a number, a percentage of the
+/// channel's range, an angle for a hue, none, or calc() of those.
+pub fn channel_value(token: str, vars: [ChannelVar], space: MixSpace, index: u64) -> Option<f64> {
+    let text = trim_lower(token)
+    if text == "none" { return .Some(0.0) }
+    for v in vars { if v.name == text { return .Some(v.value) } }
+    if is_percent(text) is .Some(percent) { return .Some(percent / 100.0 * channel_range(space, index)) }
+    if space_hue(space) == .Some(index) {
+        if angle(text) is .Some(degrees) { return .Some(degrees) }
+    }
+    if css_number(text) is .Some(number) { return .Some(number) }
+
+    let .Some(call) = css_function(text) else { return .None }
+    if call.0 != "calc" { return .None }
+    let at: u64 = 0
+    let value = channel_sum(call.1, mut at, vars, space, index)
+    channel_skip(call.1, mut at)
+    if at == call.1.len() { value } else { .None }
+}
+
+/// The value 100% stands for in a channel of a space's CSS function.
+pub fn channel_range(space: MixSpace, index: u64) -> f64 {
+    if index == 3 { return 1.0 }
+    match space {
+        .Srgb => 255.0,
+        .Hsl | .Hwb => 100.0,
+        .Lab => [100.0f64, 125.0, 125.0][index],
+        .Lch => [100.0f64, 150.0, 1.0][index],
+        .Oklab => [1.0f64, 0.4, 0.4][index],
+        .Oklch => [1.0f64, 0.4, 1.0][index],
+        .SrgbLinear | .DisplayP3 | .XyzD50 | .XyzD65 => 1.0,
+    }
+}
+
+priv fn channel_skip(text: str, mut at: u64) { while at < text.len() && text.byte(at) == ' ' { at += 1 } }
+
+priv fn channel_sum(text: str, mut at: u64, vars: [ChannelVar], space: MixSpace, index: u64) -> Option<f64> {
+    let value = channel_product(text, mut at, vars, space, index) ?? { return .None }
+    while true {
+        channel_skip(text, mut at)
+        if at >= text.len() { break }
+        let op = text.byte(at)
+        if op != '+' && op != '-' { break }
+        at += 1
+        let right = channel_product(text, mut at, vars, space, index) ?? { return .None }
+        value = if op == '+' { value + right } else { value - right }
+    }
+    .Some(value)
+}
+
+priv fn channel_product(text: str, mut at: u64, vars: [ChannelVar], space: MixSpace, index: u64) -> Option<f64> {
+    let value = channel_factor(text, mut at, vars, space, index) ?? { return .None }
+    while true {
+        channel_skip(text, mut at)
+        if at >= text.len() { break }
+        let op = text.byte(at)
+        if op != '*' && op != '/' { break }
+        at += 1
+        let right = channel_factor(text, mut at, vars, space, index) ?? { return .None }
+        if op == '/' && right == 0.0 { return .None }
+        value = if op == '*' { value * right } else { value / right }
+    }
+    .Some(value)
+}
+
+priv fn channel_factor(text: str, mut at: u64, vars: [ChannelVar], space: MixSpace, index: u64) -> Option<f64> {
+    channel_skip(text, mut at)
+    if at >= text.len() { return .None }
+    if text.byte(at) == '(' {
+        at += 1
+        let value = channel_sum(text, mut at, vars, space, index) ?? { return .None }
+        channel_skip(text, mut at)
+        if at >= text.len() || text.byte(at) != ')' { return .None }
+        at += 1
+        return .Some(value)
+    }
+    if text.byte(at) == '-' {
+        at += 1
+        return channel_factor(text, mut at, vars, space, index).map { move v => -v }
+    }
+
+    let start = at
+    while at < text.len() {
+        let c = text.byte(at)
+        let is_word = c == '.' || c == '%' || c == '-' || std.text.is_ascii_digit(c) || std.text.is_ascii_lower(c)
+        if !is_word || (c == '-' && at > start && text.byte(at - 1) != 'e') { break }
+        at += 1
+    }
+    if at == start { return .None }
+    channel_value(text[start..at], vars, space, index)
+}
+
+/// Reads lab(), lch() and color(SPACE r g b [/ a]).
+pub fn color_function(name: str, args: str) -> Option<[f64; 4]> {
+    let space: Option<MixSpace> = match name { "lab" => .Some(.Lab), "lch" => .Some(.Lch), _ => .None }
+    let from: u64 = 0
+    if name == "color" {
+        let words = fields(args)
+        if words.len() == 0 { return .None }
+        space = color_space(lower(words[0]))
+        from = words[0].len()
+    }
+    let .Some(s) = space else { return .None }
+    let .Some(read) = color_args(args[from..args.len()].trim_view()) else { return .None }
+    let values = [0.0f64; 3]
+    for i in 0..3u64 { values[i] = channel_value(read.0[i], [], s, i) ?? { return .None } }
+    let rgb = out_of(values, s)
+    .Some([rgb[0], rgb[1], rgb[2], read.1])
+}

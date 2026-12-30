@@ -1,0 +1,282 @@
+namespace library
+
+pub const IMAGE_MAX_SIDE: f64 = 1600.0
+/// What image_stored_probe reads first. Enough for all but big WebPs and photos with a big preview in their metadata.
+priv const IMAGE_HEAD_BYTES: u64 = 65536
+
+/// An image kept in the database: its src, and the size it's given on the canvas.
+pub struct ImageStored { pub url: str, pub w: f64, pub h: f64 }
+
+pub fn store_image(mut c: db.Conn, file: [u8]) -> ImageStored needs { Data } fails { design.Error } {
+    let markup = design.svg_file_markup(file)
+    let bytes: Vec<u8> = if markup is .Some(svg) { std.bytes.of_str(svg.0) } else { file.to_vec() }
+    let probe = media.image_probe(bytes) ?? { fail failure("isn't an image") }
+
+    let sha = std.text.to_hex(std.crypto.sha256(bytes).to_vec())
+    try { db.image_hold(mut c, sha, bytes)? } catch { e => { fail failure("couldn't be saved: ${cli_db_error(c, e)}") } }
+
+    let density = probe.density.to_f64()
+    let size = image_placed_size(probe.size[0].to_f64() / density, probe.size[1].to_f64() / density)
+    ImageStored { url: "${db.IMAGE_PREFIX}$sha", w: size.w, h: size.h }
+}
+
+/// Reads the sizes of the images `html` names that `env` doesn't know: what a sha names never changes.
+/// A video's still isn't one, as a video keeps the size it's given.
+pub fn images_known(mut env: design.Env, mut c: db.Conn, html: str) needs { Data } {
+    for sha in db.image_names(html) {
+        let url = "${db.IMAGE_PREFIX}$sha"
+        if env.images.contains(url) { continue }
+        let probe = image_stored_probe(mut c, url) ?? { continue }
+        env.images.insert(url, design.Dimensions { w: probe.size[0].to_f64(), h: probe.size[1].to_f64() })
+    }
+}
+
+/// The size of a stored image, off its first bytes when they're enough: a page can use hundreds of
+/// megabytes of them.
+priv fn image_stored_probe(mut c: db.Conn, url: str) -> Option<media.ImageProbe> needs { Data } {
+    if (try db.image_head(mut c, url, IMAGE_HEAD_BYTES)) is .Ok(head) {
+        // All of it.
+        if head.len() < IMAGE_HEAD_BYTES { return media.image_probe(head) }
+        if media.image_head_probe(head) is .Some(probe) { return .Some(probe) }
+    }
+    let bytes = db.image_bytes(mut c, url) ?? { return .None }
+    media.image_probe(bytes)
+}
+
+/// The size a new image is given on the canvas, IMAGE_MAX_SIDE at most.
+pub fn image_placed_size(w: f64, h: f64) -> design.Dimensions {
+    let longest_side = w.max(h)
+    if longest_side <= IMAGE_MAX_SIDE { return design.Dimensions { w, h } }
+    let scale = IMAGE_MAX_SIDE / longest_side
+    design.Dimensions { w: (w * scale).round().max(1.0), h: (h * scale).round().max(1.0) }
+}
+
+/// Copies each image that HTML or CSS points at by a file path, file:// URL or http(s) URL into the
+/// database and points it at the copy, so the design depends on neither the file nor the network. An
+/// image:<sha> must name an image still there.
+pub fn import_images(mut c: db.Conn, env: config.Config, html: str) -> str needs { Data, Native } fails { design.Error, db.Error } {
+    let source = import_videos(mut c, env, html)?
+    let spans = image_ref_spans(source)
+    if spans.len() == 0 { return source }
+
+    let out = std.text.Builder.new()
+    let downloaded: Map<str, str> = Map.new()
+    let last: u64 = 0
+    for span in spans {
+        if span.0 < last { continue }
+        let value = source[span.0..span.1].clone()
+        image_gone(mut c, value)?
+
+        let url = ""
+        if remote_image_url(value) {
+            if !downloaded.contains(value) { downloaded.insert(value.clone(), fetch_remote_image(mut c, value)?) }
+            url = downloaded.lookup(value) ?? ""
+        } else {
+            let path = local_image_path(value) ?? { continue }
+            let bytes = read_file(path)?
+            url = try { store_image(mut c, bytes)?.url.clone() } catch { design.Error { message } => { fail failure("$path $message") } }
+        }
+        out.push_str(source[last..span.0])
+        out.push_str(url)
+        last = span.1
+    }
+    out.push_str(source[last..source.len()])
+    move out.finish()
+}
+
+pub fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { design.Error } {
+    try { std.sys.Fs.read(path)? } catch { e => { fail failure("can't read $path: ${io_error_name(e)}") } }
+}
+
+/// Fails when `value` is an image:<sha> the database doesn't have.
+priv fn image_gone(mut c: db.Conn, value: str) needs { Data } fails { design.Error, db.Error } {
+    if !value.starts_with(db.IMAGE_PREFIX) { return }
+    if db.image_held(mut c, value[db.IMAGE_PREFIX.len()..value.len()].clone())? { return }
+    fail failure("no image $value: an image is deleted with the last frame that uses it. Write the new frame before deleting the old one, or give the image's path or URL")
+}
+
+pub fn remote_image_url(value: str) -> bool {
+    let lower = design.lower(value)
+    lower.starts_with("https://") || lower.starts_with("http://")
+}
+
+priv fn fetch_remote_image(mut c: db.Conn, value: str) -> str needs { Data, Native } fails { design.Error } {
+    let url = value.replace("&amp;", "&")
+    let bytes = http_get(url) ?? { fail failure("can't download $url") }
+    try { store_image(mut c, bytes)?.url.clone() } catch { design.Error { message } => { fail failure("$url $message") } }
+}
+
+pub fn local_image_path(value: str) -> Option<str> {
+    if value.starts_with("/") && !value.starts_with("//") { return .Some(value.clone()) }
+
+    let scheme = "file://"
+    if value.len() > scheme.len() && value.is_char_boundary(scheme.len()) && design.equal_fold(value[0..scheme.len()], scheme) {
+        let path = percent_decode(value[scheme.len()..value.len()]) ?? { return .None }
+        if path.starts_with("/") { return .Some(path) }
+    }
+    .None
+}
+
+/// None when a % isn't followed by two hex digits.
+pub fn percent_decode(text: str) -> Option<str> {
+    let b: [u8] = text
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] != '%' {
+            out.push_byte(b[i])
+            i += 1
+            continue
+        }
+        if i + 2 >= b.len() { return .None }
+        let high = digit_value(b[i + 1])
+        let low = digit_value(b[i + 2])
+        if high > 15 || low > 15 { return .None }
+        out.push_byte((high * 16 + low).to_u8())
+        i += 3
+    }
+    .Some(std.text.from_utf8_lossy(out))
+}
+
+/// The start and end of each url(...) and src=... value in `source`, in order.
+pub fn image_ref_spans(source: str) -> Vec<(u64, u64)> {
+    let spans: Vec<(u64, u64)> = []
+    let lower = std.text.ascii_lower_str(source)
+    url_spans(mut spans, source, lower)
+    src_spans(mut spans, source, lower)
+
+    // A video's file stays where it is; its poster is an image.
+    for video in db.video_tags(source) {
+        if video.src is .Some(src) { spans.retain({ span => span.0 != src.start }) }
+        if video.poster is .Some(poster) { spans.push((poster.start, poster.end)) }
+    }
+    spans.sort_by { a, b => a.0.cmp(b.0) }
+    spans
+}
+
+priv fn url_spans(mut spans: Vec<(u64, u64)>, source: str, lower: str) {
+    let b: [u8] = source
+    let at: u64 = 0
+    while true {
+        let found = lower.find_from("url(", at) ?? { break }
+        let start = skip_spaces(b, found + "url(".len())
+        let close: u8 = ')'
+        if start < b.len() && (b[start] == '"' || b[start] == '\'') {
+            close = b[start]
+            start += 1
+        }
+        let end = start
+        while end < b.len() && b[end] != close { end += 1 }
+        spans.push(image_ref_trimmed(source, start, end))
+        at = end
+    }
+}
+
+priv fn src_spans(mut spans: Vec<(u64, u64)>, source: str, lower: str) {
+    let b: [u8] = source
+    let at: u64 = 0
+    while true {
+        let name = lower.find_from("src", at) ?? { break }
+        at = name + "src".len()
+        if name > 0 && !is_space(b[name - 1]) && b[name - 1] != '"' && b[name - 1] != '\'' && b[name - 1] != '<' { continue }
+
+        let start = skip_spaces(b, at)
+        if start >= b.len() || b[start] != '=' { continue }
+        start = skip_spaces(b, start + 1)
+        let end = start
+        if start < b.len() && (b[start] == '"' || b[start] == '\'') {
+            let close = b[start]
+            start += 1
+            end = start
+            while end < b.len() && b[end] != close { end += 1 }
+        } else {
+            while end < b.len() && !is_space(b[end]) && b[end] != '>' { end += 1 }
+        }
+        spans.push(image_ref_trimmed(source, start, end))
+        at = end
+    }
+}
+
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+priv fn skip_spaces(b: [u8], at: u64) -> u64 {
+    let i = at
+    while i < b.len() && is_space(b[i]) { i += 1 }
+    i
+}
+
+priv fn image_ref_trimmed(source: str, start: u64, end: u64) -> (u64, u64) {
+    let text: view str = source[start..end]
+    let trimmed = design.trim_text(text)
+    let b: [u8] = text
+    let lead: u64 = 0
+    while lead < b.len() && is_space(b[lead]) { lead += 1 }
+    (start + lead, start + lead + trimmed.len())
+}
+
+pub fn data_url_bytes(url: str) -> Option<Vec<u8>> {
+    let halves = design.cut(url, ",") ?? { return .None }
+    if halves.0.ends_with(";base64") {
+        // The design's own text can be wrong: it's a picture that doesn't load, like one that can't be decoded.
+        return try { .Some(std.enc.base64_decode_vec(halves.1, .Standard)?) } catch { std.Malformed { .. } => .None }
+    }
+    let text = percent_decode(halves.1.clone()) ?? { return .None }
+    .Some(std.bytes.of_str(text))
+}
+
+pub fn image_frame_styles(url: str, w: f64, h: f64) -> Vec<(str, str)> {
+    [
+        ("width", design.css_px(w)),
+        ("height", design.css_px(h)),
+        ("background-image", "url(\"$url\")"),
+        ("background-size", "cover"),
+        ("background-position", "center"),
+    ].to_vec()
+}
+
+/// What a frame made from the file at `path` is called.
+pub fn image_name(path: str) -> str {
+    let file = file_name(path)
+    let end = file.len()
+    let b: [u8] = file
+    for i in 0..b.len() { if b[i] == '.' { end = i } }
+    if end == 0 { "Image" } else { file[0..end].clone() }
+}
+
+/// What follows the last / of `path`.
+pub fn file_name(path: str) -> str {
+    let start: u64 = 0
+    let b: [u8] = path
+    for i in 0..b.len() { if b[i] == '/' { start = i + 1 } }
+    path[start..path.len()].clone()
+}
+
+/// Whether a frame that's read is only an image.
+pub fn is_image_frame(frame: Design) -> bool {
+    if frame.read != .Read { return false }
+    let doc = frame.doc_view() ?? { return false }
+    if doc.root.children.len() > 0 { return false }
+    if doc.root.kind is .Box(box) {
+        if box.paint.fill is .Image(image) { return image.src.starts_with(db.IMAGE_PREFIX) }
+    }
+    false
+}
+
+/// A picture to add, or a video, whose `bytes` are its still.
+pub struct ImageIn {
+    pub name: str = ""
+    pub bytes: Vec<u8> = []
+    /// the video file's path
+    pub video: str = ""
+    pub file: db.VideoFile = db.VideoFile {}
+    /// of the video, in px
+    pub size: design.Dimensions = design.Dimensions {}
+}
+
+/// Takes in a picture or a video. A video has no url: its path names it.
+pub fn store_item(mut c: db.Conn, item: ImageIn) -> ImageStored needs { Data } fails { design.Error } {
+    if item.video == "" { return store_image(mut c, item.bytes)? }
+    video_store(mut c, item)?
+    let size = image_placed_size(item.size.w, item.size.h)
+    ImageStored { url: "", w: size.w, h: size.h }
+}

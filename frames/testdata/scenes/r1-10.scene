@@ -1,0 +1,106 @@
+put 3 tests/css/hunt/w3c-33-empty-and-space-only-text.html 2800 1100
+put 3 tests/css/hunt/w3c-33-empty-and-space-only-text.html 1400 980.5
+put 5 tests/bench/designs/photos.html -319 0
+put 7 tests/css/hunt/w3a-26-gap-overflow-fr-negative.html 2632 1100
+settle
+arrow so - 1488 2398 2354 2398
+frame
+order f5,f7,f3
+settle
+hover @5.51
+frame
+resize f3 2274 2665.5 180 184
+settle
+solo -
+frame
+hover @7.19
+frame
+nav @3.59 3
+select f3,f5,@3.16
+settle
+pick 449 30 @5.4 deep
+about f1
+select f3,@5.41,@5.30,@5.8
+frame
+frame
+tints
+camera 1974 845 1
+frame
+raise @5.60,@3.43
+settle
+order f5,f7,f3
+frame
+camera -238 856 1
+frame
+pan 0 -21
+time 16
+frame
+pan 11.019951370793155 -59
+time 16
+frame
+pan 46 19
+time 16
+frame
+pan -18.581349553307884 20
+time 16
+frame
+pan 0 -9
+time 16
+frame
+settle
+plain -
+frame
+move f4 0 722.5
+frame
+pick 570 517 @7.43 deep
+children @3.57
+broken @3.52 0
+settle
+pick 149 526 f3 same
+resize f4 1978 1153.5 30 424
+frame
+pick 1122 306 @7.57 same
+pan 21 -4
+time 16
+frame
+pan -12 -39
+time 16
+frame
+pan -13.77990200589148 5
+time 16
+frame
+pan 0 53
+time 16
+frame
+pan -10.29539071485559 47
+time 16
+frame
+frame
+frame
+clear
+closed
+put 6 tests/css/hunt/w3d-54-align-self-baseline-margins.html 2800 0
+frame
+zoom 1.239 808 317
+time 16
+frame
+zoom 0.757 681 695
+time 16
+frame
+frame
+pick 567 716 - deep
+rows f6
+pan -51 30
+time 16
+frame
+pan 10.117000843050189 -20
+time 16
+frame
+pan 0 -45
+time 16
+frame
+settle
+fit 46
+frame
+nav @6.0 3
+settle

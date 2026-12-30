@@ -1,0 +1,181 @@
+namespace design
+
+priv fn transform_kinds(doc: Document, name: str) -> Vec<TransformKind> fails { Error } { [function.kind for function in node_named(doc, name)?.base.transforms] }
+
+priv fn marker_of(doc: Document, name: str) -> Marker fails { Error } {
+    let .Some(marker) = node_named(doc, name)?.base.marker else { fail Error { message: "$name has no marker" } }
+    marker.view().to_owned()
+}
+
+test "positions, calc() sizes, border styles, markers and 3D transforms are written back" {
+    let lib = no_lib()
+    let src = r#"<div data-name="Page" style="display: flex; flex-direction: column; width: 400px">
+	  <div data-name="Bar" style="position: sticky; top: 8px; height: 20px"></div>
+	  <div data-name="Toast" style="position: fixed; right: 4px; bottom: 6px; width: 20px; height: 20px"></div>
+	  <div data-name="Nudged" style="position: relative; left: 3px; width: calc(100% - 40px); height: 20px"></div>
+	  <div data-name="Limited" style="min-width: calc(50% - 10px); max-width: calc(100% + 8px); height: 20px"></div>
+	  <div data-name="Edged" style="border-top: 2px solid red; border-bottom: 2px dashed red; height: 20px"></div>
+	  <div data-name="Stage" style="perspective: 600px; perspective-origin: left top; height: 40px">
+	    <div data-name="Tilt" style="height: 20px; backface-visibility: hidden; transform: perspective(300px) rotateY(35deg) translateZ(10px) rotate3d(1, 1, 0, 20deg) scaleZ(2)"></div>
+	  </div>
+	  <ol style="padding-left: 24px"><li data-name="Item" value="4" style="list-style-type: upper-roman">Four</li></ol>
+	</div>"#
+    let again = write_back(lib, quietly_written(lib, src)?, "Page")?
+
+    let bar = node_named(again, "Bar")?.base
+    assert bar.positioning == .Sticky && bar.y == .Some(8.0)
+    let toast = node_named(again, "Toast")?.base
+    assert toast.positioning == .Fixed && out_of_flow(toast.positioning)
+    assert toast.right == .Some(4.0) && toast.bottom == .Some(6.0)
+
+    let nudged = node_named(again, "Nudged")?.base
+    let most = Size { mode: .Percent, percent: 100.0, offset: -40.0 }
+    assert nudged.positioning == .Relative && nudged.x == .Some(3.0)
+    assert nudged.w == most
+    let limited = node_named(again, "Limited")?.base
+    assert limited.min_w_pct == 0.5 && limited.min_w_offset == -10.0
+    assert limited.max_w_pct == 1.0 && limited.max_w_offset == 8.0
+
+    let .Some(stroke) = box_named(again, "Edged")?.paint.stroke else { return std.test.fail_msg("no stroke") }
+    let .Some(styles) = stroke.side_styles else { return std.test.fail_msg("the sides have one style") }
+    assert styles[0] == .Solid && styles[2] == .Dashed
+
+    let stage = node_named(again, "Stage")?.base
+    let corner = Length { value: 0.0, percent: true }
+    assert stage.perspective == 600.0
+    assert stage.perspective_origin == .Some([corner, corner])
+
+    let tilt = node_named(again, "Tilt")?.base
+    assert tilt.backface_hidden
+    assert transform_kinds(again, "Tilt")? == [.Perspective, .RotateY, .TranslateZ, .Rotate3D, .ScaleZ]
+    let turned = tilt.transforms[3]
+    assert std.f64.abs(turned.x.value - 0.7071) < 1e-3 && std.f64.abs(turned.y.value - 0.7071) < 1e-3
+    assert turned.z == 0.0 && turned.angle == 20.0
+    assert tilt.transforms[4].x.value == 2.0
+
+    let item = marker_of(again, "Item")?
+    assert item.number == 4 && marker_text(item) == "IV.\u{A0}"
+}
+
+test "3D functions are read as their own kinds, and those without effect are dropped" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r#"<div data-name="A" style="transform: translate3d(4px, 0, 12px) scale3d(2, 2, 3) rotateZ(10deg) rotate3d(0, 1, 0, 30deg) perspective(0)"></div>
+	<div data-name="B" style="transform: translate3d(0, 0, 0) rotateX(0) scaleZ(1) rotate3d(0, 0, 0, 40deg)"></div>
+	<div data-name="C" style="translate: 0 0 5px; rotate: x 30deg; scale: 1 1 2"></div>"#)?
+
+    assert transform_kinds(doc, "A")? == [.Translate, .TranslateZ, .Scale, .ScaleZ, .Rotate, .RotateY, .Perspective]
+    let a = node_named(doc, "A")?.base.transforms
+    assert a[0].x.value == 4.0 && a[1].x.value == 12.0 && a[3].x.value == 3.0
+    assert a[4].x.value == 10.0 && a[5].x.value == 30.0 && a[6].x.value == 1.0
+
+    assert transform_kinds(doc, "B")?.is_empty()
+    assert transform_kinds(doc, "C")? == [.TranslateZ, .RotateX, .Scale, .ScaleZ]
+}
+
+/// A list written back as a div would end at its first nested <li>.
+test "nested lists are written back" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r#"<div data-name="Page" style="display: flex; flex-direction: column">
+	  <ul data-name="Outer" style="padding-left: 20px">
+	    <li data-name="Parent">
+	      <p data-name="Label">Parent</p>
+	      <ol data-name="Inner" style="padding-left: 20px">
+	        <li data-name="Child one">One</li>
+	        <li data-name="Child two">Two</li>
+	      </ol>
+	    </li>
+	    <li data-name="Sibling">Sibling</li>
+	  </ul>
+	</div>"#)?
+    let again = write_back(lib, doc, "Page")?
+
+    assert node_named(again, "Outer")?.children.len() == 2
+    assert marker_of(again, "Parent")?.kind == .Disc
+    assert node_named(again, "Parent")?.children.len() == 2
+    assert node_named(again, "Inner")?.children.len() == 2
+    let two = marker_of(again, "Child two")?
+    assert two.kind == .Decimal && two.number == 2
+}
+
+/// Hidden items and those of another display don't count, a reversed list counts down, and type attributes pick the style.
+test "list items count as CSS counts them" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r#"<ol style="padding-left: 20px">
+	  <li data-name="a1">One</li>
+	  <li style="display: none">Hidden</li>
+	  <li style="display: block">Block</li>
+	  <li data-name="a2" style="list-style: none">No marker</li>
+	  <li data-name="a3">Three</li>
+	</ol>
+	<ol reversed type="i" style="padding-left: 20px">
+	  <li data-name="r1">Three</li>
+	  <li style="display: none">Hidden</li>
+	  <li data-name="r2">Two</li>
+	  <li data-name="r3" type="A">One</li>
+	</ol>
+	<menu style="padding-left: 20px"><li data-name="m1">Menu</li></menu>
+	<ol start="-3" style="padding-left: 20px; list-style-type: decimal-leading-zero"><li data-name="z1">Minus</li></ol>"#)?
+
+    assert marker_of(doc, "a1")?.number == 1
+    assert node_named(doc, "a2")?.base.marker is .None
+    assert marker_of(doc, "a3")?.number == 3
+    assert marker_text(marker_of(doc, "r1")?) == "iii.\u{A0}"
+    assert marker_text(marker_of(doc, "r2")?) == "ii.\u{A0}"
+    assert marker_text(marker_of(doc, "r3")?) == "A.\u{A0}"
+    assert marker_of(doc, "m1")?.kind == .Disc
+    assert marker_text(marker_of(doc, "z1")?) == "-3.\u{A0}"
+}
+
+test "list-style resets what it leaves out" {
+    let lib = no_lib()
+    let doc = quietly_written(lib, r#"<ol style="padding-left: 20px">
+	  <li data-name="square" style="list-style: square none">A</li>
+	  <li data-name="reset" style="list-style: outside">B</li>
+	  <li data-name="none" style="list-style: none">C</li>
+	</ol>"#)?
+    assert marker_of(doc, "square")?.kind == .Square
+    assert marker_of(doc, "reset")?.kind == .Disc
+    assert node_named(doc, "none")?.base.marker is .None
+
+    let inside = written(lib, r#"<ul style="padding-left: 20px"><li data-name="i" style="list-style: square inside">A</li></ul>"#)?
+    expect_warnings(inside.warnings, ["markers are drawn outside the item"])
+    assert marker_of(inside.doc, "i")?.kind == .Square
+}
+
+test "lists, offsets and 3D warn of what isn't drawn" {
+    let lib = no_lib()
+    expect_warnings(written(lib, "<ul><li>No padding</li></ul>")?.warnings, ["the markers hang outside the list's box"])
+    expect_warnings(written(lib, r#"<ul style="padding-left: 20px"><li style="-webkit-line-clamp: 2">Clamped</li></ul>"#)?.warnings, ["browsers clamp only a display: -webkit-box"])
+    expect_warnings(written(lib, r#"<ul style="padding-left: 20px"><li style="list-style-type: outside">A</li></ul>"#)?.warnings, ["unsupported value"])
+    expect_warnings(written(lib, r#"<ul style="padding-left: 20px; list-style-image: url(a.png)"><li>A</li></ul>"#)?.warnings, ["list-style-image is not supported"])
+    expect_warnings(written(lib, r#"<p>Up <span style="position: relative; top: -2px">a bit</span></p>"#)?.warnings, ["has no effect on inline text", "has no effect on inline text"])
+    expect_warnings(written(lib, r#"<div style="transform-style: preserve-3d">x</div>"#)?.warnings, ["children are flattened"])
+    expect_warnings(written(lib, r#"<div style="transform-style: flat; perspective: none">x</div>"#)?.warnings, [])
+    expect_warnings(written(lib, r#"<div style="position: relative; right: 4px">x</div>"#)?.warnings, [])
+}
+
+test "offsets on a frame's root warn, as its place is on the canvas" {
+    let lib = no_lib()
+    let loaded = new_document(lib.env, lib.frames, 5, "Test", [("width", "800px"), ("height", "600px"), ("position", "relative"), ("right", "10px")])?
+    expect_warnings(loaded.warnings, ["a frame's position is its place on the canvas"])
+}
+
+test "a fixed layer's percentages are of the frame, unless a later position wins" {
+    let lib = no_lib()
+    let doc = written(lib, r#"<div style="width: 200px">
+	  <div data-name="fixed" style="position: fixed; width: 50%; height: 10px"></div>
+	  <div data-name="absolute" style="position: fixed; position: absolute; width: 50%; height: 10px"></div>
+	</div>"#)?.doc
+    assert node_named(doc, "fixed")?.base.positioning == .Fixed
+    assert node_named(doc, "absolute")?.base.positioning == .Absolute
+    expect_has(must_html(lib, doc, doc.root.base.id)?, "position: absolute")
+}
+
+test "a component's markers take the text style its place passes down" {
+    let lib = new_lib()
+    let _ = plain_frame(mut lib, 90, "Steps", r#"<ol style="padding-left: 20px"><li>One</li></ol>"#)?
+    let placed = plain_frame(mut lib, 91, "Placed", r##"<div style="color: #00ff00; font-size: 12px"><Steps/></div>"##)?
+    let expanded = expand_lib(lib, placed)
+    let .Some(marker) = text_with(expanded, "One")?.base.marker else { return std.test.fail_msg("the item has no marker") }
+    assert marker.view().typography.color == GREEN && marker.view().typography.font_size == 12.0
+}

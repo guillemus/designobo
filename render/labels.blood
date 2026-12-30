@@ -1,0 +1,449 @@
+namespace render
+
+// The scene's frames, and the name above each. What each frame covers in the world is kept, to skip the ones
+// out of view and hide a label another frame would be under.
+
+/// CSS px above a frame where its name label is grabbed.
+priv const LABEL_ZONE_PX: f64 = 24.0
+/// Narrower frames draw no label.
+priv const LABEL_MIN_PX: f64 = 80.0
+priv const LABEL_PX: f32 = 11.0
+priv const LABEL_COLOR: design.Color = design.Color { r: 133, g: 139, b: 150, a: 255 }
+priv const MAX_LABEL_CELLS: f64 = 64.0
+
+@derive(Copy)
+priv struct LabelCell {
+    x: i64
+    y: i64
+    slot: u64
+}
+
+/// By frame slot.
+priv struct Spans {
+    /// Moves out of date with the scene.
+    gen: Option<u64> = .None
+    /// Slots changed under them.
+    stale: bool = false
+    /// The root box, inside out for a frame without a label.
+    roots: Vec<Span4> = []
+    /// What the frame covers.
+    covers: Vec<Span4> = []
+    /// The frames by the cells of a grid their root boxes are in, and those in too many.
+    cells: Vec<LabelCell> = []
+    huge: Vec<u64> = []
+    cell: f64 = 1.0
+    cells_stale: bool = true
+    /// Text widths in CSS px, with the uid and gen of the frame they are of.
+    widths: Map<u64, LabelWidth> = Map.new()
+}
+
+priv struct LabelWidth {
+    name: str
+    fonts: [u64; 2]
+    width: f32
+}
+
+priv const NOWHERE: Span4 = Span4 { x0: std.f64.INFINITY, y0: std.f64.INFINITY, x1: -std.f64.INFINITY, y1: -std.f64.INFINITY }
+
+/// Brings what frames cover up to date.
+priv fn frame_spans(mut c: Canvas) {
+    let count = c.frames.len()
+    if c.spans.gen == .Some(c.scene_gen) && c.spans.roots.len() == count && !c.spans.stale { return }
+
+    if c.spans.roots.len() != count {
+        c.spans.cells_stale = true
+        c.spans.roots.clear()
+        c.spans.covers.clear()
+        for _ in 0..count {
+            c.spans.roots.push(NOWHERE)
+            c.spans.covers.push(NOWHERE)
+        }
+    }
+    for slot in 0..count { span_refresh(mut c, slot) }
+    c.spans.gen = .Some(c.scene_gen)
+    c.spans.stale = false
+}
+
+/// scene_moved for a change to one frame: the spans of the others stay good. Screens load on most frames of
+/// a pan.
+priv fn scene_moved_slot(mut c: Canvas, slot: u64) {
+    let others_fresh = c.spans.gen == .Some(c.scene_gen) && c.spans.roots.len() == c.frames.len() && !c.spans.stale
+    scene_moved(mut c)
+    if !others_fresh { return }
+
+    span_refresh(mut c, slot)
+    c.spans.gen = .Some(c.scene_gen)
+}
+
+/// scene_moved for the guides or the marquee: no frame moved, so every span stays good.
+priv fn scene_marked(mut c: Canvas) {
+    let fresh = c.spans.gen == .Some(c.scene_gen)
+    scene_moved(mut c)
+    c.shifts += 1
+    if fresh { c.spans.gen = .Some(c.scene_gen) }
+}
+
+priv fn span_refresh(mut c: Canvas, slot: u64) {
+    let span = if c.frame_plain(c.frames[slot]) { NOWHERE } else { node_span(c.frames[slot], 0) }
+    c.spans.covers[slot] = frame_cover(c.frames[slot])
+    if c.spans.roots[slot] != span {
+        c.spans.roots[slot] = span
+        c.spans.cells_stale = true
+    }
+}
+
+/// What a frame covers in world units, a little larger than exact: outside it, nothing of the frame is there.
+/// Everywhere when its root is projected.
+priv fn frame_cover(frame: Frame) -> Span4 {
+    let root = frame.nodes[0]
+    if root.warp.is_some() || root.projection.is_some() { return Span4 { x0: NOWHERE.x1, y0: NOWHERE.y1, x1: NOWHERE.x0, y1: NOWHERE.y0 } }
+
+    let bounds = rect_union(root.bounds, root.box)
+    let x = frame.x + bounds.x.to_f64()
+    let y = frame.y + bounds.y.to_f64()
+    let w = bounds.w.to_f64()
+    let h = bounds.h.to_f64()
+    let slack = 1.0 + (bounds.x.to_f64().abs() + bounds.y.to_f64().abs() + w + h) * 1e-6
+    Span4 { x0: x - slack, y0: y - slack, x1: x + w + slack, y1: y + h + slack }
+}
+
+@inline
+priv fn span_overlaps(a: Span4, b: Span4) -> bool { a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1 }
+
+priv fn span_valid(span: Span4) -> bool {
+    span.x0 <= span.x1 && span.y0 <= span.y1 && span.x0 > -1e300 && span.x1 < 1e300 && span.y0 > -1e300 && span.y1 < 1e300
+}
+
+/// The cells of the grid a span is in, or None when they are too many or too far.
+priv fn span_cells(span: Span4, cell: f64, most: f64) -> Option<[i64; 4]> {
+    let x0 = (span.x0 / cell).floor()
+    let y0 = (span.y0 / cell).floor()
+    let x1 = (span.x1 / cell).floor()
+    let y1 = (span.y1 / cell).floor()
+    let far = 1e15
+    let near = x0.abs() <= far && y0.abs() <= far && x1.abs() <= far && y1.abs() <= far
+    if !near || (x1 - x0 + 1.0) * (y1 - y0 + 1.0) > most { return .None }
+    .Some([x0.to_i64(), y0.to_i64(), x1.to_i64(), y1.to_i64()])
+}
+
+priv fn label_cells_rebuild(mut spans: Spans) {
+    spans.cells.clear()
+    spans.huge.clear()
+    spans.cells_stale = false
+
+    // Cells about the size of a frame.
+    let area: f64 = 0.0
+    let count: f64 = 0.0
+    for span in spans.roots {
+        if !span_valid(span) || span.x1 <= span.x0 || span.y1 <= span.y0 { continue }
+        area += (span.x1 - span.x0) * (span.y1 - span.y0)
+        count += 1.0
+    }
+    spans.cell = if count > 0.0 { (area / count).sqrt() } else { 1.0 }
+    if !std.f64.is_finite(spans.cell) || spans.cell <= 0.0 { spans.cell = 1.0 }
+
+    for slot in 0..spans.roots.len() {
+        let span = spans.roots[slot]
+        if !span_valid(span) { continue }
+        let cells = span_cells(span, spans.cell, MAX_LABEL_CELLS) ?? {
+            spans.huge.push(slot)
+            continue
+        }
+        for x in cells[0]..cells[2] + 1 { for y in cells[1]..cells[3] + 1 { spans.cells.push(LabelCell { x, y, slot }) } }
+    }
+    spans.cells.sort_by({ a, b =>
+        let before = a.x < b.x || (a.x == b.x && (a.y < b.y || (a.y == b.y && a.slot < b.slot)))
+        if before { std.Ordering.Less } else if a.x == b.x && a.y == b.y && a.slot == b.slot { std.Ordering.Equal } else { std.Ordering.Greater }
+    })
+}
+
+/// Whether no other frame reaches into the band of a frame's label.
+priv fn label_clear(mut c: Canvas, slot: u64, band: Span4) -> bool {
+    frame_spans(mut c)
+    if c.spans.cells_stale { label_cells_rebuild(mut c.spans) }
+
+    let spans = c.spans
+    for i in spans.huge { if i != slot && span_overlaps(spans.roots[i], band) { return false } }
+
+    let cells = span_cells(band, spans.cell, spans.roots.len().to_f64()) ?? {
+        for i in 0..spans.roots.len() { if i != slot && span_overlaps(spans.roots[i], band) { return false } }
+        return true
+    }
+    for x in cells[0]..cells[2] + 1 { for y in cells[1]..cells[3] + 1 {
+        let low: u64 = 0
+        let high = spans.cells.len()
+        while low < high {
+            let mid = low + (high - low) / 2
+            let at = spans.cells[mid]
+            if at.x < x || (at.x == x && at.y < y) { low = mid + 1 } else { high = mid }
+        }
+        while low < spans.cells.len() {
+            let at = spans.cells[low]
+            if at.x != x || at.y != y { break }
+            if at.slot != slot && span_overlaps(spans.roots[at.slot], band) { return false }
+            low += 1
+        }
+    } }
+    true
+}
+
+// Labels
+
+pub fn frame_label(frame: Frame) -> view str from { frame } { if frame.name.is_empty() { frame.id() } else { frame.name } }
+
+/// Where a frame's name label sits in world units: above its top-left corner, as wide as the name and at most
+/// the frame. None when the frame has none, or is too narrow on screen.
+priv fn label_box(mut c: Canvas, slot: u64) -> Option<Span4> needs { text.TextLib } {
+    if c.options.hide_labels || c.frame_plain(c.frames[slot]) { return .None }
+
+    frame_spans(mut c)
+    let root = c.spans.roots[slot]
+    if !span_valid(root) { return .None }
+
+    let zoom = c.camera.zoom
+    let screen_w = (root.x1 - root.x0) * zoom
+    if screen_w < LABEL_MIN_PX { return .None }
+
+    let label_w = label_width(mut c, slot).min(screen_w)
+    .Some(Span4 { x0: root.x0, y0: root.y0 - LABEL_ZONE_PX / zoom, x1: root.x0 + label_w / zoom, y1: root.y0 })
+}
+
+/// label_box when it shows: hidden like Figma's when another frame reaches into the band, which the label
+/// would cover.
+priv fn label_band(mut c: Canvas, slot: u64) -> Option<Span4> needs { text.TextLib } {
+    let band = label_box(mut c, slot) ?? { return .None }
+    if label_clear(mut c, slot, band) { .Some(band) } else { .None }
+}
+
+priv fn label_width(mut c: Canvas, slot: u64) -> f64 needs { text.TextLib } {
+    let uid = c.frames[slot].uid
+    let fonts = [c.p.text.fonts.gen, c.p.text.fonts.arrived]
+    if c.spans.widths.lookup(uid) is .Some(known) {
+        if known.fonts == fonts && known.name == frame_label(c.frames[slot]) { return known.width.to_f64() }
+    }
+
+    // Frames come and go: what's gone isn't worth keeping.
+    if c.spans.widths.len() > 2 * c.frames.len() + 256 { c.spans.widths.clear() }
+    let name = frame_label(c.frames[slot]).to_owned()
+    let width = ui_text_width(mut c, name, LABEL_PX)
+    c.spans.widths.insert(uid, LabelWidth { name, fonts, width })
+    width.to_f64()
+}
+
+/// The frame a solo names.
+pub fn Canvas.solo_slot(c: Canvas) -> Option<u64> {
+    let ref = c.node_ref(c.solo) ?? { return .None }
+    .Some(ref.frame)
+}
+
+priv fn draw_labels(mut c: Canvas) needs { gfx.Metal, text.TextLib } {
+    if c.options.hide_labels || !text.font_drawable(mut c.p.text.fonts, c.ui_font) { return }
+
+    let solo = c.solo_slot()
+    // With room for a label above or below the view. draw_label has the exact test.
+    frame_spans(mut c)
+    let view = c.device()
+    let seen = c.world_span(view, 64.0 * c.p.pixel_ratio)
+    for slot in 0..c.frames.len() {
+        if solo is .Some(only) { if slot != only { continue } }
+        if span_overlaps(c.spans.covers[slot], seen) { draw_label(mut c, slot, view) }
+    }
+}
+
+/// The frame's name above its top-left corner, cut with an ellipsis at the frame's width and hidden when it
+/// has no room (label_band).
+priv fn draw_label(mut c: Canvas, slot: u64, view: Rect) needs { gfx.Metal, text.TextLib } {
+    let box = xform_rect(c.xform(slot), c.frames[slot].nodes[0].box)
+    let ratio = c.p.pixel_ratio
+    let px = LABEL_PX * ratio
+    if box.x > view.x + view.w || box.x + box.w < view.x { return }
+    if box.y - 8.0 * ratio < view.y || box.y - 16.0 * ratio - px > view.y + view.h { return }
+
+    let id = c.frames[slot].id()
+    let color = if c.marks.selected.contains(id) { SELECT_COLOR } else { LABEL_COLOR }
+    let gap: f32 = 8.0
+    if presence_color(c.marks, id) is .Some(ring) {
+        color = ring
+        // Clear of the presence ring and halo.
+        gap = 16.0
+    }
+
+    let baseline = box.y - gap * ratio
+    if baseline < view.y || baseline - px > view.y + view.h || label_band(mut c, slot).is_none() { return }
+
+    let name = frame_label(c.frames[slot]).to_owned()
+    let clip = ClipFrame { clip: [box.x, view.y, box.w, view.h] }
+    draw_cut_text(mut c, name, box.x, box.w, baseline, px, color, clip)
+}
+
+// UI text
+
+/// The glyphs of a line of UI text, in the canvas's own font.
+priv fn ui_glyphs(mut c: Canvas, line: str) -> Vec<text.ShapedGlyph> needs { text.TextLib } {
+    let shaped = text.shape_plain(mut c.p.text.fonts, mut c.p.text.shaper, c.ui_font, line)
+    text.shaped_glyphs(c.p.text.shaper, shaped).to_vec()
+}
+
+pub fn ui_text_width(mut c: Canvas, line: str, px: f32) -> f32 needs { text.TextLib } {
+    let width: f32 = 0.0
+    for glyph in ui_glyphs(mut c, line) { width += glyph.advance * px }
+    width
+}
+
+priv fn draw_ui_glyph(mut c: Canvas, glyph: text.ShapedGlyph, px: f32, x: f32, baseline: f32, color: design.Color, clip: ClipFrame) needs { gfx.Metal, text.TextLib } {
+    if glyph.has(text.HIDDEN) || glyph.has(text.SPACE) { return }
+    push_glyph(mut c.p, glyph.font, glyph.id, px, x + glyph.offset_x * px, baseline - glyph.offset_y * px, color, clip, 1.0)
+}
+
+/// Draws a line of left-to-right UI text from x.
+priv fn draw_ui_text(mut c: Canvas, line: str, x: f32, baseline: f32, px: f32, color: design.Color) needs { gfx.Metal, text.TextLib } {
+    let pen = x
+    for glyph in ui_glyphs(mut c, line) {
+        draw_ui_glyph(mut c, glyph, px, pen, baseline, color, ClipFrame {})
+        pen += glyph.advance * px
+    }
+}
+
+/// Draws a line of UI text cut with an ellipsis at a width.
+priv fn draw_cut_text(mut c: Canvas, line: str, x: f32, w: f32, baseline: f32, px: f32, color: design.Color, clip: ClipFrame) needs { gfx.Metal, text.TextLib } {
+    let glyphs = ui_glyphs(mut c, line)
+    let levels: Vec<u8> = []
+    let width: f32 = 0.0
+    for glyph in glyphs {
+        levels.push(glyph.level)
+        width += glyph.advance * px
+    }
+    let order: Vec<u64> = []
+    text.visual_order(levels, mut order)
+
+    let cut = width > w
+    let ellipsis: Vec<text.ShapedGlyph> = if cut { ui_glyphs(mut c, "…") } else { [] }
+    let room = x + w
+    for mark in ellipsis { room -= mark.advance * px }
+
+    let pen = x
+    for at in order {
+        let glyph = glyphs[at]
+        if cut && pen + glyph.advance * px > room {
+            for mark in ellipsis {
+                draw_ui_glyph(mut c, mark, px, pen, baseline, color, clip)
+                pen += mark.advance * px
+            }
+            return
+        }
+        draw_ui_glyph(mut c, glyph, px, pen, baseline, color, clip)
+        pen += glyph.advance * px
+    }
+}
+
+// The frames
+
+/// Draws the frames in view: the raised ones over the others.
+priv fn draw_scene(mut c: Canvas, view: Rect) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let solo = c.solo_slot()
+    if solo.is_none() { previews_centre_first(mut c, view) }
+
+    // draw_scene_frame has the exact test.
+    frame_spans(mut c)
+    let seen = c.world_span(view, 2.0)
+    let any_raised = false
+    for raised in [false, true] {
+        if raised && !any_raised { return }
+        for slot in 0..c.frames.len() {
+            if !span_overlaps(c.spans.covers[slot], seen) { continue }
+
+            if c.frames[slot].raised { any_raised = true }
+            if solo is .Some(only) { if slot != only { continue } }
+            if c.frames[slot].raised == raised { draw_scene_frame(mut c, slot, view) }
+        }
+    }
+}
+
+priv fn draw_scene_frame(mut c: Canvas, slot: u64, view: Rect) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let rect = c.root_rect(slot)
+    if !rect_overlaps(rect, view) { return }
+
+    if rect.w < 3.0 && rect.h < 3.0 {
+        let color = shown_fill(c.p, c.frames[slot])
+        gfx.batch_push(mut c.p.batch, flat_quad(Rect { w: rect.w.max(0.5), h: rect.h.max(0.5), ..rect }, color))
+        c.probe.kind = .Dot
+    } else if !preview_draw(mut c, slot, rect) {
+        c.probe.kind = .Live
+        let recorded = c.frames[slot].nodes.len() > 1 || c.playback_in(slot)
+        if recorded && !c.previews.off {
+            gfx.batch_close(mut c.p.batch)
+            let fallback = preview_fallback(mut c, slot, rect)
+            gfx.batch_close(mut c.p.batch)
+            live_ref(mut c, slot, rect, fallback)
+            if c.cache.refs[c.cache.refs.len() - 1].entry.is_some() { c.probe.kind = .Live }
+        } else {
+            draw_frame(mut c.p, c.frames[slot], c.xform(slot), view, FrameDraw {})
+        }
+    }
+    probe_note(mut c.probe, c.frames[slot].uid, slot, rect)
+}
+
+// What the app asks about labels and frames
+
+pub fn frame_label_shown(mut c: Canvas, id: str) -> bool needs { text.TextLib } {
+    let slot = c.frame_slot(id) ?? { return false }
+    label_band(mut c, slot).is_some()
+}
+
+pub fn frame_label_span(mut c: Canvas, id: str) -> Option<Span4> needs { text.TextLib } {
+    let slot = c.frame_slot(id) ?? { return .None }
+    label_box(mut c, slot)
+}
+
+/// The smallest and the biggest text of a frame, in px; 0 without texts.
+pub fn frame_text_px(c: Canvas, id: str) -> [f32; 2] {
+    let slot = c.frame_slot(id) ?? { return [0.0, 0.0] }
+    let out = [0.0f32, 0.0]
+    for block in c.frames[slot].texts {
+        let size = block.info.font_size
+        if size <= 0.0 { continue }
+        out = [if out[0] == 0.0 { size } else { out[0].min(size) }, out[1].max(size)]
+    }
+    out
+}
+
+/// Where a frame's content starts and ends.
+@derive(Copy, Eq, Show)
+pub struct ContentExtent {
+    pub top: f64
+    pub bottom: f64
+    /// The frame's.
+    pub height: f64
+    /// Some of it is cut off.
+    pub cropped: bool
+}
+
+pub fn frame_content_extent(mut c: Canvas, id: str) -> Option<ContentExtent> needs { text.TextLib } {
+    let slot = c.frame_slot(id) ?? { return .None }
+    layout_dirty_frames(mut c)
+    let frame = c.frames[slot]
+    let count = frame.nodes.len()
+    if count < 2 { return .None }
+
+    let cropped = frame.nodes[0].written_clip
+    let child: u64 = 1
+    while child < frame.nodes[0].end {
+        let box = paint_box(frame, child)
+        if box.x < -1.0 || box.y < -1.0 { cropped = true }
+        child = frame.nodes[child].end
+    }
+
+    let top = std.f64.MAX
+    let bottom = -std.f64.MAX
+    let idx: u64 = 1
+    while idx < count {
+        let box = paint_box(frame, idx)
+        if box.w > 0.0 && box.h > 0.0 {
+            top = top.min(box.y.to_f64())
+            bottom = bottom.max((box.y + box.h).to_f64())
+        }
+        idx = if frame.nodes[idx].clip { frame.nodes[idx].end } else { idx + 1 }
+    }
+    if bottom <= top { return .None }
+    .Some(ContentExtent { top, bottom, height: paint_box(frame, 0).h.to_f64(), cropped })
+}

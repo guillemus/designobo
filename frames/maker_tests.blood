@@ -1,0 +1,181 @@
+namespace frames
+
+priv const STRESS_MAKERS: u64 = 6
+priv const STRESS_ROUNDS: u64 = 2
+/// Screens of each round that need fonts nobody asked for yet, besides the designs.
+priv const STRESS_FRESH: u64 = 6
+
+/// Lists wrap by the width of their markers, which each thread measures for itself.
+priv const STRESS_LIST: str = "<div style='width: 420px'><p data-lists style='font: 400 28px/1.5 Inter; white-space: pre-wrap'>Shopping<br>•  Milk from the corner shop, the small bottle with the blue lid<br>10. Batteries for the remote control, the thin ones and not the thick ones<br>1000. Two lemons and a bunch of parsley for the fish on Friday night</p></div>"
+
+/// host_poll, but the monospace family comes and goes, and there are "Stress" ones.
+priv fn stress_poll(mut fonts: text.FontStore, host: Host, away: bool) needs { text.TextLib } {
+    while fonts.style_requests.len() > 0 || fonts.file_requests.len() > 0 {
+        for request in move std.mem.take(mut fonts.style_requests) {
+            let source: Option<text.FamilyFile> = if !text.family_has_source(request.family) {
+                .None
+            } else if request.family == "Noto Sans Mono" {
+                .Some(if away { .Loading } else { .File { id: 4, synth_italic: request.italic } })
+            } else if request.family.starts_with("Stress") {
+                .Some(.File { id: 3, synth_italic: request.italic })
+            } else {
+                .Some(.Unknown)
+            }
+            match text.families_resolve(request, source) {
+                .Some(words) => text.on_font_style(mut fonts, request.style, words),
+                .None => text.font_loading(mut fonts, request.style),
+            }
+        }
+        for file in move std.mem.take(mut fonts.file_requests) { let _ = text.on_font_file(mut fonts, file, host.files[file].view_of()) }
+    }
+}
+
+/// A screen of text in families no other screen has, with scripts that fall back to more of them.
+priv fn stress_fresh(round: u64, nth: u64) -> str {
+    let html = "<div style='width: 1200px'>"
+    for line in 0..12u64 {
+        html.push("<p style=\"font: ${100 + line % 9 * 100} ${12 + line}px 'Stress $round $nth'\">Round $round, screen $nth: 日本語 العربية שלום ไทย 👩‍👩‍👧 fi $line</p>")
+    }
+    "$html</div>"
+}
+
+priv struct StressJob {
+    idx: u64
+    html: str
+    made: Option<render.MadeFrame> = .None
+}
+
+priv struct Stress {
+    todo: std.sync.Channel<StressJob>
+    done: std.sync.Channel<StressJob>
+}
+
+/// None when it can't be read: the test then stops early and fails on how many it compared.
+priv fn stress_document(env: design.Env, html: str) -> Option<design.Document> { try { .Some(pages.page_drawn(env, html)?) } catch { design.Error { .. } => .None } }
+
+priv fn stress_work(stress: std.sync.Shared<Stress>, fonts: std.sync.Shared<render.MakerFonts>, env: design.Env) needs { text.TextLib } {
+    let maker = render.maker_new()
+    stress.with { queue =>
+        while true {
+            let job = queue.todo.recv() ?? { break }
+            match move std.mem.take(mut job.made) {
+                .Some(before) => {
+                    let made = move before
+                    render.frame_make_again(mut maker, fonts, mut made)
+                    job.made = .Some(move made)
+                }
+                .None => {
+                    if stress_document(env, job.html) is .Some(drawn) { job.made = .Some(render.frame_make_from(mut maker, fonts, drawn)) }
+                }
+            }
+            let _ = queue.done.send(move job)
+        }
+    }
+    render.maker_free(mut maker)
+}
+
+priv fn stress_send(stress: std.sync.Shared<Stress>, move job: StressJob) {
+    let waiting = Option.Some(move job)
+    stress.with { queue => if std.mem.take(mut waiting) is .Some(next) { let _ = queue.todo.send(move next) } }
+}
+
+priv fn stress_next(stress: std.sync.Shared<Stress>) -> Option<StressJob> {
+    stress.with { queue => try { Option.Some(queue.done.recv()?) } catch { std.sync.ChannelClosed => .None } }
+}
+
+/// What a maker laid out otherwise than the main thread, if anything.
+priv fn frames_differ(got: render.Frame, want: render.Frame) -> str {
+    if got.nodes.len() != want.nodes.len() { return "the number of nodes" }
+    if got.laid.glyphs.len() != want.laid.glyphs.len() { return "the number of glyphs" }
+    if got.laid.lines.len() != want.laid.lines.len() { return "the number of lines" }
+    if got.text_pending != want.text_pending { return "whether text waits for a font" }
+
+    for i in 0..got.nodes.len() {
+        let node = got.nodes[i]
+        let other = want.nodes[i]
+        if node.x != other.x || node.y != other.y { return "where a node is" }
+        if node.w != other.w || node.h != other.h || node.box != other.box { return "a node's size" }
+        if node.parent != other.parent || node.end != other.end { return "the tree" }
+    }
+    for i in 0..got.laid.glyphs.len() { if got.laid.glyphs[i] != want.laid.glyphs[i] { return "a glyph" } }
+    for i in 0..got.laid.lines.len() { if got.laid.lines[i] != want.laid.lines[i] { return "a line" } }
+    if got.paint != want.paint { return "the paint order" }
+    ""
+}
+
+test "makers lay out like the main thread, while fonts come and go" {
+    provide { std.sys.Host, text.TextLib, std.tasks.PoolTasks } {
+        let host = Host.open("assets/fonts")?
+        let env = pages.page_env()
+        let c = render.canvas_new(render.painter_new(gfx.Renderer {}, 2.0), 1200.0, 900.0)
+        let away = false
+        let designs: Vec<str> = []
+        for entry in std.sys.Fs.list("tests/bench/designs")? { designs.push(std.sys.Fs.read_text("tests/bench/designs/${entry.name}")?) }
+        designs.push(STRESS_LIST.clone())
+
+        let fonts = render.maker_fonts_new()
+        let stress = std.sync.Shared.new(Stress { todo: std.sync.Channel.unbounded<StressJob>(), done: std.sync.Channel.unbounded<StressJob>() })
+        let laid_out: u64 = 0
+        let compared: u64 = 0
+        let step: u64 = 0
+        scope {
+            let workers = fork { std.tasks.parallel_for(STRESS_MAKERS, { _ => stress_work(stress, fonts, env) }) }
+            for round in 0..STRESS_ROUNDS {
+                let screens = designs.clone()
+                for nth in 0..STRESS_FRESH { screens.push(stress_fresh(round, nth)) }
+                for i in 0..screens.len() { stress_send(stress, StressJob { idx: i, html: screens[i].clone() }) }
+
+                let left = screens.len()
+                while left > 0 {
+                    if step % 6 == 0 {
+                        away = true
+                        text.font_family_gone(mut c.p.text.fonts, "Noto Sans Mono")
+                    }
+                    if step % 6 == 3 {
+                        away = false
+                        text.font_family_arrived(mut c.p.text.fonts, "Noto Sans Mono")
+                    }
+                    stress_poll(mut c.p.text.fonts, host, away)
+                    render.maker_fonts_publish(fonts, c.p.text.fonts)
+                    step += 1
+
+                    let job = stress_next(stress) ?? { break }
+                    let idx = job.idx
+                    let made = std.mem.take(mut job.made) ?? { break }
+                    if render.made_wants_maker(mut c, mut made) {
+                        stress_poll(mut c.p.text.fonts, host, away)
+                        render.maker_fonts_publish(fonts, c.p.text.fonts)
+                        job.made = .Some(move made)
+                        stress_send(stress, move job)
+                        continue
+                    }
+
+                    left -= 1
+                    if render.made_stands(c, made) { laid_out += 1 }
+                    let made_slot = render.put_made(mut c, move made, render.FrameRoot { id: "made-$idx" })
+                    render.layout_one(mut c, made_slot)
+                    let doc = stress_document(env, screens[idx]) ?? { break }
+                    let own_slot = render.put_frame(mut c, doc, render.FrameRoot { id: "own-$idx" })
+                    render.layout_one(mut c, own_slot)
+                    std.test.assert_eq_str("round $round, screen $idx", frames_differ(c.frames[made_slot], c.frames[own_slot]), "")
+                    compared += 1
+                }
+            }
+            stress.with { queue => queue.todo.close() }
+            std.tasks.Task.join_ok(move workers)
+        }
+        dbg((laid_out, step))
+        let total = STRESS_ROUNDS * (designs.len() + STRESS_FRESH)
+        std.test.assert_eq("compared", compared, total)
+        // Fewer would test little.
+        assert laid_out * 4 > total
+
+        std.sync.Shared.release_with(move stress) { move last =>
+            let Stress { todo, done } = move last
+            std.sync.Channel.release(move todo)
+            std.sync.Channel.release(move done)
+        }
+        render.maker_fonts_free(move fonts)
+        text.text_free(mut c.p.text)
+    }
+}

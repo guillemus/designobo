@@ -1,0 +1,25 @@
+put 1 tests/bench/designs/article.html 0 0
+put 2 tests/bench/designs/glass.html 1400 0
+settle
+video start 1280
+video frame 10 20
+pan 30 20
+settle
+video frame 11 21
+video stop
+video start 333
+video frame 1 2
+pan 40 5
+frame
+video tick
+pan 40 5
+frame
+video frame 3 4
+video stop
+size 1000 501 1
+settle
+video start 5000
+video frame 3 5
+memory
+video stop
+memory

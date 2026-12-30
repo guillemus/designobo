@@ -1,0 +1,56 @@
+namespace design
+
+// Lucide icons (https://lucide.dev, ISC) by name, as the lucide script writes them:
+// <i data-lucide="arrow-right"></i>. Each becomes an svg drawn in currentColor, 24 px unless
+// sized; stroke-width and size attributes work as in lucide. icons_data.blood holds them.
+
+/// Turns each element with data-lucide from `node` down into the icon's svg, keeping its
+/// attributes. From node 0 it does the whole tree.
+pub fn expand_icons(mut tree: HtmlTree, node: u64) {
+    if tree.nodes[node].type != .Element { return }
+    let at = tree.nodes[node].first_child
+    while at is .Some(child) {
+        expand_icons(mut tree, child)
+        at = tree.nodes[child].next_sibling
+    }
+    if html_attr(tree.nodes[node], "data-lucide") is .Some(written) {
+        let name = trim_lower(written)
+        if lucide_icon(name) is .Some(inner) { expand_icon(mut tree, node, move name, inner) }
+    }
+}
+
+priv fn expand_icon(mut tree: HtmlTree, node: u64, move name: str, inner: str) {
+    let el = tree.nodes[node]
+    let stroke: view str = html_attr(el, "stroke-width") ?? "2"
+    let size: view str = html_attr(el, "size") ?? "24"
+    let markup = "<svg viewBox=\"0 0 24 24\" width=\"$size\" height=\"$size\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"$stroke\" stroke-linecap=\"round\" stroke-linejoin=\"round\">$inner</svg>"
+    let parsed = try { html_parse_fragment(markup)? } catch { Error { .. } => { return } }
+    let top = parsed.nodes[0].first_child ?? { return }
+    if parsed.nodes[top].next_sibling.is_some() { return }
+
+    for attr in parsed.nodes[top].attrs {
+        if html_attr(tree.nodes[node], attr.key).is_none() { tree.nodes[node].attrs.push(attr.clone()) }
+    }
+    if html_attr(tree.nodes[node], "data-name").is_none() { tree.nodes[node].attrs.push(HtmlAttr { key: "data-name", value: move name }) }
+
+    // The icon's nodes go after the tree's, so each reference moves by as many. Where they are is in
+    // the icon's own markup, not in the source.
+    let shift = tree.nodes.len()
+    tree.nodes[node].data = "svg"
+    tree.nodes[node].namespace = parsed.nodes[top].namespace.clone()
+    tree.nodes[node].svg_inner = parsed.nodes[top].svg_inner.clone()
+    tree.nodes[node].first_child = shifted(parsed.nodes[top].first_child, shift)
+    tree.nodes[node].last_child = shifted(parsed.nodes[top].last_child, shift)
+    let HtmlTree { nodes } = move parsed
+    for part in move nodes {
+        part.parent = if part.parent == .Some(top) { .Some(node) } else { shifted(part.parent, shift) }
+        part.first_child = shifted(part.first_child, shift)
+        part.last_child = shifted(part.last_child, shift)
+        part.prev_sibling = shifted(part.prev_sibling, shift)
+        part.next_sibling = shifted(part.next_sibling, shift)
+        part.at = SourceSpan {}
+        tree.nodes.push(move part)
+    }
+}
+
+priv fn shifted(at: Option<u64>, by: u64) -> Option<u64> { if at is .Some(i) { .Some(i + by) } else { .None } }

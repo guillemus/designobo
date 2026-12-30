@@ -1,0 +1,18 @@
+namespace db
+
+/// The value of `key`, "" when it's unset.
+pub fn pref_get(mut c: Conn, key: str) -> str needs { Sql } fails { Error } {
+    let query = "
+        SELECT coalesce(value, '')
+        FROM prefs
+        WHERE key = ?"
+    let value: Option<str> = try { .Some(c.sql.get<str>(query, [.Text(key)])?) } catch { Error.NoRows => .None, _ => ? }
+    value ?? ""
+}
+
+pub fn pref_set(mut c: Conn, key: str, value: str) needs { Sql } fails { Error } {
+    let query = "
+        INSERT OR REPLACE INTO prefs (key, value)
+        VALUES (?, ?)"
+    c.sql.exec(query, [.Text(key), .Text(value)])?
+}

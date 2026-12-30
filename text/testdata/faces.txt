@@ -1,0 +1,16 @@
+file	assets/fonts/InterVariable.ttf
+first	Inter Variable	0 400 0 1 5 42c80000 44610000
+face	Inter Variable	0 400 0 1 5 42c80000 44610000
+alone	0	0	cbf29ce484222325
+file	assets/fonts/InterVariable-Italic.ttf
+first	Inter Variable	0 400 1 1 5 42c80000 44610000
+face	Inter Variable	0 400 1 1 5 42c80000 44610000
+alone	0	0	cbf29ce484222325
+file	assets/fonts/NotoColorEmoji-COLRv1.ttf
+first	Noto Color Emoji	0 400 0 0 5 0 0
+face	Noto Color Emoji	0 400 0 0 5 0 0
+alone	0	0	cbf29ce484222325
+file	assets/fonts/FunnelDisplay-Variable.ttf
+first	Funnel Display	0 300 0 1 5 43960000 44480000
+face	Funnel Display	0 300 0 1 5 43960000 44480000
+alone	0	0	cbf29ce484222325

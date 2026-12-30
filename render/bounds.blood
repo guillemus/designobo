@@ -1,0 +1,398 @@
+namespace render
+
+// What a laid out frame's nodes cover, and the order they paint in.
+
+/// Finds the painted area of each subtree, used to cull whole subtrees against the viewport, in its
+/// parent's paint space. Also sets each node's paint transform from its ancestors' (lead), and its Warp
+/// when its transform has perspective.
+priv fn compute_bounds(mut f: Frame, idx: u64, lead: Xform, above: Option<u64>) -> Rect {
+    f.nodes[idx].xform = lead
+    f.nodes[idx].warp = .None
+    f.nodes[idx].projection = above
+    if f.nodes[idx].transform_count > 0 {
+        match node_plane(f, idx, lead) {
+            .Affine(plane) => f.nodes[idx].xform = mat3_xform(plane),
+            .Warped(plane) => warp_add(mut f, idx, plane, above, false),
+            .Hidden(plane) => warp_add(mut f, idx, plane, above, true),
+        }
+    }
+
+    let xform = f.nodes[idx].xform
+    let projection = f.nodes[idx].projection
+    let bounds = xform_rect(xform, own_bounds(f, idx))
+    let clip = f.nodes[idx].clip && f.nodes[idx].clip_axis == .Both
+
+    // Area children may paint without touching the stroke.
+    let inner = xform_rect(xform, inset_rect(f.nodes[idx].box, stroke_inset(f.nodes[idx])))
+    let crosses_stroke = false
+    let next = idx + 1
+    while next < f.nodes[idx].end {
+        let at = next
+        next = f.nodes[at].end
+        let child_bounds = compute_bounds(mut f, at, xform, projection)
+        // Fixed nodes join their ancestors' bounds afterwards, past their clips (fixed_bounds).
+        if f.nodes[at].fixed { continue }
+        if !clip { bounds = rect_union(bounds, child_bounds) }
+        if child_bounds.w > 0.0 && child_bounds.h > 0.0 && !rect_inside(child_bounds, inner) { crosses_stroke = true }
+    }
+    if clip { bounds = rect_union(bounds, xform_rect(xform, f.nodes[idx].box)) }
+
+    if f.nodes[idx].effect is .Some(at) {
+        let scale = xform.scale.abs().max(xform.scale_y.abs()).max(1e-6)
+        bounds = rect_grow(bounds, sides_scale(effect_reach(f.effects[at]), scale))
+    }
+    // An outline goes over what the box holds.
+    let over = f.nodes[idx].stroke_align != .Inside
+    f.nodes[idx].late_stroke = f.nodes[idx].stroke_width > 0.0 && ((clip && crosses_stroke) || over)
+
+    if f.nodes[idx].warp is .Some(at) {
+        f.warps[at].flat_bounds = bounds
+        let shown: Option<Rect> = if f.warps[at].hidden { .None } else { warp_rect(f.warps[at].plane, bounds) }
+        bounds = shown ?? Rect {}
+    }
+    f.nodes[idx].bounds = bounds
+    bounds
+}
+
+priv fn warp_add(mut f: Frame, idx: u64, plane: Mat3, above: Option<u64>, hidden: bool) {
+    let projection = plane
+    if above is .Some(at) { projection = mat3_mul(f.warps[at].projection, plane) }
+    let place: Option<u64> = .Some(f.warps.len())
+    f.warps.push(Warp { plane, projection, inverse: mat3_inverse(projection) ?? Mat3 { m: [0.0; 9] }, above, hidden })
+    f.nodes[idx].warp = place
+    f.nodes[idx].projection = place
+}
+
+/// What a node paints itself, without its children, in frame units before its transform.
+priv fn own_bounds(f: Frame, idx: u64) -> Rect {
+    let node = f.nodes[idx]
+    let bounds = node.box
+    if node.stroke_width > 0.0 && node.stroke_align != .Inside {
+        bounds = rect_expand(bounds, if node.stroke_align == .Outside { node.stroke_width } else { node.stroke_width * 0.5 })
+    }
+    if node.outline_width > 0.0 { bounds = rect_expand(bounds, (node.outline_offset + node.outline_width).max(0.0)) }
+    bounds = shadows_bounds(f, node, node.box, bounds)
+
+    let .Some(block) = node.text else { return bounds }
+    if node.kind != .Text { return bounds }
+
+    let info = f.texts[block].info
+    let laid = f.texts[block].laid
+    let stroke_reach = info.stroke_width / 2.0
+    for span in info.spans { stroke_reach = stroke_reach.max(span.stroke_width / 2.0) }
+    let first = laid.line_first.to_u64()
+    for line in f.laid.lines[first..first + laid.line_count.to_u64()] {
+        let line_rect = Rect { x: node.box.x + line.x, y: node.box.y + line.y, w: line.w, h: line.h }
+        line_rect = rect_expand(line_rect, stroke_reach)
+        bounds = rect_union(bounds, line_rect)
+        for shadow in info.shadows {
+            let cast = Rect { x: line_rect.x + shadow.x, y: line_rect.y + shadow.y, w: line_rect.w, h: line_rect.h }
+            bounds = rect_union(bounds, rect_expand(cast, shadow.blur * 1.5))
+        }
+    }
+    rect_union(bounds, inline_boxes_bounds(f, idx))
+}
+
+/// `bounds` with the outer shadows a node casts from `box`.
+priv fn shadows_bounds(f: Frame, node: Node, box: Rect, bounds: Rect) -> Rect {
+    let all = bounds
+    for shadow in f.shadows[node.shadow_first..node.shadow_first + node.shadow_count] {
+        if shadow.inset { continue }
+        let cast = Rect { x: box.x + shadow.x, y: box.y + shadow.y, w: box.w, h: box.h }
+        all = rect_union(all, rect_expand(cast, shadow.spread + shadow.blur * 1.5))
+    }
+    all
+}
+
+/// What a text's inline boxes paint, in the space of its box.
+priv fn inline_boxes_bounds(f: Frame, idx: u64) -> Rect {
+    let node = f.nodes[idx]
+    let bounds = node.box
+    let .Some(block) = node.text else { return bounds }
+    if f.texts[block].info.boxes.len() == 0 { return bounds }
+
+    let laid = f.texts[block].laid
+    let first = laid.decoration_first.to_u64()
+    for part in f.laid.decorations[first..first + laid.decoration_count.to_u64()] {
+        if !part.box { continue }
+
+        let holder = f.nodes[idx + f.texts[block].box_first + part.span.to_u64()]
+        let box = Rect { x: node.box.x + part.x, y: node.box.y + part.y, w: part.w, h: part.h }
+        bounds = rect_union(bounds, rect_expand(box, (holder.outline_offset + holder.outline_width).max(0.0)))
+        bounds = shadows_bounds(f, holder, box, bounds)
+    }
+    bounds
+}
+
+/// Fixed nodes paint past the clips between them and their containing block: their bounds join those of
+/// every node up to it, and past it up to the first clip.
+priv fn fixed_bounds(mut f: Frame) {
+    for idx in 1..f.nodes.len() {
+        if !f.nodes[idx].fixed { continue }
+
+        let reach = f.nodes[idx].bounds
+        let anchor = f.nodes[idx].anchor
+        let at = f.nodes[idx].parent
+        while true {
+            if at <= anchor && f.nodes[at].clip { break }
+
+            if f.nodes[at].warp is .Some(warp) {
+                f.warps[warp].flat_bounds = rect_join(f.warps[warp].flat_bounds, reach)
+                let shown = warp_rect(f.warps[warp].plane, reach)
+                if shown.is_none() || f.warps[warp].hidden { break }
+                reach = shown ?? reach
+            }
+            f.nodes[at].bounds = rect_join(f.nodes[at].bounds, reach)
+            if at == 0 { break }
+            at = f.nodes[at].parent
+        }
+    }
+}
+
+/// Works out Frame.paint, the CSS paint order: a stacking context paints its box, its negative z-index
+/// members, its in-flow children, its positioned ones with z-index auto or 0, then its positive z-index
+/// members, z ascending and in document order within each. Members are the z-index descendants reached
+/// through boxes that are no stacking context, so they leave their parent's subtree; positioned ones
+/// likewise leave boxes that are not positioned. Positioned are nodes with a CSS position, boxes holding
+/// absolute ones, which get_html writes as position: relative, and transformed, translucent or filtered
+/// nodes, which CSS paints as positioned ones. A node's paint_span counts the positions its own painting
+/// takes: itself, the descendants painted with it and, for a stacking context, its members.
+priv fn paint_order(mut f: Frame) {
+    f.paint.clear()
+    f.paint_pos.clear()
+
+    let reorder = for node in f.nodes {
+        let moved = node.transform_count > 0 || node.opacity < 0.999 || node.effect.is_some()
+        let stacked = node.isolate || node.perspective > 0.0
+        if node.z.is_some() || node.absolute || node.positioned || moved || stacked { break true }
+    } else { false }
+    if !reorder {
+        for idx in 0..f.nodes.len() {
+            if flow_overlaps(f, idx) {
+                reorder = true
+                break
+            }
+        }
+    }
+    if !reorder { return }
+
+    for _ in 0..f.nodes.len() {
+        f.paint.push(0)
+        f.paint_pos.push(0)
+    }
+    let _ = paint_place(mut f, 0, 0)
+    for at in 0..f.paint.len() { if f.paint[at] != at { return } }
+
+    f.paint.clear()
+    f.paint_pos.clear()
+}
+
+priv fn stacking_context(f: Frame, idx: u64) -> bool {
+    let node = f.nodes[idx]
+    idx == 0
+        || node.z.is_some()
+        || node.isolate
+        || node.fixed
+        || node.sticky
+        || node.opacity < 0.999
+        || node.transform_count > 0
+        || node.perspective > 0.0
+        || filtered(f, node)
+}
+
+priv fn filtered(f: Frame, node: Node) -> bool {
+    let .Some(at) = node.effect else { return false }
+    effect_layered(f.effects[at], true) || f.effects[at].backdrop.len() > 0
+}
+
+@inline
+priv fn z_member(node: Node) -> bool { (node.z ?? 0) != 0 }
+
+priv fn stacking_members(f: Frame, idx: u64, mut members: Vec<u64>) {
+    let next = idx + 1
+    while next < f.nodes[idx].end {
+        let at = next
+        next = f.nodes[at].end
+        if z_member(f.nodes[at]) {
+            members.push(at)
+        } else if !stacking_context(f, at) {
+            stacking_members(f, at, mut members)
+        }
+    }
+}
+
+/// Whether what a block container holds reaches over a later block, so painting each block whole would
+/// put its text under the next one's background.
+priv fn flow_overlaps(f: Frame, idx: u64) -> bool {
+    let node = f.nodes[idx]
+    if !node.flow { return false }
+
+    let reach = -std.f32.MAX
+    let next = idx + 1
+    while next < node.end {
+        let child = f.nodes[next]
+        next = child.end
+        if child.marker != .None || !in_flow(node, child) { continue }
+        if child.bounds.y < reach - 0.01 { return true }
+        reach = reach.max(child.bounds.y + child.bounds.h)
+    }
+    false
+}
+
+/// Whether a block's background paints with its container's other blocks, before the text of any of them.
+/// What clips, a table or a picture paints whole, with the text.
+priv fn flow_box(node: Node) -> bool {
+    if node.marker != .None { return false }
+    node.kind == .Rect || (node.kind == .Box && !node.clip && node.layout != .Table)
+}
+
+/// Whether a block that clips holds no text, so it paints whole with its container's other blocks.
+priv fn flow_clip(f: Frame, idx: u64) -> bool {
+    let node = f.nodes[idx]
+    if node.kind != .Box || !node.clip || node.layout == .Table || node.marker != .None { return false }
+    for inner in f.nodes[idx + 1..node.end] { if inner.kind == .Text { return false } }
+    true
+}
+
+/// Whether a child of a box paints apart from its siblings in the flow.
+@inline
+priv fn painted_apart(f: Frame, idx: u64) -> bool { z_member(f.nodes[idx]) || paint_positioned(f, idx) }
+
+/// Places the blocks of a block container, without their text, and returns how many positions that
+/// takes.
+priv fn paint_flow_boxes(mut f: Frame, idx: u64, position: u64) -> u64 {
+    let at = position
+    let next = idx + 1
+    while next < f.nodes[idx].end {
+        let child = next
+        next = f.nodes[child].end
+        if painted_apart(f, child) { continue }
+        if flow_clip(f, child) {
+            at += paint_place(mut f, child, at)
+            continue
+        }
+        if !flow_box(f.nodes[child]) { continue }
+
+        f.paint[at] = child
+        f.paint_pos[child] = at
+        f.nodes[child].paint_span = 1
+        at += 1
+        if f.nodes[child].flow { at += paint_flow_boxes(mut f, child, at) }
+    }
+    at - position
+}
+
+/// Places what paint_flow_boxes left out: the text, and what paints whole.
+priv fn paint_flow_content(mut f: Frame, idx: u64, position: u64) -> u64 {
+    let at = position
+    let next = idx + 1
+    while next < f.nodes[idx].end {
+        let child = next
+        next = f.nodes[child].end
+        if painted_apart(f, child) || flow_clip(f, child) { continue }
+
+        if !flow_box(f.nodes[child]) {
+            at += paint_place(mut f, child, at)
+        } else if f.nodes[child].flow {
+            at += paint_flow_content(mut f, child, at)
+        } else {
+            at += paint_children(mut f, child, at)
+        }
+    }
+    at - position
+}
+
+/// Places a box's children in the flow.
+priv fn paint_children(mut f: Frame, idx: u64, position: u64) -> u64 {
+    let at = position
+    let next = idx + 1
+    while next < f.nodes[idx].end {
+        let child = next
+        next = f.nodes[child].end
+        if !painted_apart(f, child) { at += paint_place(mut f, child, at) }
+    }
+    at - position
+}
+
+/// Puts the node at `idx` and what paints with it in paint order from `position`, and returns how many
+/// positions that takes.
+priv fn paint_place(mut f: Frame, idx: u64, position: u64) -> u64 {
+    f.paint[position] = idx
+    f.paint_pos[idx] = position
+    let at = position + 1
+
+    let members: Vec<u64> = []
+    if stacking_context(f, idx) {
+        stacking_members(f, idx, mut members)
+        // In document order among those with the same z.
+        for i in 1..members.len() {
+            let k = i
+            while k > 0 && (f.nodes[members[k - 1]].z ?? 0) > (f.nodes[members[k]].z ?? 0) {
+                members.swap(k - 1, k)
+                k -= 1
+            }
+        }
+    }
+
+    for member in members { if (f.nodes[member].z ?? 0) < 0 { at += paint_place(mut f, member, at) } }
+    if flow_overlaps(f, idx) {
+        at += paint_flow_boxes(mut f, idx, at)
+        at += paint_flow_content(mut f, idx, at)
+    } else {
+        at += paint_children(mut f, idx, at)
+    }
+    if stacking_context(f, idx) || paint_positioned(f, idx) { at += paint_lifted(mut f, idx, at) }
+    for member in members { if (f.nodes[member].z ?? 0) > 0 { at += paint_place(mut f, member, at) } }
+
+    f.nodes[idx].paint_span = at - position
+    at - position
+}
+
+/// Places the positioned descendants of `idx` that no box between paints, in document order.
+priv fn paint_lifted(mut f: Frame, idx: u64, position: u64) -> u64 {
+    let at = position
+    let next = idx + 1
+    while next < f.nodes[idx].end {
+        let child = next
+        next = f.nodes[child].end
+        if z_member(f.nodes[child]) { continue }
+        if paint_positioned(f, child) {
+            at += paint_place(mut f, child, at)
+        } else if !stacking_context(f, child) {
+            at += paint_lifted(mut f, child, at)
+        }
+    }
+    at - position
+}
+
+priv fn paint_positioned(f: Frame, idx: u64) -> bool {
+    let node = f.nodes[idx]
+    if node.marker != .None { return false }
+
+    // Stacking contexts that are not positioned paint as if they were, with z-index 0.
+    let moved = node.transform_count > 0 || node.opacity < 0.999
+    let stacked = node.isolate || node.perspective > 0.0
+    if stacked || node.absolute || node.positioned || node.z.is_some() || moved || filtered(f, node) { return true }
+
+    let next = idx + 1
+    while next < node.end {
+        let child = f.nodes[next]
+        next = child.end
+        if child.absolute && !child.fixed && child.marker == .None { return true }
+    }
+    false
+}
+
+/// The node painted at `position` of the frame's paint order.
+@inline
+pub fn paint_node(f: Frame, position: u64) -> u64 { if f.paint.len() == f.nodes.len() { f.paint[position] } else { position } }
+
+/// How many positions a node's own painting takes.
+@inline
+pub fn paint_span(f: Frame, idx: u64) -> u64 {
+    if f.paint.len() == f.nodes.len() { f.nodes[idx].paint_span } else { f.nodes[idx].end - idx }
+}
+
+/// The paint position of a node.
+@inline
+pub fn paint_index(f: Frame, idx: u64) -> u64 { if f.paint_pos.len() == f.nodes.len() { f.paint_pos[idx] } else { idx } }

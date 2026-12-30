@@ -1,0 +1,13 @@
+namespace design
+
+/// The same icon takes the theme's light colours on one screen and its dark ones on the next.
+test "an svg takes the colours of its frame's mode, whichever was read before" {
+    let lib = new_lib()
+    let vars: Map<str, ThemeVar> = Map.new()
+    vars.insert("ink", ThemeVar { light: "#111111", dark: "#eeeeee" })
+    lib.env.theme = .Some(Theme { name: "acme", vars: move vars })
+    for dark in [false, true, false] {
+        let doc = load_source(lib.env, lib.frames, r#"<div id="7-0" data-name="A"><svg id="7-1" width="9" height="9"><path d="M1 1h9" stroke="var(--ink)"/></svg></div>"#, 40, .Some(dark))?.doc
+        expect_has(as_svg(doc.root.children[0])?.markup, if dark { "#eeeeee" } else { "#111111" })
+    }
+}

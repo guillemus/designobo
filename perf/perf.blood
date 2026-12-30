@@ -1,0 +1,361 @@
+namespace perf
+
+// What the app costs, for its developers: a panel over the canvas (⌃F), a recorder of perf traces (⌃⌘R, in dev builds;
+// tools/PROFILING.md), and the file of every frame's times that tools/ and tests/bench read (--trace, in dev builds).
+// With both off, only the panel's times are kept.
+//
+// The window's loop marks where each part of a turn starts:
+//
+//     let began = gfx.real_ms()                                   // the loop woke
+//     perf.turn_begin(mut d.perf, mut d.a, sh.events, began)      // with the pointer known, before any key is taken
+//     perf.ticks_begin(mut d.perf)
+//     perf.tick(mut d.perf, mut d.a, recorder, stage.target, stage.size)      // last of the ticks
+//     // the canvas is drawn
+//     perf.drawn(mut d.perf, mut d.a, recorder, stage.target, stage.surface.frame)
+//     // canvas_end, then between these two what comes after the drawing, such as core.load_frames
+//     perf.after_begin(mut d.perf, d.a)
+//     perf.after_end(mut d.perf)
+//     // the window is shown
+//     perf.turn_end(mut d.perf, mut d.a, stage.moving)
+
+pub const HISTORY: u64 = 120
+priv const REFRESH_S: f64 = 0.25
+/// Frames further apart than this aren't one anim.
+priv const GAP_MS: f64 = 100.0
+priv const WINDOW_MS: f64 = 1000.0
+priv const MIN_FPS_FRAMES: u64 = 3
+priv const BUDGET_120_FPS_MS: f32 = 8.33
+priv const BUDGET_60_FPS_MS: f32 = 16.7
+priv const GRAPH_MAX_MS: f32 = 33.4
+priv const PANEL_W: f32 = 248.0
+priv const GRAPH_H: f32 = 44.0
+
+/// A frame, in milliseconds.
+@derive(Copy)
+pub struct Sample {
+    pub at: f64
+    /// The main thread's work, without its waits on the GPU.
+    pub cpu: f32
+}
+
+/// The turn that's going on, in milliseconds of `gfx.real_ms` and nanoseconds of thread CPU time.
+priv struct Turn {
+    /// The turn is a frame: one that found nothing to do isn't.
+    on: bool = false
+    began: f64 = 0.0
+    ticks_at: f64 = 0.0
+    ticks_cpu_ns: u64 = 0
+    after_at: f64 = 0.0
+    after_ms: f64 = 0.0
+    after_cpu_ns: u64 = 0
+    after_cpu_spent: u64 = 0
+    /// The user was doing something or the camera moved, so a late frame shows.
+    active: bool = false
+    /// The loop would have slept after the last frame.
+    settled: bool = false
+}
+
+pub struct State {
+    pub visible: bool = false
+    /// The last frames, oldest first.
+    samples: Vec<Sample> = []
+    shown_at: f64 = 0.0
+    /// Incremented each time `lines` refreshes, so `UiStamp` knows when to redraw the overlay.
+    shown: u64 = 0
+    lines: Lines = Lines {}
+    turn: Turn = Turn {}
+    designs: DesignsSize = DesignsSize {}
+    rec: Rec = Rec {}
+    trace: Trace = Trace {}
+}
+
+/// Changes whenever `draw_over` would draw something else: visibility, a refreshed panel, or the recorder's pill.
+pub fn stamp(s: State) -> u64 {
+    let rec: u64 = match s.rec.state {
+        .Off => 0
+        .On => 1
+        .Saving => 2
+    }
+    let shown: u64 = if s.visible { s.shown + 1 } else { 0 }
+    (shown << 2) | rec
+}
+
+/// What the panel says.
+@derive(Eq, Show)
+pub struct Lines {
+    pub fps: str = "idle"
+    pub cpu: str = "cpu —"
+    pub ram: str = ""
+    pub scene: str = ""
+}
+
+/// Once the prefs can be read. Opens the trace's file too.
+pub fn load(mut s: State, mut a: core.App) needs { core.Host, prof.Prof } {
+    s.visible = (db.pref_get(mut a.db, "perf") ?? "") != ""
+    trace_init(mut s.trace, mut a)
+}
+
+/// The recorder's key, which works everywhere: ask before any screen's.
+pub fn dev_key(mut s: State, a: core.App, pressed: core.Shortcut) -> bool {
+    if !a.config.dev || pressed != core.shortcut_of(core.CMD_CTRL, .R) { return false }
+    s.rec.asked = true
+    true
+}
+
+/// Shows and hides the panel. Not while a text is edited, or something is open over the screen.
+pub fn key(mut s: State, mut a: core.App, pressed: core.Shortcut) -> bool needs { core.Host } {
+    if core.shortcut_command(a, pressed) != .Performance { return false }
+    s.visible = !s.visible
+    s.shown_at = 0.0
+    try { db.pref_set(mut a.db, "perf", if s.visible { "1" } else { "" })? } catch { e => core.toast_failed(mut a, e, "Can't save the perf overlay") }
+    true
+}
+
+/// A turn that will draw a frame started when it `began`. `events` are the window's.
+pub fn turn_begin(mut s: State, mut a: core.App, events: [shell.Event], began: f64) needs { prof.Prof } {
+    s.turn = Turn { on: true, began, settled: s.turn.settled }
+    s.turn.active = events.any({ event => event_is_input(event) })
+    s.turn.ticks_at = s.turn.began
+    s.turn.ticks_cpu_ns = prof.thread_cpu_ns()
+    notes_on(mut a, (a.config.dev || a.config.trace != "") && prof.on())
+    rec_inputs(mut s.rec, a, events, s.turn.began)
+}
+
+priv fn event_is_input(event: shell.Event) -> bool {
+    match event {
+        .Leave | .Focus { on: _ } | .Menu { command: _ } | .Help { index: _ } | .DragEnded { x: _, y: _, result: _ } | .PanelClosed { paths: _ } | .OpenUrl { url: _ } | .OpenFile { path: _ } | .Quit | .Close | .Reopen => false
+        _ => true
+    }
+}
+
+pub fn ticks_begin(mut s: State) needs { prof.Prof } {
+    s.turn.ticks_at = gfx.real_ms()
+    s.turn.ticks_cpu_ns = prof.thread_cpu_ns()
+}
+
+/// What's shown next, and the recorder's own turn. Call it before the drawing.
+pub fn tick(mut s: State, mut a: core.App, r: Recorder, target: u32, size: [u64; 2]) needs { core.Host, Native, prof.Prof, shell.Native, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if a.config.dev { rec_step(mut s, mut a, r, target, size) }
+    if !s.visible { return }
+    if s.shown_at == 0.0 || a.clock.time - s.shown_at >= REFRESH_S {
+        s.lines = Lines { ram: ram_line(prof.footprint(), designs_bytes(mut s.designs, a.designs)), scene: scene_line(a.c), ..times_lines(s.samples, gfx.real_ms()) }
+        s.shown_at = a.clock.time
+        s.shown += 1
+    }
+    // Scripted runs refresh it only on frames they make, so idle settles.
+    if a.config.steps == "" && a.config.control == "" { core.wake_in(mut a, REFRESH_S) }
+}
+
+/// What the canvas holds now; `version` changes when something was drawn.
+pub fn drawn(mut s: State, mut a: core.App, r: Recorder, target: u32, version: u64) needs { gfx.Metal, prof.Prof } {
+    if a.config.dev { rec_video(mut s.rec, mut a, r, target, version) }
+}
+
+pub fn after_begin(mut s: State, a: core.App) needs { prof.Prof } {
+    trace_probe(mut s.trace, a)
+    s.turn.after_at = gfx.real_ms()
+    s.turn.after_cpu_ns = prof.thread_cpu_ns()
+}
+
+pub fn after_end(mut s: State) needs { prof.Prof } {
+    s.turn.after_ms = gfx.real_ms() - s.turn.after_at
+    s.turn.after_cpu_spent = prof.thread_cpu_ns().saturating_sub(s.turn.after_cpu_ns)
+}
+
+/// The frame is on the window. `moving`: another follows it at once.
+pub fn turn_end(mut s: State, mut a: core.App, moving: bool) needs { prof.Prof, std.sys.Clock, std.sys.Fs } {
+    if !s.turn.on { return }
+    s.turn.on = false
+    if a.c.moving || a.c.p.zooming || a.glide.active { s.turn.active = true }
+    let cpu_ns = prof.thread_cpu_ns().saturating_sub(s.turn.ticks_cpu_ns).saturating_sub(s.turn.after_cpu_spent)
+    let frame = Frame {
+        began: s.turn.began
+        step_ms: s.turn.ticks_at - s.turn.began
+        work_ms: gfx.real_ms() - s.turn.ticks_at - s.turn.after_ms
+        wait_ms: gfx.frame_timing(a.c.p.gpu).waited_ms
+        after_ms: s.turn.after_ms
+        active: s.turn.active
+        settled: s.turn.settled
+    }
+    if s.samples.len() >= HISTORY { let _ = s.samples.remove(0) ?? Sample { at: 0.0, cpu: 0.0 } }
+    // Thread CPU time excludes sleeps in CAMetalLayer nextDrawable and GPU fences across both renderers.
+    s.samples.push(Sample { at: gfx.real_ms(), cpu: (cpu_ns.to_f64() / 1e6).to_f32() })
+    let notes = notes_take(mut a)
+    for note in notes { prof.zone_add(if note.unit { "${note.name} unit" } else { note.name }, note.start, note.end) }
+    if a.config.dev { rec_frame(mut s.rec, a, frame) }
+    trace_frame(mut s.trace, a, frame, notes)
+    s.turn.settled = !moving
+}
+
+/// A turn of the loop with nothing new and nothing to show.
+pub fn turn_idle(mut s: State) needs { prof.Prof, std.sys.Clock, std.sys.Fs } {
+    trace_idle(mut s.trace)
+}
+
+/// A frame's times, in milliseconds.
+@derive(Copy)
+priv struct Frame {
+    began: f64
+    /// Taking what other threads did and reading the input.
+    step_ms: f64
+    /// From there to the window being shown, but for `after_ms`.
+    work_ms: f64
+    /// Of it, waiting on the GPU.
+    wait_ms: f64
+    /// Loading more frames, once this one was drawn.
+    after_ms: f64
+    active: bool
+    settled: bool
+}
+
+// What the lines say.
+
+pub fn megabytes(bytes: u64) -> f64 { bytes.to_f64() / 1048576.0 }
+
+priv fn fixed(x: f64, decimals: u64) -> str { std.text.fmt_f64_fixed_ties_even(x, decimals) }
+
+pub fn thousands(count: u64) -> str {
+    if count >= 10_000 { return "${fixed(count.to_f64() / 1000.0, 0)}k" }
+    if count >= 1000 { return "${fixed(count.to_f64() / 1000.0, 1)}k" }
+    "$count"
+}
+
+/// The frame rate while something moved, and the main thread's work, over the last second.
+pub fn times_lines(samples: [Sample], now_ms: f64) -> Lines {
+    let frames: u64 = 0
+    let moving_ms: f64 = 0.0
+    let sum: f32 = 0.0
+    let longest: f32 = 0.0
+    let recent: u64 = 0
+    for i in 1..std.num.max(samples.len(), 1) {
+        let sample = samples[i]
+        if now_ms - sample.at > WINDOW_MS { continue }
+        sum += sample.cpu
+        longest = longest.max(sample.cpu)
+        recent += 1
+        let gap = sample.at - samples[i - 1].at
+        if gap <= GAP_MS {
+            frames += 1
+            moving_ms += gap
+        }
+    }
+    let lines = Lines {}
+    if frames >= MIN_FPS_FRAMES { lines.fps = fixed(frames.to_f64() * 1000.0 / moving_ms, 0) }
+    if recent > 0 { lines.cpu = "cpu ${fixed((sum / recent.to_f32()).to_f64(), 1)} ms · max ${fixed(longest.to_f64(), 1)}" }
+    lines
+}
+
+priv fn ram_line(footprint: u64, designs: u64) -> str { "RAM ${fixed(megabytes(footprint), 0)} MB · designs ${fixed(megabytes(designs), 0)} MB" }
+
+priv fn scene_line(c: render.Canvas) -> str {
+    let stats = c.p.stats
+    "${c.frames.len()} frames · ${thousands(stats.nodes_visited)} nodes · ${thousands(stats.instances)} inst · ${stats.draw_calls} draws"
+}
+
+// The memory of the designs. They're counted once for each change, rather than kept in one arena that knows its size.
+
+priv struct DesignsSize {
+    mark: u64 = 0
+    bytes: u64 = 0
+}
+
+/// Roughly what the project's designs take: their HTML and their trees, without what styles hold besides.
+priv fn designs_bytes(mut size: DesignsSize, designs: library.Designs) -> u64 {
+    let mark = (designs.project.to_u64() << 32) + designs.frames.len() + 1
+    for frame in designs.frames {
+        let doc_len: u64 = if frame.doc_view() is .Some(doc) { doc.source.len() } else { 0 }
+        mark = mark * 31 % 4294967291 + frame.rev.to_u64() % 1048576 + (if frame.loaded { 1u64 } else { 0 }) + doc_len
+    }
+    if mark == size.mark { return size.bytes }
+    let bytes: u64 = 0
+    for frame in designs.frames {
+        bytes += std.mem.size_of<library.Design>() + frame.stored.html.len() + frame.doc_box.cap() * std.mem.size_of<design.Document>()
+        if frame.doc_view() is .Some(doc) {
+            bytes += doc.source.len() + nodes_bytes(doc.root)
+        }
+    }
+    size.mark = mark
+    size.bytes = bytes
+    bytes
+}
+
+priv fn nodes_bytes(node: design.Node) -> u64 {
+    let bytes = node.children.cap() * std.mem.size_of<design.Node>()
+    for child in node.children { bytes += nodes_bytes(child) }
+    bytes
+}
+
+/// What holds the app's memory, for the recorder and the script step `memory`.
+pub fn memory_lines(a: core.App, target: u32) -> Vec<render.MemLine> needs { prof.Prof } {
+    let lines = render.memory_report(a.c, target, prof.gpu_allocated())
+    let size = DesignsSize {}
+    lines.push(render.MemLine { area: "app", name: "designs", bytes: designs_bytes(mut size, a.designs), count: a.designs.frames.len() })
+    lines.push(render.MemLine { area: "process", name: "footprint", bytes: prof.footprint(), count: 0 })
+    lines
+}
+
+// Drawing.
+
+/// The panel and the recorder's pill. Draw them after everything else, straight inside `kit.root`.
+pub fn draw_over<M: std.Clone + std.Storable>(s: State, a: core.App, mut v: ui.View<M>) {
+    if s.visible { panel(s, a, mut v) }
+    if a.config.dev { rec_pill(s.rec, mut v) }
+}
+
+/// The panels' fill, see-through. `kit.ink` is right over the app's surfaces; this lies over the canvas and white designs
+/// too, where this HUD at 252 matches one at 235 in sRGB: `ui` blends in linear light.
+priv fn hud() -> ui.Color { ui.Color.srgb(theme.HUD.r, theme.HUD.g, theme.HUD.b, 0.987) }
+
+priv fn panel<M: std.Clone + std.Storable>(s: State, a: core.App, mut v: ui.View<M>) {
+    let area = if a.screen == .Editor { core.canvas_rect(a) } else { render.Rect { x: 0.0, y: 0.0, w: a.window.w, h: a.window.h } }
+    let place = v.style(ui.Style { overlay: true, blocks_input: false })
+    let style = v.style(ui.Style {
+        overlay: true
+        blocks_input: false
+        bg: .Some(hud())
+        border: .Some(kit.ink(theme.LINE))
+        border_w: 1.0
+        radius: 8.0
+        shadow_dy: 6.0
+        shadow_blur: 18.0
+        shadow_alpha: 0.35
+    })
+    let at = ui.Insets { left: (area.x + area.w - 12.0 - PANEL_W).max(0.0), top: area.y + 64.0 }
+    v.col("perf", ui.Box { w: .Fill, h: .Fill, pad: at, style: place }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed { pt: PANEL_W }, h: .Hug, gap: 4.0, pad: ui.Insets.xy(12.0, 10.0), style }) { mut v =>
+            v.row("times", ui.Box { h: .Hug, gap: 5.0, align: .End }) { mut v =>
+                kit.label(mut v, s.lines.fps, kit.Text { variant: .Title, weight: .Semibold, size: 22.0 })
+                if s.lines.fps != "idle" { kit.label(mut v, "fps", kit.Text { variant: .Label, tone: .Muted }) }
+                v.row("space", ui.Box { h: .Hug }) { mut _ => }
+                kit.label(mut v, s.lines.cpu, kit.Text { variant: .Label, tone: .Secondary })
+            }
+            graph(s.samples, mut v)
+            kit.label(mut v, s.lines.ram, kit.Text { variant: .Label, tone: .Secondary })
+            kit.label(mut v, s.lines.scene, kit.Text { variant: .Label, tone: .Muted })
+        }
+    }
+}
+
+/// A bar for each frame, the last at the right, over lines at a 120 Hz and a 60 Hz display's budgets.
+priv fn graph<M: std.Clone + std.Storable>(samples: [Sample], mut v: ui.View<M>) {
+    let w = PANEL_W - 24.0
+    let back = v.style(ui.Style { bg: .Some(kit.ink_over(theme.HUD, look.shade(theme.WHITE, 8))), radius: 4.0 })
+    v.stack("graph", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: GRAPH_H }, style: back }) { mut v =>
+        v.canvas("bars", ui.Size { w, h: GRAPH_H }) { mut c, _ =>
+            let scale = GRAPH_H / GRAPH_MAX_MS
+            for budget in [BUDGET_120_FPS_MS, BUDGET_60_FPS_MS] {
+                let y = GRAPH_H - budget * scale
+                c.line(ui.canvas.Pt { x: 0.0, y }, ui.canvas.Pt { x: w, y }, ui.canvas.StrokeStyle { width: 1.0, ink: kit.ink_over(theme.HUD, look.shade(theme.WHITE, 34)) })
+            }
+            let bar_w = w / HISTORY.to_f32()
+            for i in 0..samples.len() {
+                let cpu = samples[i].cpu
+                let h = (cpu * scale).max(1.0).min(GRAPH_H)
+                let color = if cpu <= BUDGET_120_FPS_MS { theme.SUCCESS } else if cpu <= BUDGET_60_FPS_MS { theme.WARNING } else { theme.DANGER }
+                let width = (bar_w - 0.5).max(0.5)
+                let x = w - (samples.len() - i).to_f32() * bar_w + width / 2.0
+                c.line(ui.canvas.Pt { x, y: GRAPH_H }, ui.canvas.Pt { x, y: GRAPH_H - h }, ui.canvas.StrokeStyle { width, ink: kit.ink(color) })
+            }
+        }
+    }
+}

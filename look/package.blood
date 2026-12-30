@@ -1,0 +1,11 @@
+/// How the app's own interface looks: its icons, surfaces and text styles.
+Package {
+    name: "look"
+    caps: []
+    test_caps: [.Fs]
+    deps: [
+        Dep { name: "design", source: .Path { path: "../design" } },
+        Dep { name: "text", source: .Path { path: "../text" }, allow_ffi: true },
+        Dep { name: "theme", source: .Path { path: "../theme" } },
+    ]
+}

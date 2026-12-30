@@ -1,0 +1,37 @@
+namespace kit
+
+/// A box whose content the app draws itself, as last laid out.
+struct Hosted {
+    name: str
+    rect: ui.Rect
+}
+
+/// A box that shows `image`, stretched to its size: a texture the app draws with its own renderer. `name` is its
+/// key too, and is unique in the window: `State.host_rect` goes by it. Shows nothing with `ImageId.none()`.
+pub fn host<Msg: std.Clone>(mut v: ui.View<Msg>, name: str, b: ui.Box, image: ui.ImageId) {
+    v.stack(name, b) { mut v =>
+        if !image.is_none() {
+            v.spacer("image", .Fill, .Fill)
+            v.decl.images.push(ui.engine.ImageAt { node: (v.decl.id.len() - 1).to_u32(), image })
+        }
+        note(mut v, HOST_MARK, name)
+    }
+}
+
+/// Where the box `name` is in the window, as last laid out: what to draw its texture for. The window draws once
+/// more when it changes.
+pub fn State.host_rect(s: State, name: str) -> Option<ui.Rect> {
+    for h in s.hosts { if h.name == name { return .Some(h.rect) } }
+    .None
+}
+
+fn State.read_hosts<Msg>(mut s: State, w: ui.Scene<Msg>) {
+    let hosts: Vec<Hosted> = []
+    for m in marked(w, HOST_MARK) {
+        let d = w.slab.v.decl
+        let rect = w.rect_of(d.id[d.parent[m.node].to_u64()]) ?? continue
+        if s.host_rect(m.text) != .Some(rect) { s.dirty = true }
+        hosts.push(Hosted { name: m.text.clone(), rect })
+    }
+    s.hosts = move hosts
+}

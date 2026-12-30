@@ -1,0 +1,29 @@
+/// Images: decoding them on worker threads, the policy of their cache, and drawing SVGs with resvg.
+Package {
+    name: "media"
+    caps: []
+    test_caps: [.Fs, .Scheduler]
+    deps: [Dep { name: "mac", source: .Path { path: "../mac" }, allow_ffi: true }]
+    ffi: Ffi {
+        symbols: [
+            "dz_media_*", "resvg_ffi_*",
+            "CFRelease", "CFDataCreate", "CGImageSourceCreateWithData", "CGImageSourceCopyPropertiesAtIndex",
+            "CFDictionaryGetValue", "CFNumberGetValue", "CFNumberCreate", "CFDictionaryCreate",
+            "CGImageSourceCreateThumbnailAtIndex", "CGImageSourceCreateImageAtIndex",
+            "CGImageGetWidth", "CGImageGetHeight", "CGColorSpaceCreateWithName", "CGColorSpaceRelease",
+            "CGBitmapContextCreate", "CGContextDrawImage", "CGContextRelease", "vImageScale_ARGB8888",
+            "vImageScale_ARGB8888",
+            "kCGImagePropertyPixelWidth", "kCGImagePropertyPixelHeight", "kCGImagePropertyOrientation",
+            "kCGImagePropertyDPIWidth", "kCGImageSourceCreateThumbnailFromImageAlways",
+            "kCGImageSourceThumbnailMaxPixelSize", "kCGImageSourceCreateThumbnailWithTransform",
+            "kCGColorSpaceSRGB", "kCFBooleanTrue", "kCFTypeDictionaryKeyCallBacks",
+            "kCFTypeDictionaryValueCallBacks",
+        ]
+        // native/lib holds a copy of libs/dui's library: tools/blood-native.nu puts it there.
+        macos: Link {
+            lib_dirs: ["native/lib"]
+            libs: ["dui_darwin_arm64"]
+            frameworks: ["Accelerate", "CoreFoundation", "CoreGraphics", "ImageIO"]
+        }
+    }
+}

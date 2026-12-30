@@ -1,0 +1,25 @@
+namespace shell
+
+/// A font loaded from its bytes.
+@derive(Copy, Eq)
+pub struct FontId { index: u32 }
+
+/// Keeps a font's bytes for `font_face`. None if they aren't a font.
+pub fn font_load(bytes: [u8]) -> Option<FontId> needs { Native } {
+    let index = Native.font_load(bytes)
+    if index == 0 { .None } else { .Some(FontId { index }) }
+}
+
+/// The fonts that draw what the faces set from now on lack, in order, before macOS's own, at the
+/// face's weight if they have it.
+pub fn font_fallbacks(fonts: [FontId]) needs { Native } {
+    let list: Vec<u32> = []
+    for font in fonts { list.push(font.index) }
+    Native.font_fallbacks(list)
+}
+
+/// Makes a face of ui (`ui.Font.face`, 16 to 255) this font at this weight, such as 650; 0 for the
+/// weight of a font that has just one.
+pub fn Shell.font_face(mut s: Shell, face: u8, font: FontId, weight: f32) -> bool needs { ui.WindowHost } {
+    s.window.font(face, "dz-face ${font.index} $weight", 0)
+}

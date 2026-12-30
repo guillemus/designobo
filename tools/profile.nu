@@ -1,5 +1,5 @@
 #!/usr/bin/env nu
-use lib.nu [repo stamp alive detach collections]
+use lib.nu [repo stamp alive detach]
 
 const usage = "tools/profile.nu build                     optimized build with frame pointers and symbols
 tools/profile.nu run STEP...               per-step report: frame times, CPU, footprint and a screenshot per group of steps
@@ -16,18 +16,11 @@ tools/profile.nu smooth-fixture [DB]       build the gate's fixture databases fr
 
 STEP xN repeats the step before it N times in all: wheel:900,500|2|3 x60"
 
-const llvm = "/opt/homebrew/opt/llvm@21/bin"
-
 def root [] { $env.PROFILE_ROOT? | default $"($env.HOME)/Library/Caches/designobo/profile" }
 
 def hidden [] { ($env.PROFILE_HIDDEN? | default "") != "" }
 
 def optimization [] { $env.PROFILE_OPT? | default speed }
-
-def linker-flags [] {
-    let sdl_flags = "-extra-linker-flags:-L/opt/homebrew/opt/sdl3/lib -Wl,-rpath,/opt/homebrew/opt/sdl3/lib"
-    $env.LINK? | default $sdl_flags
-}
 
 def --wrapped py [...args: string] { ^python3 -I tools/profile.py ...$args }
 
@@ -41,62 +34,22 @@ def --env setup [] {
 }
 
 def build-key [] {
-    let source_hashes = glob src/** --no-dir
+    let source_hashes = glob **/*.blood --no-dir --exclude [build/** tmp/** .claude/** .blood/** libs/** assets/** tests/** tools/**]
         | path relative-to $repo
         | sort
         | each {|file| $"(open --raw $file | hash sha256)  ($file)" }
-    let odin_version = ^odin version
     let dui_hash = try { open --raw libs/dui/libdui_darwin_arm64.a | hash sha256 } catch { "" }
 
     let inputs = [
-        $odin_version
-        $"(optimization) (linker-flags)"
+        $"(optimization)"
         $dui_hash
-        (view source build)
-        (view source link-command)
-        (view source emit-llvm)
-        (view source lower-constant-muls)
         ...$source_hashes
     ]
     $inputs | str join "\n" | hash sha256 | str substring 0..15
 }
 
-def link-command [tmp: string] {
-    let printed = (
-        ^odin build src ...(collections)
-            $"-out:($tmp)/ld"
-            -o:none
-            -print-linker-flags
-            -define:DUI_TEST=true
-            -define:DESIGNOBO_TRACE=true
-            (linker-flags)
-    ) | complete
-    $printed.stdout
-}
-
-def emit-llvm [tmp: string] {
-    (
-        ^odin build src ...(collections)
-            $"-out:($tmp)"
-            $"-o:(optimization)"
-            -debug
-            -build-mode:llvm
-            -use-single-module
-            -define:DUI_TEST=true
-            -define:DESIGNOBO_TRACE=true
-    )
-}
-
-# Odin's LLVM 20 writes multiplications of constants as constants, which llvm@21 refuses to read.
-def lower-constant-muls [ir: string] {
-    const as_instructions = r#'
-        $_ = "" if /#dbg_value\(.* mul \(/;
-        s/^  %(\d+) = xor i64 (%\d+), xor \(i64 mul \((i64 sub \(.*?\)\)), i64 (-?\d+)\), i64 (-?\d+)\)(.*)/  %mul$1 = mul $3, $4$6\n  %xor$1 = xor i64 %mul$1, $5$6\n  %$1 = xor i64 $2, %xor$1$6/;
-    '#
-    ^perl -pi -e $as_instructions $ir
-}
-
 def build [] {
+    cd $repo
     let dest = $"(root)/bin/(optimization)-(build-key)"
     let bin = $"($dest)/designobo-prof"
     if ($bin | path exists) {
@@ -104,48 +57,12 @@ def build [] {
         return $bin
     }
 
-    mkdir $"(root)/bin"
-    let tmp = ^mktemp -d $"(root)/bin/.build.XXXXXX" | str trim
-    let jobs = ^sysctl -n hw.ncpu | into int
-
-    let build_jobs = [
-        {|| link-command $tmp }
-        {||
-            emit-llvm $tmp
-            ""
-        }
-    ]
-    let printed_link = $build_jobs | par-each --keep-order {|job| do $job } | first
-
-    lower-constant-muls $"($tmp)/designobo.ll"
-    ^$"($llvm)/llvm-split" -j $jobs -o $"($tmp)/part" $"($tmp)/designobo.ll"
-    let level = if (optimization) == none {
-        0
-    } else {
-        2
-    }
-    0..<$jobs | par-each {|i|
-        let part = $"($tmp)/part($i)"
-        ^$"($llvm)/llc" $"-O($level)" -frame-pointer=non-leaf -filetype=obj $part -o $"($part).o"
-    } | ignore
-
-    let clang = $printed_link
-        | lines
-        | where { str starts-with "clang " }
-        | each { str replace --all --regex '"[^"]*\.o"' '' }
-        | each { str replace --regex ' -o "[^"]*"' '' }
-        | str join "\n"
-    let objects = 0..<$jobs | each { $"\"($tmp)/part($in).o\"" } | str join " "
-    ^sh -c $"($clang) ($objects) -o \"($tmp)/designobo-prof\""
-    ^dsymutil $"($tmp)/designobo-prof" | complete | ignore
-
-    glob $"($tmp)/{designobo.ll,part*,ld*,link}" | each {|leftover| rm -rf $leftover } | ignore
-    if ($dest | path exists) {
-        rm -rf $tmp
-    } else {
-        mv $tmp $dest
-    }
-
+    mkdir $"(root)/bin" $dest
+    let mode = if (optimization) == none { [--dev] } else { [--release] }
+    let built = ^blood build desktop.dev.main --symbols ...$mode -o $bin | complete
+    if $built.exit_code != 0 { error make {msg: $"blood build desktop.dev.main failed\n($built.stdout)($built.stderr)"} }
+    if not ($bin | path exists) { error make {msg: $"blood build didn't write ($bin)"} }
+    if not ($"($bin).dSYM" | path exists) { ^dsymutil $bin | complete | ignore }
     $bin
 }
 
@@ -257,10 +174,10 @@ def copy-build [bin: string, dir: string] {
 }
 
 def save-source [bin: string, dir: string] {
-    let changes = ^git status --porcelain -- src | complete | get stdout
+    let changes = ^git status --porcelain -- '*.blood' | complete | get stdout
     let commit = ^git log -1 --format='commit %h %s' | complete | get stdout | str trim
     let dirty_note = if $changes != "" {
-        "with uncommitted changes in src"
+        "with uncommitted changes in Blood packages"
     } else {
         ""
     }
@@ -276,7 +193,7 @@ def save-source [bin: string, dir: string] {
     $"($text)\n" | save --force $"($dir)/source"
 }
 
-def --env prepare [kind: string, steps: list<string>] {
+def prepare [kind: string, steps: list<string>] {
     if ($steps | is-empty) { usage }
 
     let planned = py steps ...$steps
@@ -292,16 +209,18 @@ def --env prepare [kind: string, steps: list<string>] {
     ^sqlite3 $"($dir)/profile.db" "DELETE FROM prefs WHERE key = 'project'"
     $"($planned)\n" | save --force $"($dir)/steps"
 
-    if not (hidden) { $env.DESIGNOBO_SHOW = 1 }
-    $env.DESIGNOBO_DB = $"($dir)/profile.db"
-    $env.DESIGNOBO_SIZE = $env.DESIGNOBO_SIZE? | default 1728x1080
-    $env.DESIGNOBO_FONTS = "offline"
-
-    {dir: $dir, steps: $planned, bin: $bin}
+    {dir: $dir, db: $"($dir)/profile.db", steps: $planned, bin: $bin, show: (not (hidden))}
 }
 
-def --wrapped record [run: record, steps: string, ...extra: string] {
-    let show = if (hidden) { [] } else { [--env DESIGNOBO_SHOW=1] }
+def record [run: record, steps: string, --trace: string] {
+    mut flags = [
+        --db $run.db
+        --size 1728x1080
+        --offline-fonts
+        --do $"($steps);quit"
+    ]
+    if $run.show { $flags ++= [--show] }
+    if $trace != null { $flags ++= [--trace $trace] }
     (
         ^xcrun xctrace record
             --no-prompt
@@ -309,13 +228,7 @@ def --wrapped record [run: record, steps: string, ...extra: string] {
             --instrument 'Time Profiler'
             --output $"($run.dir)/cpu.trace"
             --target-stdout $"($run.dir)/app.log"
-            --env $"DESIGNOBO_DO=($steps);quit"
-            ...$extra
-            ...$show
-            --env $"DESIGNOBO_DB=($env.DESIGNOBO_DB)"
-            --env $"DESIGNOBO_SIZE=($env.DESIGNOBO_SIZE)"
-            --env DESIGNOBO_FONTS=offline
-            --launch -- $run.bin
+            --launch -- $run.bin ...$flags app
     ) | ignore
 }
 
@@ -359,7 +272,7 @@ def save-memory-maps [dir: string, pid: int] {
     ^kill $pid
 }
 
-def --env live-dir [kind: string] {
+def live-dir [kind: string] {
     let bin = build
     prune
 
@@ -371,9 +284,9 @@ def --env live-dir [kind: string] {
 
     let dir = new-dir $kind
     copy-build $bin $dir
-    $env.DESIGNOBO_DB = $env.PROFILE_DB? | default tmp/dev.db
+    let db = $env.PROFILE_DB? | default tmp/dev.db
 
-    {dir: $dir, bin: $bin}
+    {dir: $dir, bin: $bin, db: $db}
 }
 
 def usage [] {
@@ -392,7 +305,7 @@ def "main live" [] {
     setup
     let run = live-dir live
     print "use the app, then quit it (⌘Q) to write the report"
-    let pid = detach $"($run.dir)/app.log" $run.bin app
+    let pid = detach $"($run.dir)/app.log" $run.bin --db $run.db app
 
     (
         ^xcrun xctrace record
@@ -413,7 +326,7 @@ def "main live-mem" [] {
     setup
     let run = live-dir live-mem
     let pid = with-env {MallocStackLogging: 1} {
-        detach $"($run.dir)/app.log" $run.bin app
+        detach $"($run.dir)/app.log" $run.bin --db $run.db app
     }
     input "use the app, then press Enter here to take the snapshot " | ignore
 
@@ -440,7 +353,7 @@ def --wrapped "main run" [...steps: string] {
         let run = prepare run $steps
         mkdir $"($run.dir)/shots"
         let planned = py plan $run.steps $"($run.dir)/shots"
-        record $run $planned --env $"DESIGNOBO_TRACE=($run.dir)/trace.tsv"
+        record $run $planned --trace $"($run.dir)/trace.tsv"
 
         let jobs = [
             {|| shots-to-png $run.dir }
@@ -470,7 +383,7 @@ def --wrapped "main trace" [...steps: string] {
     setup
     locked {
         let run = prepare trace $steps
-        record $run $run.steps --env $"DESIGNOBO_TRACE=($run.dir)/trace.tsv"
+        record $run $run.steps --trace $"($run.dir)/trace.tsv"
         export-cpu $run.dir --toc
         py spikes $run.dir | save --force $"($run.dir)/spikes.txt"
 
@@ -492,8 +405,10 @@ def --wrapped "main mem" [...steps: string] {
         let log = $"($run.dir)/app.log"
         let status_steps = ($run.steps | split row "status" | length) - 1
         let app_steps = $"($run.steps);memory;status;wait:600000;quit"
-        let pid = with-env {MallocStackLogging: 1, DESIGNOBO_DO: $app_steps} {
-            detach $log $run.bin app
+        let flags = [--db $run.db --size 1728x1080 --offline-fonts --do $app_steps]
+            | append (if $run.show { [--show] } else { [] })
+        let pid = with-env {MallocStackLogging: 1} {
+            detach $log $run.bin ...$flags app
         }
 
         while (status-count $log) <= $status_steps {

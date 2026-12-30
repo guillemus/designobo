@@ -1,0 +1,489 @@
+namespace render
+
+// Live recordings: a screen drawn once into instances of its own, which then follow the camera, and are
+// made again when the screen changes or they no longer look right.
+
+priv const LIVE_BUDGET: u64 = 100663296
+priv const LIVE_LEFT_BUDGET: u64 = 16777216
+priv const LIVE_MARGIN: f32 = 0.5
+priv const LIVE_EDGE: f32 = 0.2
+priv const LIVE_ZOOM_DRIFT: f64 = 2.0
+priv const LIVE_AHEAD: f64 = 1.5
+priv const LIVE_AHEAD_MAX: f64 = 4.0
+priv const LIVE_RESERVE: f64 = 0.4
+
+/// A screen's recording. Its bake is the one of the same place in Bakes.list.
+pub struct LiveEntry {
+    /// Its place in Previews.screens, None when free.
+    pub screen: Option<u64> = .None
+    priv version: u64 = 0
+    priv gen: u32 = 0
+    priv edits: u32 = 0
+    priv playback: u32 = 0
+    priv x: f64 = 0.0
+    priv y: f64 = 0.0
+    pub camera: Camera = Camera { zoom: 0.0 }
+    priv pixel_ratio: f32 = 0.0
+    priv cover: Rect = Rect {}
+    priv content: u64 = 0
+    priv base: u64 = 0
+    priv loads: u64 = 0
+    pub incomplete: bool = false
+    priv retry: bool = false
+    /// It has an image that failed to load.
+    priv missing: bool = false
+    pub buffer: gfx.GpuBuffer = gfx.GpuBuffer {}
+    pub count: u64 = 0
+    pub commands: Vec<gfx.DrawCommand> = []
+    /// Of what it draws (gfx.batch_edges).
+    priv edges: [f32; 4] = gfx.EDGES_ALL
+    /// With their generations.
+    pub textures: Vec<[u32; 2]> = []
+    priv used: u64 = 0
+    pub magnification: f32 = 0.0
+    pub gap: bool = false
+    /// A blur in it reads the pixels around it.
+    priv reads_around: bool = false
+}
+
+/// A live screen in the scene, drawn before one of its commands, or in place of it.
+@derive(Copy)
+pub struct LiveRef {
+    pub command: u64 = 0
+    /// The command shows something else until there's a recording.
+    pub fallback: bool = false
+    pub slot: u64 = 0
+    pub uid: u64 = 0
+    pub entry: Option<u64> = .None
+    /// A scale, then x and y in px.
+    pub transform: [f32; 3] = [1.0, 0.0, 0.0]
+}
+
+@derive(Copy)
+priv struct LiveWant {
+    ref: u64
+    class: u8
+    distance: f32
+    estimate: f64
+}
+
+pub struct Lives {
+    pub entries: Vec<LiveEntry> = []
+    priv free: Vec<u64> = []
+    priv scratch: gfx.Batch = gfx.Batch {}
+    pub bytes: u64 = 0
+    /// Some recording can still get better.
+    pub waiting: bool = false
+}
+
+@derive(Copy, Eq)
+priv enum LiveState {
+    Exact
+    Inexact
+    Retry
+    Stale
+    Magnified
+    Invalid
+    Edited
+    Missing
+}
+
+priv fn LiveState.drawable(state: LiveState) -> bool { state != .Invalid && state != .Edited && state != .Missing }
+
+@inline
+pub fn Canvas.entry_of(c: Canvas, slot: u64) -> Option<u64> { c.previews.screens[c.frames[slot].pic].entry }
+
+priv fn live_free(mut c: Canvas, id: u64) {
+    c.lives.bytes -= c.lives.entries[id].buffer.capacity + c.p.bakes.list[id].bytes
+    gfx.buffer_destroy(mut c.p.gpu, mut c.lives.entries[id].buffer)
+    bake_free(mut c.p, id)
+    if c.lives.entries[id].screen is .Some(screen) {
+        if c.previews.screens[screen].entry == .Some(id) { c.previews.screens[screen].entry = .None }
+    }
+    c.lives.entries[id] = LiveEntry {}
+    c.lives.free.push(id)
+}
+
+priv fn lives_clear(mut c: Canvas) { for id in 0..c.lives.entries.len() { if c.lives.entries[id].screen.is_some() { live_free(mut c, id) } } }
+
+/// How a recording is drawn now: its scale, and where its origin goes, in px.
+priv fn live_transform(c: Canvas, id: u64, slot: u64) -> [f64; 3] {
+    let entry = c.lives.entries[id]
+    let frame = c.frames[slot]
+    let device_zoom = c.camera.zoom * c.p.pixel_ratio.to_f64()
+    let scale = c.camera.zoom / entry.camera.zoom
+    let x = ((entry.camera.x - entry.x) - (c.camera.x - frame.x)) * device_zoom
+    let y = ((entry.camera.y - entry.y) - (c.camera.y - frame.y)) * device_zoom
+    if scale == 1.0 { [scale, x.round(), y.round()] } else { [scale, x, y] }
+}
+
+@inline
+priv fn narrowed(transform: [f64; 3]) -> [f32; 3] { [transform[0].to_f32(), transform[1].to_f32(), transform[2].to_f32()] }
+
+priv fn live_valid(c: Canvas, id: u64) -> bool {
+    let entry = c.lives.entries[id]
+    if entry.base != c.p.base_gen || entry.pixel_ratio != c.p.pixel_ratio { return false }
+    for texture in entry.textures { if gfx.texture_gen(c.p.gpu, texture[0]) != texture[1] { return false } }
+    bake_valid(c.p, id)
+}
+
+/// What a frame's recording is still good for, and how it is drawn.
+priv fn live_state(c: Canvas, slot: u64, frame_rect: Rect) -> (LiveState, [f32; 3]) {
+    let still = [1.0f32, 0.0, 0.0]
+    let frame = c.frames[slot]
+    let id = c.entry_of(slot) ?? { return (.Missing, still) }
+    let entry = c.lives.entries[id]
+    let edited = entry.version != frame.version || entry.gen != frame.gen || entry.edits != frame.edits
+    if edited || entry.playback != c.playback_id(slot) { return (.Edited, still) }
+    if !live_valid(c, id) { return (.Invalid, still) }
+
+    let exact = live_transform(c, id, slot)
+    let transform = narrowed(exact)
+    let scale = exact[0]
+
+    let screen = c.device()
+    let visible = rect_intersect(frame_rect, screen)
+    let near_edge = false
+    if visible.w > 0.0 && visible.h > 0.0 {
+        let s = transform[0]
+        let inner = Rect { x: (visible.x - transform[1]) / s, y: (visible.y - transform[2]) / s, w: visible.w / s, h: visible.h / s }
+        let cover = entry.cover
+        let outside = inner.x < cover.x - 1.0
+            || inner.y < cover.y - 1.0
+            || inner.x + inner.w > cover.x + cover.w + 1.0
+            || inner.y + inner.h > cover.y + cover.h + 1.0
+        if outside { return (.Invalid, transform) }
+
+        let edge_x = screen.w * LIVE_EDGE / s
+        let edge_y = screen.h * LIVE_EDGE / s
+        let whole = Rect { x: (frame_rect.x - transform[1]) / s, y: (frame_rect.y - transform[2]) / s, w: frame_rect.w / s, h: frame_rect.h / s }
+        near_edge = (cover.x > whole.x + 1.0 && inner.x - edge_x < cover.x)
+            || (cover.y > whole.y + 1.0 && inner.y - edge_y < cover.y)
+            || (cover.x + cover.w < whole.x + whole.w - 1.0 && inner.x + inner.w + edge_x > cover.x + cover.w)
+            || (cover.y + cover.h < whole.y + whole.h - 1.0 && inner.y + inner.h + edge_y > cover.y + cover.h)
+    }
+
+    if entry.gap || scale * entry.magnification.to_f64() > LIVE_MAGNIFY.to_f64() { return (.Magnified, transform) }
+    let stale = near_edge
+        || entry.content != c.content_gen
+        || (entry.incomplete && entry.loads != c.p.loads)
+        || image_recovered(c.p, entry.missing, entry.loads)
+        || scale * live_ahead(c) < 1.0 / LIVE_ZOOM_DRIFT
+    if stale { return (.Stale, transform) }
+    if entry.incomplete && entry.retry { return (.Retry, transform) }
+
+    let off_pixel = (exact[1] - exact[1].round()).abs() > 1e-3 || (exact[2] - exact[2].round()).abs() > 1e-3
+    if scale != 1.0 || off_pixel { (.Inexact, transform) } else { (.Exact, transform) }
+}
+
+/// How much closer to record than the camera is, on the way to its target.
+priv fn live_ahead(c: Canvas) -> f64 {
+    if !c.p.zooming || c.camera_target.zoom <= c.camera.zoom { return 1.0 }
+    std.f64.clamp(c.camera_target.zoom / c.camera.zoom, 1.0, LIVE_AHEAD_MAX)
+}
+
+/// Puts a live screen in the scene being built; its recording comes in lives_update.
+priv fn live_ref(mut c: Canvas, slot: u64, frame_rect: Rect, fallback: bool) {
+    let (state, transform) = live_state(c, slot, frame_rect)
+    let entry: Option<u64> = if state.drawable() { c.entry_of(slot) } else { .None }
+    if entry is .Some(id) { c.lives.entries[id].used = c.p.frame_index }
+
+    let command = c.p.batch.commands.len() - (if fallback { 1u64 } else { 0 })
+    c.cache.refs.push(LiveRef { command, fallback, slot, uid: c.frames[slot].uid, entry, transform })
+}
+
+/// Records a frame, where the camera is or is going. With keep, at the scale of the last recording while
+/// zooming.
+priv fn live_emit(mut c: Canvas, slot: u64, keep: bool) -> u64 needs { gfx.Metal, media.Svg, text.TextLib } {
+    let pic = c.frames[slot].pic
+    let id = c.previews.screens[pic].entry ?? {
+        let id = c.lives.free.pop() ?? c.lives.entries.len()
+        if id == c.lives.entries.len() { c.lives.entries.push(LiveEntry {}) }
+        c.previews.screens[pic].entry = .Some(id)
+        c.lives.entries[id].screen = .Some(pic)
+        bake_slot(mut c.p, id)
+        id
+    }
+
+    gfx.sched_unit_begin(mut c.p.gpu.sched, c.units.live)
+    let mark = gfx.sched_mark(c.p.gpu.sched)
+    live_record(mut c, slot, id, keep)
+    c.previews.screens[pic].live_ms = gfx.sched_own_ms(c.p.gpu.sched, mark)
+    gfx.sched_unit_end(mut c.p.gpu.sched, c.frames[slot].nodes.len())
+    id
+}
+
+priv fn live_record(mut c: Canvas, slot: u64, id: u64, keep: bool) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let previous = c.lives.entries[id].camera
+    let ahead = live_ahead(c)
+    if previous.zoom <= 0.0 { ahead = ahead.min(LIVE_AHEAD) }
+
+    let camera = Camera { zoom: (c.camera.zoom * ahead).min(MAX_ZOOM), ..c.camera }
+    if keep && c.p.zooming { camera = previous }
+
+    let ratio = (camera.zoom / c.camera.zoom).to_f32()
+    let device_zoom = camera.zoom * c.p.pixel_ratio.to_f64()
+    let transform = frame_xform(c.frames[slot], camera, c.p.pixel_ratio)
+    let view_w = c.css_w * c.p.pixel_ratio * ratio
+    let view_h = c.css_h * c.p.pixel_ratio * ratio
+    let view = Rect {
+        x: ((c.camera.x - camera.x) * device_zoom).to_f32() - view_w * LIVE_MARGIN
+        y: ((c.camera.y - camera.y) * device_zoom).to_f32() - view_h * LIVE_MARGIN
+        w: view_w * (1.0 + 2.0 * LIVE_MARGIN)
+        h: view_h * (1.0 + 2.0 * LIVE_MARGIN)
+    }
+    let cover = rect_intersect(rect_expand(xform_rect(transform, c.frames[slot].nodes[0].bounds), 2.0), view)
+
+    c.lives.bytes -= c.p.bakes.list[id].bytes
+    bake_update(mut c.p, c.frames[slot], id)
+    c.p.bakes.list[id].bytes -= shadow_bake_bytes(c.p.bakes.list[id].shadows)
+    shadow_bake_update(mut c.p, c.frames[slot], id, transform, cover)
+    c.p.bakes.list[id].bytes += shadow_bake_bytes(c.p.bakes.list[id].shadows)
+    c.lives.bytes += c.p.bakes.list[id].bytes
+
+    std.mem.swap(mut c.p.batch, mut c.lives.scratch)
+    gfx.batch_begin(mut c.p.batch)
+    let more_frames = c.p.more_frames
+    let unready = c.p.unready
+    let missing_drawn = c.p.missing_drawn
+    let partial = c.p.partial
+    c.p.more_frames = false
+    c.p.partial = false
+    c.p.cell_magnification = 0.0
+    c.p.cell_gap = false
+    c.p.reads_around = false
+
+    c.p.recording = true
+    c.p.bakes.baked = .Some(id)
+    c.p.playing = c.playing()
+    draw_frame(mut c.p, c.frames[slot], transform, cover, FrameDraw {})
+    c.p.playing = .None
+    c.p.bakes.baked = .None
+    c.p.recording = false
+    gfx.batch_close(mut c.p.batch)
+
+    let bake = c.p.bakes.list[id]
+    let retry = c.p.more_frames || c.p.partial || bake.retry || bake.shadows.retry
+    let waits = c.p.unready != unready || c.frames[slot].text_pending || bake.incomplete || bake.shadows.incomplete
+    let missing = c.p.missing_drawn != missing_drawn || bake.missing
+    c.p.more_frames = more_frames || c.p.more_frames
+    c.p.partial = partial
+    std.mem.swap(mut c.p.batch, mut c.lives.scratch)
+
+    c.lives.bytes -= c.lives.entries[id].buffer.capacity
+    gfx.buffer_write(mut c.p.gpu, mut c.lives.entries[id].buffer, c.lives.scratch.instances)
+    c.lives.bytes += c.lives.entries[id].buffer.capacity
+    let edges = gfx.batch_edges(c.lives.scratch)
+
+    // The last recording's room is used again, for the textures here and for the next one's commands.
+    let textures = std.mem.take(mut c.lives.entries[id].textures)
+    textures.clear()
+    let commands = std.mem.take(mut c.lives.entries[id].commands)
+    std.mem.swap(mut commands, mut c.lives.scratch.commands)
+    for command in commands {
+        for i in 0..command.used {
+            let texture = [command.textures[i], gfx.texture_gen(c.p.gpu, command.textures[i])]
+            if !textures.contains(texture) { textures.push(texture) }
+        }
+    }
+
+    let frame = c.frames[slot]
+    let entry = LiveEntry {
+        screen: .Some(frame.pic)
+        version: frame.version
+        gen: frame.gen
+        edits: frame.edits
+        playback: c.playback_id(slot)
+        x: frame.x
+        y: frame.y
+        camera
+        pixel_ratio: c.p.pixel_ratio
+        cover
+        content: c.content_gen
+        base: c.p.base_gen
+        loads: c.p.loads
+        incomplete: retry || waits
+        retry
+        missing
+        buffer: c.lives.entries[id].buffer
+        count: c.lives.scratch.instances.len()
+        commands: move commands
+        edges
+        textures: move textures
+        used: c.p.frame_index
+        magnification: c.p.cell_magnification.max(1.0)
+        gap: c.p.cell_gap
+        reads_around: c.p.reads_around
+    }
+    c.lives.entries[id] = move entry
+    c.previews.screens[c.frames[slot].pic].seen = true
+}
+
+/// Finds the recordings the scene draws and makes, while there is time, those missing or that can be better,
+/// the ones that show the most first.
+priv fn lives_update(mut c: Canvas) needs { gfx.Metal, media.Svg, text.TextLib } {
+    if c.cache.refs.len() == 0 { return }
+
+    let wants: Vec<LiveWant> = []
+    let device = c.device()
+    let settled = !c.moving && !c.p.zooming
+    let waiting = false
+    for i in 0..c.cache.refs.len() {
+        c.cache.refs[i].entry = .None
+        let ref = c.cache.refs[i]
+        if ref.slot >= c.frames.len() { continue }
+        if c.frames[ref.slot].uid != ref.uid || c.frames[ref.slot].stub { continue }
+
+        let frame_rect = c.root_rect(ref.slot)
+        let (state, transform) = live_state(c, ref.slot, frame_rect)
+        if state.drawable() {
+            let entry = c.entry_of(ref.slot)
+            c.cache.refs[i].entry = entry
+            c.cache.refs[i].transform = transform
+            if entry is .Some(id) { c.lives.entries[id].used = c.p.frame_index }
+            c.previews.screens[c.frames[ref.slot].pic].seen = true
+        }
+        if state == .Exact { continue }
+
+        waiting = true
+        if (state == .Inexact && !settled) || (state == .Retry && c.p.zooming) { continue }
+        let class: u8 = match state {
+            .Exact | .Inexact => 4
+            .Retry | .Stale => 3
+            .Magnified => if transform[0] > LIVE_MAGNIFY { 1 } else { 2 }
+            .Invalid | .Missing => if ref.fallback { 1 } else { 0 }
+            .Edited => 0
+        }
+        let x = frame_rect.x + frame_rect.w / 2.0 - device.w / 2.0
+        let y = frame_rect.y + frame_rect.h / 2.0 - device.h / 2.0
+        let cost = gfx.sched_estimate(c.p.gpu.sched, c.units.live, c.frames[ref.slot].nodes.len())
+        let estimate = cost.max(screen_cost(c, ref.slot, true)).max(screen_cost(c, ref.slot, false))
+        wants.push(LiveWant { ref: i, class, distance: x * x + y * y, estimate })
+    }
+
+    wants.sort_by({ a, b =>
+        let before = a.class < b.class || (a.class == b.class && a.distance < b.distance)
+        let after = a.class > b.class || (a.class == b.class && a.distance > b.distance)
+        if before { std.Ordering.Less } else if after { std.Ordering.Greater } else { std.Ordering.Equal }
+    })
+
+    let reserved: f64 = 0.0
+    for want in wants { if want.class == 1 { reserved += want.estimate } }
+
+    for want in wants {
+        if want.class == 1 { reserved -= want.estimate }
+        if want.class > 0 && !gfx.sched_room_ms(mut c.p.gpu.sched, want.estimate) {
+            waiting = true
+            break
+        }
+
+        let slot = c.cache.refs[want.ref].slot
+        c.p.gpu.sched.reserve = std.f64.clamp(reserved, 0.0, (gfx.sched_budget(c.p.gpu.sched) * LIVE_RESERVE).max(0.0))
+        let id = live_emit(mut c, slot, want.class == 2)
+        c.p.gpu.sched.reserve = 0.0
+        c.cache.refs[want.ref].entry = .Some(id)
+        c.cache.refs[want.ref].transform = narrowed(live_transform(c, id, slot))
+    }
+
+    if waiting { c.p.more_frames = true }
+    c.lives.waiting = waiting
+    lives_touch(mut c)
+    lives_trim(mut c)
+    bakes_trim(mut c.p, false)
+}
+
+/// Touches the textures of the recordings in the scene; whether there are any.
+priv fn live_textures_touch(mut c: Canvas) -> bool {
+    let any = false
+    for ref in c.cache.refs {
+        let entry = ref.entry ?? { continue }
+        if entry >= c.lives.entries.len() { continue }
+        for texture in c.lives.entries[entry].textures {
+            touch_texture(mut c.p, texture[0])
+            any = true
+        }
+    }
+    any
+}
+
+priv fn lives_touch(mut c: Canvas) {
+    touch_begin(mut c.p)
+    if live_textures_touch(mut c) { touch_textures(mut c.p) }
+}
+
+/// Drops the recordings not drawn for the longest while they take too much, those of screens that left first.
+priv fn lives_trim(mut c: Canvas) {
+    loop {
+        let left_bytes: u64 = 0
+        let oldest: Option<u64> = .None
+        let oldest_left: Option<u64> = .None
+        for id in 0..c.lives.entries.len() {
+            let entry = c.lives.entries[id]
+            let screen = entry.screen ?? { continue }
+            if entry.used >= c.p.frame_index { continue }
+
+            if oldest is .Some(best) { if entry.used < c.lives.entries[best].used { oldest = .Some(id) } } else { oldest = .Some(id) }
+            if c.previews.screens[screen].live { continue }
+
+            left_bytes += entry.buffer.capacity + c.p.bakes.list[id].bytes
+            if oldest_left is .Some(best) { if entry.used < c.lives.entries[best].used { oldest_left = .Some(id) } } else { oldest_left = .Some(id) }
+        }
+
+        let gone: Option<u64> = if c.lives.bytes > LIVE_BUDGET && oldest.is_some() { oldest } else if left_bytes > LIVE_LEFT_BUDGET { oldest_left } else { .None }
+        let id = gone ?? { return }
+        live_free(mut c, id)
+    }
+}
+
+/// How many screens have a recording.
+pub fn Lives.count(lives: Lives) -> u64 {
+    let count: u64 = 0
+    for entry in lives.entries { if entry.screen.is_some() { count += 1 } }
+    count
+}
+
+/// How far the recordings on screen are stretched.
+@derive(Copy, Eq, Show)
+pub struct LiveMagnified {
+    pub scale: f32 = 0.0
+    pub magnification: f32 = 0.0
+    pub drawn: u64 = 0
+    /// Drawn blurrier than allowed.
+    pub over: u64 = 0
+}
+
+pub fn Canvas.live_magnified(c: Canvas) -> LiveMagnified {
+    let out = LiveMagnified {}
+    let device = c.device()
+    for ref in c.cache.refs {
+        let id = ref.entry ?? { continue }
+        if ref.slot >= c.frames.len() { continue }
+        if c.frames[ref.slot].uid != ref.uid || !rect_overlaps(c.root_rect(ref.slot), device) { continue }
+
+        let magnification = ref.transform[0] * c.lives.entries[id].magnification
+        out.scale = out.scale.max(ref.transform[0])
+        out.magnification = out.magnification.max(magnification)
+        out.drawn += 1
+        if c.lives.entries[id].gap || magnification > LIVE_MAGNIFY { out.over += 1 }
+    }
+    out
+}
+
+/// What a recording draws: equal words draw the same.
+priv fn live_words(c: Canvas, id: u64) -> u64 {
+    let entry = c.lives.entries[id]
+    hash_words([entry.gen.to_u64(), entry.version, entry.edits.to_u64(), entry.count, entry.buffer.handle.to_u64()])
+}
+
+/// Whether a recording draws on any pixel of the strip, or of the whole target without one.
+priv fn live_reaches(c: Canvas, id: u64, transform: [f32; 3], strip: Option<[f32; 4]>) -> bool {
+    let area = strip ?? { return true }
+    gfx.edges_reach(c.lives.entries[id].edges, camera_of(transform), area)
+}
+
+/// Draws a recording in the open scene pass.
+priv fn live_draw(mut c: Canvas, id: u64, transform: [f32; 3]) needs { gfx.Metal } {
+    gfx.draw_buffer(mut c.p.gpu, c.lives.entries[id].buffer, camera_of(transform), c.lives.entries[id].commands)
+    c.p.stats.instances += c.lives.entries[id].count
+    c.p.stats.draw_calls += c.lives.entries[id].commands.len()
+}

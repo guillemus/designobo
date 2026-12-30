@@ -1,0 +1,715 @@
+namespace design
+
+// From an element's declarations to its Style: what it inherits, its variables and maths, then
+// each property (textprops.blood and boxprops.blood).
+
+pub fn root_inherited(env: Env, dark: bool = false) -> Inherited {
+    let inherited = Inherited { typo: default_typography(), white_space: "normal", dark }
+    if theme_font(env, "font-sans", dark) is .Some(family) { inherited.typo.font_family = family.clone() }
+    move inherited
+}
+
+/// What the children of an element with `style` inherit.
+pub fn inherited_with(from: Inherited, style: TextStyle) -> Inherited {
+    let out = from.clone()
+    out.align = .None
+    if style.color is .Some(v) { out.typo.color = v }
+    if style.font_family is .Some(v) { out.typo.font_family = v.clone() }
+    if style.font_size is .Some(v) { out.typo.font_size = v }
+    if style.font_weight is .Some(v) { out.typo.font_weight = v }
+    if style.italic is .Some(v) { out.typo.italic = v }
+    if style.line_height is .Some(v) { out.line_height = v }
+    if style.letter_spacing is .Some(v) { out.typo.letter_spacing = v }
+    if style.word_spacing is .Some(v) { out.typo.word_spacing = v }
+    if style.text_indent is .Some(v) { out.typo.text_indent = v }
+    if style.text_align_last is .Some(v) { out.typo.text_align_last = v }
+    if style.text_align is .Some(v) { out.typo.text_align = v }
+    // Decorations propagate to descendants, which can't remove them.
+    if style.decoration is .Some(v) { out.typo.decoration = inherited_decoration(out.typo.decoration, v) }
+    if style.font_features is .Some(v) { out.typo.font_features = v.clone() }
+    if style.text_transform is .Some(v) { out.transform = v }
+    if style.wrap is .Some(v) { out.typo.wrap = v }
+    if style.shadows is .Some(v) { out.typo.shadows = v }
+    if style.stroke is .Some(v) { out.typo.stroke = v }
+    if style.weight_axis is .Some(v) { out.typo.weight_axis = v }
+    move out
+}
+
+/// A font's 0 advance and x-height in px, as Chrome measures them; 0 when unknown.
+pub fn font_ch_ex(family: str, font_size: f64) -> (f64, f64) {
+    match lower(family) {
+        // Without optical sizing, as Google Fonts serves it.
+        "inter" => (font_size * 0.6307, font_size * 0.5457),
+        "roboto mono" => (font_size * 0.6, 0.0),
+        _ => (0.0, 0.0),
+    }
+}
+
+/// A line height in px; normal is Inter's ascent and descent, each rounded to whole px as Blink
+/// does.
+pub fn line_height_px(line_height: LineHeight, font_size: f64) -> f64 {
+    if line_height.px { return line_height.value }
+    if line_height.value > 0.0 { return line_height.value * font_size }
+    std.f64.round(font_size * 0.96875) + std.f64.round(font_size * 0.2421875)
+}
+
+/// The decoration a child gets: the parent's, with what the element sets. Decorations propagate
+/// and can't be removed, but the underline offset is a plain inherited value, so an element that
+/// sets only it still passes it on.
+pub fn inherited_decoration(parent: Decoration, own: Decoration) -> Decoration {
+    let out = parent
+    if own.lines.bits != 0 {
+        out.lines = own.lines
+        out.style = own.style
+        out.color = own.color
+        out.thickness = own.thickness
+    }
+    if own.underline_offset.is_some() { out.underline_offset = own.underline_offset }
+    if own.skip_ink.is_some() { out.skip_ink = own.skip_ink }
+    out
+}
+
+pub fn line_height_multiple(line_height: LineHeight, font_size: f64) -> f64 {
+    if line_height.px && font_size > 0.0 { round4(line_height.value / font_size) } else { line_height.value }
+}
+
+pub fn inherited_typography(inherited: Inherited) -> Typography {
+    let typography = inherited.typo.clone()
+    typography.line_height = line_height_multiple(inherited.line_height, typography.font_size)
+    typography.line_height_px = inherited.line_height.px
+    move typography
+}
+
+/// What the children of a box resolve against, given the box's own parent context.
+pub fn box_context(base: Base, box: BoxNode, parent: ParentContext) -> ParentContext {
+    let child = ParentContext {
+        inherit: inherited_with(parent.inherit, box.text_style),
+        layout: box.layout,
+        align: box.align,
+        viewport: parent.viewport,
+        wrap: box.wrap,
+        wrap_back: box.wrap_back,
+    }
+    child.inherit.invisible = base.invisible
+
+    let across = box.padding[1] + box.padding[3]
+    let down = box.padding[0] + box.padding[2]
+    if known_width(base, parent) is .Some(width) { child.inner_w = .Some(std.f64.max(width - across, 0.0)) }
+    if base.h.mode == .Fixed { child.inner_h = .Some(std.f64.max(base.h.px - down, 0.0)) }
+    if fixed_size(base) is .Some(size) {
+        child.inner_w = .Some(std.f64.max(size.w - across, 0.0))
+        child.inner_h = .Some(std.f64.max(size.h - down, 0.0))
+    }
+    if parent.inner_h is .Some(parent_height) {
+        if base.h.mode == .Percent && !out_of_flow(base.positioning) {
+            let height = parent_height * base.h.percent / 100.0 + base.h.offset
+            child.inner_h = .Some(std.f64.max(height - down, 0.0))
+        }
+    }
+
+    let border = inside_stroke(box.paint)
+    child.border = border
+    if child.inner_w is .Some(w) { child.outer_w = .Some(w + across - border[1] - border[3]) }
+    if child.inner_h is .Some(h) { child.outer_h = .Some(h + down - border[0] - border[2]) }
+
+    if box.layout == .Grid {
+        child.justify_items = box.grid.justify_items
+        child.grid = cells_of(box, child.inner_w)
+    }
+    move child
+}
+
+pub fn inside_stroke(paint: Paint) -> [f64; 4] {
+    if paint.stroke is .Some(stroke) { if stroke.align == .Inside { return stroke.width } }
+    [0.0, 0.0, 0.0, 0.0]
+}
+
+/// A node's size when its style alone says it.
+pub fn fixed_size(base: Base) -> Option<Dimensions> {
+    if base.aspect > 0.0 && !base.aspect_inner {
+        if base.w.mode == .Fixed && base.h.mode == .Hug { return .Some(Dimensions { w: base.w.px, h: base.w.px / base.aspect }) }
+        if base.h.mode == .Fixed && base.w.mode == .Hug { return .Some(Dimensions { w: base.h.px * base.aspect, h: base.h.px }) }
+    }
+    if base.w.mode == .Fixed && base.h.mode == .Fixed { .Some(Dimensions { w: base.w.px, h: base.h.px }) } else { .None }
+}
+
+/// A node's width when it follows from fixed sizes without layout: a column stretches its hug and
+/// fill children across, like CSS block layout.
+pub fn known_width(base: Base, parent: ParentContext) -> Option<f64> {
+    let width = unclamped_width(base, parent) ?? { return .None }
+    if base.max_w is .Some(max) { width = std.f64.min(width, max) }
+    if base.min_w is .Some(min) { width = std.f64.max(width, min) }
+    .Some(width)
+}
+
+priv fn unclamped_width(base: Base, parent: ParentContext) -> Option<f64> {
+    if base.w.mode == .Fixed { return .Some(base.w.px) }
+    let across = base.margin.px[1] + base.margin.px[3]
+    let auto_margin = base.margin.auto[1] || base.margin.auto[3]
+
+    if parent.layout == .Grid && !out_of_flow(base.positioning) {
+        let cells = parent.grid ?? { return .None }
+        let cell = cells_width(cells, base.grid_column)
+        if base.w.mode == .Fill { return .Some(cell) }
+        if base.w.mode == .Percent { return .Some(cell * base.w.percent / 100.0 + base.w.offset) }
+        let stretches = (base.justify_self ?? cells.justify) == .Stretch && !auto_margin
+        return if stretches { .Some(std.f64.max(cell - across, 0.0)) } else { .None }
+    }
+    if out_of_flow(base.positioning) { return .None }
+    if base.w.mode == .Percent {
+        let inner = parent.inner_w ?? { return .None }
+        return if parent.layout == .Grid { .None } else { .Some(inner * base.w.percent / 100.0 + base.w.offset) }
+    }
+    if parent.layout != .Column { return .None }
+    let inner = parent.inner_w ?? { return .None }
+    if base.w.mode == .Fill { return .Some(inner) }
+    if (base.align_self ?? parent.align) == .Stretch && !auto_margin { .Some(std.f64.max(inner - across, 0.0)) } else { .None }
+}
+
+@derive(Copy, Eq)
+pub struct SizeSpec {
+    pub size: Size = Size {}
+    /// a percentage in px against a parent whose size is known, for nodes that need a fixed size
+    pub px: Option<f64> = .None
+    /// sizes to the content even where the parent would stretch it
+    pub fit_content: bool = false
+    /// width: min-content, the narrowest the content gets
+    pub min_content: bool = false
+    /// width: max-content, which doesn't wrap to fit
+    pub max_content: bool = false
+    /// width: stretch, 100% less the margins
+    pub stretch: bool = false
+}
+
+@derive(Eq)
+pub struct BorderSide {
+    pub width: f64 = 0.0
+    /// Its width was set, even to 0; a side with only a style is MEDIUM_BORDER wide.
+    pub sized: bool = false
+    pub style: str = ""
+    pub color: Option<Color> = .None
+}
+
+pub fn border_visible(border: BorderSide) -> bool { border.width > 0.0 && border_has_style(border) }
+
+pub fn border_has_style(border: BorderSide) -> bool { !(border.style is "" | "none" | "hidden") }
+
+/// A length with a percentage in it: 5%, or calc(5% + 2px).
+@derive(Copy, Eq)
+pub struct PercentLength { pub percent: f64 = 0.0, pub px: f64 = 0.0 }
+
+/// One element's declarations resolved to px and enums, before they become a node. Sides go top,
+/// right, bottom, left.
+@derive(Eq)
+pub struct Style {
+    pub display: str = ""
+    pub direction: Layout = .None
+    pub reversed: bool = false
+    pub wrap_back: bool = false
+    /// justify-content: left or right, which mean nothing along a column
+    pub justify_side: bool = false
+    /// These alignments name a side of the box (start, end), not of a line that may run backwards.
+    pub justify_physical: bool = false
+    pub align_physical: bool = false
+    pub self_physical: bool = false
+    pub content_physical: bool = false
+    pub safe_justify: bool = false
+    pub safe_align: bool = false
+    pub safe_align_self: bool = false
+    pub safe_justify_items: bool = false
+    pub safe_justify_self: bool = false
+    pub safe_content: bool = false
+    pub wrap: bool = false
+    pub row_gap: Option<f64> = .None
+    pub column_gap: Option<f64> = .None
+    /// gaps with a percentage in min(), max() or clamp(), which need the own size here
+    pub gap_math: [str; 2] = ["", ""]
+    /// the percentages of the row and column gaps, of the own content box
+    pub percent_gap: [f64; 2] = [0.0, 0.0]
+    pub align: Option<Align> = .None
+    pub justify: Option<Justify> = .None
+    pub align_self: Option<Align> = .None
+    pub grow: Option<f64> = .None
+    pub shrink: Option<f64> = .None
+    pub basis: Option<Size> = .None
+    pub basis_min: bool = false
+    pub content_limits: [ContentSize; 4] = [.None, .None, .None, .None]
+    pub width: Option<SizeSpec> = .None
+    pub height: Option<SizeSpec> = .None
+    pub min_w: Option<f64> = .None
+    pub max_w: Option<f64> = .None
+    pub min_w_pct: f64 = 0.0
+    pub max_w_pct: f64 = 0.0
+    pub min_w_offset: f64 = 0.0
+    pub max_w_offset: f64 = 0.0
+    pub min_h: Option<f64> = .None
+    pub max_h: Option<f64> = .None
+    pub aspect: Option<f64> = .None
+    pub aspect_auto: bool = false
+    pub position: Positioning = .Static
+    /// top, right, bottom and left as they're set
+    pub insets: [Option<f64>; 4] = [.None, .None, .None, .None]
+    /// The insets and margins as an absolute box takes them, whose percentages are of the parent's
+    /// padding box, not its content box.
+    pub absolute_insets: [Option<f64>; 4] = [.None, .None, .None, .None]
+    pub absolute_margins: [Option<f64>; 4] = [.None, .None, .None, .None]
+    pub padding: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub margin: Margin = Margin {}
+    /// The sides written with a percentage, by the box it's of, which can be one the layout finds.
+    pub percent_padding: [PercentLength; 4] = [PercentLength {}, PercentLength {}, PercentLength {}, PercentLength {}]
+    pub percent_margin: [PercentLength; 4] = [PercentLength {}, PercentLength {}, PercentLength {}, PercentLength {}]
+    pub percent_insets: [PercentLength; 4] = [PercentLength {}, PercentLength {}, PercentLength {}, PercentLength {}]
+    pub percent_min_h: PercentLength = PercentLength {}
+    pub percent_max_h: PercentLength = PercentLength {}
+    pub z_index: Option<i64> = .None
+    pub isolate: bool = false
+    /// box-sizing: content-box: sizes leave out padding and border
+    pub content_box: bool = false
+    pub effects: Effects = Effects {}
+    pub mask_image: str = ""
+    pub mask_size: str = ""
+    pub mask_position: str = ""
+    pub mask_repeat: str = ""
+    pub bg_clip: str = ""
+    pub bg_origin: str = ""
+    pub text_trim: [bool; 2] = [false, false]
+    pub text_edges: [TextEdge; 2] = [.None, .None]
+    pub transform: Vec<TransformFn> = []
+    pub translate: Vec<TransformFn> = []
+    pub scale: Vec<TransformFn> = []
+    pub rotate: Vec<TransformFn> = []
+    pub origin: Option<[Length; 2]> = .None
+    pub perspective: f64 = 0.0
+    pub perspective_origin: Option<[Length; 2]> = .None
+    pub backface_hidden: bool = false
+    pub columns: Vec<Track> = []
+    pub rows: Vec<Track> = []
+    pub auto_rows: Vec<Track> = []
+    pub auto_columns: Vec<Track> = []
+    pub sub_columns: bool = false
+    pub sub_rows: bool = false
+    pub flow_column: bool = false
+    pub flow_dense: bool = false
+    /// grid-template-areas: the row start, column start, row end and column end lines of each name
+    pub areas: Map<str, [i64; 4]> = Map.new()
+    pub justify_items: Option<Align> = .None
+    pub justify_self: Option<Align> = .None
+    pub align_content: Option<Justify> = .None
+    pub grid_column: GridPlace = GridPlace {}
+    pub grid_row: GridPlace = GridPlace {}
+    pub bg_color: Option<Color> = .None
+    pub bg_image: str = ""
+    pub bg_size: str = ""
+    pub bg_position: str = ""
+    pub bg_position_x: str = ""
+    pub bg_position_y: str = ""
+    pub bg_repeat: str = ""
+    pub border: [BorderSide; 4] = [BorderSide {}, BorderSide {}, BorderSide {}, BorderSide {}]
+    pub outline: BorderSide = BorderSide {}
+    pub outline_offset: f64 = 0.0
+    /// the corners from the top left on, clockwise
+    pub radius: [str; 4] = ["", "", "", ""]
+    pub shadows: Vec<Shadow> = []
+    pub opacity: Option<f64> = .None
+    pub clip: [bool; 2] = [false, false]
+    /// the axes whose overflow makes a scroll container (all but clip)
+    pub scroll: [bool; 2] = [false, false]
+    pub text: TextStyle = TextStyle {}
+    pub white_space: Option<str> = .None
+    pub inherit: Inherited = Inherited {}
+    pub line_clamp: i64 = 0
+    pub ellipsis: bool = false
+    pub nowrap: bool = false
+    /// The element sets nowrap, else it inherits it.
+    pub nowrap_set: bool = false
+    pub fit: Option<Fit> = .None
+    pub object_pos: Option<[f64; 2]> = .None
+    pub object_offset: [f64; 2] = [0.0, 0.0]
+    pub vertical_align: str = ""
+    /// vertical-align top, middle or bottom, which a table cell takes
+    pub valign: Option<Valign> = .None
+    /// border-spacing of a table, horizontal then vertical
+    pub spacing: Option<[f64; 2]> = .None
+    pub collapse: bool = false
+    pub fixed_layout: bool = false
+}
+
+priv fn agent_decl(prop: str, value: str) -> Decl { Decl { prop: prop.clone(), value: value.clone() } }
+
+/// The browser defaults the format keeps: heading sizes, bold, italic, underline. Margins and
+/// paddings of the user agent stylesheet aren't applied, like a CSS reset.
+pub fn user_agent_decls(tag: str) -> Vec<Decl> {
+    match tag {
+        "h1" => [agent_decl("font-size", "2em"), agent_decl("font-weight", "bold")],
+        "h2" => [agent_decl("font-size", "1.5em"), agent_decl("font-weight", "bold")],
+        "h3" => [agent_decl("font-size", "1.17em"), agent_decl("font-weight", "bold")],
+        "h4" => [agent_decl("font-size", "1em"), agent_decl("font-weight", "bold")],
+        "h5" => [agent_decl("font-size", "0.83em"), agent_decl("font-weight", "bold")],
+        "h6" => [agent_decl("font-size", "0.67em"), agent_decl("font-weight", "bold")],
+        "button" => [agent_decl("text-align", "center")],
+        "b" | "strong" => [agent_decl("font-weight", "bolder")],
+        "th" => [agent_decl("font-weight", "bolder"), agent_decl("text-align", "center")],
+        "table" => [agent_decl("border-spacing", "2px")],
+        "caption" => [agent_decl("text-align", "center")],
+        "i" | "em" | "cite" | "var" | "dfn" => [agent_decl("font-style", "italic")],
+        "u" | "ins" => [agent_decl("text-decoration-line", "underline")],
+        "s" | "del" | "strike" => [agent_decl("text-decoration-line", "line-through")],
+        "small" => [agent_decl("font-size", "smaller")],
+        "sup" => [agent_decl("vertical-align", "super"), agent_decl("font-size", "smaller")],
+        "sub" => [agent_decl("vertical-align", "sub"), agent_decl("font-size", "smaller")],
+        "mark" => [agent_decl("background-color", "yellow"), agent_decl("color", "black")],
+        "code" | "kbd" | "samp" | "tt" => [agent_decl("font-family", "monospace")],
+        "pre" => [agent_decl("font-family", "monospace"), agent_decl("white-space", "pre")],
+        "ul" | "menu" => [agent_decl("list-style-type", "disc")],
+        "ol" => [agent_decl("list-style-type", "decimal")],
+        _ => [],
+    }
+}
+
+/// Works out var() from the theme, then calc(), min(), max() and clamp().
+pub fn resolve_vars(env: Env, mut out: Vec<Decl>, decls: [Decl], parent: ParentContext, mut scope: Scope) {
+    let limits: Vec<Decl> = []
+    for decl in decls {
+        let base = percent_base(decl.prop, parent)
+        if !decl.value.contains("var(") {
+            append_math(mut out, mut limits, decl.clone(), parent.viewport, base)
+        } else if resolve_decl_vars(env, decl, parent.inherit.dark, mut scope) is .Some(value) {
+            append_math(mut out, mut limits, Decl { prop: decl.prop.clone(), value: value.clone() }, parent.viewport, base)
+        }
+    }
+    merge_limits(mut out, limits)
+}
+
+/// The declaration's value with its var() worked out from the theme. It warns when one has no
+/// value.
+pub fn resolve_decl_vars(env: Env, decl: Decl, dark: bool, mut scope: Scope) -> Option<str> {
+    try { .Some(substitute_vars(decl.value, env.theme, dark)?) } catch {
+        MissingVar { name } => {
+            if name.is_empty() {
+                warn(mut scope, decl.prop, decl.value, "var() needs a variable, such as var(--primary)", "")
+            } else if env.theme is .Some(theme) {
+                warn(mut scope, decl.prop, decl.value, "$name is not in the theme ${theme.name}", "designobo theme show lists its variables")
+            } else {
+                warn(mut scope, decl.prop, decl.value, "this project has no theme", "pick one with designobo theme use, or write the value itself, such as #111111")
+            }
+            .None
+        },
+    }
+}
+
+/// The known parent length a percentage in `prop` is of. Grid items are left out: theirs are of
+/// their area.
+pub fn percent_base(prop: str, parent: ParentContext) -> Option<f64> {
+    if parent.grid.is_some() || parent.layout == .Grid { return .None }
+    match prop {
+        "flex-basis" => if parent.layout == .Column { parent.inner_h } else { parent.inner_w },
+        "width" | "min-width" | "max-width" => parent.inner_w,
+        "height" | "min-height" | "max-height" => parent.inner_h,
+        _ => if prop.starts_with("padding") || prop.starts_with("margin") { parent.inner_w } else { .None },
+    }
+}
+
+/// What a property is read with, besides where its warnings go: the element's style so far, what
+/// it resolves against, and the known sizes its percentages are of.
+pub struct Computer {
+    pub style: Style = Style {}
+    pub env: view Env
+    pub parent: view ParentContext
+    pub font: Lengths = Lengths {}
+    pub inner_w: Option<f64> = .None
+    pub inner_h: Option<f64> = .None
+    pub outer_w: Option<f64> = .None
+    pub outer_h: Option<f64> = .None
+}
+
+/// Resolves an element's declarations, after the user agent defaults of its tag.
+pub fn compute_style(env: Env, tag: str, decls: [Decl], parent: ParentContext, mut scope: Scope) -> Style {
+    compute_style_set(env, tag, decls, parent, mut scope).0
+}
+
+/// As compute_style, with the properties that were used.
+pub fn compute_style_set(env: Env, tag: str, decls: [Decl], parent: ParentContext, mut scope: Scope) -> (Style, Vec<str>) {
+    let used: Vec<str> = []
+    let with_agent = user_agent_decls(tag)
+    if (tag == "ul" || tag == "menu") && parent.inherit.list_depth > 0 {
+        with_agent.push(agent_decl("list-style-type", if parent.inherit.list_depth == 1 { "circle" } else { "square" }))
+    }
+    resolve_vars(env, mut with_agent, decls, parent, mut scope)
+    let all = expand(move with_agent, mut scope)
+    keep_usable(mut all, parent.inherit, mut scope)
+
+    let c = Computer {
+        env,
+        parent,
+        inner_w: parent.inner_w,
+        inner_h: parent.inner_h,
+        outer_w: parent.outer_w,
+        outer_h: parent.outer_h,
+    }
+    c.style.display = default_display(tag)
+
+    let font_size = parent.inherit.typo.font_size
+    for decl in all {
+        if decl.prop != "font-size" { continue }
+        if computer_font_size(c, mut scope, decl, parent.inherit.typo.font_size) is .Some(size) {
+            font_size = size
+            c.style.text.font_size = .Some(size)
+        }
+    }
+    c.font = Lengths { font_size, viewport: parent.viewport }
+    for decl in all {
+        if decl.prop == "font-size" || text_decl(mut c, mut scope, decl) { used.push(decl.prop.clone()) }
+    }
+    if c.style.text.decoration is .Some(own) {
+        if own.lines.bits == 0 {
+            c.style.text.decoration = .Some(Decoration { underline_offset: own.underline_offset, skip_ink: own.skip_ink })
+        }
+    }
+
+    c.style.inherit = inherited_with(parent.inherit, c.style.text)
+    let measured = font_ch_ex(c.style.inherit.typo.font_family, font_size)
+    c.font.ch = measured.0
+    c.font.ex = measured.1
+    c.font.lh = line_height_px(c.style.inherit.line_height, font_size)
+    for decl in all {
+        if decl.prop != "visibility" { continue }
+        match keyword(decl) {
+            "visible" => { c.style.inherit.invisible = false },
+            "hidden" | "collapse" => { c.style.inherit.invisible = true },
+            _ => {},
+        }
+    }
+    if tag == "ul" || tag == "ol" || tag == "menu" { c.style.inherit.list_depth += 1 }
+    if c.style.white_space is .Some(white_space) { c.style.inherit.white_space = white_space.clone() }
+    if c.style.nowrap_set {
+        c.style.inherit.nowrap = c.style.nowrap
+    } else {
+        c.style.nowrap = c.style.inherit.nowrap
+    }
+
+    // A fixed element's percentages are of the frame.
+    let position = position_of(all)
+    if position == .Fixed {
+        c.inner_w = .Some(parent.viewport.w)
+        c.inner_h = .Some(parent.viewport.h)
+    }
+    // In a grid, an absolute element's are of the cells it names, which the layout finds.
+    if parent.layout == .Grid && position == .Absolute {
+        for decl in all {
+            if !decl.prop.starts_with("grid-column-") && !decl.prop.starts_with("grid-row-") { continue }
+            c.inner_w = .None
+            c.inner_h = .None
+            c.outer_w = .None
+            c.outer_h = .None
+        }
+    }
+
+    for decl in all {
+        if !is_text_prop(decl.prop) && box_decl(mut c, mut scope, decl) { used.push(decl.prop.clone()) }
+    }
+    let Computer { style, .. } = move c
+    resolve_gap_math(mut style, parent.viewport)
+
+    if style.line_clamp > 0 && style.display != "-webkit-box" && style.display != "-webkit-inline-box" {
+        warn(
+            mut scope,
+            "-webkit-line-clamp",
+            "${style.line_clamp}",
+            "browsers clamp only a display: -webkit-box, so it was ignored",
+            "add display: -webkit-box and -webkit-box-orient: vertical",
+        )
+        style.line_clamp = 0
+    }
+
+    match style.display {
+        "block" | "flex" | "grid" | "list-item" | "flow-root" => { style.inherit.shift = 0.0 },
+        "inline-block" | "inline-flex" | "inline-grid" | "inline-table" => {
+            // An atomic inline's own vertical-align places it on its line (parse_atom), not its text.
+            style.inherit.shift = 0.0
+            style.inherit.align = .None
+        },
+        _ => {
+            style.inherit.shift += baseline_shift(style, parent.inherit)
+            style.inherit.align = inline_align(style.vertical_align)
+        },
+    }
+    (move style, move used)
+}
+
+/// Drops the declarations with a number out of range, and turns -webkit-text-fill-color into the
+/// colours it stands for.
+priv fn keep_usable(mut all: Vec<Decl>, inherit: Inherited, mut scope: Scope) {
+    if !all.any({ decl => decl.prop == "-webkit-text-fill-color" || too_big(decl.value) }) { return }
+    let kept: Vec<Decl> = Vec.with_capacity(all.len() + 2)
+    let text_fill = ""
+    let given = std.mem.take(mut all)
+    for decl in move given {
+        // The colour of the text alone, whichever comes first.
+        if decl.prop == "-webkit-text-fill-color" {
+            text_fill = decl.value.clone()
+        } else if too_big(decl.value) {
+            warn(mut scope, decl.prop, decl.value, "number out of range, ignored", "lengths go up to 1,000,000px")
+        } else {
+            kept.push(move decl)
+        }
+    }
+    let fill = lower(text_fill)
+    if !fill.is_empty() && fill != "currentcolor" && !is_global(fill) {
+        // A stroke with no colour of its own takes the text's, not the fill's.
+        let color = color_css(inherit.typo.color)
+        let stroke_color = if inherit.typo.stroke.color is .Some(own) { color_css(own) } else { "" }
+        for decl in kept {
+            if decl.prop == "color" { color = decl.value.clone() }
+            if decl.prop == "-webkit-text-stroke-color" { stroke_color = decl.value.clone() }
+        }
+        if stroke_color.is_empty() || lower(stroke_color) == "currentcolor" {
+            kept.push(Decl { prop: "-webkit-text-stroke-color", value: move color })
+        }
+        kept.push(Decl { prop: "color", value: move text_fill })
+    }
+    all = move kept
+}
+
+/// Works out the gaps in gap_math from a set width or height, or 0 without one.
+pub fn resolve_gap_math(mut style: Style, viewport: Dimensions) {
+    for i in 0..2 {
+        if style.gap_math[i].is_empty() { continue }
+        let vertical = i == 0
+        let spec = (if vertical { style.height } else { style.width }) ?? SizeSpec {}
+        let size = if spec.size.mode == .Fixed { spec.size.px } else { spec.px ?? 0.0 }
+        if size > 0.0 && !style.content_box {
+            let first: u64 = if vertical { 0 } else { 1 }
+            for side in [first, first + 2] {
+                size -= style.padding[side]
+                if border_visible(style.border[side]) { size -= style.border[side].width }
+            }
+        }
+        size = std.f64.max(size, 0.0)
+        let gap = if eval_math(style.gap_math[i], viewport, .Some(size), .None) is .Some(result) {
+            round2(std.f64.max(result.value + result.percent * size / 100.0, 0.0))
+        } else {
+            0.0
+        }
+        if vertical { style.row_gap = .Some(gap) } else { style.column_gap = .Some(gap) }
+    }
+}
+
+pub fn inline_align(value: str) -> Option<InlineAlign> {
+    match value {
+        "middle" => .Some(.Middle),
+        "text-top" => .Some(.TextTop),
+        "text-bottom" => .Some(.TextBottom),
+        "top" => .Some(.Top),
+        "bottom" => .Some(.Bottom),
+        _ => .None,
+    }
+}
+
+/// How far vertical-align raises an inline element's baseline, as Chrome computes super and sub
+/// from the parent's font size.
+pub fn baseline_shift(style: Style, parent: Inherited) -> f64 {
+    let parent_size = parent.typo.font_size
+    match style.vertical_align {
+        "" | "baseline" => 0.0,
+        "super" => parent_size / 3.0 + 1.0,
+        "sub" => -(parent_size / 5.0 + 1.0),
+        _ => {
+            let font_size = style.inherit.typo.font_size
+            if is_percent(style.vertical_align) is .Some(percent) {
+                percent / 100.0 * line_height_px(style.inherit.line_height, font_size)
+            } else {
+                lengths_px(Lengths { font_size }, style.vertical_align) ?? 0.0
+            }
+        },
+    }
+}
+
+pub fn warn_unsupported(c: Computer, mut scope: Scope, decl: Decl, suggestion: str) {
+    if next_math(decl.value, 0).is_none() {
+        warn(mut scope, decl.prop, decl.value, "unsupported value, ignored", suggestion)
+        return
+    }
+    if eval_math(decl.value.trim_view(), c.font.viewport, .None, .Some(c.font)) is .Some(result) {
+        if result.percent != 0.0 {
+            warn(mut scope, decl.prop, decl.value, "its percentage needs a parent whose size is known here", "use a px value, or give the parent a size in px")
+            return
+        }
+    }
+    warn(
+        mut scope,
+        decl.prop,
+        decl.value,
+        "min(), max() and clamp() take a percentage only in a width or height, as min(1200px, 100%); calc() takes one where the property does",
+        "use a px value or flex: 1",
+    )
+}
+
+pub fn keyword(decl: Decl) -> str { trim_lower(decl.value) }
+
+pub fn is_global(value: str) -> bool { value is "inherit" | "initial" | "unset" | "revert" | "revert-layer" }
+
+pub fn position_of(decls: [Decl]) -> Positioning {
+    let position: Positioning = .Static
+    for decl in decls {
+        if decl.prop != "position" { continue }
+        if positioning_keyword(keyword(decl)) is .Some(found) { position = found }
+    }
+    position
+}
+
+pub fn positioning_keyword(value: str) -> Option<Positioning> {
+    match value {
+        "static" => .Some(.Static),
+        "relative" => .Some(.Relative),
+        "absolute" => .Some(.Absolute),
+        "sticky" => .Some(.Sticky),
+        "fixed" => .Some(.Fixed),
+        _ => .None,
+    }
+}
+
+pub fn valign_of(value: str) -> Valign { match value { "top" => .Top, "bottom" => .Bottom, _ => .Middle } }
+
+pub fn default_display(tag: str) -> str {
+    match tag {
+        "table" => "table",
+        "tr" => "table-row",
+        "td" | "th" => "table-cell",
+        "tbody" => "table-row-group",
+        "thead" => "table-header-group",
+        "tfoot" => "table-footer-group",
+        "caption" => "table-caption",
+        "colgroup" => "table-column-group",
+        "col" => "table-column",
+        "span" | "a" | "b" | "strong" | "i" | "em" | "u" | "s" | "del" | "ins" | "strike" | "code" | "small" | "mark" | "label" | "abbr"
+            | "cite" | "q" | "sub" | "sup" | "time" | "kbd" | "samp" | "var" | "dfn" | "tt" | "font" | "br" | "data" | "bdi" | "bdo"
+            | "picture" => "inline",
+        "img" | "video" | "svg" | "button" | "input" | "textarea" | "select" => "inline-block",
+        "li" => "list-item",
+        _ => "block",
+    }
+}
+
+pub fn describe_element(tag: str, id: str, name: str, text: str) -> str {
+    let out = "<$tag"
+    if !id.is_empty() { out.push(" id=${quoted(id)}") }
+    if !name.is_empty() { out.push(" data-name=${quoted(name)}") }
+    out.push(">")
+    if !text.is_empty() { out.push(" ${quoted(preview(text, 24))}") }
+    move out
+}
+
+/// Text on one line, cut to `limit` characters.
+pub fn preview(text: str, limit: u64) -> str {
+    let line = std.text.join(text_words(text), " ")
+    if rune_count(line) <= limit { return move line }
+    let out = ""
+    let count: u64 = 0
+    for c in line.chars() {
+        count += 1
+        if count == limit { break }
+        out.push_char(c)
+    }
+    out.push("…")
+    move out
+}

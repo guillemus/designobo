@@ -1,0 +1,163 @@
+namespace cli
+
+// Notes, a page's title and captions.
+
+priv const TITLE_W: f64 = 3200.0
+priv const TITLE_SIZE: f64 = 84.0
+priv const TITLE_GAP: f64 = 400.0
+priv const CAPTION_GAP: f64 = 72.0
+priv const NOTE_GAP: str = "28px"
+
+/// The text of the words from the nth on, or of stdin without any.
+priv fn cli_text_arg(args: CliArgs, from: u64) -> str needs { App } fails { design.Error } {
+    let text = args.words(from)
+    if text == "" || text == "-" { text = try { read_stdin()? } catch { e => { fail bad(library.io_error_name(e)) } } }
+    if design.trim_text(text).is_empty() { fail bad("no text") }
+    text
+}
+
+/// Writes a note's text in a frame, and names the frame by it.
+priv fn fill_note(mut s: Session, mut board: Board, id: i64, text: str, width: f64) needs { App } fails { design.Error } {
+    library.note_links_check(mut s.c, text)?
+    // Rewritten, it keeps its size.
+    let size = library.note_body_size(board.designs.doc(board.at(id)))
+    if size == 0.0 { size = if board.frame(id).kind == "title" { TITLE_SIZE } else { library.BOARD_NOTE_SIZE } }
+
+    let (html, name) = library.note_html(mut s.c, text, size)
+    if html == "" { fail bad("a note needs some text") }
+    fill_html(mut s, mut board, id, html, library.note_root(NOTE_GAP, px_text(width)))?
+    name_frame(mut board, id, name)
+}
+
+priv fn name_frame(mut board: Board, id: i64, name: str) {
+    let at = board.at(id)
+    library.set_name(mut board.designs, at, name)
+}
+
+// The title
+
+priv fn title_of(board: Board) -> Option<i64> {
+    for id in board.frames() { if board.frame(id).kind == "title" { return .Some(id) } }
+    .None
+}
+
+/// Keeps the title above everything on its page.
+priv fn pin_title(mut board: Board) {
+    let title = title_of(board) ?? { return }
+    let content: Option<pagemap.Area> = .None
+    for id in board.frames() {
+        if id == title || board.frame(id).parent == title { continue }
+        content = area_joined(content, board.area(id))
+    }
+    if content is .Some(area) {
+        let height = board.area(title).h
+        move_to(mut board, title, area.x, area.y - TITLE_GAP - height)
+    }
+}
+
+priv fn cli_title(mut s: Session, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    let page = cli_need_id(args, 2, "title")?
+    let text = trim_start(cli_text_arg(args, 1)?, " \n")
+    if !text.starts_with("# ") { text = "# $text" }
+
+    let board = board_open(mut s, page)?
+    let known = title_of(board)
+    let title = if known is .Some(id) { id } else { new_board_frame(mut s, mut board, "Title", "title")? }
+    fill_note(mut s, mut board, title, text, TITLE_W)?
+    board_save_measured(mut s, mut board)?
+    pin_title(mut board)
+    board_save(mut s, mut board)?
+    say("title $title ${placed_text(board, title)}")
+}
+
+/// Puts the title of a page, if it has one, back above everything.
+priv fn repin_title(mut s: Session, page: i64) needs { App } fails { design.Error, db.Error } {
+    let row = try { db.page_get(mut s.c, page)? } catch {
+        db.Error.NoRows => { return }
+        e => {
+            std.Log.warn("the title of page $page not put back on top: ${library.error_name(e)}")
+            return
+        }
+    }
+    let designs = library.load_designs(mut s.c, s.env, row.project)
+    if !frames_on(designs, page).any({ at => designs.frames[at].kind == "title" }) { return }
+
+    let board = board_open(mut s, page)?
+    pin_title(mut board)
+    if title_of(board) is .Some(title) { touch(mut board, title) }
+    board_save(mut s, mut board)?
+}
+
+// Notes
+
+priv fn cli_note(mut s: Session, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    let page = cli_need_id(args, 2, "note")?
+    let text = cli_text_arg(args, 1)?
+    let placement = cli_placement(args)?
+    let width = cli_num(args, "w")? ?? library.NOTE_W
+
+    let board = board_open(mut s, page)?
+    placement_check(board.designs, page, placement)?
+    let note = new_board_frame(mut s, mut board, "Note", "note")?
+    fill_note(mut s, mut board, note, text, width)?
+    board_save_measured(mut s, mut board)?
+    if placement.given() { place(mut s, mut board, note, placement)? }
+    board_save(mut s, mut board)?
+    say("note $note ${placed_text(board, note)}")
+}
+
+/// The page a frame is on.
+priv fn frame_page(mut s: Session, id: i64, what: str) -> i64 needs { App } fails { design.Error } {
+    try { db.frame_place(mut s.c, id)?.1 } catch { e => { fail library.lookup_error(s.c, e, "no $what $id") } }
+}
+
+priv fn cli_edit_note(mut s: Session, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    let id = cli_need_id(args, 2, "edit-note")?
+    let text = cli_text_arg(args, 1)?
+    let page = frame_page(mut s, id, "note")?
+    let board = board_open(mut s, page)?
+    if board.find(id).is_none() || !board.is_note(id) { fail bad("frame $id isn't a note") }
+
+    let width = cli_num(args, "w")? ?? board.area(id).w
+    fill_note(mut s, mut board, id, text, width)?
+    board_save(mut s, mut board)?
+    refit_section(mut s, mut board, id)?
+}
+
+/// Fits the section frame `id` is in, if any, to it as it is now.
+priv fn refit_section(mut s: Session, mut board: Board, id: i64) needs { App } fails { design.Error, db.Error } {
+    let section = board.section(id) ?? { return }
+    board_save_measured(mut s, mut board)?
+    fit_section(mut s, mut board, section)?
+    board_save(mut s, mut board)?
+}
+
+// Captions
+
+priv fn cli_caption(mut s: Session, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    let id = cli_need_id(args, 2, "caption")?
+    let text = cli_text_arg(args, 1)?
+    let page = frame_page(mut s, id, "frame")?
+    let board = board_open(mut s, page)?
+    if board.find(id).is_none() { fail bad("no frame $id") }
+    if board.is_note(id) { fail bad("a note can't have a caption") }
+
+    let width = board.area(id).w
+    let caption = set_caption(mut s, mut board, id, text, width)?
+    say("caption $caption under frame $id ${design.quoted(board.frame(id).name)}")
+}
+
+/// Writes the caption of a frame, its last if it has several.
+priv fn set_caption(mut s: Session, mut board: Board, id: i64, text: str, width: f64) -> i64 needs { App } fails { design.Error, db.Error } {
+    let captions: Vec<i64> = [note for note in board.inside(id) if board.frame(note).kind == "note"]
+    let caption = if captions.is_empty() { new_board_frame(mut s, mut board, "Caption", "note", id)? } else { captions[captions.len() - 1] }
+    fill_note(mut s, mut board, caption, text, width)?
+
+    let area = board.area(id)
+    let at = board.at(caption)
+    board.designs.frames[at].x = area.x
+    board.designs.frames[at].y = area.y + area.h + CAPTION_GAP
+    board_save(mut s, mut board)?
+    refit_section(mut s, mut board, id)?
+    caption
+}

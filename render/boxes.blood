@@ -1,0 +1,702 @@
+namespace render
+
+// Boxes: fills, borders, outlines and shadows, as instances of the painter's batch.
+
+/// Which instances push_box emits. A box whose children reach into its stroke paints the stroke after
+/// the subtree so content never covers it (in CSS content cannot overlap a border either); otherwise
+/// fill and stroke stay one instance.
+@derive(Copy, Eq)
+priv enum BoxPart {
+    All
+    Fill
+    Stroke
+}
+
+/// What a box is drawn under.
+@derive(Copy)
+priv struct BoxDraw {
+    clip: ClipFrame
+    opacity: f32
+    /// Device px per CSS px.
+    scale: f32
+    part: BoxPart = .All
+}
+
+/// Tells the shader that uv holds the inside border widths, top, right, bottom, left.
+priv const STROKE_SIDES: u8 = 3
+
+/// Under 3 CSS px, where Chrome's dashes are longer, and up to 3 for its dots, which are square there.
+priv const STROKE_THIN: u16 = 4
+
+priv fn stroke_flags(style: design.StrokeStyle, width: f32) -> u16 {
+    match style {
+        .Dashed => 1u16 | (if width < 3.0 { STROKE_THIN } else { 0u16 }),
+        .Dotted => 2u16 | (if width <= 3.0 { STROKE_THIN } else { 0u16 }),
+        .Solid | .Double | .Groove | .Ridge | .Inset | .Outset => 0,
+    }
+}
+
+priv fn stroke_align_code(align: design.StrokeAlign) -> u8 {
+    match align { .Inside => 0, .Center => 1, .Outside => 2 }
+}
+
+/// Where a node's box is drawn: its edges on whole device px at 100% zoom, as browsers snap them. Text
+/// is placed by its own glyphs.
+priv fn node_rect(transform: Xform, kind: NodeKind, box: Rect, density: f32) -> Rect {
+    if kind == .Text { return xform_rect(transform, box) }
+
+    let x = edge_snapped(box.x, density)
+    let y = edge_snapped(box.y, density)
+    let right = edge_snapped(box.x + box.w, density)
+    let bottom = edge_snapped(box.y + box.h, density)
+    xform_rect(transform, Rect { x, y, w: right - x, h: bottom - y })
+}
+
+@inline
+priv fn edge_snapped(edge: f32, density: f32) -> f32 { (edge * density + 0.501).floor() / density }
+
+/// How far in from the border box a background box is, per side.
+priv fn bg_inset(look: Look, box: design.BackgroundClip) -> [f32; 4] {
+    match box {
+        .BorderBox => [0.0; 4],
+        .PaddingBox => if look.stroke_align == .Inside { look_inset(look) } else { [0.0; 4] },
+        .ContentBox => look.padding,
+    }
+}
+
+@inline
+priv fn origin_inset(look: Look) -> [f32; 4] {
+    match look.fill_origin {
+        .BorderBox => [0.0; 4],
+        .PaddingBox => bg_inset(look, .PaddingBox),
+        .ContentBox => look.padding,
+    }
+}
+
+/// Draws what a node paints itself, without its children.
+priv fn draw_node(mut p: Painter, frame: Frame, idx: u64, look: Look, transform: Xform, box: Rect, draw: BoxDraw, cull: Rect) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let scale = draw.scale
+    let radii = scaled(look.radius, scale)
+    draw_shadows(mut p, frame, look, box, radii, draw)
+
+    match look.kind {
+        .Box | .Rect => {
+            let through_text = if look.effect is .Some(at) { frame.effects[at].text_clip } else { false }
+            if through_text {
+                // The background shows only through the text inside (draw_text_clip).
+                if look.stroke_width > 0.0 { push_box(mut p, frame, look_bare(look), box, radii, draw) }
+            } else if look.fill_kind != .None || look.stroke_width > 0.0 {
+                push_box(mut p, frame, look, box, radii, draw)
+            }
+            draw_inset_shadows(mut p, frame, look, box, radii, draw)
+        },
+        .Image => {
+            // Under the picture, which is the image's content.
+            draw_inset_shadows(mut p, frame, look, box, radii, draw)
+            if !is_zero(look.padding) || look.fill_kind != .None || look.layer_count > 0 {
+                push_framed_image(mut p, frame, look, box, radii, draw)
+            } else {
+                push_box(mut p, frame, look, box, radii, draw)
+            }
+        },
+        .Svg => {
+            if look.fill_kind != .None || look.stroke_width > 0.0 { push_box(mut p, frame, look, box, radii, draw) }
+            draw_inset_shadows(mut p, frame, look, box, radii, draw)
+            draw_svg(mut p, look, box, draw)
+        },
+        .Text => {
+            draw_inline_boxes(mut p, frame, idx, transform, draw, cull)
+            draw_text_shadows(mut p, frame, idx, transform, box, draw, cull)
+            draw_text(mut p, frame, idx, transform, box, draw.clip, draw.opacity, cull, INK_NONE)
+        },
+    }
+}
+
+/// The outer shadows; CSS paints the first one on top.
+priv fn draw_shadows(mut p: Painter, frame: Frame, look: Look, box: Rect, radii: [f32; 4], draw: BoxDraw) {
+    let scale = draw.scale
+    for back in 0..look.shadow_count {
+        let shadow = frame.shadows[look.shadow_first + look.shadow_count - 1 - back]
+        if shadow.inset { continue }
+
+        let spread = shadow.spread * scale
+        let sigma = shadow.blur * 0.5 * scale
+        let rect = [
+            box.x + shadow.x * scale - spread,
+            box.y + shadow.y * scale - spread,
+            box.w + 2.0 * spread,
+            box.h + 2.0 * spread,
+        ]
+        if rect[2] <= 0.0 || rect[3] <= 0.0 { continue }
+
+        let radii_y = scaled(look.radius_y, scale)
+        let cast = clipped(gfx.Instance {
+            rect
+            radii
+            radii_y
+            uv: rect_array(box)
+            color0: rgba(shadow.color)
+            params: [3.0 * sigma + 1.0, spread, sigma, draw.opacity]
+            meta: [gfx.InstanceKind.Shadow.code(), 0, 0, 0]
+        }, draw.clip)
+        // The shader cuts the box out of its shadow.
+        push_ring(mut p, cast, rect_inset(box, corner_reach(radii, radii_y)))
+    }
+}
+
+/// Inset shadows paint over the fill and under the children and the border, inside the padding box.
+priv fn draw_inset_shadows(mut p: Painter, frame: Frame, look: Look, box: Rect, radii: [f32; 4], draw: BoxDraw) {
+    if draw.part == .Stroke || look.shadow_count == 0 { return }
+
+    let scale = draw.scale
+    let padding = padding_box(look, box, radii, scale)
+    if padding.box.w <= 0.0 || padding.box.h <= 0.0 { return }
+
+    for back in 0..look.shadow_count {
+        let shadow = frame.shadows[look.shadow_first + look.shadow_count - 1 - back]
+        if !shadow.inset { continue }
+
+        let spread = shadow.spread * scale
+        let sigma = shadow.blur * 0.5 * scale
+        let hole = Rect {
+            x: padding.box.x + shadow.x * scale + spread
+            y: padding.box.y + shadow.y * scale + spread
+            w: padding.box.w - 2.0 * spread
+            h: padding.box.h - 2.0 * spread
+        }
+        let cast = clipped(gfx.Instance {
+            rect: rect_array(padding.box)
+            radii: padding.radii
+            radii_y: padding.radii_y
+            uv: [hole.x, hole.y, hole.w.max(0.0), hole.h.max(0.0)]
+            color0: rgba(shadow.color)
+            params: [1.0, -spread, sigma, draw.opacity]
+            meta: [gfx.InstanceKind.Shadow.code(), 0, 0, 1]
+        }, draw.clip)
+        // Well inside the hole the shadow has faded out. The hole's corners are the padding box's moved
+        // by the spread at most.
+        let reach = 3.0 * sigma + 1.0 + corner_reach(padding.radii, padding.radii_y) + spread.abs()
+        push_ring(mut p, cast, rect_inset(hole, reach))
+    }
+}
+
+/// What a corner's curve takes from each side: the box inset by it on every side is plain.
+priv fn corner_reach(radii: [f32; 4], radii_y: [f32; 4]) -> f32 { highest(radii).max(highest(radii_y)) }
+
+@inline
+priv fn highest(values: [f32; 4]) -> f32 { values[0].max(values[1]).max(values[2]).max(values[3]) }
+
+@inline
+priv fn rect_inset(rect: Rect, by: f32) -> Rect { Rect { x: rect.x + by, y: rect.y + by, w: rect.w - 2.0 * by, h: rect.h - 2.0 * by } }
+
+/// A smaller middle saves less than the strips cost, px.
+priv const RING_MIN: f32 = 64.0
+
+/// Whether what is drawn and its clip are in device px.
+@inline
+priv fn space_plain(batch: gfx.Batch) -> bool { batch.space.xform == MAT2_IDENTITY && batch.space.clip_xform == MAT2_IDENTITY }
+
+/// Pushes instance, leaving out inner, where it draws nothing: as up to four strips around it, each
+/// trimmed by its clip, so the GPU shades no pixel of the middle. A big shadow zoomed in otherwise
+/// shades the whole screen to draw its edge.
+priv fn push_ring(mut p: Painter, instance: gfx.Instance, inner: Rect) {
+    if !space_plain(p.batch) || inner.w < RING_MIN || inner.h < RING_MIN {
+        gfx.batch_push(mut p.batch, instance)
+        return
+    }
+
+    // Whole pixels, so strips meet without a seam where the clip's edge would soften.
+    let x0 = std.f32.ceil(inner.x)
+    let y0 = std.f32.ceil(inner.y)
+    let x1 = (inner.x + inner.w).floor()
+    let y1 = (inner.y + inner.h).floor()
+    // The clip cut to the quad (its rect grown by the pad), whole pixels a little outside it: a clip as
+    // wide as NO_CLIP would lose the strips' edges to float precision.
+    let clip = instance.clip
+    let rect = instance.rect
+    let pad = instance.params[0] + 2.0
+    let cx0 = clip[0].max((rect[0] - pad).floor())
+    let cy0 = clip[1].max((rect[1] - pad).floor())
+    let cx1 = (clip[0] + clip[2]).min(std.f32.ceil(rect[0] + rect[2] + pad))
+    let cy1 = (clip[1] + clip[3]).min(std.f32.ceil(rect[1] + rect[3] + pad))
+    if cx1 <= cx0 || cy1 <= cy0 { return }
+
+    // Top, bottom, left, right; x0, y0, x1, y1.
+    let strips = [
+        [cx0, cy0, cx1, y0.min(cy1)],
+        [cx0, y1.max(cy0), cx1, cy1],
+        [cx0, y0.max(cy0), x0.min(cx1), y1.min(cy1)],
+        [x1.max(cx0), y0.max(cy0), cx1, y1.min(cy1)],
+    ]
+    // A strip's clip is a plain rect: under a rounded clip, only strips clear of its corners, where it
+    // is that rect too.
+    if !is_zero(instance.clip_radii) || !is_zero(instance.clip_radii_y) {
+        for corner in 0..4 {
+            let reach = instance.clip_radii[corner].max(instance.clip_radii_y[corner])
+            if reach <= 0.0 { continue }
+
+            let sx = if corner == 0 || corner == 3 { clip[0] } else { clip[0] + clip[2] - reach }
+            let sy = if corner < 2 { clip[1] } else { clip[1] + clip[3] - reach }
+            for strip in strips {
+                if strip[2] <= strip[0] || strip[3] <= strip[1] { continue }
+                let apart = strip[2] <= sx || strip[0] >= sx + reach || strip[3] <= sy || strip[1] >= sy + reach
+                if !apart {
+                    gfx.batch_push(mut p.batch, instance)
+                    return
+                }
+            }
+        }
+    }
+
+    for strip in strips {
+        if strip[2] <= strip[0] || strip[3] <= strip[1] { continue }
+
+        gfx.batch_push(mut p.batch, gfx.Instance {
+            clip: [strip[0], strip[1], strip[2] - strip[0], strip[3] - strip[1]]
+            clip_radii: [0.0; 4]
+            clip_radii_y: [0.0; 4]
+            ..instance
+        })
+    }
+}
+
+@derive(Copy)
+priv struct Rounded {
+    box: Rect
+    radii: [f32; 4]
+    radii_y: [f32; 4]
+}
+
+/// The box inside its inside stroke (CSS's padding box), with corner radii shrunk by the stroke.
+priv fn padding_box(look: Look, box: Rect, radii: [f32; 4], scale: f32) -> Rounded {
+    let radii_y = scaled(look.radius_y, scale)
+    if look.stroke_width <= 0.0 || look.stroke_align != .Inside { return Rounded { box, radii, radii_y } }
+
+    let widths = scaled(look.stroke_widths, scale)
+    let (inner, inner_y) = inset_radii(radii, radii_y, widths)
+    Rounded { box: inset_rect(box, widths), radii: inner, radii_y: inner_y }
+}
+
+/// Draws an image's background and border, then the image in its content box.
+priv fn push_framed_image(mut p: Painter, frame: Frame, look: Look, box: Rect, radii: [f32; 4], draw: BoxDraw) needs { gfx.Metal, media.Svg, text.TextLib } {
+    push_box(mut p, frame, Look { kind: .Rect, image: .None, playing: false, ..look }, box, radii, draw)
+    if draw.part == .Stroke { return }
+
+    let content = inset_rect(look.box, look.padding)
+    if content.w <= 0.0 || content.h <= 0.0 { return }
+
+    // Its edges are on whole device px as the box's are.
+    let scale = draw.scale
+    let density = p.density()
+    let left = edge_snapped(content.x, density) - edge_snapped(look.box.x, density)
+    let top = edge_snapped(content.y, density) - edge_snapped(look.box.y, density)
+    let width = edge_snapped(content.x + content.w, density) - edge_snapped(content.x, density)
+    let height = edge_snapped(content.y + content.h, density) - edge_snapped(content.y, density)
+    let (inner, inner_y) = inset_radii(radii, scaled(look.radius_y, scale), scaled(look.padding, scale))
+    let picture = Look {
+        box: content
+        radius_y: [inner_y[0] / scale, inner_y[1] / scale, inner_y[2] / scale, inner_y[3] / scale]
+        ..look_borderless(look_bare(look))
+    }
+    let place = Rect { x: box.x + left * scale, y: box.y + top * scale, w: width * scale, h: height * scale }
+    push_box(mut p, frame, picture, place, inner, draw)
+}
+
+priv fn push_box(mut p: Painter, frame: Frame, look: Look, box: Rect, radii: [f32; 4], draw: BoxDraw) needs { gfx.Metal, media.Svg, text.TextLib } {
+    if look.table == .Cell && look.collapse && look.stroke_width > 0.0 {
+        if draw.part != .Stroke { push_box(mut p, frame, look_borderless(look), box, radii, BoxDraw { part: .Fill, ..draw }) }
+        if draw.part != .Fill { push_collapsed(mut p, frame, look, box, draw) }
+        return
+    }
+
+    let rings = draw.part != .Fill && stroke_has_rings(look)
+    let stroke_w = if draw.part != .Fill && !rings { look.stroke_width * draw.scale } else { 0.0 }
+    push_plain(mut p, frame, look, box, radii, draw, stroke_w)
+    if rings { push_rings(mut p, frame, look, box, radii, draw) }
+}
+
+/// push_box without the borders that are more than one ring.
+priv fn push_plain(mut p: Painter, frame: Frame, look: Look, box: Rect, radii: [f32; 4], draw: BoxDraw, stroke_w: f32) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let scale = draw.scale
+    let outside: f32 = match look.stroke_align { .Inside => 0.0, .Center => stroke_w * 0.5, .Outside => stroke_w }
+    let instance = clipped(gfx.Instance {
+        rect: rect_array(box)
+        radii
+        radii_y: scaled(look.radius_y, scale)
+        color0: rgba(look.fill)
+        color1: rgba(look.stroke)
+        params: [outside + 1.0, stroke_w, 0.0, draw.opacity]
+        meta: [gfx.InstanceKind.Rect.code(), FILL_NONE, 0, stroke_align_code(look.stroke_align)]
+        extra: [0, stroke_flags(look.stroke_style, look.stroke_width)]
+    }, draw.clip)
+
+    // With the stroke alone, the fill was already drawn before the children.
+    if draw.part != .Stroke {
+        if look.kind == .Image || look.fill_kind == .Image {
+            image_fill(mut p, frame, look, box, mut instance)
+        } else if look.fill_kind == .Solid {
+            instance.meta[1] = FILL_SOLID
+        } else if look.fill_kind == .Gradient {
+            instance.meta[1] = FILL_PAINT
+            instance.color0 = at_bytes(paint_record(mut p.glyphs, frame.fills[look.gradient], [look.box.w, look.box.h], origin_inset(look)))
+        }
+
+        let layered = instance.meta[1] == FILL_IMAGE || instance.meta[1] == FILL_PAINT || look.layer_count > 0
+        if look.under.a > 0 && layered {
+            let under = instance
+            under.color0 = rgba(look.under)
+            under.params[1] = 0.0
+            under.meta[1] = FILL_SOLID
+            under.meta[3] = 0
+            under.extra = [0, 0]
+            gfx.batch_push(mut p.batch, under)
+        }
+
+        // Lower layers first, each drawn as the node with that layer as its only fill.
+        for back in 0..look.layer_count {
+            let layer = look_layer(frame, look, look.layer_first + look.layer_count - 1 - back)
+            push_box(mut p, frame, layer, box, radii, BoxDraw { part: .Fill, ..draw })
+        }
+    }
+
+    // CSS's inner edge of an elliptical border is an ellipse with smaller radii, which the shader draws
+    // only for per-side widths: else it offsets the outer ellipse, too thick along its curve.
+    let elliptical_inside = !is_zero(look.radius_y) && look.stroke_align == .Inside
+    if (look.stroke_sides || elliptical_inside) && stroke_w > 0.0 {
+        // Per-side widths travel in the uv slot; when the fill needs it too, the border is a second quad.
+        if instance.meta[1] == FILL_PAINT || instance.meta[1] == FILL_IMAGE {
+            let fill = instance
+            fill.params[1] = 0.0
+            gfx.batch_push(mut p.batch, fill)
+            instance.meta[1] = FILL_NONE
+        }
+
+        // A box no thicker than one border is all that border: its opposite counts as wide too, or the
+        // shader gives half of the box to a side without width.
+        let widths = look.stroke_widths
+        let shown = [widths[0] > 0.0, widths[1] > 0.0, widths[2] > 0.0, widths[3] > 0.0]
+        for side in 0..4 {
+            let across = if side % 2 == 0 { look.box.h } else { look.box.w }
+            let opposite = (side + 2) % 4
+            if shown[side] && !shown[opposite] && across <= widths[side] + 0.01 { widths[opposite] = widths[side] }
+        }
+        instance.uv = scaled(widths, scale)
+        instance.meta[3] = STROKE_SIDES
+
+        if look.stroke_multi {
+            push_sides(mut p, look, instance, widths, shown)
+            return
+        }
+    }
+
+    if instance.meta[1] == FILL_NONE && stroke_w <= 0.0 { return }
+
+    // A radial glow is often a small part of a big box: the quad stops where it turns transparent.
+    let bare = stroke_w <= 0.0 && look.stroke_width <= 0.0 && !look.collapse
+    let square = is_zero(instance.clip_radii) && is_zero(instance.clip_radii_y)
+    if instance.meta[1] == FILL_PAINT && bare && square && space_plain(p.batch) {
+        if paint_reach(frame.fills[look.gradient], [look.box.w, look.box.h]) is .Some(reach) {
+            let painted = Rect {
+                x: box.x + reach.x * scale - 1.0
+                y: box.y + reach.y * scale - 1.0
+                w: reach.w * scale + 2.0
+                h: reach.h * scale + 2.0
+            }
+            let kept = rect_intersect(array_rect(instance.clip), painted)
+            if kept.w <= 0.0 || kept.h <= 0.0 { return }
+            instance.clip = rect_array(kept)
+        }
+    }
+
+    gfx.batch_push(mut p.batch, instance)
+}
+
+/// One quad per colour and style of a border, each drawing only its sides of the ring.
+priv fn push_sides(mut p: Painter, look: Look, bordered: gfx.Instance, widths: [f32; 4], shown: [bool; 4]) {
+    let instance = bordered
+    if instance.meta[1] != FILL_NONE {
+        let fill = instance
+        fill.params[1] = 0.0
+        fill.meta[3] = 0
+        gfx.batch_push(mut p.batch, fill)
+        instance.meta[1] = FILL_NONE
+    }
+
+    let done = [false; 4]
+    for side in 0..4 {
+        if done[side] || !shown[side] { continue }
+
+        let mask: u16 = 0
+        for other in side..4 {
+            let alike = look.stroke_colors[other] == look.stroke_colors[side] && look.stroke_styles[other] == look.stroke_styles[side]
+            if shown[other] && alike {
+                mask = mask | 1u16 << other.to_u16()
+                done[other] = true
+            }
+        }
+        for other in 0..4 { if !shown[other] && widths[other] > 0.0 && (other + 2) % 4 == side { mask = mask | 1u16 << other.to_u16() } }
+
+        let part = instance
+        part.color1 = rgba(look.stroke_colors[side])
+        part.extra[1] = stroke_flags(look.stroke_styles[side], look.stroke_widths[side]) | mask << 8
+        gfx.batch_push(mut p.batch, part)
+    }
+}
+
+/// Draws one background, the only fill of `look`, inside its background-clip box.
+priv fn push_clipped_fill(mut p: Painter, frame: Frame, look: Look, box: Rect, draw: BoxDraw, rotation: [f32; 4]) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let radii = scaled(look.radius, draw.scale)
+    let clip = draw.clip
+    if look.fill_clip != .BorderBox {
+        let inset = scaled(bg_inset(look, look.fill_clip), draw.scale)
+        let (inner_x, inner_y) = inset_radii(radii, scaled(look.radius_y, draw.scale), inset)
+        clip = clip_to(clip, draw.clip, inset_rect(box, inset), inner_x, inner_y, rotation)
+    }
+    push_box(mut p, frame, look, box, radii, BoxDraw { clip, part: .Fill, ..draw })
+}
+
+/// Draws a box some of whose backgrounds have a background-clip other than the border box: the shadows,
+/// then each clipped to its box, then the border over them.
+priv fn draw_clipped_fill(mut p: Painter, frame: Frame, idx: u64, look: Look, transform: Xform, box: Rect, draw: BoxDraw, cull: Rect, rotation: [f32; 4]) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let bare = look_bare(look)
+    draw_node(mut p, frame, idx, Look { stroke_width: 0.0, ..bare }, transform, box, draw, cull)
+
+    if draw.part != .Stroke {
+        if look.under.a > 0 {
+            let under = Look { shadow_count: 0, fill_kind: .Solid, fill: look.under, fill_clip: look.bg_clip, ..bare }
+            push_clipped_fill(mut p, frame, under, box, draw, rotation)
+        }
+        for back in 0..look.layer_count {
+            let layer = look_layer(frame, look, look.layer_first + look.layer_count - 1 - back)
+            push_clipped_fill(mut p, frame, Look { shadow_count: 0, ..layer }, box, draw, rotation)
+        }
+        let top = Look { shadow_count: 0, under: design.Color {}, layer_count: 0, ..look }
+        push_clipped_fill(mut p, frame, top, box, draw, rotation)
+    }
+
+    if look.stroke_width > 0.0 {
+        push_box(mut p, frame, Look { shadow_count: 0, ..bare }, box, scaled(look.radius, draw.scale), BoxDraw { part: .Stroke, ..draw })
+    }
+}
+
+/// Draws a CSS outline as a ring outside the border box at its offset, following the border radius as
+/// Chrome does.
+priv fn draw_outline(mut p: Painter, frame: Frame, look: Look, box: Rect, draw: BoxDraw) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let scale = draw.scale
+    let grow = (look.outline_offset + look.outline_width) * scale
+    let ring_box = Rect { x: box.x - grow, y: box.y - grow, w: box.w + 2.0 * grow, h: box.h + 2.0 * grow }
+    if ring_box.w <= 0.0 || ring_box.h <= 0.0 { return }
+
+    let ring = Look {
+        stroke: look.outline
+        stroke_width: look.outline_width
+        stroke_widths: [look.outline_width; 4]
+        stroke_style: look.outline_style
+        stroke_colors: [look.outline; 4]
+        stroke_styles: [look.outline_style; 4]
+    }
+    let plain = look.outline_style == .Solid || look.outline_style == .Dashed || look.outline_style == .Dotted
+    if !plain {
+        ring.stroke_multi = stroke_shade(mut ring.stroke_styles, mut ring.stroke_colors, ring.stroke_widths)
+        ring.stroke_sides = true
+    }
+    let radii = [0.0f32; 4]
+    for i in 0..4 {
+        if look.radius[i] > 0.0 { radii[i] = (look.radius[i] * scale + grow).max(0.0) }
+        if look.radius_y[i] > 0.0 { ring.radius_y[i] = (look.radius_y[i] + grow / scale).max(0.0) }
+    }
+    push_box(mut p, frame, ring, ring_box, radii, BoxDraw { part: .All, ..draw })
+}
+
+@inline
+priv fn has_rings(style: design.StrokeStyle) -> bool { style == .Double || style == .Groove || style == .Ridge }
+
+/// Whether any of a box's sides is drawn as two rings.
+priv fn stroke_has_rings(look: Look) -> bool {
+    if !look.stroke_multi || look.stroke_width <= 0.0 { return false }
+    for side in 0..4 { if has_rings(look.stroke_styles[side]) && look.stroke_widths[side] > 0.0 { return true } }
+    false
+}
+
+/// Draws a border some of whose sides are double, groove or ridge: first the sides that aren't, then the
+/// outer ring of those that are, and then their inner one.
+priv fn push_rings(mut p: Painter, frame: Frame, look: Look, box: Rect, radii: [f32; 4], draw: BoxDraw) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let scale = draw.scale
+    let density = if p.edge_density > 0.0 { p.edge_density } else { scale }
+
+    for pass in 0..3 {
+        let inset = [0.0f32; 4]
+        let ring = Look { box: look.box, radius_y: look.radius_y, stroke_multi: true, stroke_sides: true }
+        let shown = false
+        for side in 0..4 {
+            let style = look.stroke_styles[side]
+            let width = look.stroke_widths[side]
+            let rings = has_rings(style)
+            ring.stroke_widths[side] = width
+            if pass > 0 {
+                // The two halves meet at a whole px, the later one of a middle that isn't.
+                let half = width * density / 2.0
+                let first = (if side == 1 || side == 2 { (half + 0.01).floor() } else { std.f32.ceil(half - 0.01) }) / density
+                let second = first
+                if style == .Double {
+                    first = (width * density / 3.0).round() / density
+                    second = width - first
+                }
+                inset[side] = if pass == 1 { 0.0 } else { second }
+                ring.stroke_widths[side] = if pass == 1 { first } else { width - second }
+            }
+            if width <= 0.0 || rings != (pass > 0) { continue }
+
+            shown = true
+            ring.stroke_colors[side] = look.stroke_colors[side]
+            if !rings {
+                ring.stroke_styles[side] = style
+                continue
+            }
+            if style != .Double {
+                let sunken = (style == .Groove) == (pass == 1)
+                ring.stroke_colors[side] = side_shade(look.stroke_colors[side], side, sunken)
+            }
+        }
+        if !shown { continue }
+
+        let widths = ring.stroke_widths
+        let place = Rounded { box, radii, radii_y: [0.0; 4] }
+        if pass == 2 {
+            let outer = Look { stroke_widths: inset, stroke_width: highest(inset), ..ring }
+            place = padding_box(outer, box, radii, scale)
+            for i in 0..4 { ring.radius_y[i] = place.radii_y[i] / scale }
+        }
+        ring.stroke_width = highest(widths)
+        push_box(mut p, frame, ring, place.box, place.radii, BoxDraw { part: .Stroke, ..draw })
+    }
+}
+
+/// How far before an edge a line centred on it starts, snapped as boxes are.
+priv fn line_start(edge: f32, width: f32, scale: f32, density: f32) -> f32 {
+    (edge_snapped(edge - width / 2.0, density) - edge_snapped(edge, density)) * scale
+}
+
+/// Draws the sides a collapsed cell paints, each a line centred on the cell's edge. Where lines cross,
+/// the strongest one covers the joint and the others stop at it (Node.joints).
+priv fn push_collapsed(mut p: Painter, frame: Frame, look: Look, box: Rect, draw: BoxDraw) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let scale = draw.scale
+    let density = p.density()
+    let near = [look.box.x, look.box.y]
+    let far = [look.box.x + look.box.w, look.box.y + look.box.h]
+    let drawn_near = [box.x, box.y]
+    let drawn_far = [box.x + box.w, box.y + box.h]
+
+    for side in 0..4 {
+        let width = look.stroke_widths[side]
+        if width <= 0.0 { continue }
+
+        let along: u64 = side % 2
+        let across = 1 - along
+        let at = if side == 1 || side == 2 {
+            drawn_far[across] + line_start(far[across], width, scale, density)
+        } else {
+            drawn_near[across] + line_start(near[across], width, scale, density)
+        }
+
+        let first_joint = look.joints[side][0]
+        let last_joint = look.joints[side][1]
+        let start = drawn_near[along] + line_start(near[along], first_joint.abs(), scale, density)
+        let end = drawn_far[along] + line_start(far[along], last_joint.abs(), scale, density)
+        if first_joint < 0.0 { start -= first_joint * scale }
+        if last_joint > 0.0 { end += last_joint * scale }
+        if end <= start { continue }
+
+        let line_box = if along == 1 {
+            Rect { x: at, y: start, w: width * scale, h: end - start }
+        } else {
+            Rect { x: start, y: at, w: end - start, h: width * scale }
+        }
+        let line = Look { box: Rect { x: 0.0, y: 0.0, w: line_box.w / scale, h: line_box.h / scale } }
+        if look.stroke_styles[side] == .Solid {
+            line.fill_kind = .Solid
+            line.fill = look.stroke_colors[side]
+        } else {
+            line.stroke_sides = true
+            line.stroke_multi = true
+            line.stroke_width = width
+            line.stroke_widths[side] = width
+            line.stroke_colors[side] = look.stroke_colors[side]
+            line.stroke_styles[side] = look.stroke_styles[side]
+        }
+        push_box(mut p, frame, line, line_box, [0.0; 4], BoxDraw { part: .All, ..draw })
+    }
+}
+
+/// An inline box of a text as the box of its part on a line: without the border, padding and corners of
+/// the ends other lines have.
+priv fn inline_part(frame: Frame, idx: u64, part: text.DecorationRect) -> Look {
+    let node = frame.nodes[idx]
+    let first = frame.texts[node.text ?? 0].box_first
+    let look = look_of(frame.nodes[idx + first + part.span.to_u64()])
+    look.box = Rect { x: node.box.x + part.x, y: node.box.y + part.y, w: part.w, h: part.h }
+    look.xform = node.xform
+
+    // Left takes corners 0 and 3 and side 3; right corners 1 and 2 and side 1.
+    for end in 0..2 {
+        let flag = if end == 0 { text.BOX_LEFT } else { text.BOX_RIGHT }
+        if part.ends & flag != 0 { continue }
+
+        let side: u64 = if end == 0 { 3 } else { 1 }
+        look.padding[side] = 0.0
+        look.stroke_widths[side] = 0.0
+        if look.stroke_width > 0.0 { look.stroke_sides = true }
+        let corners: [u64; 2] = if end == 0 { [0, 3] } else { [1, 2] }
+        for corner in corners {
+            look.radius[corner] = 0.0
+            look.radius_y[corner] = 0.0
+        }
+    }
+    look
+}
+
+/// The parts of a text's inline boxes on its lines, in frame.laid.decorations.
+priv fn inline_parts(frame: Frame, idx: u64) -> (u64, u64) {
+    let .Some(at) = frame.nodes[idx].text else { return (0, 0) }
+    if frame.texts[at].info.boxes.len() == 0 { return (0, 0) }
+
+    let laid = frame.texts[at].laid
+    let first = laid.decoration_first.to_u64()
+    (first, first + laid.decoration_count.to_u64())
+}
+
+/// Draws the inline boxes of a text, under it.
+priv fn draw_inline_boxes(mut p: Painter, frame: Frame, idx: u64, transform: Xform, draw: BoxDraw, cull: Rect) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let rotation = p.batch.space.xform
+    let (first, end) = inline_parts(frame, idx)
+    for at in first..end {
+        let part = frame.laid.decorations[at]
+        if !part.box { continue }
+
+        let look = inline_part(frame, idx, part)
+        let box = node_rect(transform, look.kind, look.box, p.density())
+        let whole = BoxDraw { part: .All, ..draw }
+        if look.fills_clipped && look.fill_kind != .None {
+            draw_clipped_fill(mut p, frame, idx, look, transform, box, whole, cull, rotation)
+        } else {
+            draw_node(mut p, frame, idx, look, transform, box, whole, cull)
+        }
+        if look.outline_width > 0.0 { draw_outline(mut p, frame, look, box, whole) }
+    }
+}
+
+/// Draws the inline boxes of a text with background-clip: text, over it.
+priv fn draw_inline_clips(mut p: Painter, frame: Frame, idx: u64, transform: Xform, clip: ClipFrame, opacity: f32, cull: Rect) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let (first, end) = inline_parts(frame, idx)
+    for at in first..end {
+        let part = frame.laid.decorations[at]
+        if !part.box { continue }
+
+        let look = inline_part(frame, idx, part)
+        let .Some(effect) = look.effect else { continue }
+        if !frame.effects[effect].text_clip { continue }
+
+        let area = rect_intersect(xform_rect(transform, xform_rect(look.xform, look.box)), cull)
+        draw_text_clip(mut p, frame, look, idx, idx + 1, part.span + 1, transform, clip, opacity, area)
+    }
+}

@@ -1,0 +1,100 @@
+namespace anim
+
+pub const BG: design.Color = theme.SURFACE
+pub const PANEL: design.Color = theme.CANVAS
+pub const RAISED: design.Color = theme.SURFACE_RAISED
+pub const LINE: design.Color = theme.LINE
+pub const INK: design.Color = theme.INK
+pub const MUTED: design.Color = theme.MUTED
+pub const FAINT: design.Color = theme.FAINT
+pub const BLUE: design.Color = theme.ACCENT
+pub const SKY: design.Color = theme.CHIP_INK
+pub const CORAL: design.Color = theme.BRAND
+pub const AMBER: design.Color = theme.AGENT_YELLOW
+pub const ROSE: design.Color = theme.AGENT_PINK
+pub const GREEN: design.Color = theme.AVATAR_GREEN
+pub const RED: design.Color = theme.PRESENCE_RED
+pub const MINT: design.Color = theme.SUCCESS
+pub const AGENT: design.Color = theme.AGENT_CLAUDE
+pub const DARK: design.Color = theme.CANVAS
+pub const WHITE: design.Color = theme.WHITE
+pub const BLACK: design.Color = theme.BLACK
+pub const LOGO_BG: design.Color = theme.LOGO_BG
+
+pub const TEXT_HEADING: f32 = theme.TEXT_HEADING
+pub const HEADING: Face = Face { weight: .Heading }
+
+/// The mark's corners and its logo, of its size.
+pub const MARK_ROUND: f32 = 0.225
+pub const MARK_LOGO: f32 = 0.82
+
+pub fn backdrop(mut m: Motion, mut p: render.Painter, w: f32, h: f32, aura: f32) {
+    rrect(mut m, mut p, render.Rect { x: 0.0, y: 0.0, w, h }, 0.0, BG)
+    glow(mut m, mut p, w * 0.5, h * 0.47, w * 1.1, h * 1.1, w.min(h) * 0.7, fade(WHITE, 0.03 * aura))
+}
+
+/// A grid of dots over an area, on multiples of gap.
+pub fn dots(mut m: Motion, mut p: render.Painter, x0: f32, y0: f32, x1: f32, y1: f32, gap: f32, color: design.Color, radius: f32) {
+    let y = (y0 / gap).floor() * gap
+    while y <= y1 {
+        let x = (x0 / gap).floor() * gap
+        while x <= x1 {
+            circle(mut m, mut p, x, y, radius, color)
+            x += gap
+        }
+        y += gap
+    }
+}
+
+pub fn logo(mut m: Motion, mut p: render.Painter, cx: f32, cy: f32, size: f32, alpha: f32) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let opacity = clamp01(alpha) * m.view.alpha
+    if opacity <= 0.0 { return }
+
+    let id = render.svg_intern(mut p.svgs, theme.LOGO_SVG, theme.LOGO_INK)
+    p.svgs.list[id].pinned = true
+
+    let at = device_point(m, cx - size / 2.0, cy - size / 2.0)
+    let side = size * unit(m)
+    render.draw_svg_id(mut p, id, render.Rect { x: at[0], y: at[1], w: side, h: side }, clip_frame(m), opacity, [side, side])
+}
+
+pub fn mark(mut m: Motion, mut p: render.Painter, cx: f32, cy: f32, size: f32) needs { gfx.Metal, media.Svg, text.TextLib } {
+    mark_tile(mut m, mut p, cx, cy, size)
+    logo(mut m, mut p, cx, cy, size * MARK_LOGO, 1.0)
+}
+
+pub fn mark_tile(mut m: Motion, mut p: render.Painter, cx: f32, cy: f32, size: f32) {
+    let area = render.Rect { x: cx - size / 2.0, y: cy - size / 2.0, w: size, h: size }
+    tile_in(mut m, mut p, area, size * MARK_ROUND, size, 1.0)
+}
+
+/// A tile lit from above, with an edge that wide.
+priv fn tile_in(mut m: Motion, mut p: render.Painter, area: render.Rect, radius: f32, size: f32, edge: f32) {
+    shadow(mut m, mut p, area, radius, [0.0, size * 0.1], size * 0.36, fade(BLACK, 0.4))
+    rrect(mut m, mut p, area, radius, LOGO_BG)
+    stroke(mut m, mut p, area, radius, edge, fade(WHITE, 0.14))
+}
+
+/// Someone's pointer, with their name.
+pub fn cursor(mut m: Motion, mut p: render.Painter, x: f32, y: f32, label: str, color: design.Color, alpha: f32) needs { gfx.Metal, text.TextLib } {
+    if alpha <= 0.0 { return }
+
+    push_alpha(mut m, alpha)
+    glow(mut m, mut p, x, y + 2.0, 16.0, 16.0, 10.0, fade(BLACK, 0.4))
+    circle(mut m, mut p, x, y, 8.0, WHITE)
+    circle(mut m, mut p, x, y, 6.0, color)
+
+    if !label.is_empty() {
+        let face = Face { weight: .Semibold }
+        let pill = render.Rect { x: x + 9.0, y: y + 9.0, w: measure(mut p, label, 12.0, face) + 18.0, h: 23.0 }
+        shadow(mut m, mut p, pill, 11.5, [0.0, 3.0], 8.0, fade(BLACK, 0.3))
+        rrect(mut m, mut p, pill, 11.5, color)
+        let _ = text(mut m, mut p, pill.x + 9.0, pill.y + 16.0, label, 12.0, WHITE, face)
+    }
+    pop_alpha(mut m)
+}
+
+/// A bar with round ends.
+pub fn bar(mut m: Motion, mut p: render.Painter, x: f32, y: f32, w: f32, h: f32, color: design.Color) {
+    rrect(mut m, mut p, render.Rect { x, y, w, h }, h / 2.0, color)
+}

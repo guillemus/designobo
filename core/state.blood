@@ -1,0 +1,262 @@
+namespace core
+
+// What the app has open. `App` is passed to everything here; the screens read it to draw and call the
+// functions here to change it. Frames are named by their ids, as their places in the project change.
+
+/// What reading, writing, laying out and drawing need.
+pub bundle Host = { library.Data, gfx.Metal, media.Svg, text.TextLib }
+
+@derive(Copy, Eq, Show)
+pub enum Screen { Dashboard, Editor, Welcome }
+
+@derive(Copy, Eq, Show)
+pub enum Tool { Move, Hand, Note }
+
+/// What's open over the canvas, which the app sets before each frame.
+@derive(Copy, Eq)
+pub struct Overlays {
+    /// A text field has the focus.
+    pub typing: bool = false
+    pub dialog: bool = false
+    pub rules: bool = false
+    pub palette: bool = false
+    pub theme_editor: bool = false
+    pub settings: bool = false
+    pub menu: bool = false
+    /// A picker over the canvas, which a click outside closes.
+    pub picking: bool = false
+    /// A button of the mouse is held.
+    pub pressed: bool = false
+}
+
+@derive(Copy)
+pub struct Clock {
+    /// Seconds.
+    pub time: f64 = 0.0
+    pub dt: f64 = 0.0
+    pub caret_time: f64 = 0.0
+    /// Something wants another frame soon.
+    pub busy: bool = false
+    /// The same for an animation, which only waits for time to pass: a test's clock skips it.
+    pub animating: bool = false
+    /// When to run a frame though nothing happens, 0 for never.
+    pub wake_at: f64 = 0.0
+}
+
+@derive(Copy, Eq)
+pub struct WindowSize {
+    pub w: f32 = 1440.0
+    pub h: f32 = 900.0
+    /// Pixels in a point.
+    pub density: f32 = 2.0
+    /// Where the traffic lights end.
+    pub leading: f32 = 79.0
+}
+
+/// What the canvas knows of a frame of the open project, besides its design.
+pub struct FrameView {
+    /// The frames its drawing was made from, and the `names_hash` then if it looked any up by name.
+    pub deps: Vec<i64> = []
+    pub names: i64 = 0
+    /// The threads couldn't read it: it's drawn on this one.
+    pub load_in_place: bool = false
+    pub card: Option<Card> = .None
+    /// What it was last drawn from, for a card of the drawing.
+    pub card_source: Option<CardSource> = .None
+    pub card_wait: bool = false
+}
+
+/// A frame's look before it's read: its size, colour and main tint.
+pub struct Card {
+    pub geometry: render.CardGeometry
+    /// What it was drawn from, or none for a card of its HTML's first tag.
+    pub source: Option<CardSource> = .None
+    pub rev: i64 = 0
+}
+
+@derive(Eq)
+pub struct CardSource { pub fonts: i64, pub names: i64, pub deps: Vec<(i64, i64)> }
+
+pub struct App {
+    pub config: config.Config
+    pub db: db.Conn
+    pub c: render.Canvas
+    pub clock: Clock = Clock {}
+    pub window: WindowSize = WindowSize {}
+    pub over: Overlays = Overlays {}
+
+    pub screen: Screen = .Welcome
+    pub projects: Vec<db.Project> = []
+    pub sort: db.ProjectSort = .Edited
+    pub project: db.ProjectRow
+    pub pages: Vec<db.Page> = []
+    pub page: i64 = 0
+    /// The open project's frames, or those of a project whose cover is being drawn; project 0 is none.
+    pub designs: library.Designs
+    /// What `designs` holds while the dashboard still shows, if that's a project's.
+    priv ahead: Option<Ahead> = .None
+    pub views: Map<i64, FrameView> = Map.new()
+    /// The page's frames in paint order, by id, and how many are designs.
+    pub frames: Vec<i64> = []
+    pub page_designs: u64 = 0
+    pub arrows: Vec<db.ArrowRow> = []
+    priv arrow_routes: ArrowRoutes = ArrowRoutes {}
+    priv export: Option<ExportJob> = .None
+    /// Ids of the canvas's nodes.
+    pub selection: Vec<str> = []
+    pub tool: Tool = .Move
+    /// Focus mode: the canvas without the side panels.
+    pub focus: bool = false
+    pub sidebar_hidden: bool = false
+
+    pub undo: Vec<Change> = []
+    pub redo: Vec<Change> = []
+    priv change: Option<Change> = .None
+    pub change_depth: u64 = 0
+    pub session: TextSession = TextSession {}
+
+    pub toast: str = ""
+    pub toast_shown_at: f64 = -1000.0
+
+    pub glide: CameraGlide = CameraGlide {}
+    pub smooth: CameraSmooth = CameraSmooth {}
+    priv pan: PanTrack = PanTrack {}
+    priv saved_camera: render.Camera = render.Camera {}
+    /// When the camera last moved, 0 once saved.
+    pub camera_moved_at: f64 = 0.0
+    priv fit_pending: bool = false
+    priv camera_before_fit: render.Camera = render.Camera {}
+    /// Frames to zoom to once they have loaded.
+    priv jump_frames: Vec<i64> = []
+    priv camera_before_jump: render.Camera = render.Camera {}
+    pub nav: Nav = Nav {}
+
+    /// The database's version that's shown, -1 to read it again.
+    pub db_version: i64 = 0
+    priv outside: OutsideDiff = OutsideDiff {}
+    priv outside_version: i64 = 0
+    /// Frames changed from outside that still show their old drawing, and whether to flash the new.
+    pub redraws: Map<i64, bool> = Map.new()
+
+    /// What `designobo open` asked for, until it can be shown.
+    priv open_waiting: Option<library.Reference> = .None
+    pub clip: Clip = Clip {}
+    pub copied: Copied = Copied {}
+    pub shortcuts: Shortcuts = Shortcuts {}
+
+    pub gesture: Gesture = Gesture {}
+    pub note_drag: NoteDrag = NoteDrag {}
+    /// The last click opened a link or closed a picker.
+    priv click_spent: bool = false
+    /// Where the pointer is in the window, and whether that's the canvas.
+    pub pointer: [f32; 2] = [0.0, 0.0]
+    pub pointer_inside: bool = false
+    pub cursor: Cursor = .Default
+    /// The frame the canvas's menu is about.
+    pub menu_frame: i64 = 0
+    /// What only the window can do, for `asks_take`.
+    priv asks: Vec<Ask> = []
+    priv links_checked: LinksChecked = LinksChecked {}
+    /// The caret doesn't blink, for tests.
+    pub caret_steady: bool = false
+    pub theme: ThemeDrafts = ThemeDrafts {}
+    pub player: Player = Player {}
+    pub videos: VideoFiles = VideoFiles {}
+
+    pub files: library.FontFiles
+    /// The fonts and image sizes a project starts from.
+    pub env: design.Env
+    priv names: Option<i64> = .None
+    /// The `font_hash` and `names_hash` when the project's frames were last loaded.
+    priv loaded_fonts: i64 = 0
+    priv loaded_names: i64 = 0
+    priv far_cards_requested: bool = false
+    /// Frames whose card is still to read, the first wanted most.
+    priv cards_wanted: Vec<i64> = []
+    pub load: Loader = Loader {}
+
+    /// Where the renderer's frames to load, screens to draw in full and cards to place count.
+    priv unit_install: gfx.UnitKind
+    priv unit_full: gfx.UnitKind
+    priv unit_card: gfx.UnitKind
+}
+
+/// Longer than between two steps of a pan, and short enough that the frame recorded after it isn't noticed.
+priv const PAN_SETTLE_MS: f64 = 100.0
+
+/// An app with nothing open. `c` is its canvas, and `env` holds the fonts.
+pub fn app_new(config: config.Config, move conn: db.Conn, move c: render.Canvas, move env: design.Env, move files: library.FontFiles) -> App {
+    let canvas = move c
+    canvas.pan_settle_ms = PAN_SETTLE_MS
+    let unit_install = gfx.sched_kind(mut canvas.p.gpu.sched, "install", .{})
+    let unit_full = gfx.sched_kind(mut canvas.p.gpu.sched, "full", .{})
+    let unit_card = gfx.sched_kind(mut canvas.p.gpu.sched, "card", .{})
+    App {
+        config: config.clone(),
+        db: move conn,
+        c: move canvas,
+        project: db.ProjectRow {},
+        designs: library.new_designs(0, env),
+        files: move files,
+        env: move env,
+        unit_install,
+        unit_full,
+        unit_card,
+    }
+}
+
+/// The renderer's id of a frame, its document's root id.
+pub fn frame_key(id: i64) -> str { "$id-0" }
+
+/// The frame of a frame's key.
+pub fn key_frame(key: str) -> i64 {
+    let dash = key.find("-") ?? key.len()
+    std.num.parse_i64(key[0..dash]) ?? 0
+}
+
+/// The frame a node of the canvas is in, 0 for none.
+pub fn frame_of_node(a: App, node: str) -> i64 {
+    let at = a.c.node_ref(node) ?? { return 0 }
+    key_frame(a.c.frames[at.frame].id().to_owned())
+}
+
+pub fn is_root(a: App, node: str) -> bool { if a.c.node_ref(node) is .Some(at) { at.node == 0 } else { false } }
+
+/// Where a frame is in `designs.frames`.
+@inline
+pub fn design_at(a: App, id: i64) -> Option<u64> { library.find_design(a.designs, id) }
+
+/// A frame of the open page.
+pub fn on_page(a: App, id: i64) -> bool { if design_at(a, id) is .Some(at) { a.designs.frames[at].page == a.page } else { false } }
+
+/// The kind of a frame of the project, or false for one that isn't there.
+pub fn frame_is_note(a: App, id: i64) -> bool { if design_at(a, id) is .Some(at) { library.is_note(a.designs.frames[at]) } else { false } }
+
+pub fn frame_is_design(a: App, id: i64) -> bool { if design_at(a, id) is .Some(at) { library.is_design(a.designs.frames[at]) } else { false } }
+
+pub fn frame_is_section(a: App, id: i64) -> bool { if design_at(a, id) is .Some(at) { library.is_section(a.designs.frames[at]) } else { false } }
+
+pub fn toast(mut a: App, message: str) {
+    a.toast = message.clone()
+    a.toast_shown_at = a.clock.time
+}
+
+/// Tells that a database write failed. dsql has logged it with its SQL.
+pub fn toast_failed(mut a: App, error: db.Error, what: str) needs { Host } {
+    toast(mut a, "$what: ${library.cli_db_error(a.db, error)}")
+}
+
+/// Runs a frame in some seconds though nothing happens.
+pub fn wake_in(mut a: App, seconds: f64) {
+    let at = a.clock.time + seconds
+    if a.clock.wake_at == 0.0 || at < a.clock.wake_at { a.clock.wake_at = at }
+}
+
+/// The start of a frame.
+pub fn clock_tick(mut a: App, time: f64) {
+    a.clock.dt = std.f64.clamp(time - a.clock.time, 0.0, 0.1)
+    a.clock.time = time
+    a.clock.busy = false
+    a.clock.animating = false
+    a.clock.wake_at = 0.0
+}

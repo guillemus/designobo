@@ -1,0 +1,171 @@
+namespace themes
+
+// The project's theme: its menu, a new one, its name, and what waits until its changes are saved or gone.
+
+const THEME_MENU: str = "theme-choices"
+
+struct Choice {
+    /// 0 for a preset.
+    id: i64
+    name: str
+    css: str = ""
+    dots: Vec<design.Color>
+}
+
+enum Action { Use(Choice), Duplicate, New, Paste }
+
+fn choices_load(mut a: core.App) -> Vec<Choice> needs { core.Host, library.Native } {
+    let choices: Vec<Choice> = []
+    for row in db.theme_list(mut a.db) ?? [] {
+        let vars: Option<design.Theme> = .Some(stored_theme(mut a.db, row.row))
+        choices.push(Choice { id: row.row.id, name: row.row.name.clone(), dots: theme_dots(vars, false) })
+    }
+    for preset in library.theme_presets() {
+        let vars: Option<design.Theme> = .Some(design.Theme { vars: css_vars(preset.1) })
+        choices.push(Choice { id: 0, name: preset.0.clone(), css: preset.1.clone(), dots: theme_dots(vars, false) })
+    }
+    choices
+}
+
+fn choose(mut s: State, mut a: core.App, at: u64) {
+    if at >= s.choices.len() { return }
+    let choice = s.choices[at].clone()
+    if choice.id != 0 && choice.id == a.designs.theme_id { return }
+    action_start(mut s, mut a, .Use(move choice))
+}
+
+/// Leaves it for `tick`, which does it now, or once it's known what to do with the changes that aren't saved.
+fn action_start(mut s: State, mut a: core.App, move action: Action) {
+    let changes = core.theme_change_count(a)
+    if changes == 0 {
+        s.waiting = .Some(Waiting { action: move action, asked: true })
+        return
+    }
+    core.ask(mut a, .ClosePickers)
+    s.pop = .None
+    s.waiting = .Some(Waiting { action: move action })
+    let name = if a.designs.env.theme is .Some(own) { own.name.clone() } else { "" }
+    let id = a.designs.theme_id
+    core.ask(mut a, .Dialog(core.Dialog { kind: .LeaveTheme, id, name, uses: changes }))
+}
+
+fn action_run(mut s: State, mut a: core.App, action: Action) needs { core.Host, library.Native } {
+    match action {
+        .Use(choice) => choice_use(mut a, choice)
+        .Duplicate => {
+            let own = a.designs.env.theme.clone() ?? { return }
+            let guidelines = a.designs.theme_guidelines.clone()
+            theme_create(mut s, mut a, "${own.name} copy", own.vars, guidelines)
+        }
+        .New => theme_create(mut s, mut a, "New theme", css_vars(library.theme_presets()[0].1), PRESET_GUIDELINES)
+        .Paste => s.paste = true
+    }
+}
+
+/// Makes the project's theme of CSS variables on the clipboard.
+pub fn pasted(mut s: State, mut a: core.App, text: str) needs { core.Host } {
+    match try design.theme_from_css(text) {
+        .Ok(vars) => theme_create(mut s, mut a, "Imported theme", vars, PRESET_GUIDELINES)
+        .Err(e) => core.toast(mut a, "Copy shadcn CSS variables first: ${e.message}")
+    }
+}
+
+priv fn choice_use(mut a: core.App, choice: Choice) needs { core.Host } {
+    if (try choice_use_tx(mut a, choice)) is .Err(e) {
+        core.toast_failed(mut a, e, "Can't use theme")
+        return
+    }
+    theme_reload(mut a)
+}
+
+priv fn choice_use_tx(mut a: core.App, choice: Choice) needs { core.Host } fails { db.Error } {
+    db.begin(mut a.db)?
+    try {
+        let id = if choice.id != 0 { choice.id } else { preset_theme(mut a, choice)? }
+        project_theme(mut a, id)?
+        db.commit(mut a.db)?
+    } catch {
+        e => {
+            let _ = try db.rollback(mut a.db)
+            fail e
+        }
+    }
+}
+
+/// The theme made of a preset before, or a new one.
+priv fn preset_theme(mut a: core.App, choice: Choice) -> i64 needs { core.Host } fails { db.Error } {
+    if theme_with_name(mut a, choice.name)? is .Some(row) { return row.id }
+    db.theme_create(mut a.db, choice.name, theme_db_vars(css_vars(choice.css)), PRESET_GUIDELINES)?
+}
+
+fn theme_with_name(mut a: core.App, name: str) -> Option<db.ThemeRow> needs { core.Host } fails { db.Error } {
+    try { .Some(db.theme_named(mut a.db, name)?) } catch {
+        db.Error.NoRows => .None
+        _ => ?
+    }
+}
+
+priv fn project_theme(mut a: core.App, id: i64) needs { core.Host } fails { db.Error } {
+    let project = a.project.id
+    db.project_set_theme(mut a.db, project, id)?
+    db.project_touch(mut a.db, project)?
+}
+
+/// Makes a theme for the project, and leaves its name ready to type over.
+priv fn theme_create(mut s: State, mut a: core.App, base: str, vars: Map<str, design.ThemeVar>, guidelines: str) needs { core.Host } {
+    let name = free_theme_name(mut a.db, base)
+    if (try theme_create_tx(mut a, name, vars, guidelines)) is .Err(e) {
+        core.toast_failed(mut a, e, "Can't create theme")
+        return
+    }
+    theme_reload(mut a)
+    s.naming = .Starts
+}
+
+priv fn theme_create_tx(mut a: core.App, name: str, vars: Map<str, design.ThemeVar>, guidelines: str) needs { core.Host } fails { db.Error } {
+    db.begin(mut a.db)?
+    try {
+        let id = db.theme_create(mut a.db, name, theme_db_vars(vars), guidelines)?
+        project_theme(mut a, id)?
+        db.commit(mut a.db)?
+    } catch {
+        e => {
+            let _ = try db.rollback(mut a.db)
+            fail e
+        }
+    }
+}
+
+priv fn theme_reload(mut a: core.App) needs { core.Host } {
+    core.ask(mut a, .ClosePickers)
+    core.reload_page(mut a)
+}
+
+fn theme_rename(mut a: core.App, typed: str) needs { core.Host } {
+    let name = typed.trim().clone()
+    let id = a.designs.theme_id
+    if name == "" || id == 0 || (a.designs.env.theme is .Some(own) && own.name == name) { return }
+    if name_taken(mut a, name, id) { return }
+    if (try db.theme_rename(mut a.db, id, name)) is .Err(e) {
+        core.toast_failed(mut a, e, "Can't rename the theme")
+        return
+    }
+    core.reload_page(mut a)
+}
+
+/// Whether a theme other than `id` is called that, which it says.
+fn name_taken(mut a: core.App, name: str, id: i64) -> bool needs { core.Host } {
+    let other = db.theme_named(mut a.db, name) ?? { return false }
+    if other.id == id { return false }
+    core.toast(mut a, "There's already a theme called ${other.name}")
+    true
+}
+
+fn frame_mode_set(mut a: core.App, frame: i64, dark: bool) needs { core.Host } {
+    core.tx_begin(mut a)
+    if core.editing(mut a, frame) is .Some(at) {
+        let made = try design.set_mode(a.designs.env, a.designs.library, a.designs.doc(at), dark)
+        let _ = core.edited(mut a, at, move made)
+    }
+    core.tx_commit(mut a)
+}

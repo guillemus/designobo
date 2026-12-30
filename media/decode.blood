@@ -1,0 +1,360 @@
+namespace media
+
+// Decodes images on worker threads. The app runs the workers and gives each a function that reads an
+// image's bytes by its src, so each can have a database connection of its own:
+//
+//     fn worker(decoder: std.sync.Shared<Decoder>, file: str) needs { db.Sql, ImageIo, Svg } {
+//         let reader = try { db.open_reader(file)? } catch { e => { return } }
+//         defer { db.close(move reader) ?? () }
+//         decode_work(decoder, { url => image_source(mut reader, url) }, { => wake_the_window() })
+//     }
+//
+//     let decoder = decoder_new()
+//     scope {
+//         let workers = fork { std.tasks.parallel_for(DECODE_THREADS, { _ => worker(decoder, file) }) }
+//         run_the_app(decoder)
+//         decode_stop(decoder)
+//         std.tasks.Task.join_ok(move workers)
+//     }
+//     decoder_free(move decoder)
+//
+// An image_source gives an svg file's bytes as what design.svg_file_markup makes of them.
+
+/// ImageIO, Core Graphics and vImage, one call each: see imageio.blood.
+pub shareable extern service ImageIo {
+    priv fn release(handle: u64) -> () = "dz_media_release"
+    priv fn source_new(bytes: [u8]) -> u64 = "dz_media_source_new"
+    priv fn properties(source: u64, mut out: ImageProperties) -> u32 = "dz_media_properties"
+    priv fn image_new(source: u64, max_px: i32, @ptr mut size: [u64]) -> u64 = "dz_media_image_new"
+    priv fn image_draw(image: u64, w: u64, h: u64, @ptr mut pixels: [u8]) -> u32 = "dz_media_image_draw"
+    priv fn scale(@ptr mut pixels: [u8], from_: u64, sw: u64, sh: u64, to: u64, dw: u64, dh: u64) -> () = "dz_media_scale"
+}
+
+/// What a file says of its first image, 0 where it says nothing.
+@repr(C)
+@derive(Copy)
+priv struct ImageProperties {
+    w: f64 = 0.0
+    h: f64 = 0.0
+    orientation: f64 = 0.0
+    dpi: f64 = 0.0
+}
+
+/// How many workers to run.
+pub const DECODE_THREADS: u64 = 3
+/// Decodes running or waiting to be taken at most; workers wait past this, so memory stays bounded.
+pub const DECODE_MAX_DONE: u64 = 8
+/// The longest side an svg can say it has, px; bigger ones are taken as this.
+priv const SVG_SIDE_MAX: f32 = 16777216.0
+
+/// `bytes`, if there are any, are decoded instead of reading `src`.
+pub struct DecodeJob {
+    pub image: i32 = 0
+    pub ticket: u32 = 0
+    pub src: str = ""
+    pub bytes: Option<std.bytes.Bytes> = .None
+    pub max_px: i32 = 0
+}
+
+/// Premultiplied sRGB RGBA, `levels` mip levels one after another from w*h. `size` is the image's
+/// full size before any scaling; `image` and `ticket` come from the job. No pixels: it failed.
+pub struct Decoded {
+    pub image: i32 = 0
+    pub ticket: u32 = 0
+    pub pixels: Vec<u8> = []
+    pub w: i32 = 0
+    pub h: i32 = 0
+    pub levels: i32 = 0
+    pub size: [i32; 2] = [0, 0]
+}
+
+/// The jobs and results of the workers, which borrow it. Another owner, such as the app's state, takes
+/// a `share()`. Each is freed with decoder_free.
+pub struct Decoder {
+    priv jobs: std.sync.Channel<DecodeJob>
+    /// Holds one () for each decode more that may run or wait to be taken.
+    priv room: std.sync.Channel<()>
+    priv state: std.sync.Mutex<DecodeState>
+}
+
+priv struct DecodeState {
+    done: std.VecDeque<Decoded>
+    /// Jobs queued, running or done and not taken.
+    pending: u64
+    quit: bool
+}
+
+@derive(Copy)
+pub struct ImageProbe {
+    pub size: [i32; 2] = [0, 0]
+    /// 2 for @2x, from its DPI.
+    pub density: i32 = 1
+}
+
+/// Decodes image bytes: an svg, or any format ImageIO reads, with a mip chain when `mips` is set. An
+/// image is scaled down so its longest side fits max_px, and never up; 0 keeps the full size. An svg
+/// is drawn with its longest side at max_px, up or down from its own size, which 0 keeps; either way
+/// at most IMAGE_MAX_PX, so a small file can't ask for gigabytes.
+pub fn image_decode(bytes: [u8], max_px: i32, mips: bool) -> Option<Decoded> needs { ImageIo, Svg } {
+    if svg_bytes_size(bytes) is .Some(size) { return decode_svg(bytes, size, max_px, mips) }
+
+    let source = ImageIo.source_new(bytes)
+    defer ImageIo.release(source)
+    let probe = source_probe(source) ?? { return .None }
+    let drawn: [u64; 2] = [0, 0]
+    let image = ImageIo.image_new(source, max_px, mut drawn)
+    if image == 0 { return .None }
+
+    defer ImageIo.release(image)
+    if drawn[0] == 0 || drawn[1] == 0 { return .None }
+
+    let decoded = decoded_new(drawn[0], drawn[1], probe.size, mips)
+    if ImageIo.image_draw(image, drawn[0], drawn[1], mut decoded.pixels) == 0 { return .None }
+    build_mips(mut decoded)
+    .Some(move decoded)
+}
+
+/// An image's full size without decoding it, and its density. An svg's is what svg_size reads off
+/// its root, at density 1.
+pub fn image_probe(bytes: [u8]) -> Option<ImageProbe> needs { ImageIo } {
+    if svg_bytes_size(bytes) is .Some(size) { return .Some(ImageProbe { size: svg_size_px(size) }) }
+
+    let source = ImageIo.source_new(bytes)
+    defer ImageIo.release(source)
+    source_probe(source)
+}
+
+/// What image_probe says of a bigger file from its first bytes, if they're sure to tell: a PNG or a JPEG whose metadata,
+/// which can turn it, ends in them, or a GIF, which has none.
+pub fn image_head_probe(head: [u8]) -> Option<ImageProbe> needs { ImageIo } {
+    if !png_pixels_reached(head) && !jpeg_pixels_reached(head) && !bytes_at(head, 0, b"GIF8") { return .None }
+    image_probe(head)
+}
+
+/// Whether the pixels of a PNG start in `head`. ImageIO ignores the metadata after them.
+priv fn png_pixels_reached(head: [u8]) -> bool {
+    if !bytes_at(head, 0, b"\x89PNG\r\n\x1a\n") { return false }
+    let at: u64 = 8
+    while at + 8 <= head.len() {
+        if head[at + 4..at + 8] == b"IDAT" { return true }
+        at += 12 + (head[at].to_u64() << 24 | head[at + 1].to_u64() << 16 | head[at + 2].to_u64() << 8 | head[at + 3].to_u64())
+    }
+    false
+}
+
+/// Whether the first scan of a JPEG starts in `head`. ImageIO ignores the metadata after it.
+priv fn jpeg_pixels_reached(head: [u8]) -> bool {
+    if !bytes_at(head, 0, b"\xFF\xD8") { return false }
+    let at: u64 = 2
+    while at + 4 <= head.len() && head[at] == 0xFF {
+        // Any number of FF may come before a marker.
+        if head[at + 1] == 0xFF {
+            at += 1
+            continue
+        }
+        if head[at + 1] == 0xDA { return true }
+        at += 2 + (head[at + 2].to_u64() << 8 | head[at + 3].to_u64())
+    }
+    false
+}
+
+/// The size of a source's image once upright.
+priv fn source_probe(source: u64) -> Option<ImageProbe> needs { ImageIo } {
+    let found = ImageProperties {}
+    if source == 0 || ImageIo.properties(source, mut found) == 0 { return .None }
+
+    let w = found.w.to_i32()
+    let h = found.h.to_i32()
+    if w <= 0 || h <= 0 { return .None }
+
+    let probe = ImageProbe { size: [w, h] }
+    // Orientations 5 to 8 lie on their side.
+    if found.orientation >= 5.0 && found.orientation < 9.0 { probe.size = [h, w] }
+    let ratio = found.dpi / 72.0
+    if (ratio - 2.0).abs() < 0.02 { probe.density = 2 }
+    if (ratio - 3.0).abs() < 0.02 { probe.density = 3 }
+    .Some(probe)
+}
+
+/// The size of an svg file, which starts with markup: a picture that only has an svg somewhere in
+/// its metadata isn't one.
+priv fn svg_bytes_size(bytes: [u8]) -> Option<[f32; 2]> {
+    let start = skip_space(bytes, if bytes_at(bytes, 0, b"\xEF\xBB\xBF") { 3 } else { 0 })
+    if !bytes_at(bytes, start, b"<") { return .None }
+    svg_size(bytes[start..bytes.len()])
+}
+
+priv fn svg_size_px(size: [f32; 2]) -> [i32; 2] {
+    [size[0].round().clamp(1.0, SVG_SIDE_MAX).to_i32(), size[1].round().clamp(1.0, SVG_SIDE_MAX).to_i32()]
+}
+
+priv fn decode_svg(bytes: [u8], size: [f32; 2], max_px: i32, mips: bool) -> Option<Decoded> needs { ImageIo, Svg } {
+    let doc = Svg.parse(bytes, 0x000000ff)
+    if doc == 0 { return .None }
+
+    defer Svg.free(doc)
+    let own_longest = size[0].max(size[1])
+    let longest = (if max_px > 0 { max_px.to_f32() } else { own_longest }).min(IMAGE_MAX_PX.to_f32())
+    let scale = longest / own_longest
+    let drawn = svg_size_px([size[0] * scale, size[1] * scale])
+    let w = drawn[0].to_u32()
+    let h = drawn[1].to_u32()
+
+    let decoded = decoded_new(w.to_u64(), h.to_u64(), svg_size_px(size), mips)
+    let first = w.to_u64() * h.to_u64() * 4
+    if !svg_render(doc, w, h, 0, h, mut decoded.pixels.slice_mut(0, first)) { return .None }
+    build_mips(mut decoded)
+    .Some(move decoded)
+}
+
+/// Zeroed pixels for an image of w x h and its mip levels.
+priv fn decoded_new(w: u64, h: u64, size: [i32; 2], mips: bool) -> Decoded {
+    let levels = if mips { mip_count(w, h) } else { 1 }
+    let total: u64 = 0
+    for level in 0..levels { total += mip_side(w, level) * mip_side(h, level) * 4 }
+    Decoded { pixels: Vec.zeroed_u8(total), w: w.to_i32(), h: h.to_i32(), levels: levels.to_i32(), size }
+}
+
+priv fn mip_count(w: u64, h: u64) -> u64 { 64 - std.num.max(w, h).leading_zeros() }
+
+priv fn mip_side(side: u64, level: u64) -> u64 { std.num.max(side >> level, 1) }
+
+/// Fills the levels after the first, each from the one before.
+priv fn build_mips(mut decoded: Decoded) needs { ImageIo } {
+    let w = decoded.w.to_u64()
+    let h = decoded.h.to_u64()
+    let from_: u64 = 0
+    for level in 1..decoded.levels.to_u64() {
+        let sw = mip_side(w, level - 1)
+        let sh = mip_side(h, level - 1)
+        let dw = mip_side(w, level)
+        let dh = mip_side(h, level)
+        let to = from_ + sw * sh * 4
+        ImageIo.scale(mut decoded.pixels, from_, sw, sh, to, dw, dh)
+        clamp_premultiplied(mut decoded.pixels.slice_mut(to, to + dw * dh * 4))
+        from_ = to
+    }
+}
+
+/// Resampling can take a color above its alpha.
+priv fn clamp_premultiplied(mut pixels: [u8]) {
+    let i: u64 = 0
+    while i + 4 <= pixels.len() {
+        let alpha = pixels[i + 3]
+        pixels[i] = std.num.min(pixels[i], alpha)
+        pixels[i + 1] = std.num.min(pixels[i + 1], alpha)
+        pixels[i + 2] = std.num.min(pixels[i + 2], alpha)
+        i += 4
+    }
+}
+
+pub fn decoder_new() -> std.sync.Shared<Decoder> {
+    let room = std.sync.Channel.unbounded<()>()
+    for _ in 0..DECODE_MAX_DONE { let _ = room.send(()) }
+    std.sync.Shared.new(Decoder {
+        jobs: std.sync.Channel.unbounded<DecodeJob>()
+        room: move room
+        state: std.sync.Mutex.new(DecodeState { done: std.VecDeque.new<Decoded>(), pending: 0, quit: false })
+    })
+}
+
+/// Gives back a share of a decoder. Stop it before the last.
+pub fn decoder_free(move decoder: std.sync.Shared<Decoder>) {
+    std.sync.Shared.release_with(move decoder) { move last =>
+        let Decoder { jobs, room, state } = move last
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move room)
+        let _ = std.sync.Mutex.into_inner(move state)
+    }
+}
+
+/// Queues a job; dropped once the decoder is stopped.
+pub fn decode_submit(decoder: std.sync.Shared<Decoder>, move job: DecodeJob) {
+    let waiting = Option.Some(move job)
+    decoder.with { queue =>
+        let open = queue.state.with { mut state =>
+            if !state.quit { state.pending += 1 }
+            !state.quit
+        }
+        if open && std.mem.take(mut waiting) is .Some(next) { let _ = queue.jobs.send(move next) }
+    }
+}
+
+/// Decodes jobs until the decoder is stopped or the scope cancelled: the whole of a worker's task.
+/// source reads an image's bytes by its src, and wake is called after each decode.
+pub fn decode_work(decoder: std.sync.Shared<Decoder>, source: |str| -> Option<std.bytes.Bytes>, wake: || -> ()) needs { ImageIo, Svg } {
+    decoder.with { queue =>
+        while true {
+            queue.room.recv() ?? { break }
+            let job = queue.jobs.recv() ?? { break }
+            if (queue.state.with { mut state => state.quit }) { break }
+
+            let decoded = decode_job(job, source)
+            let kept = queue.state.with { mut state =>
+                if !state.quit { state.done.push_back(move decoded) }
+                !state.quit
+            }
+            if !kept { break }
+            wake()
+        }
+    }
+}
+
+priv fn decode_job(job: DecodeJob, source: |str| -> Option<std.bytes.Bytes>) -> Decoded needs { ImageIo, Svg } {
+    let result: Option<Decoded> = .None
+    if job.bytes is .Some(bytes) {
+        result = image_decode(bytes, job.max_px, true)
+    } else if source(job.src) is .Some(bytes) {
+        result = image_decode(bytes, job.max_px, true)
+    }
+
+    let decoded = (move result) ?? Decoded {}
+    decoded.image = job.image
+    decoded.ticket = job.ticket
+    move decoded
+}
+
+/// Tells the workers to end, and drops jobs and results not taken. Join their task after it.
+pub fn decode_stop(decoder: std.sync.Shared<Decoder>) {
+    decoder.with { queue =>
+        queue.state.with { mut state =>
+            state.quit = true
+            state.pending = 0
+            state.done.clear()
+        }
+        queue.jobs.close()
+        queue.room.close()
+    }
+}
+
+/// Jobs queued, running or done and not taken.
+pub fn decode_pending(decoder: std.sync.Shared<Decoder>) -> u64 {
+    decoder.with { queue => queue.state.with { mut state => state.pending } }
+}
+
+pub fn decode_done_count(decoder: std.sync.Shared<Decoder>) -> u64 {
+    decoder.with { queue => queue.state.with { mut state => state.done.len() } }
+}
+
+/// The oldest result.
+pub fn decode_take_one(decoder: std.sync.Shared<Decoder>) -> Option<Decoded> {
+    decoder.with { queue =>
+        let taken = queue.state.with { mut state =>
+            let first = state.done.pop_front()
+            if first.is_some() { state.pending -= 1 }
+            move first
+        }
+        if taken.is_some() { let _ = queue.room.send(()) }
+        move taken
+    }
+}
+
+/// The cost of the next result to upload, for a frame budget (decoded_weight).
+pub fn decode_next_weight(decoder: std.sync.Shared<Decoder>) -> u64 {
+    decoder.with { queue =>
+        queue.state.with { mut state => if state.done.front() is .Some(next) { decoded_weight(next) } else { 1 } }
+    }
+}
+
+/// One per 64 KiB of pixels, plus one.
+pub fn decoded_weight(decoded: Decoded) -> u64 { (decoded.pixels.len() >> 16) + 1 }

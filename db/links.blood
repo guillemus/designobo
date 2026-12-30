@@ -1,0 +1,116 @@
+namespace db
+
+// frame_links says which frame links to which, as href="designobo:PROJECT:PAGE:FRAME" in its HTML;
+// only frame_write adds to it. A link to a deleted frame keeps its row, so it shows as broken
+// until its text changes or undo brings the frame back.
+
+priv const LINK_PREFIX: str = "designobo:"
+
+/// The frames `html` links to, each once: of a link to several, the first.
+pub fn link_targets(html: str) -> Vec<i64> {
+    let b: [u8] = html
+    let targets: Vec<i64> = []
+    let at: u64 = 0
+    while html.find_sub_in(at, html.len(), "href=") is .Some(found) {
+        at = found + "href=".len()
+        while at < b.len() && (b[at] == '"' || b[at] == '\'') { at += 1 }
+        if !html.matches_at(at, LINK_PREFIX) { continue }
+        if link_target(html, at + LINK_PREFIX.len()) is .Some(target) {
+            if !targets.contains(target) { targets.push(target) }
+        }
+    }
+    move targets
+}
+
+/// Reads FRAME off the PROJECT:PAGE:FRAME at `from`, where the first two can be empty.
+priv fn link_target(html: str, from: u64) -> Option<i64> {
+    let b: [u8] = html
+    let at = from
+    for _ in 0..2 {
+        at = digits_end(b, at)
+        if at == b.len() || b[at] != ':' { return .None }
+        at += 1
+    }
+    let digits = html[at..digits_end(b, at)]
+    if digits.len() == 0 { return .None }
+    .Some(std.num.parse_i64(digits) ?? return .None)
+}
+
+priv fn digits_end(b: [u8], from: u64) -> u64 {
+    let at = from
+    while at < b.len() && std.text.is_ascii_digit(b[at]) { at += 1 }
+    at
+}
+
+/// Makes `frame` link to what `html` links to, and nothing else.
+priv fn frame_set_links(mut c: Conn, frame: i64, html: str) needs { Sql } fails { Error } {
+    let insert = "
+        INSERT INTO frame_links (frame, target)
+        VALUES (?, ?)"
+    frame_drop_links(mut c, frame)?
+    for target in link_targets(html) { c.sql.exec(insert, [.Int(frame), .Int(target)])? }
+}
+
+priv fn frame_drop_links(mut c: Conn, frame: i64) needs { Sql } fails { Error } {
+    let query = "
+        DELETE FROM frame_links
+        WHERE frame = ?"
+    c.sql.exec(query, [.Int(frame)])?
+}
+
+priv fn page_drop_links(mut c: Conn, page: i64) needs { Sql } fails { Error } {
+    let query = "
+        DELETE FROM frame_links
+        WHERE frame IN (SELECT id FROM frames WHERE page = ?)"
+    c.sql.exec(query, [.Int(page)])?
+}
+
+/// Records what every frame links to, for frames a script inserted.
+pub fn links_index(mut c: Conn) needs { Sql } fails { Error } {
+    let query = "
+        SELECT id, html
+        FROM frames
+        WHERE instr(html, 'designobo:') > 0"
+    for frame in c.sql.select<FrameHtml>(query, [])? { frame_set_links(mut c, frame.id, frame.html)? }
+}
+
+@derive(dsql.Read, Eq, Show)
+pub struct FrameLinking {
+    pub frame: i64
+    pub page: i64
+    pub project: i64
+    pub name: str
+    pub page_name: str
+    pub project_name: str
+}
+
+/// The frames that link to `target`, but for itself.
+pub fn frame_list_linking(mut c: Conn, target: i64) -> Vec<FrameLinking> needs { Sql } fails { Error } {
+    let query = "
+        SELECT f.id AS frame, g.id AS page, p.id AS project, f.name AS name,
+            g.name AS page_name,
+            coalesce(nullif(p.name, ''), 'Untitled project') AS project_name
+        FROM frame_links l
+        JOIN frames f ON f.id = l.frame
+        JOIN pages g ON g.id = f.page
+        JOIN projects p ON p.id = g.project
+        WHERE l.target = ? AND l.frame != l.target
+        ORDER BY p.name, g.position, f.position, f.id"
+    c.sql.select<FrameLinking>(query, [.Int(target)])?
+}
+
+@derive(dsql.Read, Copy, Eq, Show)
+pub struct BrokenLink {
+    pub frame: i64
+    pub target: i64
+}
+
+/// The links of `page`'s frames to frames that are gone.
+pub fn link_list_broken(mut c: Conn, page: i64) -> Vec<BrokenLink> needs { Sql } fails { Error } {
+    let query = "
+        SELECT l.frame, l.target
+        FROM frames f
+        JOIN frame_links l ON l.frame = f.id
+        WHERE f.page = ? AND NOT EXISTS (SELECT 1 FROM frames t WHERE t.id = l.target)"
+    c.sql.select<BrokenLink>(query, [.Int(page)])?
+}

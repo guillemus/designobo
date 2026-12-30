@@ -1,0 +1,215 @@
+namespace panels
+
+// The license's button in the dashboard's top bar: a metal plate that ages with the license, lit from above the pointer,
+// with an engraved label. The fragment shader is worked out here: what doesn't depend on the light is kept,
+// and the plate is only made again when it would look different: not while idle, nor for each move of a pointer far from it.
+//
+// The window has to give it three things a turn: `Pill.image`, from `Pill.texture` and `Pill.version`; `pill_find` once
+// the window is laid out; and a place, with `license_pill`.
+
+const PILL_H: f32 = 36.0
+const PILL_RADIUS: f32 = 8.0
+const PILL_PAD: f32 = 14.0
+/// A node with this for its value is right inside the plate.
+const PILL_MARK: str = "license-pill"
+const PILL_TEXT: kit.Text = kit.Text { weight: .Semibold }
+/// RGBA8Unorm_sRGB, as the canvas's.
+const PILL_FORMAT: u32 = 71
+
+@derive(Copy, Eq, Show)
+enum Finish { Aluminium, Tarnished, Rusted, Blued }
+
+/// What the pill shows for a license. The shine is the engraving's lit lower edge.
+@derive(Eq, Show)
+struct PillLook {
+    label: str
+    finish: Finish
+    ink: design.Color
+    shine: design.Color
+}
+
+const PILL_TRIAL: PillLook = PillLook {
+    label: "Commercial trial"
+    finish: .Aluminium
+    ink: design.Color { r: 30, g: 33, b: 38, a: 255 }
+    shine: design.Color { r: 255, g: 255, b: 255, a: 120 }
+}
+const PILL_TRIAL_OVER: PillLook = PillLook {
+    label: "Trial expired"
+    finish: .Tarnished
+    ink: design.Color { r: 34, g: 28, b: 18, a: 255 }
+    shine: design.Color { r: 255, g: 244, b: 214, a: 90 }
+}
+const PILL_ENDED: PillLook = PillLook {
+    label: "License expired"
+    finish: .Rusted
+    ink: design.Color { r: 26, g: 14, b: 8, a: 255 }
+    shine: design.Color { r: 255, g: 206, b: 160, a: 70 }
+}
+const PILL_OFFLINE: PillLook = PillLook {
+    label: "License not checked"
+    finish: .Blued
+    ink: design.Color { r: 226, g: 231, b: 240, a: 255 }
+    shine: design.Color { r: 0, g: 0, b: 0, a: 150 }
+}
+
+/// What the plate's picture depends on.
+@derive(Copy, Eq)
+struct PlateLight {
+    size: [u64; 2]
+    mouse: [f32; 2]
+    unit: f32
+    hover: f32
+    press: f32
+    finish: Finish
+}
+
+/// The light as `plate_pixels` sees it: two that are the same make the same plate.
+@derive(Copy, Eq)
+struct PlateGlow {
+    size: [u64; 2]
+    unit: f32
+    press: f32
+    finish: Finish
+    /// Where the light is, in points. A far pointer acts like one just past the plate.
+    at: [f32; 2]
+    /// How strong it is, in steps too small to see: see `PLATE_STEPS`.
+    energy: u32
+}
+
+pub struct Pill {
+    /// The plate's picture, for `Shell.picture`, and how many times it was made.
+    pub texture: u64 = 0
+    pub version: u64 = 0
+    /// What `Shell.picture` answered.
+    pub image: ui.ImageId = ui.ImageId.none()
+    /// None with a license, and before it's read.
+    look: Option<PillLook> = .None
+    /// Where the plate is in the window, once laid out.
+    rect: Option<ui.Rect> = .None
+    hovered: bool = false
+    pressed: bool = false
+    /// Eased toward hovered and pressed.
+    hover: f32 = 0.0
+    press: f32 = 0.0
+    time: f64 = 0.0
+    drawn: Option<PlateGlow> = .None
+    metal: Metal = Metal {}
+}
+
+/// The look for a license, or none when there's nothing to say. days: left of the trial, none if they can't be read.
+fn pill_look(status: library.LicenseStatus, days: Option<i64>) -> Option<PillLook> {
+    match status {
+        .Active => .None
+        .Ended => .Some(PILL_ENDED)
+        .Offline => .Some(PILL_OFFLINE)
+        .Personal => match days {
+            .None => .Some(PILL_OFFLINE)
+            .Some(left) => .Some(if left > 0 { PILL_TRIAL } else { PILL_TRIAL_OVER })
+        }
+    }
+}
+
+/// What the license is now, which `settings.license_view` says. Call it each turn, before `tick`.
+pub fn pill_license(mut s: State, status: library.LicenseStatus, days: Option<i64>) { s.pill.look = pill_look(status, days) }
+
+fn pill_tick(mut p: Pill, mut a: core.App) needs { core.Host } {
+    if a.screen != .Dashboard { return }
+    let now = a.clock.time
+    let look = p.look ?? { return }
+    let rect = p.rect ?? { return }
+
+    let step = std.f64.clamp(now - p.time, 0.0, 0.1).to_f32()
+    p.time = now
+    let hover: f32 = if p.hovered { 1.0 } else { 0.0 }
+    let press: f32 = if p.pressed { 1.0 } else { 0.0 }
+    p.hover = eased(p.hover, hover, step * 6.0)
+    p.press = eased(p.press, press, step * 14.0)
+    if p.hover != hover || p.press != press { core.wake_in(mut a, 0.0) }
+
+    let density = a.window.density
+    let size: [u64; 2] = [std.f32.round(rect.w * density).to_u64(), std.f32.round(rect.h * density).to_u64()]
+    if size[0] == 0 || size[1] == 0 { return }
+    let light = PlateLight {
+        size
+        mouse: [(a.pointer[0] - rect.x) * density, (a.pointer[1] - rect.y) * density]
+        unit: size[1].to_f32() / PILL_H
+        hover: p.hover
+        press: p.press
+        finish: look.finish
+    }
+    let glow = plate_glow(light)
+    if p.drawn == .Some(glow) { return }
+    if p.metal.size != size || p.metal.finish != look.finish { p.metal = metal_new(size, light.unit, look.finish) }
+    // The one before may still be on its way to the screen.
+    let texture = gfx.Metal.texture_new(a.c.p.gpu.device, PILL_FORMAT, size[0].to_u32(), size[1].to_u32(), 1, 1)
+    if texture == 0 { return }
+    gfx.Metal.texture_replace(texture, [0u32, 0, size[0].to_u32(), size[1].to_u32()], 0, plate_pixels(p.metal, light))
+    if p.texture != 0 { gfx.Metal.release(p.texture) }
+    p.texture = texture
+    p.version += 1
+    p.drawn = .Some(glow)
+}
+
+fn eased(value: f32, target: f32, step: f32) -> f32 { if value < target { (value + step).min(target) } else { (value - step).max(target) } }
+
+/// Learns where the pill ended up and what the pointer does to it. Call it after the window is laid out.
+pub fn pill_find<M>(mut s: State, mut a: core.App, scene: ui.Scene<M>) {
+    let d = scene.slab.v.decl
+    let was = (s.pill.rect, s.pill.hovered, s.pill.pressed)
+    s.pill.rect = .None
+    s.pill.hovered = false
+    s.pill.pressed = false
+    if a.screen != .Dashboard || s.pill.look is .None { return }
+    for mark in d.marks {
+        if mark.value_len.to_u64() != PILL_MARK.len() { continue }
+        let same = true
+        for i in 0..PILL_MARK.len() { if d.bytes[mark.value_at.to_u64() + i] != PILL_MARK.byte(i) { same = false } }
+        if !same { continue }
+        let id = d.id[d.parent[mark.node.to_u64()].to_u64()]
+        s.pill.rect = scene.rect_of(id)
+        s.pill.hovered = scene.hovered() == id
+        s.pill.pressed = s.pill.hovered && scene.pressed() == id
+        break
+    }
+    if was != (s.pill.rect, s.pill.hovered, s.pill.pressed) { core.wake_in(mut a, 0.0) }
+}
+
+/// The button, for the dashboard's top bar. Nothing with a license.
+/// `room`: how wide it may be. Its label is cut in less.
+pub fn license_pill<M: Host + std.Clone + std.Storable>(s: State, mut v: ui.View<M>, room: f32) {
+    let look = s.pill.look ?? { return }
+    let width = (std.f32.ceil(kit.text_width(mut v, look.label, PILL_TEXT)) + PILL_PAD * 2.0).min(room)
+    let size = ui.Size { w: width, h: PILL_H }
+    let fill: Option<ui.Color> = if s.pill.image == ui.ImageId.none() { .Some(kit.ink(plain_metal(look.finish))) } else { .None }
+    let style = v.style(ui.Style { radius: PILL_RADIUS, bg: fill, shadow_dy: 2.0, shadow_blur: 8.0, shadow_alpha: 150.0 / 255.0 })
+    let sink = s.pill.press * 0.6
+    v.stack("license-pill", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style }) { mut v =>
+        v.spacer("mark", .Fixed { pt: 0.0 }, .Fixed { pt: 0.0 })
+        v.describe(0, PILL_MARK)
+        v.decorative()
+        v.image("plate", size, s.pill.image)
+        v.decorative()
+        // Engraved: the label, with a light copy one point below it.
+        engraved(mut v, "shine", look.label, look.shine, 1.0 + sink, size)
+        engraved(mut v, "ink", look.label, look.ink, sink, size)
+    }
+    v.on_click(Host.from_panels<M>(.License))
+    kit.role(mut v, "button", look.label)
+}
+
+fn engraved<M: std.Storable + std.Clone>(mut v: ui.View<M>, key: str, label: str, color: design.Color, down: f32, size: ui.Size) {
+    v.row(key, ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, pad: ui.Insets { left: PILL_PAD, right: PILL_PAD, top: down * 2.0 }, align: .Center }) { mut v =>
+        kit.label(mut v, label, kit.Text { color, width: .Fill, ..PILL_TEXT })
+    }
+}
+
+/// The metal's colour until its picture is made.
+fn plain_metal(finish: Finish) -> design.Color {
+    match finish {
+        .Aluminium => design.Color { r: 191, g: 196, b: 204, a: 255 }
+        .Tarnished => design.Color { r: 150, g: 138, b: 114, a: 255 }
+        .Rusted => design.Color { r: 130, g: 70, b: 32, a: 255 }
+        .Blued => design.Color { r: 54, g: 61, b: 77, a: 255 }
+    }
+}

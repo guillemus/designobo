@@ -1,0 +1,79 @@
+namespace prof
+
+pub const VIDEO_ENCODER: str = "h264_videotoolbox"
+
+priv const MAX_THREADS: u64 = 48
+priv const MAX_GPU_CLIENTS: u64 = 64
+
+pub struct ThreadCpu {
+    pub id: u64
+    pub cpu_ns: u64
+    pub name: str
+}
+
+@derive(Copy, Eq)
+pub struct GpuSample {
+    /// How busy the device, the renderer and the tiler are, in percent.
+    pub utilization: [i64; 3]
+    pub mem: u64
+}
+
+pub struct GpuClient {
+    pub pid: i32
+    pub gpu_ns: u64
+    pub name: str
+}
+
+/// The CPU time the calling thread has had: unlike wall time, other processes don't add to it.
+pub fn thread_cpu_ns() -> u64 needs { Prof } { Prof.thread_cpu_ns() }
+
+/// The process's memory as Activity Monitor counts it, in bytes.
+pub fn footprint() -> u64 needs { Prof } { Prof.footprint() }
+
+/// Asks macOS libmalloc to release empty freed magazines back to the OS.
+pub fn release_memory() needs { Prof } { Prof.release_memory() }
+
+/// What the process has allocated on the GPU, in bytes.
+pub fn gpu_allocated() -> u64 needs { Prof } { Prof.gpu_allocated() }
+
+/// How busy the Mac's GPU is, by any process.
+pub fn gpu_stats() -> GpuSample needs { Prof } {
+    let numbers: [i64; 4] = [0; 4]
+    Prof.gpu_stats(mut numbers)
+    GpuSample { utilization: [numbers[0], numbers[1], numbers[2]], mem: numbers[3].to_u64() }
+}
+
+/// The GPU time each process has used so far, as in Activity Monitor's GPU column. Only processes that
+/// used the GPU are there; none on a Mac without an Apple GPU.
+pub fn gpu_clients() -> Vec<GpuClient> needs { Prof } {
+    let pids: Vec<i32> = Vec.filled(MAX_GPU_CLIENTS, 0)
+    let gpu_ns: Vec<u64> = Vec.filled(MAX_GPU_CLIENTS, 0)
+    let names = std.Vec.zeroed_u8(MAX_GPU_CLIENTS * NAME_SIZE)
+    let count = Prof.gpu_clients(mut pids, mut gpu_ns, mut names, MAX_GPU_CLIENTS.to_u32()).to_u64()
+    let clients: Vec<GpuClient> = []
+    while clients.len() < count {
+        let i = clients.len()
+        clients.push(GpuClient { pid: pids[i], gpu_ns: gpu_ns[i], name: name_at(names, i) })
+    }
+    move clients
+}
+
+/// The CPU time each thread of the process has had, 48 of them at most.
+pub fn threads() -> Vec<ThreadCpu> needs { Prof } {
+    let ids: Vec<u64> = Vec.filled(MAX_THREADS, 0)
+    let cpu_ns: Vec<u64> = Vec.filled(MAX_THREADS, 0)
+    let names = std.Vec.zeroed_u8(MAX_THREADS * NAME_SIZE)
+    let count = Prof.threads(mut ids, mut cpu_ns, mut names, MAX_THREADS.to_u32()).to_u64()
+    let found: Vec<ThreadCpu> = []
+    while found.len() < count {
+        let i = found.len()
+        found.push(ThreadCpu { id: ids[i], cpu_ns: cpu_ns[i], name: name_at(names, i) })
+    }
+    move found
+}
+
+/// The command that samples a process's stacks every millisecond into a file, until it gets SIGINT or
+/// an hour goes by. The caller runs it.
+pub fn cpu_sampler_command(pid: u32, out_path: str) -> Vec<str> {
+    ["/usr/bin/sample", "$pid", "3600", "1", "-mayDie", "-file", out_path.clone()]
+}

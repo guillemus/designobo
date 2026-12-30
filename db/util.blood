@@ -1,0 +1,33 @@
+namespace db
+
+/// `text` without the white space around it, Unicode's too: Blood's trims
+/// only ASCII's.
+priv fn trim_space(text: str) -> view str {
+    let start: u64 = 0
+    while start < text.len() {
+        let c = std.text.decode_char(text, start)
+        if !is_space(c.c) { break }
+        start += c.len
+    }
+    let end = text.len()
+    while end > start {
+        let at = text.floor_char_boundary(end - 1)
+        if !is_space(std.text.decode_char(text, at).c) { break }
+        end = at
+    }
+    text[start..end]
+}
+
+priv fn is_space(c: u32) -> bool {
+    (c >= 9 && c <= 13) || c == 32 || c == 0x85 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a) || c == 0x2028
+        || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000
+}
+
+/// `names` as JSON, for json_each.
+priv fn json_list(names: Vec<str>) -> str { std.json.encode<Vec<str>>(names) }
+
+/// `id` at `index` among `ids`, or at the end past it.
+priv fn insert_clamped(mut ids: Vec<i64>, index: i64, id: i64) {
+    let at = std.num.clamp(index, 0, ids.len().to_i64()).to_u64()
+    ids.insert(at, id) ?? ()
+}

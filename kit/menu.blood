@@ -1,0 +1,657 @@
+namespace kit
+
+pub struct Item {
+    pub icon: look.Icon = .None
+    /// As it's shown: "⇧⌘F". The app handles the keys themselves.
+    pub shortcut: str = ""
+    pub danger: bool = false
+    pub disabled: bool = false
+    /// Set, it takes a tick when true and keeps room for one when false.
+    pub checked: Option<bool> = .None
+    pub keep_open: bool = false
+    /// A second line, smaller.
+    pub detail: str = ""
+    /// Small round samples before the text.
+    pub dots: Vec<design.Color> = []
+}
+
+enum EntryKind { Item, Separator, Label, Sub }
+
+struct Entry<Msg> {
+    kind: EntryKind
+    label: str = ""
+    item: Item = Item {}
+    /// The submenu it's in: the place of its entry, or none at the top.
+    parent: Option<u64> = .None
+    msg: Option<Msg> = .None
+}
+
+/// Collects a menu's items: `m.item("Rename", kit.Item { icon: .Pencil }, Msg.Rename)`.
+pub struct Menu<Msg> {
+    entries: Vec<Entry<Msg>> = []
+    parent: Option<u64> = .None
+}
+
+pub fn Menu.item<Msg>(mut m: Menu<Msg>, label: str, move item: Item, move msg: Msg) {
+    m.entries.push(Entry<Msg> { kind: .Item, label: label.clone(), item: move item, parent: m.parent, msg: .Some(move msg) })
+}
+
+/// A line between groups. Those left at an end, or next to another, aren't drawn.
+pub fn Menu.separator<Msg>(mut m: Menu<Msg>) { m.entries.push(Entry<Msg> { kind: .Separator, parent: m.parent }) }
+
+/// A heading over the items after it.
+pub fn Menu.label<Msg>(mut m: Menu<Msg>, text: str) { m.entries.push(Entry<Msg> { kind: .Label, label: text.clone(), parent: m.parent }) }
+
+/// An item with a menu of its own.
+pub fn Menu.sub<Msg>(mut m: Menu<Msg>, label: str, move item: Item, body: |mut Menu<Msg>| -> ()) {
+    let outer = m.parent
+    m.entries.push(Entry<Msg> { kind: .Sub, label: label.clone(), item: move item, parent: outer })
+    m.parent = .Some(m.entries.len() - 1)
+    body(mut m)
+    m.parent = outer
+}
+
+pub struct MenuBox {
+    /// Zero is as wide as the items need, 200 at least.
+    pub width: f32 = 0.0
+    pub side: Side = .Bottom
+    pub align: Align = .Start
+    pub item_height: f32 = 32.0
+}
+
+struct ItemInfo {
+    id: ui.Id
+    rect: ui.Rect
+    label: str
+    /// Its place among the entries of its menu.
+    at: u64
+    sub: bool
+    disabled: bool
+    keep_open: bool
+}
+
+struct MenuState {
+    opened: u64 = 0
+    /// Where the pointer was then.
+    from_x: f32 = 0.0
+    from_y: f32 = 0.0
+    context: bool = false
+    /// The items of each open menu, the first menu first, as last drawn.
+    levels: Vec<Vec<ItemInfo>> = []
+    /// Which item has its submenu open, for each menu but the last.
+    path: Vec<u64> = []
+    /// The lit item of each menu.
+    hot: Vec<Option<u64>> = [.None]
+    /// The menu the arrow keys move in.
+    level: u64 = 0
+    due: u64 = 0
+    aim_x: f32 = 0.0
+    aim_y: f32 = 0.0
+    aim_until: u64 = 0
+    typed: str = ""
+    typed_at: u64 = 0
+    /// Frames left before it closes, once an item was picked.
+    closing: u64 = 0
+    /// Lights the first or the last item as soon as they're known.
+    light: Option<Opening> = .None
+}
+
+const SUBMENU_DELAY: u64 = 200 * MS
+const SUBMENU_INTENT: u64 = 120 * MS
+const SAFE_TIME: u64 = 350 * MS
+const RELEASE_GRACE: u64 = 150 * MS
+const TYPED_RESET: u64 = 700 * MS
+
+/// The menu called `name`, drawn only while it's open. `opens`, `menu_button`,
+/// `menu_icon_button` and `context_menu` open it. Give it straight inside `root`.
+pub fn menu<Msg: std.Clone>(mut v: ui.View<Msg>, k: State, name: str, b: MenuBox, body: |mut Menu<Msg>| -> ()) {
+    let .Some(ix) = k.layer_ix(name) else { return }
+    let m = Menu<Msg> {}
+    body(mut m)
+    let anchor = k.layers[ix].at
+    let p = Place { side: b.side, align: b.align, offset: if k.menu.context { 0.0 } else { 4.0 }, collide: .Shift }
+    let parent: Option<u64> = .None
+    let place_at = p
+    let entries = move m.entries
+    for level in 0..k.menu.path.len() + 1 {
+        let at = menu_level(mut v, k, name, b, mut entries, parent, level, anchor, place_at)
+        if level < k.menu.path.len() {
+            let open = k.menu.path[level]
+            parent = .Some(open)
+            place_at = Place { side: .Right, align: .Start, offset: 2.0, cross: 0.0 - 6.0, collide: .FlipShift }
+            anchor = item_rect(v, entries, parent_of(entries, open), open, b, at)
+        }
+    }
+}
+
+fn parent_of<Msg>(entries: Vec<Entry<Msg>>, at: u64) -> Option<u64> { if at < entries.len() { entries[at].parent } else { .None } }
+
+/// The entries of one menu that get drawn, without the separators that separate nothing.
+fn shown_entries<Msg>(entries: Vec<Entry<Msg>>, parent: Option<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let line: Option<u64> = .None
+    for i in 0..entries.len() {
+        if entries[i].parent != parent { continue }
+        if entries[i].kind is .Separator {
+            if out.len() > 0 { line = .Some(i) }
+            continue
+        }
+        if line is .Some(at) { out.push(at) }
+        line = .None
+        out.push(i)
+    }
+    out
+}
+
+fn paint_chevron(mut c: ui.canvas.Ctx, color: design.Color) {
+    let style = ui.canvas.StrokeStyle { width: 1.68, ink: ink(color), caps: ui.CAP_ROUND }
+    c.line(ui.canvas.Pt { x: 5.6, y: 3.92 }, ui.canvas.Pt { x: 8.68, y: 7.0 }, style)
+    c.line(ui.canvas.Pt { x: 8.68, y: 7.0 }, ui.canvas.Pt { x: 5.6, y: 10.08 }, style)
+}
+
+fn entry_height<Msg>(e: Entry<Msg>, b: MenuBox) -> f32 {
+    match e.kind {
+        .Item | .Sub => b.item_height
+        .Separator => 8.5
+        .Label => 28.0
+    }
+}
+
+fn item_rect<Msg>(v: ui.View<Msg>, entries: Vec<Entry<Msg>>, parent: Option<u64>, at: u64, b: MenuBox, panel: ui.Rect) -> ui.Rect {
+    let y = panel.y + 5.0
+    for i in shown_entries(entries, parent) {
+        if i == at { break }
+        y = y + entry_height(entries[i], b)
+    }
+    ui.Rect.new(panel.x + 4.0, y, panel.w - 8.0, b.item_height)
+}
+
+const ITEM_TEXT: Text = Text {}
+const HINT_TEXT: Text = Text { variant: .Label, tone: .Muted }
+
+fn menu_width<Msg: std.Clone>(mut v: ui.View<Msg>, entries: Vec<Entry<Msg>>, shown: Vec<u64>, b: MenuBox) -> f32 {
+    let widest: f32 = if b.width > 0.0 { b.width } else { 200.0 }
+    for i in shown {
+        let e = entries[i]
+        if e.kind is .Separator { continue }
+        let w = text_width(mut v, e.label, if e.kind is .Label { HINT_TEXT } else { ITEM_TEXT }) + 24.0
+        if e.item.icon != .None { w = w + 26.0 }
+        if e.item.checked is .Some(_) { w = w + 26.0 }
+        if e.item.shortcut.len() > 0 { w = w + 10.0 + text_width(mut v, e.item.shortcut, HINT_TEXT) }
+        if e.kind is .Sub { w = w + 24.0 }
+        widest = widest.max(w)
+    }
+    std.f32.ceil(widest)
+}
+
+fn menu_level<Msg: std.Clone>(mut v: ui.View<Msg>, k: State, name: str, b: MenuBox, mut entries: Vec<Entry<Msg>>, parent: Option<u64>, level: u64, anchor: ui.Rect, p: Place) -> ui.Rect {
+    let shown = shown_entries(entries, parent)
+    let height: f32 = 10.0
+    for i in shown { height = height + entry_height(entries[i], b) }
+    let size = ui.Size { w: menu_width(mut v, entries, shown, b), h: height }
+    let at = place(anchor, size, v.vp(), p)
+    let look = surface(.Popover)
+    let style = v.style(ui.Style { overlay: true, blocks_input: true, ..look })
+    let g = open_layer_at(mut v, "layer:$name/$level", at.x, at.y)
+    let box = ui.Box { w: .Fixed { pt: at.w }, h: .Fixed { pt: at.h }, pad: ui.Insets.xy(4.0, 5.0), style }
+    if at.h < size.h {
+        let outer = v.open_col("menu", box)
+        let inner = open_area(mut v, "menu:$name/$level", ui.Box { w: .Fill, h: .Fill }, .None)
+        let list = v.open_col("list", ui.Box { w: .Fill, h: .Hug })
+        for i in shown { menu_entry(mut v, k, mut entries[i], i, b, level) }
+        v.end(move list)
+        close_area(mut v, k, "menu:$name/$level", move inner)
+        v.end(move outer)
+    } else {
+        let outer = v.open_col("menu", box)
+        let list = v.open_col("list", ui.Box { w: .Fill, h: .Hug })
+        for i in shown { menu_entry(mut v, k, mut entries[i], i, b, level) }
+        v.end(move list)
+        v.end(move outer)
+    }
+    v.end(move g)
+    at
+}
+
+fn menu_entry<Msg: std.Clone>(mut v: ui.View<Msg>, k: State, mut e: Entry<Msg>, at: u64, b: MenuBox, level: u64) {
+    match e.kind {
+        .Separator => {
+            let line = v.style(ui.Style { bg: .Some(ink(theme.LINE)) })
+            v.col_at("line", at, ui.Box { w: .Fill, h: .Fixed { pt: 8.5 } }) { mut v =>
+                v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 0.5 }, style: line })
+            }
+            return
+        }
+        .Label => {
+            v.row_at("label", at, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 4.0 } }) { mut v =>
+                label(mut v, e.label, Text { weight: .Medium, width: .Fill, ..HINT_TEXT })
+            }
+            return
+        }
+        _ => {}
+    }
+    let is_sub = e.kind is .Sub
+    let lit = (level < k.menu.hot.len() && k.menu.hot[level] == .Some(at)) || (level < k.menu.path.len() && k.menu.path[level] == at)
+    let color = if e.item.disabled { half(theme.FAINT) } else if e.item.danger { theme.DANGER } else { theme.INK }
+    let dim = if e.item.disabled { half(theme.FAINT) } else if e.item.danger { theme.DANGER } else { theme.MUTED }
+    let style = v.style(ui.Style { radius: theme.RADIUS_MD, bg: if lit && !e.item.disabled { .Some(ink_over(theme.SURFACE_RAISED, theme.FILL_STRONG)) } else { .None } })
+    let box = ui.Box { w: .Fill, h: .Fixed { pt: b.item_height }, gap: 10.0, pad: ui.Insets.xy(8.0, 0.0), align: .Center, style }
+    v.row_at("item", at, box) { mut v =>
+        if e.item.icon != .None { icon(mut v, e.item.icon, 16.0, dim) }
+        if e.item.dots.len() > 0 { dots(mut v, e.item.dots) }
+        if e.item.detail.len() > 0 {
+            v.col("text", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                label(mut v, e.label, Text { width: .Fill, color })
+                label(mut v, e.item.detail, Text { width: .Fill, ..HINT_TEXT })
+            }
+        } else { label(mut v, e.label, Text { width: .Fill, color }) }
+        if e.item.shortcut.len() > 0 { keys(mut v, e.item.shortcut, if e.item.disabled { Text { variant: .Label, color: half(theme.MUTED) } } else { HINT_TEXT }) }
+        if is_sub { v.canvas_static("chevron", ui.Size { w: 14.0, h: 14.0 }) { mut c => paint_chevron(mut c, if e.item.disabled { half(theme.MUTED) } else { theme.MUTED }) } }
+        if e.item.checked is .Some(on) {
+            if on { icon(mut v, .Check, 16.0, color) }
+            else { v.spacer("tick", .Fixed { pt: 16.0 }, .Fixed { pt: 16.0 }) }
+        }
+    }
+    let off = e.item.disabled
+    let msg = move e.msg
+    e.msg = .None
+    match move msg {
+        .Some(m) => if !off { v.on_click(move m) }
+        .None => {}
+    }
+    let flags: u8 = 0
+    if e.item.disabled { flags = flags | ui.DISABLED }
+    if is_sub { flags = flags | ui.EXPANDED }
+    if e.item.checked == .Some(true) { flags = flags | ui.CHECKED }
+    v.describe(flags, if e.item.keep_open { KEEP_OPEN } else { "" })
+}
+
+/// A row of small round colour samples.
+pub fn dots<Msg: std.Clone>(mut v: ui.View<Msg>, colors: Vec<design.Color>) {
+    let g = v.open_row_ix(auto_ix(v), ui.Box { w: .Hug, h: .Hug, gap: 2.0 })
+    for i in 0..colors.len() {
+        let style = v.style(ui.Style { radius: 5.0, bg: some_ink(colors[i]), border_w: 0.5, border: .Some(ink(theme.LINE)) })
+        v.stack_ix(i, ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style }) { mut _ => }
+    }
+    v.end(move g)
+}
+
+struct PlacedRect {
+    name: str
+    rect: ui.Rect
+}
+
+struct Placed { rects: Vec<PlacedRect> = [] }
+
+fn Placed.rect_of(p: Placed, name: str) -> Option<ui.Rect> {
+    for r in p.rects { if r.name == name { return .Some(r.rect) } }
+    .None
+}
+
+fn Placed.hit(p: Placed, name: str, x: f32, y: f32) -> bool {
+    for r in p.rects { if r.name == name && inside(r.rect, x, y) { return true } }
+    false
+}
+
+/// Learns where the open layers and their items ended up.
+fn State.read_layers<Msg>(mut s: State, w: ui.Scene<Msg>) {
+    if s.menu.closing > 0 {
+        s.menu.closing = s.menu.closing - 1
+        s.dirty = true
+        if s.menu.closing == 0 { s.close_menus() }
+    }
+    s.placed = Placed {}
+    s.menu.levels = []
+    let root = ui.key(ROOT)
+    let gone: Option<u64> = .None
+    for i in 0..s.layers.len() {
+        let name = s.layers[i].name.clone()
+        if w.rect_of(root.child("layer:$name").child("popover")) is .Some(r) {
+            let size = ui.Size { w: r.w, h: r.h }
+            if s.layers[i].size != .Some(size) {
+                s.layers[i].size = .Some(size)
+                s.dirty = true
+            }
+            s.placed.rects.push(PlacedRect { name, rect: r })
+            continue
+        }
+        let level: u64 = 0
+        loop {
+            let panel = root.child("layer:$name/$level").child("menu")
+            let .Some(r) = w.rect_of(panel) else { break }
+            s.layers[i].is_menu = true
+            s.layers[i].size = .Some(ui.Size { w: r.w, h: r.h })
+            s.placed.rects.push(PlacedRect { name: name.clone(), rect: r })
+            s.menu.levels.push(read_items(w, panel, "$name/$level"))
+            level = level + 1
+        }
+        if level == 0 && gone is .None { gone = .Some(i) }
+    }
+    if gone is .Some(i) && !w.wants_frame_now() { s.close_from(i) }
+    if s.menu.levels.len() > 0 && s.menu.light is .Some(how) {
+        let last = s.menu.levels.len() - 1
+        s.menu.light = .None
+        s.menu.level = last
+        while s.menu.hot.len() <= last { s.menu.hot.push(.None) }
+        s.menu.hot[last] = next_item(s.menu.levels[last], .None, how == .KeyFromEnd)
+        s.dirty = true
+    }
+}
+
+fn read_items<Msg>(w: ui.Scene<Msg>, panel: ui.Id, key: str) -> Vec<ItemInfo> {
+    let out: Vec<ItemInfo> = []
+    let d = w.slab.v.decl
+    let .Some(node) = d.find(panel) else { return out }
+    let list = panel.child("list")
+    let scrolled = panel.child("menu:$key").child("view").child("list")
+    let i = node.to_u64() + 1
+    while i < d.end[node.to_u64()].to_u64() {
+        let up = d.id[d.parent[i].to_u64()]
+        if up != list && up != scrolled {
+            i = i + 1
+            continue
+        }
+        // The entry's number is in the id, which can't be read back: try them in order.
+        let flags: u8 = 0
+        let value = ""
+        for mark in d.marks {
+            if mark.node == i.to_u32() {
+                flags = flags | mark.flags
+                if mark.value_len > 0 { value = bytes_text(d.bytes.view_of(), mark.value_at, mark.value_len) }
+            }
+        }
+        let at: u64 = 0
+        let found = false
+        while at < 1000 {
+            if up.child("item").index(at) == d.id[i] {
+                found = true
+                break
+            }
+            at = at + 1
+        }
+        if found {
+            let words = ""
+            for j in i + 1..d.end[i].to_u64() {
+                if d.text_len[j] > 0 {
+                    words = bytes_text(d.bytes.view_of(), d.text_at[j], d.text_len[j])
+                    break
+                }
+            }
+            out.push(ItemInfo {
+                id: d.id[i]
+                rect: w.rect_of(d.id[i]) ?? ui.Rect.zero()
+                label: words
+                at
+                sub: (flags & ui.EXPANDED) != 0
+                disabled: (flags & ui.DISABLED) != 0
+                keep_open: value == KEEP_OPEN
+            })
+        }
+        i = d.end[i].to_u64()
+    }
+    out
+}
+
+fn next_item(items: Vec<ItemInfo>, from: Option<u64>, back: bool) -> Option<u64> {
+    let n = items.len()
+    let start = n
+    if from is .Some(at) {
+        for i in 0..n { if items[i].at == at { start = i } }
+    }
+    for step in 1..n + 1 {
+        let i = if start == n { if back { n - step } else { step - 1 } }
+            else if back { (start + n - step % n) % n } else { (start + step) % n }
+        if !items[i].disabled { return .Some(items[i].at) }
+    }
+    .None
+}
+
+fn State.menu_item_at(s: State, x: f32, y: f32) -> Option<(u64, Option<ItemInfo>)> {
+    let level = s.menu.levels.len()
+    let first = s.placed.rects.len() - level
+    while level > 0 {
+        level = level - 1
+        if !inside(s.placed.rects[first + level].rect, x, y) { continue }
+        for item in s.menu.levels[level] {
+            if inside(item.rect, x, y) { return .Some((level, .Some(item.clone()))) }
+        }
+        return .Some((level, .None))
+    }
+    .None
+}
+
+fn State.set_hot(mut s: State, level: u64, at: Option<u64>) {
+    while s.menu.hot.len() <= level { s.menu.hot.push(.None) }
+    if s.menu.hot[level] == at { return }
+    s.menu.hot[level] = at
+    s.dirty = true
+}
+
+fn State.menu_move(mut s: State) -> bool {
+    if !s.menu_open() || s.menu.closing > 0 { return false }
+    let .Some((level, item)) = s.menu_item_at(s.x, s.y) else {
+        if s.menu.path.len() == 0 { s.set_hot(0, .None) }
+        s.aim()
+        return false
+    }
+    let at: Option<u64> = if item is .Some(i) && !i.disabled { .Some(i.at) } else { .None }
+    if level < s.menu.path.len() {
+        if at == .Some(s.menu.path[level]) {
+            s.set_hot(level, at)
+            s.menu.due = 0
+            s.aim()
+            return false
+        }
+        // Moving across other items towards the open submenu keeps it.
+        if s.heading_for(level + 1) {
+            s.menu.due = s.menu.aim_until
+            return false
+        }
+        s.menu.due = s.now + SUBMENU_INTENT
+    } else if item is .Some(i) && i.sub { s.menu.due = s.now + SUBMENU_DELAY } else { s.menu.due = 0 }
+    s.menu.level = level
+    s.set_hot(level, at)
+    s.aim()
+    false
+}
+
+fn State.aim(mut s: State) {
+    s.menu.aim_x = s.x
+    s.menu.aim_y = s.y
+    s.menu.aim_until = s.now + SAFE_TIME
+}
+
+/// Whether the pointer is inside the triangle from where it was on the parent item to the near
+/// edge of the submenu.
+fn State.heading_for(s: State, level: u64) -> bool {
+    if s.now > s.menu.aim_until || level >= s.menu.levels.len() { return false }
+    let r = s.placed.rects[s.placed.rects.len() - s.menu.levels.len() + level].rect
+    let edge = if r.x > s.menu.aim_x { r.x } else { r.x + r.w }
+    let run = edge - s.menu.aim_x
+    if run.abs() < 1.0 { return false }
+    let t = (s.x - s.menu.aim_x) / run
+    if t <= 0.0 || t > 1.0 { return false }
+    let top = s.menu.aim_y + (r.y - s.menu.aim_y) * t
+    let bottom = s.menu.aim_y + (r.y + r.h - s.menu.aim_y) * t
+    s.y >= top.min(bottom) - 2.0 && s.y <= top.max(bottom) + 2.0
+}
+
+fn State.menu_tick(mut s: State) {
+    if s.menu.due == 0 || s.now < s.menu.due { return }
+    s.menu.due = 0
+    if !s.menu_open() { return }
+    let .Some((level, item)) = s.menu_item_at(s.x, s.y) else { return }
+    s.menu.level = level
+    if item is .Some(i) && !i.disabled {
+        s.set_hot(level, .Some(i.at))
+        if i.sub {
+            s.open_sub(level, i.at)
+            return
+        }
+    }
+    s.cut_path(level)
+}
+
+fn State.cut_path(mut s: State, level: u64) {
+    if s.menu.path.len() <= level { return }
+    s.menu.path.truncate(level)
+    s.menu.hot.truncate(level + 1)
+    s.dirty = true
+}
+
+fn State.open_sub(mut s: State, level: u64, at: u64) {
+    if level < s.menu.path.len() && s.menu.path[level] == at { return }
+    s.cut_path(level)
+    s.menu.path.push(at)
+    s.menu.hot.push(.None)
+    s.dirty = true
+}
+
+fn State.menu_press<Msg>(mut s: State, w: ui.Scene<Msg>) {
+    if !s.menu_open() { return }
+    if s.menu_item_at(s.x, s.y) is .Some((level, .Some(i))) && i.sub && !i.disabled {
+        s.set_hot(level, .Some(i.at))
+        s.open_sub(level, i.at)
+    }
+}
+
+/// Letting go over an item picks it, also when the press was on the button that opened the menu.
+fn State.menu_release<Msg>(mut s: State, w: ui.Scene<Msg>) {
+    if !s.menu_open() { return }
+    let near = (s.x - s.menu.from_x).abs() < 4.0 && (s.y - s.menu.from_y).abs() < 4.0
+    if near && s.now < s.menu.opened + RELEASE_GRACE { return }
+    if s.menu_item_at(s.x, s.y) is .Some((_, .Some(i))) && !i.disabled && !i.sub {
+        // A press on the item itself is the window's to deliver.
+        if w.pressed() != i.id { s.queue.push(.Activate { id: i.id }) }
+        if !i.keep_open { s.menu.closing = 2 }
+        s.dirty = true
+    }
+}
+
+fn State.hot_item(s: State) -> Option<ItemInfo> {
+    let level = s.menu.level
+    if level >= s.menu.levels.len() || level >= s.menu.hot.len() { return .None }
+    let at = s.menu.hot[level]?
+    for item in s.menu.levels[level] { if item.at == at { return .Some(item.clone()) } }
+    .None
+}
+
+fn State.menu_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> bool {
+    let level = s.menu.level
+    if level >= s.menu.levels.len() { return true }
+    let hot: Option<u64> = if level < s.menu.hot.len() { s.menu.hot[level] } else { .None }
+    match key {
+        .Escape => s.close_menus()
+        .Tab => {
+            s.close_menus()
+            return false
+        }
+        .Down | .Up => {
+            let to = next_item(s.menu.levels[level], hot, key is .Up)
+            s.cut_path(level)
+            s.set_hot(level, to)
+        }
+        .Home | .End => {
+            let to = next_item(s.menu.levels[level], .None, key is .End)
+            s.cut_path(level)
+            s.set_hot(level, to)
+        }
+        .Right => {
+            if s.hot_item() is .Some(i) && i.sub {
+                s.open_sub(level, i.at)
+                s.menu.light = .Some(.Key)
+            }
+        }
+        .Left => {
+            if level > 0 {
+                s.cut_path(level - 1)
+                s.menu.level = level - 1
+            }
+        }
+        .Enter | .Space => {
+            if key is .Space && s.typed_now() { return s.menu_type(" ") }
+            if s.hot_item() is .Some(i) {
+                if i.sub {
+                    s.open_sub(level, i.at)
+                    s.menu.light = .Some(.Key)
+                } else {
+                    s.queue.push(.Activate { id: i.id })
+                    if !i.keep_open { s.menu.closing = 2 }
+                    s.dirty = true
+                }
+            }
+        }
+        .Char { ch } => {
+            if mods.cmd && ch == '.' {
+                s.close_menus()
+                return true
+            }
+            if mods.cmd || mods.ctrl {
+                s.close_menus()
+                return false
+            }
+            let text = ""
+            text.push_char(std.text.Char.check(ch) ?? return true)
+            return s.menu_type(text)
+        }
+        _ => {}
+    }
+    true
+}
+
+fn State.typed_now(s: State) -> bool { s.menu.typed.len() > 0 && s.now < s.menu.typed_at + TYPED_RESET }
+
+/// Goes to the next item that starts with what's typed.
+fn State.menu_type(mut s: State, text: str) -> bool {
+    let level = s.menu.level
+    if level >= s.menu.levels.len() { return true }
+    let going_on = s.typed_now()
+    let typed = if going_on { "${s.menu.typed}$text" } else { text.clone() }
+    let want = typed.lower()
+    s.menu.typed = typed
+    s.menu.typed_at = s.now
+    let hot: Option<u64> = if level < s.menu.hot.len() { s.menu.hot[level] } else { .None }
+    let items = s.menu.levels[level].clone()
+    let n = items.len()
+    let start: u64 = 0
+    if hot is .Some(at) {
+        for i in 0..n { if items[i].at == at { start = if going_on { i } else { i + 1 } } }
+    }
+    for step in 0..n {
+        let item = items[(start + step) % n]
+        if item.disabled || !item.label.lower().starts_with(want) { continue }
+        s.cut_path(level)
+        s.set_hot(level, .Some(item.at))
+        break
+    }
+    true
+}
+
+pub struct Presses<Msg> {
+    /// The menu a right click opens at the pointer.
+    pub menu: str = ""
+    pub right: Option<Msg> = .None
+    pub double: Option<Msg> = .None
+}
+
+/// Right and double clicks on the box just closed. A plain click stays with `on_click`.
+/// The window has to send right presses: see `right_press`.
+pub fn presses<Msg: Host + std.Clone>(mut v: ui.View<Msg>, move p: Presses<Msg>) {
+    v.on_input { move e => match e.kind {
+        .Down { button, clicks } => {
+            if button is .Right {
+                if p.menu.len() > 0 { .Send(Host.from_kit<Msg>(.OpenAt { name: p.menu.clone(), x: e.rect.x + e.x, y: e.rect.y + e.y })) }
+                else if p.right is .Some(m) { .Send(m.clone()) }
+                else { .Pass }
+            } else if button is .Left && clicks == 2 && p.double is .Some(m) { .Send(m.clone()) }
+            else { .Pass }
+        }
+        _ => .Pass
+    } }
+}
+
+pub fn context_menu<Msg: Host + std.Clone>(mut v: ui.View<Msg>, name: str) { presses(mut v, Presses<Msg> { menu: name.clone() }) }
+
+pub fn on_right_click<Msg: Host + std.Clone>(mut v: ui.View<Msg>, move msg: Msg) { presses(mut v, Presses<Msg> { right: .Some(move msg) }) }
+
+pub fn on_double_click<Msg: Host + std.Clone>(mut v: ui.View<Msg>, move msg: Msg) { presses(mut v, Presses<Msg> { double: .Some(move msg) }) }

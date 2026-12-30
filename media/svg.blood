@@ -1,0 +1,130 @@
+namespace media
+
+/// resvg. Any thread may use it, but a doc is for one at a time.
+pub shareable extern service Svg {
+    /// A doc to draw, 0 if the svg is broken. color is what currentColor stands for, 0xRRGGBBAA.
+    fn parse(bytes: [u8], color: u32) -> u64 = "resvg_ffi_parse"
+    /// Draws `rows` rows from first_row of the doc at w x h, as premultiplied RGBA. See svg_render.
+    priv fn draw(doc: u64, w: u32, h: u32, first_row: u32, rows: u32, @ptr mut pixels: [u8]) -> bool = "resvg_ffi_render"
+    fn free(doc: u64) -> () = "resvg_ffi_free"
+}
+
+/// Draws the rows from first_row of the doc at w x h into pixels, which is `rows` rows long: a big
+/// raster can take several frames.
+pub fn svg_render(doc: u64, w: u32, h: u32, first_row: u32, rows: u32, mut pixels: [u8]) -> bool needs { Svg } {
+    assert doc != 0 && pixels.len() == w.to_u64() * rows.to_u64() * 4
+    Svg.draw(doc, w, h, first_row, rows, mut pixels)
+}
+
+priv const SVG_DEFAULT_SIZE: f32 = 100.0
+
+/// The size on the root of an svg, in px: 100 for a side that neither it nor the viewBox gives.
+pub fn svg_size(markup: [u8]) -> Option<[f32; 2]> {
+    let tag = svg_root_tag(markup) ?? { return .None }
+    let width = svg_length(svg_attribute(tag, b"width"))
+    let height = svg_length(svg_attribute(tag, b"height"))
+    let size = match (width, height, svg_view_box(svg_attribute(tag, b"viewBox"))) {
+        (.Some(w), .Some(h), _) => [w, h],
+        (.Some(w), .None, .Some(view)) => [w, w * view[1] / view[0]],
+        (.None, .Some(h), .Some(view)) => [h * view[0] / view[1], h],
+        (.None, .None, .Some(view)) => view,
+        (w, h, .None) => [w ?? SVG_DEFAULT_SIZE, h ?? SVG_DEFAULT_SIZE],
+    }
+
+    // The aspect of extreme sizes can still overflow or come to nothing.
+    if !svg_positive(size[0]) || !svg_positive(size[1]) { return .Some([SVG_DEFAULT_SIZE; 2]) }
+    .Some(size)
+}
+
+/// Not NaN, infinite or below zero, which no picture's size can be.
+priv fn svg_positive(number: f32) -> bool { number > 0.0 && number <= f32.MAX }
+
+/// What the <svg> tag has after its name, past an XML declaration, a doctype and comments.
+priv fn svg_root_tag(markup: [u8]) -> Option<[u8]> {
+    let n = markup.len()
+    let at: u64 = 0
+    while true {
+        at = std.bytes.find_byte(markup, at, n, '<')
+        if at == n { return .None }
+
+        let comment = bytes_at(markup, at, b"<!--")
+        if comment || bytes_at(markup, at, b"<?") || bytes_at(markup, at, b"<!") {
+            let close = if comment { std.bytes.find(markup, at, n, b"-->") } else { std.bytes.find_byte(markup, at, n, '>') }
+            if close == n { return .None }
+            at = close + (if comment { 3 } else { 1 })
+            continue
+        }
+
+        let name = at + 1
+        let end = name
+        while end < n && !svg_space(markup[end]) && markup[end] != '>' && markup[end] != '/' {
+            if markup[end] == ':' { name = end + 1 }
+            end += 1
+        }
+        let close = std.bytes.find_byte(markup, end, n, '>')
+        if markup[name..end] != b"svg" || close == n { return .None }
+        return .Some(markup[end..close])
+    }
+    .None
+}
+
+priv fn bytes_at(bytes: [u8], at: u64, prefix: [u8]) -> bool {
+    bytes.len() - at >= prefix.len() && bytes[at..at + prefix.len()] == prefix
+}
+
+priv fn svg_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+priv fn skip_space(bytes: [u8], from: u64) -> u64 {
+    let at = from
+    while at < bytes.len() && svg_space(bytes[at]) { at += 1 }
+    at
+}
+
+/// The value of a tag's attribute, empty without it.
+priv fn svg_attribute(tag: [u8], name: [u8]) -> [u8] from { tag } {
+    let n = tag.len()
+    let at: u64 = 0
+    while at < n {
+        let found = std.bytes.find(tag, at, n, name)
+        if found == n { break }
+
+        at = found + name.len()
+        let equals = skip_space(tag, at)
+        let starts_word = found == 0 || svg_space(tag[found - 1])
+        if !starts_word || equals == n || tag[equals] != '=' { continue }
+
+        let quote = skip_space(tag, equals + 1)
+        if quote == n || (tag[quote] != '"' && tag[quote] != '\'') { break }
+        let close = std.bytes.find_byte(tag, quote + 1, n, tag[quote])
+        if close == n { break }
+        return tag[quote + 1..close]
+    }
+    tag[0..0]
+}
+
+priv fn svg_length(value: [u8]) -> Option<f32> {
+    let text = std.bytes.trim_ascii(value)
+    if text.ends_with(b"px") { text = std.bytes.trim_ascii(text[0..text.len() - 2]) }
+    let number = svg_number(text) ?? { return .None }
+    if svg_positive(number) { .Some(number) } else { .None }
+}
+
+priv fn svg_number(text: [u8]) -> Option<f32> {
+    let number = std.num.parse_f32_bytes(text) ?? { return .None }
+    // A number too big to be one isn't.
+    if number.is_infinite() { .None } else { .Some(number) }
+}
+
+/// The width and height of a viewBox.
+priv fn svg_view_box(value: [u8]) -> Option<[f32; 2]> {
+    let numbers = [0.0f32; 4]
+    let at: u64 = 0
+    for i in 0..4u64 {
+        while at < value.len() && (svg_space(value[at]) || value[at] == ',') { at += 1 }
+        let start = at
+        while at < value.len() && !svg_space(value[at]) && value[at] != ',' { at += 1 }
+        numbers[i] = svg_number(value[start..at]) ?? { return .None }
+    }
+    if !svg_positive(numbers[2]) || !svg_positive(numbers[3]) { return .None }
+    .Some([numbers[2], numbers[3]])
+}

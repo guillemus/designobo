@@ -1,0 +1,90 @@
+namespace library
+
+/// What's wrong in the database, a line each, and how much was looked at.
+pub struct Checkup { pub problems: Vec<str> = [], pub frames: u64 = 0, pub arrows: u64 = 0 }
+
+pub fn doctor(mut c: db.Conn, env: design.Env) -> Checkup needs { Data } {
+    let checkup = Checkup {}
+    for project in db.project_list(mut c) ?? [] {
+        let designs = load_designs(mut c, env, project.row.id)
+        let pages = db.page_list(mut c, project.row.id) ?? []
+        for page in pages { check_camera(mut checkup, page) }
+        for at in 0..designs.frames.len() { check_frame(mut checkup, mut designs, mut c, at) }
+        for page in pages {
+            for arrow in db.arrow_list(mut c, page.row.id) ?? [] { check_arrow(mut checkup, mut c, arrow) }
+        }
+    }
+
+    let unused = db.image_unused_count(mut c) ?? 0
+    if unused > 0 { checkup.problems.push("$unused images no frame uses") }
+    checkup
+}
+
+priv fn check_camera(mut checkup: Checkup, page: db.Page) {
+    if page.camera[0].is_finite() && page.camera[1].is_finite() && page.camera[2].is_finite() { return }
+    let shown = std.text.join([float_text(value) for value in page.camera], ", ")
+    checkup.problems.push("page ${page.row.id} ${design.quoted(page.row.name)}: camera [$shown] isn't finite")
+}
+
+priv fn check_frame(mut checkup: Checkup, mut designs: Designs, mut c: db.Conn, at: u64) needs { Data } {
+    checkup.frames += 1
+    let frame = designs.frames[at].clone()
+    let named = "${frame.id} ${design.quoted(short_name(frame.name))}"
+    if !frame.x.is_finite() || !frame.y.is_finite() {
+        checkup.problems.push("frame $named: at ${float_text(frame.x)},${float_text(frame.y)}")
+    }
+    if !read_design(mut designs, mut c, at) {
+        checkup.problems.push("frame $named can't be read: ${designs.frames[at].err}")
+        return
+    }
+
+    let unwritten = design.SourceSpan {}
+    for node in design.all_nodes(designs.doc(at).root) {
+        if node.kind is .Instance(instance) {
+            if node.base.at == unwritten || find_design(designs, instance.component).is_some() { continue }
+            checkup.problems.push("frame $named: instance ${node.base.id} <${instance.tag}> places frame ${instance.component}, which isn't in the project; delete it, or write the layers it should draw")
+        }
+    }
+
+    let used = db.frame_image_list(mut c, frame.id) ?? []
+    for sha in db.image_names(db.frame_html(mut c, frame.id) ?? "") {
+        if !used.contains(sha) { checkup.problems.push("frame $named: names image:$sha, which isn't in the database") }
+    }
+
+    let size = design.frame_size(designs.doc(at))
+    if !size.w.is_finite() || !size.h.is_finite() || size.w < 0.0 || size.h < 0.0 {
+        checkup.problems.push("frame $named: size ${float_text(size.w)}x${float_text(size.h)}")
+    }
+    check_ancestors(mut checkup, designs, frame, named)
+}
+
+priv fn check_ancestors(mut checkup: Checkup, designs: Designs, frame: Design, named: str) {
+    if find_design(designs, frame.parent) is .Some(parent) {
+        if is_section(frame) && is_section(designs.frames[parent]) {
+            checkup.problems.push("section $named is inside section ${frame.parent}")
+        }
+    }
+
+    let above = frame.parent
+    for _ in 0..designs.frames.len() + 1 {
+        let at = find_design(designs, above) ?? { break }
+        if above == frame.id {
+            checkup.problems.push("frame $named is its own ancestor")
+            break
+        }
+        above = designs.frames[at].parent
+    }
+}
+
+priv fn check_arrow(mut checkup: Checkup, mut c: db.Conn, arrow: db.ArrowRow) needs { Data } {
+    checkup.arrows += 1
+    if arrow.from_frame == arrow.to_frame {
+        checkup.problems.push("arrow ${arrow.id} goes from frame ${arrow.from_frame} to itself")
+    }
+    for end in [arrow.from_frame, arrow.to_frame] {
+        let place = db.frame_place(mut c, end) ?? { continue }
+        if place.1 != arrow.page {
+            checkup.problems.push("arrow ${arrow.id} on page ${arrow.page} ends at frame $end on page ${place.1}")
+        }
+    }
+}

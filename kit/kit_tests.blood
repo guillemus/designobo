@@ -1,0 +1,756 @@
+namespace kit
+
+// A small app driven the way the window drives a real one.
+
+enum TestMsg {
+    Kit(Event)
+    Name(str)
+    Said(str)
+    Close
+    Set(f32)
+    Pick(u64)
+    Move { from: u64, to: u64 }
+    Turn
+}
+
+impl Host for TestMsg { fn from_kit(move e: Event) -> TestMsg { .Kit(e) } }
+
+struct TestApp {
+    kit: State = State {}
+    name: str = "one"
+    revision: u64 = 0
+    named: u64 = 0
+    said: Vec<str> = []
+    dialog: bool = false
+    page: str = ""
+    value: f32 = 50.0
+    picked: u64 = 0
+    order: Vec<u64> = [0, 1, 2, 3, 4]
+    on: bool = false
+}
+
+struct Rig {
+    app: TestApp = TestApp {}
+    w: ui.Scene<TestMsg>
+    sh: ui.FakeShell = ui.FakeShell {}
+    text: ui.OutlineText = ui.OutlineText {}
+}
+
+fn test_draw(a: TestApp, mut v: ui.View<TestMsg>) {
+    if a.page.len() > 0 {
+        root(mut v, a.kit) { mut v => other_pages(a, mut v) }
+        return
+    }
+    root(mut v, a.kit) { mut v =>
+        v.col("page", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            menu_button(mut v, "more", "More", Button { width: .Fixed { pt: 100.0 } }, "more")
+            menu_button(mut v, "pop", "Pop", Button { width: .Fixed { pt: 100.0 } }, "pop")
+            button(mut v, "plain", "Plain", Button { width: .Fixed { pt: 100.0 } }, TestMsg.Said("plain"))
+            icon_button(mut v, "icon", .Copy, IconButton { tip: "Copy" }, TestMsg.Said("icon"))
+            field(mut v, a.kit, "name", a.name, Field { width: .Fixed { pt: 100.0 }, revision: a.revision }) { move t => TestMsg.Name(t) }
+            field(mut v, a.kit, "other", "two", Field { width: .Fixed { pt: 100.0 } }) { move t => TestMsg.Said(t) }
+            v.row("card", ui.Box { w: .Fixed { pt: 100.0 }, h: .Fixed { pt: 50.0 } }) { mut _ => }
+            presses(mut v, Presses<TestMsg> { menu: "more", double: .Some(.Said("double")) })
+        }
+        menu(mut v, a.kit, "more", MenuBox {}) { mut m =>
+            m.item("Rename", Item {}, TestMsg.Said("rename"))
+            m.item("Off", Item { disabled: true }, TestMsg.Said("off"))
+            m.separator()
+            m.item("Delete", Item {}, TestMsg.Said("delete"))
+            m.sub("Export", Item {}) { mut m => m.item("PNG", Item {}, TestMsg.Said("png")) }
+        }
+        popover(mut v, a.kit, "pop", Popover { width: .Fixed { pt: 200.0 } }) { mut v =>
+            button(mut v, "in", "In", Button { width: .Fill }, TestMsg.Said("in"))
+            menu_button(mut v, "more", "More", Button { width: .Fill }, "more")
+        }
+        if a.dialog {
+            dialog(mut v, "ask", Dialog { title: "Sure?" }, TestMsg.Close) { mut v =>
+                button(mut v, "yes", "Yes", Button {}, TestMsg.Said("yes"))
+            }
+        }
+    }
+}
+
+fn test_on(mut a: TestApp, move msg: TestMsg, move c: ui.Cmds<TestMsg>) -> ui.Cmds<TestMsg> {
+    match move msg {
+        .Kit(e) => a.kit.on(move e)
+        .Name(name) => {
+            a.name = name
+            a.named = a.named + 1
+        }
+        .Said(what) => a.said.push(what)
+        .Close => a.dialog = false
+        .Set(x) => a.value = x
+        .Pick(i) => a.picked = i
+        .Turn => a.on = !a.on
+        .Move { from, to } => {
+            let x = a.order.remove(from) ?? 0
+            a.order.insert(to, x) ?? {}
+        }
+    }
+    c
+}
+
+fn other_pages(a: TestApp, mut v: ui.View<TestMsg>) {
+    match a.page {
+        "choice" => v.col("page", ui.Box { w: .Fixed { pt: 208.0 }, h: .Fill, gap: 10.0 }) { mut v =>
+            segmented(mut v, "seg", ["A", "B", "C", "D"], a.picked) { i => TestMsg.Pick(i) }
+            slider(mut v, a.kit, "slide", a.value, Slider { width: .Fixed { pt: 116.0 }, default: .Some(20.0) }) { x => TestMsg.Set(x) }
+            checkbox(mut v, "check", "Check", a.on, Checkbox {}, TestMsg.Turn)
+            toggle(mut v, "toggle", a.on, Toggle {}, TestMsg.Turn)
+            option(mut v, "option", "Option", Choice {}, TestMsg.Said("option"))
+        }
+        "spin" => spinner(mut v, a.kit, 14.0, theme.ACCENT)
+        "area" => v.col("page", ui.Box { w: .Fixed { pt: 200.0 }, h: .Fill }) { mut v =>
+            text_area(mut v, a.kit, "notes", a.name, Field { rows: 3, max_rows: 5, revision: a.revision, style: .Boxed }) { move t => TestMsg.Name(t) }
+        }
+        "scroll" => scroll(mut v, a.kit, "list", ui.Box { w: .Fixed { pt: 200.0 }, h: .Fixed { pt: 300.0 } }) { mut v =>
+            rows(mut v, a.kit, "list", Rows { count: 1000, height: 30.0 }) { mut v, i =>
+                button(mut v, "row", "Row $i", Button { height: 30.0 }, TestMsg.Pick(i))
+            }
+        }
+        "order" => {
+            v.col("page", ui.Box { w: .Fixed { pt: 200.0 }, h: .Fill }) { mut v =>
+                reorder(mut v, a.kit, "order", Order {}, 5, { from, to => TestMsg.Move { from, to } }) { mut v, i =>
+                    v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 } }) { mut v => label(mut v, "Item ${a.order[i]}", Text {}) }
+                    v.on_click(TestMsg.Pick(a.order[i]))
+                }
+            }
+            drag_preview(mut v, a.kit, "order", Preview {}) { mut v, i => label(mut v, "Item ${a.order[i]}", Text {}) }
+        }
+        "host" => v.col("page", ui.Box { w: .Fixed { pt: if a.on { 300.0 } else { 200.0 } }, h: .Fill, pad: ui.Insets.all(10.0) }) { mut v =>
+            host(mut v, "graph", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 } }, ui.ImageId { raw: 1 })
+            v.on_click(TestMsg.Turn)
+            host(mut v, "empty", ui.Box { w: .Fill, h: .Fixed { pt: 10.0 } }, ui.ImageId.none())
+        }
+        "grid" => v.col("page", ui.Box { w: .Fixed { pt: 300.0 }, h: .Fill }) { mut v =>
+            reorder(mut v, a.kit, "order", Order { cols: 3, free: true, cancel_outside: true, slot: true }, 5, { from, to => TestMsg.Move { from, to } }) { mut v, i =>
+                v.row("cell", ui.Box { w: .Fill, h: .Fixed { pt: 100.0 } }) { mut v => label(mut v, "Item ${a.order[i]}", Text {}) }
+            }
+        }
+        _ => v.row("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("from", ui.Box { w: .Fixed { pt: 100.0 }, h: .Fixed { pt: 100.0 } }) { mut _ => }
+            draggable(mut v, "thing", 7)
+            v.col("to", ui.Box { w: .Fixed { pt: 100.0 }, h: .Fixed { pt: 100.0 } }) { mut _ => }
+            drops(mut v, a.kit, "thing") { i => TestMsg.Pick(i) }
+        }
+    }
+}
+
+fn rig() -> Rig { rig_of("") }
+
+fn rig_of(page: str) -> Rig {
+    let r = Rig { app: TestApp { page: page.clone() }, w: ui.Scene.new<TestMsg>(600.0, 500.0) }
+    r.settle()
+    r
+}
+
+/// Steps until nothing else is to come.
+fn Rig.settle(mut r: Rig) {
+    for i in 0..12 {
+        let _ = r.w.step_with(r.app, mut r.sh, r.text, test_draw)
+        let next = r.app.kit.after_step(mut r.w)
+        if next.len() == 0 && !r.w.wants_frame_now() { return }
+        for ev in next { r.feed(ev) }
+    }
+}
+
+fn Rig.feed(mut r: Rig, ev: ui.Input) {
+    if r.app.kit.before_input(mut r.w, ev) { return }
+    r.w.input_with(mut r.app, ev, test_draw, test_on)
+}
+
+fn Rig.send(mut r: Rig, ev: ui.Input) {
+    r.feed(ev)
+    r.settle()
+}
+
+fn Rig.key(mut r: Rig, key: ui.KeyIn) { r.send(.Key { key }) }
+
+fn Rig.type_text(mut r: Rig, text: str) {
+    for i in 0..text.len() { r.key(.Char { ch: text.byte(i).to_u32() }) }
+}
+
+fn Rig.at(mut r: Rig, ms: u64) { r.send(.Tick { now_ns: ms * MS }) }
+
+/// Moves to a point and clicks it.
+fn Rig.click(mut r: Rig, x: f32, y: f32) {
+    r.send(.Move { x, y })
+    r.send(.Down { x, y })
+    r.send(.Up { x, y })
+}
+
+fn Rig.last(r: Rig) -> str { if r.app.said.len() > 0 { r.app.said[r.app.said.len() - 1].clone() } else { "" } }
+
+fn Rig.field_text(r: Rig) -> str { match r.app.kit.edit { .Some(e) => e.f.value.clone(), .None => "-" } }
+
+fn Rig.item(r: Rig, level: u64, at: u64) -> ui.Rect { r.app.kit.menu.levels[level][at].rect }
+
+const NAME_Y: f32 = 190.0
+const OTHER_Y: f32 = 232.0
+
+test "a click picks a menu item and closes the menu" {
+    let r = rig()
+    r.at(1000)
+    r.send(.Down { x: 20.0, y: 10.0 })
+    assert r.app.kit.is_open("more")
+    r.at(1400)
+    r.send(.Up { x: 20.0, y: 10.0 })
+    assert r.app.kit.is_open("more")
+    let at = r.item(0, 0)
+    assert at.y == 45.0 && at.h == 32.0
+    r.click(at.x + 20.0, at.y + 10.0)
+    assert r.last() == "rename"
+    assert r.app.said.len() == 1
+    assert !r.app.kit.any_open()
+}
+
+test "dragging from the button to an item picks it" {
+    let r = rig()
+    r.at(1000)
+    r.send(.Down { x: 20.0, y: 10.0 })
+    let at = r.item(0, 2)
+    r.at(1050)
+    r.send(.Move { x: at.x + 20.0, y: at.y + 10.0 })
+    r.send(.Up { x: at.x + 20.0, y: at.y + 10.0 })
+    assert r.last() == "delete"
+    assert !r.app.kit.any_open()
+}
+
+test "the button closes its own menu, and a press outside does too" {
+    let r = rig()
+    r.at(1000)
+    r.click(20.0, 10.0)
+    r.at(2000)
+    r.click(20.0, 10.0)
+    assert !r.app.kit.any_open()
+    r.at(3000)
+    r.click(20.0, 10.0)
+    assert r.app.kit.any_open()
+    r.click(20.0, 480.0)
+    assert !r.app.kit.any_open()
+    assert r.app.said.len() == 0
+}
+
+test "arrow keys skip what can't be picked and go into submenus" {
+    let r = rig()
+    r.key(.Tab)
+    r.key(.Enter)
+    assert r.app.kit.is_open("more")
+    assert r.app.kit.menu.hot[0] == .Some(0)
+    r.key(.Down)
+    assert r.app.kit.menu.hot[0] == .Some(3)
+    r.key(.Down)
+    r.key(.Right)
+    assert r.app.kit.menu.levels.len() == 2
+    r.key(.Left)
+    assert r.app.kit.menu.levels.len() == 1
+    r.key(.Right)
+    r.key(.Enter)
+    assert r.last() == "png"
+    assert !r.app.kit.any_open()
+}
+
+test "typing goes to the item that starts so, and Escape closes" {
+    let r = rig()
+    r.key(.Tab)
+    r.key(.Enter)
+    r.type_text("de")
+    assert r.app.kit.menu.hot[0] == .Some(3)
+    r.key(.Escape)
+    assert !r.app.kit.any_open()
+    assert r.app.said.len() == 0
+}
+
+test "a submenu opens when the pointer rests on its item" {
+    let r = rig()
+    r.at(1000)
+    r.click(20.0, 10.0)
+    let at = r.item(0, 3)
+    r.at(2000)
+    r.send(.Move { x: at.x + 10.0, y: at.y + 10.0 })
+    assert r.app.kit.menu.levels.len() == 1
+    r.at(2250)
+    assert r.app.kit.menu.levels.len() == 2
+    let sub = r.item(1, 0)
+    // Crossing the item above on the way there doesn't close it.
+    r.send(.Move { x: sub.x - 4.0, y: at.y + 12.0 })
+    r.click(sub.x + 10.0, sub.y + 10.0)
+    assert r.last() == "png"
+}
+
+test "a right click opens the menu at the pointer, a double click sends its message" {
+    let r = rig()
+    let y: f32 = 280.0
+    let _ = r.app.kit.before_input(mut r.w, .Down { x: 30.0, y })
+    right_press(mut r.w, mut r.app, 30.0, y, test_draw, test_on)
+    r.settle()
+    assert r.app.kit.is_open("more")
+    assert r.app.kit.placed.rects[0].rect.x == 30.0
+    assert r.app.kit.placed.rects[0].rect.y == y
+    r.key(.Escape)
+    r.at(5000)
+    r.click(30.0, y)
+    assert r.app.said.len() == 0
+    r.click(30.0, y)
+    assert r.last() == "double"
+}
+
+test "a popover stays for a menu opened from inside it" {
+    let r = rig()
+    r.at(1000)
+    r.click(20.0, 56.0)
+    assert r.app.kit.is_open("pop")
+    let p = r.app.kit.placed.rect_of("pop") ?? ui.Rect.zero()
+    assert p.y == 46.0 + 36.0 + 6.0
+    r.click(p.x + 40.0, p.y + 30.0)
+    assert r.last() == "in"
+    assert r.app.kit.is_open("pop")
+    r.click(p.x + 40.0, p.y + 16.0 + 36.0 + 8.0 + 10.0)
+    assert r.app.kit.is_open("pop") && r.app.kit.is_open("more")
+    r.key(.Escape)
+    assert r.app.kit.is_open("pop") && !r.app.kit.is_open("more")
+    r.key(.Escape)
+    assert !r.app.kit.any_open()
+}
+
+test "Enter commits a field, Escape gives it up, leaving commits what changed" {
+    let r = rig()
+    r.click(20.0, NAME_Y)
+    assert r.field_text() == "one"
+    r.type_text("three")
+    assert r.field_text() == "three"
+    r.key(.Enter)
+    assert r.app.name == "three" && r.app.named == 1
+    assert r.field_text() == "-"
+
+    r.click(20.0, NAME_Y)
+    r.type_text("four")
+    r.key(.Escape)
+    assert r.app.name == "three" && r.app.named == 1
+    assert r.field_text() == "-"
+
+    r.click(20.0, NAME_Y)
+    r.type_text("five")
+    r.click(20.0, OTHER_Y)
+    assert r.app.name == "five" && r.app.named == 2
+    assert r.field_text() == "two"
+    r.click(20.0, 480.0)
+    assert r.app.said.len() == 0
+    assert r.field_text() == "-"
+}
+
+test "Enter commits a field that hasn't changed" {
+    let r = rig()
+    r.click(20.0, NAME_Y)
+    r.key(.Enter)
+    assert r.app.named == 1
+}
+
+test "Tab goes from field to field, committing" {
+    let r = rig()
+    r.click(20.0, NAME_Y)
+    r.type_text("x")
+    r.key(.Tab)
+    assert r.app.name == "x"
+    assert r.field_text() == "two"
+    r.type_text("y")
+    assert r.field_text() == "y"
+}
+
+test "a new revision takes the outside value into the field being edited" {
+    let r = rig()
+    r.click(20.0, NAME_Y)
+    r.type_text("abc")
+    r.app.name = "outside"
+    r.app.revision = 1
+    r.w.invalidate()
+    r.settle()
+    assert r.field_text() == "outside"
+}
+
+test "Tab passes over icon buttons" {
+    let r = rig()
+    for i in 0..4 { r.key(.Tab) }
+    assert r.field_text() == "one"
+}
+
+test "a tooltip comes after a while and goes when the pointer does" {
+    let r = rig()
+    r.at(1000)
+    r.send(.Move { x: 10.0, y: 150.0 })
+    assert r.app.kit.tip.phase == .Waiting
+    assert r.app.kit.wake_ns() == .Some(1450 * MS)
+    r.at(1500)
+    assert r.app.kit.tip.phase == .Shown
+    r.send(.Move { x: 300.0, y: 400.0 })
+    assert r.app.kit.tip.phase == .Idle
+}
+
+test "typing doesn't go to an item that can't be picked" {
+    let r = rig()
+    r.key(.Tab)
+    r.key(.Enter)
+    r.type_text("o")
+    assert r.app.kit.menu.hot[0] == .Some(0)
+}
+
+test "a segment is picked on release and with the arrows" {
+    let r = rig_of("choice")
+    r.send(.Down { x: 10.0, y: 15.0 })
+    assert r.app.picked == 0
+    r.send(.Move { x: 120.0, y: 15.0 })
+    r.send(.Up { x: 120.0, y: 15.0 })
+    assert r.app.picked == 2
+    r.key(.Right)
+    assert r.app.picked == 3
+    r.key(.Right)
+    assert r.app.picked == 0
+    r.key(.End)
+    assert r.app.picked == 3
+}
+
+test "a slider follows the pointer from where it was taken" {
+    let r = rig_of("choice")
+    let y: f32 = 34.0 + 10.0 + 5.0
+    r.click(33.0, y)
+    assert r.app.value == 25.0
+    r.at(5000)
+    // Three points right of the middle of the thumb.
+    r.send(.Down { x: 36.0, y })
+    assert r.app.value == 25.0
+    r.send(.Move { x: 46.0, y })
+    assert r.app.value == 35.0
+    r.key(.Escape)
+    assert r.app.value == 25.0
+    r.send(.Move { x: 90.0, y })
+    assert r.app.value == 25.0
+    r.send(.Up { x: 90.0, y })
+    r.key(.Right)
+    assert r.app.value == 26.0
+    r.send(.Key { key: .Right, mods: ui.Mods { shift: true } })
+    assert r.app.value == 36.0
+    r.key(.Home)
+    assert r.app.value == 0.0
+}
+
+test "a double click on the thumb goes back to the default" {
+    let r = rig_of("choice")
+    r.click(58.0, 49.0)
+    r.click(58.0, 49.0)
+    assert r.app.value == 20.0
+}
+
+test "Space and clicks turn a checkbox and a switch" {
+    let r = rig_of("choice")
+    r.click(30.0, 34.0 + 10.0 + 20.0 + 10.0 + 8.0)
+    assert r.app.on
+    r.key(.Space)
+    assert !r.app.on
+    r.click(10.0, 34.0 + 10.0 + 20.0 + 10.0 + 21.0 + 10.0 + 8.0)
+    assert r.app.on
+}
+
+test "only the rows near the view are made, and the wheel moves them at once" {
+    let r = rig_of("scroll")
+    assert r.app.kit.bars[0].most == 29700.0
+    assert r.w.node_count() < 150
+    r.feed(.Wheel { x: 50.0, y: 50.0, dy: 6000.0, dx: 0.0 })
+    let _ = r.w.step_with(r.app, mut r.sh, r.text, test_draw)
+    r.click(20.0, 10.0)
+    assert r.app.picked == 200
+    assert r.app.kit.scroll_y("list") == 6000.0
+}
+
+test "the scrollbar shows for a while, and can be dragged" {
+    let r = rig_of("scroll")
+    r.at(1000)
+    assert !r.app.kit.bar_shown(r.app.kit.bars[0])
+    r.send(.Wheel { x: 50.0, y: 50.0, dy: 300.0, dx: 0.0 })
+    assert r.app.kit.bar_shown(r.app.kit.bars[0])
+    assert r.app.kit.wake_ns() == .Some(1800 * MS)
+    r.at(1850)
+    assert !r.app.kit.bar_shown(r.app.kit.bars[0])
+    r.send(.Wheel { x: 50.0, y: 50.0, dy: 1.0, dx: 0.0 })
+    r.at(2100)
+    r.send(.Move { x: 195.0, y: 10.0 })
+    r.send(.Down { x: 195.0, y: 10.0 })
+    r.send(.Move { x: 195.0, y: 500.0 })
+    assert r.app.kit.scroll_y("list") == 29700.0
+    r.send(.Up { x: 195.0, y: 500.0 })
+    assert r.app.picked == 0
+}
+
+test "scrolling to and revealing" {
+    let r = rig_of("scroll")
+    r.app.kit.scroll_to("list", 900.0)
+    r.w.invalidate()
+    r.settle()
+    assert r.app.kit.scroll_y("list") == 900.0
+    r.app.kit.reveal("list", 1000.0, 30.0)
+    r.w.invalidate()
+    r.settle()
+    assert r.app.kit.scroll_y("list") == 900.0
+    r.app.kit.reveal("list", 1300.0, 30.0)
+    r.w.invalidate()
+    r.settle()
+    assert r.app.kit.scroll_y("list") == 1030.0
+    r.app.kit.reveal("list", 60.0, 30.0)
+    r.w.invalidate()
+    r.settle()
+    assert r.app.kit.scroll_y("list") == 60.0
+}
+
+test "dragging a row puts it in another place, and isn't a click" {
+    let r = rig_of("order")
+    r.app.picked = 99
+    r.send(.Down { x: 20.0, y: 10.0 })
+    r.send(.Move { x: 20.0, y: 13.0 })
+    assert r.app.kit.dragged("order") is .None
+    r.send(.Move { x: 20.0, y: 80.0 })
+    assert r.app.kit.dragged("order") == .Some(0)
+    assert r.app.kit.preview_rect().x == 0.0 && r.app.kit.preview_rect().y == 70.0
+    r.send(.Up { x: 20.0, y: 80.0 })
+    assert r.app.order == [1, 2, 0, 3, 4]
+    assert r.app.picked == 99
+    assert r.app.kit.dragged("order") is .None
+    r.click(20.0, 10.0)
+    assert r.app.picked == 1
+}
+
+test "Escape leaves the order as it was" {
+    let r = rig_of("order")
+    r.send(.Down { x: 20.0, y: 10.0 })
+    r.send(.Move { x: 20.0, y: 80.0 })
+    r.key(.Escape)
+    r.send(.Up { x: 20.0, y: 80.0 })
+    assert r.app.order == [0, 1, 2, 3, 4]
+}
+
+test "in a grid the nearest place wins, and outside of it nothing moves" {
+    let r = rig_of("grid")
+    r.send(.Down { x: 20.0, y: 10.0 })
+    r.send(.Move { x: 150.0, y: 150.0 })
+    r.send(.Up { x: 150.0, y: 150.0 })
+    assert r.app.order == [1, 2, 3, 4, 0]
+    r.send(.Down { x: 20.0, y: 10.0 })
+    r.send(.Move { x: 150.0, y: 150.0 })
+    r.send(.Move { x: 500.0, y: 400.0 })
+    r.send(.Up { x: 500.0, y: 400.0 })
+    assert r.app.order == [1, 2, 3, 4, 0]
+}
+
+test "a thing is dropped on what takes it" {
+    let r = rig_of("drop")
+    r.send(.Down { x: 20.0, y: 10.0 })
+    r.send(.Move { x: 150.0, y: 50.0 })
+    r.send(.Up { x: 150.0, y: 50.0 })
+    assert r.app.picked == 7
+    r.app.picked = 0
+    r.send(.Down { x: 20.0, y: 10.0 })
+    r.send(.Move { x: 150.0, y: 250.0 })
+    r.send(.Up { x: 150.0, y: 250.0 })
+    assert r.app.picked == 0
+}
+
+test "a toast goes away by itself" {
+    let r = rig()
+    r.at(1000)
+    r.app.kit.say("Copied")
+    r.w.invalidate()
+    r.settle()
+    assert r.app.kit.wake_ns() == .Some(3500 * MS)
+    r.at(3600)
+    assert r.app.kit.toast == ""
+}
+
+test "a box the app draws says where it is, and shows its picture there" {
+    let r = rig_of("host")
+    assert r.app.kit.host_rect("graph") == .Some(ui.Rect.new(10.0, 10.0, 180.0, 44.0))
+    assert r.app.kit.host_rect("empty") == .Some(ui.Rect.new(10.0, 54.0, 180.0, 10.0))
+    assert r.app.kit.host_rect("other") is .None
+    let d = r.w.slab.v.decl
+    assert d.images.len() == 1
+    assert r.w.rect_of(d.id[d.images[0].node.to_u64()]) == r.app.kit.host_rect("graph")
+    r.click(20.0, 20.0)
+    assert r.app.kit.host_rect("graph") == .Some(ui.Rect.new(10.0, 10.0, 280.0, 44.0))
+}
+
+test "a spinner asks for its next turn while it's there" {
+    let r = rig_of("spin")
+    r.at(1000)
+    let next = r.app.kit.wake_ns() ?? 0
+    assert next > 1000 * MS && next < 1200 * MS
+    r.app.page = "none"
+    r.w.invalidate()
+    r.settle()
+    assert r.app.kit.wake_ns() is .None
+}
+
+test "what has the focus isn't painted as pressed" {
+    let r = rig()
+    r.key(.Tab)
+    let node = (r.w.slab.v.decl.find(r.w.focused()) ?? 0).to_u64()
+    assert node > 0
+    assert r.w.slab.shown.state[node] & ui.engine.FOCUS == 0
+    assert r.app.kit.ring is .Some(_)
+}
+
+test "a dialog keeps clicks from the page and closes on Escape" {
+    let r = rig()
+    r.app.dialog = true
+    r.w.invalidate()
+    r.settle()
+    r.click(20.0, 100.0)
+    assert r.app.said.len() == 0
+    r.key(.Escape)
+    assert !r.app.dialog
+    r.click(20.0, 100.0)
+    assert r.last() == "plain"
+}
+
+test "a dialog closes on Escape with its button's ring showing" {
+    let r = rig()
+    r.app.dialog = true
+    r.w.invalidate()
+    r.settle()
+    r.key(.Tab)
+    assert !r.w.focused().is_none()
+    r.key(.Escape)
+    assert !r.app.dialog
+}
+
+fn Rig.selected(r: Rig) -> str { match r.app.kit.edit { .Some(e) => plain(e.f.selected()), .None => "-" } }
+
+fn Rig.caret(r: Rig) -> u64 { match r.app.kit.edit { .Some(e) => e.f.selection.caret, .None => 999 } }
+
+test "a text area takes lines, and says every change" {
+    let r = rig_of("area")
+    r.app.name = ""
+    r.app.revision = 1
+    r.settle()
+    r.click(20.0, 15.0)
+    r.type_text("ab")
+    r.key(.Enter)
+    r.type_text("c")
+    assert r.app.name == "ab\nc"
+    assert r.app.named == 4
+    r.key(.Up)
+    r.type_text("x")
+    assert r.app.name == "axb\nc"
+    r.send(.Key { key: .Down, mods: ui.Mods { cmd: true } })
+    r.key(.Backspace)
+    r.key(.Backspace)
+    assert r.app.name == "axb"
+    r.send(.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } })
+    assert r.app.name.len() > 3
+}
+
+test "a text area's lines, words and clipboard" {
+    let r = rig_of("area")
+    r.app.name = "one two\nthree four"
+    r.app.revision = 1
+    r.settle()
+    r.at(1000)
+    r.click(10.0, 8.0 + 21.0 + 5.0)
+    assert r.caret() == 10
+    r.send(.Key { key: .End, mods: ui.Mods { shift: true } })
+    assert r.selected() == "three four"
+    r.send(.Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } })
+    assert r.w.clipboard == "three four"
+    r.at(1100)
+    r.click(10.0, 8.0 + 21.0 + 5.0)
+    assert r.selected() == "three"
+    r.at(1200)
+    r.click(10.0, 8.0 + 21.0 + 5.0)
+    assert r.selected() == "three four"
+    r.w.clipboard = "a\r\nb\tc"
+    r.send(.Key { key: .Char { ch: 'v' }, mods: ui.Mods { cmd: true } })
+    assert r.app.name == "one two\na\nb\tc"
+    r.send(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    assert r.selected() == r.app.name
+}
+
+test "what's typed right after a caret move goes where it moved" {
+    let r = rig_of("area")
+    r.app.name = "one\ntwo"
+    r.app.revision = 1
+    r.settle()
+    r.click(150.0, 8.0 + 21.0 + 5.0)
+    r.feed(.Key { key: .Up })
+    r.feed(.Key { key: .Char { ch: 'x' } })
+    r.settle()
+    assert r.app.name == "onex\ntwo"
+}
+
+test "a text area grows, then scrolls to its caret" {
+    let r = rig_of("area")
+    assert r.app.kit.areas[0].rect.h == 3.0 * 21.0 + 16.0
+    r.click(20.0, 15.0)
+    for i in 0..10 { r.key(.Enter) }
+    assert r.app.kit.areas[0].rect.h == 5.0 * 21.0 + 16.0
+    assert r.app.kit.bars[0].offset == 6.0 * 21.0
+}
+
+test "text breaks at words, and inside one that's too long" {
+    let v = ui.Scene.new<TestMsg>(600.0, 500.0)
+    let font = text_font(Text {})
+    let w = v.draft.measure_text("aaaa", font)
+    let lines = break_ranges(mut v.draft, "aaa b cc\n\naaaaaaaa", w, font)
+    assert lines.len() == 5
+    assert lines[0].to == 3 && lines[0].next == 4 && lines[0].soft
+    assert lines[1].from == 4 && lines[1].to == 8 && !lines[1].soft
+    assert lines[2].from == 9 && lines[2].to == 9
+    assert lines[3].to == 14 && lines[4].to == 18
+}
+
+/// A screen's drawing is generic over the app's message: every widget has to do with that.
+fn generic_screen<M: Host + std.Clone + std.Storable>(k: State, mut v: ui.View<M>, msg: M) {
+    v.col("generic", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        button(mut v, "button", "Button", Button {}, msg.clone())
+        icon_button(mut v, "icon", .Copy, IconButton { tip: "Copy" }, msg.clone())
+        menu_button(mut v, "more", "More", Button {}, "more")
+        context_menu(mut v, "more")
+        on_double_click(mut v, msg.clone())
+        field(mut v, k, "field", "one", Field {}) { move _ => msg.clone() }
+        text_area(mut v, k, "area", "one", Field {}) { move _ => msg.clone() }
+        segmented(mut v, "seg", ["A", "B"], 0) { _ => msg.clone() }
+        slider(mut v, k, "slide", 1.0, Slider {}) { _ => msg.clone() }
+        checkbox(mut v, "check", "Check", true, Checkbox {}, msg.clone())
+        toggle(mut v, "toggle", true, Toggle {}, msg.clone())
+        option(mut v, "option", "Option", Choice {}, msg.clone())
+        spinner(mut v, k, 14.0, theme.ACCENT)
+        host(mut v, "host", ui.Box { h: .Fixed { pt: 9.0 } }, ui.ImageId.none())
+        scroll(mut v, k, "scroll", ui.Box { h: .Fixed { pt: 50.0 } }) { mut v =>
+            rows(mut v, k, "scroll", Rows { count: 9, height: 20.0 }) { mut v, i => label(mut v, "$i", Text {}) }
+        }
+        scroll(mut v, k, "tall", ui.Box { h: .Fixed { pt: 50.0 } }) { mut v =>
+            tall_rows(mut v, k, "tall", [0.0, 20.0, 50.0]) { mut v, i => label(mut v, "$i", Text {}) }
+        }
+        reorder(mut v, k, "order", Order {}, 3, { _, _ => msg.clone() }) { mut v, i => label(mut v, "$i", Text {}) }
+        v.row("thing", ui.Box { h: .Hug }) { mut v => label(mut v, "Thing", Text {}) }
+        draggable(mut v, "thing", 1)
+        v.row("bin", ui.Box { h: .Hug }) { mut v => label(mut v, "Bin", Text {}) }
+        drops(mut v, k, "thing") { _ => msg.clone() }
+    }
+    drag_preview(mut v, k, "order", Preview {}) { mut v, i => label(mut v, "$i", Text {}) }
+    menu(mut v, k, "more", MenuBox {}) { mut m => m.item("One", Item {}, msg.clone()) }
+    popover(mut v, k, "pop", Popover {}) { mut v => label(mut v, "Pop", Text {}) }
+    dialog(mut v, "ask", Dialog { title: "Sure?" }, msg.clone()) { mut v => label(mut v, "Ask", Text {}) }
+}
+
+fn generic_draw(a: TestApp, mut v: ui.View<TestMsg>) {
+    root(mut v, a.kit) { mut v => generic_screen(a.kit, mut v, TestMsg.Turn) }
+}
+
+test "every widget draws in a screen generic over the message" {
+    let a = TestApp {}
+    let w = ui.Scene.new<TestMsg>(600.0, 900.0)
+    let text = ui.OutlineText {}
+    let sh = ui.FakeShell {}
+    for i in 0..4 {
+        let _ = w.step_with(a, mut sh, text, generic_draw)
+        let _ = a.kit.after_step(mut w)
+    }
+    assert !w.slab.v.decl.id.is_empty()
+}

@@ -1,0 +1,172 @@
+namespace library
+
+/// The video at `path` to add: its still, and what finds the file and tells its version.
+pub fn video_in(path: str) -> ImageIn needs { Data } fails { movie.Error } {
+    // Before the still: a file that changes meanwhile then has another version than the still's.
+    let file = video_version(path)
+    let still = movie.still_take(path)?
+    file.bookmark = movie.bookmark_make(path)
+    ImageIn {
+        name: image_name(path),
+        bytes: still.jpeg.clone(),
+        video: path.clone(),
+        file: move file,
+        size: design.Dimensions { w: still.w.to_f64(), h: still.h.to_f64() },
+    }
+}
+
+/// The size and date of the file at `path`, which change with what's in it.
+pub fn video_version(path: str) -> db.VideoFile needs { std.sys.Fs } {
+    let info = std.sys.Fs.stat(path) ?? { return db.VideoFile {} }
+    db.VideoFile { size: info.len.to_i64(), modified: info.modified.ns }
+}
+
+/// Takes in a video for the frames that are to name it.
+pub fn video_store(mut c: db.Conn, video: ImageIn) needs { Data } fails { design.Error } {
+    try { db.video_hold(mut c, video.video, video.file, video.bytes)? } catch { e => { fail failure("couldn't be saved: ${cli_db_error(c, e)}") } }
+}
+
+/// Where the file of the video at `path` is now, by its bookmark, "" when it's gone.
+pub fn video_find(mut c: db.Conn, path: str) -> str needs { Data } {
+    if file_there(path) { return path.clone() }
+    let file = db.video_file(mut c, path) ?? { return "" }
+    if file.bookmark.len() == 0 { return "" }
+    movie.bookmark_path(file.bookmark)
+}
+
+/// What the app says of a video it can't show.
+pub fn video_problem(path: str, error: movie.Error) -> str {
+    match error {
+        .Missing => "${file_name(path)} was moved or deleted",
+        .WrongType => "Can't play ${video_type(path)} files. Use an mp4 or mov.",
+        .Unplayable => "Can't play ${file_name(path)}",
+    }
+}
+
+/// Says it to an agent, with what to do.
+pub fn video_problem_cli(path: str, error: movie.Error) -> str {
+    let name = file_name(path)
+    match error {
+        .Missing => "no file at $path",
+        .WrongType => "macOS can't play $name: convert it to a new mp4 file and keep the original, as with ffmpeg -i in.${video_type(path)} out.mp4",
+        .Unplayable => "macOS can't play $name: it's broken, has no video, or uses a codec macOS lacks (H.264 and HEVC work)",
+    }
+}
+
+priv fn video_type(path: str) -> str { design.lower(std.path.extension(path) ?? "") }
+
+/// Makes the path of each <video> in HTML absolute and gives it the video's size, and takes in its
+/// still. The file stays where it is.
+pub fn import_videos(mut c: db.Conn, env: config.Config, source: str) -> str needs { Data } fails { design.Error } {
+    let tags = db.video_tags(source)
+    if tags.len() == 0 { return source.clone() }
+
+    let out = std.text.Builder.new()
+    let last: u64 = 0
+    for tag in tags {
+        let .Some(src) = tag.src else { fail failure("<video> needs a src: the path of an mp4 or mov file on this Mac") }
+        let path = video_path(env, db.attribute_text(source[src.start..src.end]))?
+        let opening = design.tag_set(source[tag.tag.start..tag.tag.end], "src", design.escape_attr(path))
+        if (file_there(path)) || video_find(mut c, path) == "" {
+            let video = try { video_in(path)? } catch { e => { fail failure(video_problem_cli(path, e)) } }
+            try { video_store(mut c, video)? } catch { design.Error { message } => { fail failure("$path $message") } }
+            opening = video_tag_sized(opening, video.size)
+        }
+        out.push_str(source[last..tag.tag.start])
+        out.push_str(opening)
+        // What's inside is for browsers without video: a <source> is in the src by now.
+        last = source.find_from("</video", tag.tag.end) ?? tag.tag.end
+    }
+    out.push_str(source[last..source.len()])
+    move out.finish()
+}
+
+/// Gives a <video> its video's own shape, and its width when it has no size, unless its style says
+/// otherwise.
+priv fn video_tag_sized(opening: str, size: design.Dimensions) -> str {
+    let has_width = design.tag_value(opening, "width").is_some()
+    let has_height = design.tag_value(opening, "height").is_some()
+    let style = design.tag_value(opening, "style") ?? ""
+    for declaration in design.parse_style_attr(style) {
+        match declaration.prop {
+            "aspect-ratio" => { return opening.clone() },
+            "width" => { has_width = true },
+            "height" => { has_height = true },
+            _ => {},
+        }
+    }
+    if has_width && has_height { return opening.clone() }
+
+    let sizes = "aspect-ratio: ${size.w.to_i64()} / ${size.h.to_i64()}"
+    if !has_width && !has_height { sizes = "width: ${size.w.to_i64()}px; $sizes" }
+    if !design.trim_text(style).is_empty() { sizes = "$sizes; $style" }
+    design.tag_set(opening, "style", sizes)
+}
+
+/// The absolute path of a <video>'s src, which may be relative to the folder the command runs in,
+/// start with ~, or be a file:// URL.
+priv fn video_path(env: config.Config, value: str) -> str needs { std.sys.Fs } fails { design.Error } {
+    if remote_image_url(value) {
+        fail failure("$value is on the web: a video plays from a file on this Mac, so download it first and use its path")
+    }
+    if local_image_path(value) is .Some(path) { return path }
+    if value.starts_with("~/") { return "${env.home}${value[1..value.len()]}" }
+    absolute_path(value) ?? { fail failure("no file at $value") }
+}
+
+/// Whether a path leads to something: a link to nothing doesn't.
+pub fn file_there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat(path)) is .Ok(_) }
+
+/// A path from the root, without links; it fails when nothing is there.
+pub fn absolute_path(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let named = if path == "" { "." } else { path.clone() }
+    // resolve takes a path whose last part isn't there.
+    let _ = std.sys.Fs.stat(named)?
+    std.sys.Fs.resolve(named)?
+}
+
+pub fn video_frame_styles(w: f64, h: f64) -> Vec<(str, str)> { [("width", design.css_px(w)), ("height", design.css_px(h))].to_vec() }
+
+pub fn video_tag(name: str, path: str, style: str) -> str {
+    "<video data-name=\"${design.escape_attr(name)}\" src=\"${design.escape_attr(path)}\" style=\"$style\"></video>"
+}
+
+/// Puts a video in an empty frame, filling it.
+pub fn video_fill_frame(designs: Designs, doc: design.Document, name: str, path: str) -> design.Document fails { design.Error } {
+    let html = video_tag(name, path, "width: 100%; height: 100%")
+    let filled = design.insert_html(designs.env, designs.library, doc, .Into(doc.root.base.id.clone(), .None), html)?
+    warnings_rejected(filled.warnings)?
+    filled.doc.clone()
+}
+
+/// Fails with what an edit's warnings say, if they refuse it.
+pub fn warnings_rejected(warnings: Vec<design.Warning>) fails { design.Error } {
+    let message = design.rejected(warnings)
+    if message != "" { fail failure(message) }
+}
+
+/// Takes the still of the video at `path` again when its file isn't the version it was taken from;
+/// whether it did. A file that can't be read, as one still being written, or that's gone keeps the
+/// still it had.
+pub fn video_still_check(mut c: db.Conn, path: str) -> bool needs { Data } {
+    let kept = db.video_file(mut c, path) ?? { return false }
+    let found = video_find(mut c, path)
+    if found == "" { return false }
+
+    let version = video_version(found)
+    if kept.size == version.size && kept.modified == version.modified { return false }
+    try {
+        let video = video_in(found)?
+        db.video_hold(mut c, path, video.file, video.bytes)?
+        true
+    } catch {
+        movie.Error.Missing | movie.Error.WrongType | movie.Error.Unplayable => {
+            std.Log.warn("the still of a changed video wasn't taken again")
+            false
+        },
+        e => {
+            std.Log.warn("the still of a changed video wasn't saved: ${error_name(e)}")
+            false
+        },
+    }
+}

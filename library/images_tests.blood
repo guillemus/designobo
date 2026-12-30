@@ -1,0 +1,80 @@
+namespace library
+
+priv fn picture(name: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.read("media/testdata/images/$name")? }
+
+priv fn joined(parts: Vec<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for part in parts { for b in part { out.push(b) } }
+    out
+}
+
+/// `bytes` with zeros up to `size`, which every format ignores after its end.
+priv fn padded(bytes: Vec<u8>, size: u64) -> Vec<u8> { joined([bytes.clone(), Vec.filled<u8>(size - bytes.len(), 0)]) }
+
+/// A segment of a JPEG, or a comment by default. It holds 65533 bytes at most.
+priv fn segment(body: Vec<u8>, marker: u8 = 0xFE) -> Vec<u8> {
+    let size = body.len() + 2
+    joined([[0xFF, marker, (size >> 8).to_u8(), (size & 255).to_u8()], body.clone()])
+}
+
+priv fn big_endian(n: u64) -> Vec<u8> { [(n >> 24 & 255).to_u8(), (n >> 16 & 255).to_u8(), (n >> 8 & 255).to_u8(), (n & 255).to_u8()] }
+
+priv fn chunk(name: [u8], body: Vec<u8>) -> Vec<u8> {
+    let named = joined([name.to_vec(), body.clone()])
+    joined([big_endian(body.len()), named.clone(), big_endian(std.hash.crc32(named).to_u64())])
+}
+
+/// Where the segment or chunk that starts with `mark` is.
+priv fn place(bytes: Vec<u8>, mark: [u8]) -> u64 { std.bytes.find(bytes, 0, bytes.len(), mark) }
+
+test "a stored image's size is that of the whole file, also when its first bytes don't tell all" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, movie.AvFoundation } {
+        let limit = IMAGE_HEAD_BYTES
+        let photo = picture("photo.jpg")?
+        let turned = picture("orientation_6.jpg")?
+        let png = picture("rgb.png")?
+        // orientation_N.jpg is photo.jpg with an EXIF block of 36 bytes after the first two.
+        let soi = turned.slice(0, 2)
+        let exif = turned.slice(2, 38)
+        let rest = turned.slice(38, turned.len())
+        let filler = segment(Vec.filled<u8>(65000, 32))
+        let sof = place(photo, b"\xFF\xC0")
+        let after_sof = sof + 2 + (photo[sof + 2].to_u64() << 8 | photo[sof + 3].to_u64())
+        let tiff = exif.slice(10, 36)
+        let idat = place(png, b"IDAT") - 4
+        let text = chunk(b"tEXt", joined([[75, 0], Vec.filled<u8>(70000, 97)]))
+
+        // The size, and whether the first bytes are enough.
+        let cases: Vec<(str, Vec<u8>, [i32; 2], bool)> = []
+        for size in [limit - 1, limit, limit + 1] {
+            for name in ["photo.jpg", "progressive.jpg", "cmyk.jpg", "rgb.png"] { cases.push(("$name of $size", padded(picture(name)?, size), [200, 150], true)) }
+            for name in ["orientation_6.jpg", "orientation_8.jpg"] { cases.push(("$name of $size", padded(picture(name)?, size), [150, 200], true)) }
+            cases.push(("gif of $size", padded(picture("animated.gif")?, size), [40, 30], true))
+            cases.push(("webp of $size", padded(picture("lossy.webp")?, size), [200, 150], size < limit))
+        }
+        let full_exif = segment(padded(exif.slice(4, 36), 65533), 0xE1)
+        cases.push(("EXIF bigger than the first bytes", joined([soi.clone(), full_exif.clone(), rest.clone()]), [150, 200], false))
+        cases.push(("EXIF past the first bytes", joined([soi.clone(), filler.clone(), filler.clone(), exif.clone(), rest.clone()]), [150, 200], false))
+        cases.push(("EXIF past the first bytes, after the size", joined([photo.slice(0, after_sof), filler.clone(), filler.clone(), exif.clone(), photo.slice(after_sof, photo.len())]), [150, 200], false))
+        cases.push(("PNG with its EXIF past the first bytes", joined([png.slice(0, idat), text.clone(), chunk(b"eXIf", tiff), png.slice(idat, png.len())]), [150, 200], false))
+
+        let c = db.open_at(":memory:")?
+        defer db.close(move c)?
+        let made = db.project_create(mut c, "Images")?
+        for one in cases {
+            let sha = std.text.to_hex(std.crypto.sha256(one.1).to_vec())
+            let url = "${db.IMAGE_PREFIX}$sha"
+            db.image_hold(mut c, sha, one.1)?
+            let _ = db.frame_write(mut c, db.frame_insert(mut c, made.1, "F", 0.0, 0.0)?, "<img src=\"$url\">")?
+
+            let whole = media.image_probe(one.1) ?? media.ImageProbe {}
+            let probe = image_stored_probe(mut c, url) ?? media.ImageProbe {}
+            std.test.assert_eq("ImageIO on ${one.0}", "${whole.size[0]} ${whole.size[1]}", "${one.2[0]} ${one.2[1]}")
+            std.test.assert_eq("${one.0}", "${probe.size[0]} ${probe.size[1]} ${probe.density}", "${whole.size[0]} ${whole.size[1]} ${whole.density}")
+
+            let head = db.image_head(mut c, url, limit)?
+            let told = head.len() < limit || media.image_head_probe(head).is_some()
+            std.test.assert_eq("${one.0} read from its first bytes", "$told", "${one.3}")
+        }
+    }
+}

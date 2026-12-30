@@ -1,0 +1,206 @@
+namespace cli
+
+// Pictures: a frame alone for `screenshot`, a page for `board`, saved as PNG files.
+
+priv const SCREENSHOT_MAX_W: f64 = 1600.0
+priv const SCREENSHOT_MAX_H: f64 = 1200.0
+priv const BOARD_SHOT_W: i64 = 1600
+priv const BOARD_SHOT_H: i64 = 1000
+priv const BOARD_FIT_MARGIN: f64 = 48.0
+priv const BOARD_NAME_ROOM: f64 = 24.0
+
+/// How a frame is pictured: a part of it, its scale, and the most pixels it may have, 0 for any.
+priv struct PictureShape {
+    crop: Option<pagemap.Area> = .None
+    scale: f64 = 1.0
+    max: [f64; 2] = [0.0, 0.0]
+}
+
+/// Draws a frame alone, a tile at a time.
+priv fn frame_picture(mut s: Session, designs: library.Designs, at: u64, shape: PictureShape) -> pagemap.Pixels needs { App } fails { design.Error } {
+    stage_drawing(mut s)?
+    let doc = drawn_doc(mut s, designs, at)
+    let picture = render.picture_start(mut s.stage.c.p, doc)
+    let size = render.picture_size(mut s.stage.c.p, mut picture)
+    while stage_poll(mut s) { size = render.picture_size(mut s.stage.c.p, mut picture) }
+
+    let crop = shape.crop ?? pagemap.Area { w: size.w, h: size.h }
+    let scale = shape.scale
+    if shape.max[0] > 0.0 { scale *= (shape.max[0] / (crop.w * scale)).min(shape.max[1] / (crop.h * scale)).min(1.0) }
+    let w = (crop.w * scale + 0.5).to_i64()
+    let h = (crop.h * scale + 0.5).to_i64()
+    if w <= 0 || h <= 0 {
+        render.picture_stop(mut s.stage.c.p, move picture)
+        fail bad("the frame has no size")
+    }
+
+    let pixels = pagemap.Pixels { w: w.to_u64(), h: h.to_u64(), bytes: Vec.filled((w * h * 4).to_u64(), 0u8) }
+    let left = if shape.crop is .Some(area) { (area.x * scale + 0.5).to_i64() } else { 0 }
+    let top = if shape.crop is .Some(area) { (area.y * scale + 0.5).to_i64() } else { 0 }
+    let y: u64 = 0
+    while y < pixels.h {
+        let tile_h = std.num.min(pixels.h - y, render.PICTURE_MAX)
+        let x: u64 = 0
+        while x < pixels.w {
+            let tile_w = std.num.min(pixels.w - x, render.PICTURE_MAX)
+            let tile = picture_tile(mut s, mut picture, scale, [left + x.to_i64(), top + y.to_i64()], [tile_w, tile_h])
+            for row in 0..tile_h {
+                let to = ((y + row) * pixels.w + x) * 4
+                pixels.bytes.copy_from_slice(to, tile, row * tile_w * 4, tile_w * 4)
+            }
+            x += tile_w
+        }
+        y += tile_h
+    }
+    render.picture_stop(mut s.stage.c.p, move picture)
+    pixels
+}
+
+/// Draws a tile once what it shows was loaded; without what can't be.
+priv fn picture_tile(mut s: Session, mut picture: render.Picture, scale: f64, at: [i64; 2], size: [u64; 2]) -> Vec<u8> needs { App } {
+    let blank: Vec<u8> = Vec.filled(size[0] * size[1] * 4, 0u8)
+    while true {
+        if render.picture_draw(mut s.stage.c.p, mut picture, scale, at[0], at[1], size[0], size[1], false) is .Some(tile) { return tile }
+        if !stage_poll(mut s) { break }
+    }
+    render.picture_draw(mut s.stage.c.p, mut picture, scale, at[0], at[1], size[0], size[1], true) ?? blank
+}
+
+/// Where a picture goes: -o, or a file of that name among the temporary ones.
+priv fn picture_path(args: CliArgs, name: str) -> str needs { App } {
+    let path = args.flag("o")
+    if path == "" {
+        let dir = std.sys.Env.var("TMPDIR") ?? "/tmp"
+        while dir.ends_with("/") { dir = dir[0..dir.len() - 1].clone() }
+        path = "$dir/designobo-${name}.png"
+    }
+    library.absolute_path(path) ?? path
+}
+
+priv fn cli_screenshot(mut s: Session, args: CliArgs) needs { App } fails { design.Error } {
+    cli_need(args, 1, "screenshot")?
+    let (id, layer) = cli_end(args.positional[0])?
+    let (designs, at) = library.designs_of_frame(mut s.c, s.env, id)?
+    let path = picture_path(args, "frame-${if layer == "" { "$id" } else { layer.replace("/", "-") }}")
+
+    let view = cli_crop(args)?
+    let shape = PictureShape { crop: view.crop, scale: view.scale * PICTURE_DENSITY, max: [SCREENSHOT_MAX_W * PICTURE_DENSITY, SCREENSHOT_MAX_H * PICTURE_DENSITY] }
+    if layer != "" {
+        if view.crop.is_some() { fail bad("-crop is in the frame's px: give the frame, or the layer without -crop") }
+        shape.crop = .Some(layer_box(mut s, mut designs, at, layer)?)
+    }
+    let pixels = try { frame_picture(mut s, designs, at, shape)? } catch { design.Error { message } => { fail bad("can't draw the frame: $message") } }
+    pagemap.save_png(path, pixels)?
+    say(path)
+}
+
+/// Where a layer is in its frame.
+priv fn layer_box(mut s: Session, mut designs: library.Designs, at: u64, layer: str) -> pagemap.Area needs { App } fails { design.Error } {
+    let id = designs.frames[at].id
+    stage_put(mut s, mut designs, at)
+    stage_lay_out(mut s)
+    let frame = frame_area(mut s, id) ?? pagemap.Area {}
+    let box = layer_area(mut s, view_layer(designs.frames[at], layer)) ?? { fail bad("frame $id has no layer $layer (tree $id lists them)") }
+    if box.w <= 0.0 || box.h <= 0.0 { fail bad("layer $layer has no size") }
+    pagemap.Area { x: box.x - frame.x, y: box.y - frame.y, w: box.w, h: box.h }
+}
+
+// A page
+
+/// The page's frames in the order they're drawn, sections under the rest, and its arrows.
+priv fn page_scene(mut s: Session, designs: library.Designs, page: i64) -> pagemap.PageScene needs { App } {
+    let frames = frames_on(designs, page)
+    frames.sort_by({ (a: u64, b: u64) -> Ordering => page_order(designs.frames[a], designs.frames[b]) })
+    pagemap.PageScene { frames, arrows: db.arrow_list(mut s.c, page) ?? [] }
+}
+
+priv fn page_order(a: library.Design, b: library.Design) -> Ordering {
+    if library.is_section(a) != library.is_section(b) { return if library.is_section(a) { .Less } else { .Greater } }
+    a.position.cmp(b.position).then(a.id.cmp(b.id))
+}
+
+/// Puts a page on the stage, seen whole, or the frames of `only`.
+priv fn page_open(mut s: Session, mut designs: library.Designs, page: pagemap.PageScene, only: str, w: i64, h: i64) needs { App } fails { design.Error } {
+    stage_drawing(mut s)?
+    for at in page.frames { stage_put(mut s, mut designs, at) }
+    render.set_plain(mut s.stage.c, [design.root_id(designs.frames[at].id) for at in page.frames if !library.is_design(designs.frames[at])])
+    render.order_frames(mut s.stage.c, [design.root_id(designs.frames[at].id) for at in page.frames])
+    stage_lay_out(mut s)
+    s.stage.c.css_w = w.to_f32()
+    s.stage.c.css_h = h.to_f32()
+
+    let seen: Option<pagemap.Area> = .None
+    if only != "" {
+        for id in pictured_frames(designs, page, only) {
+            let area = frame_area(mut s, id) ?? { continue }
+            seen = area_joined(seen, pagemap.Area { x: area.x, y: area.y - BOARD_NAME_ROOM, w: area.w, h: area.h + BOARD_NAME_ROOM })
+        }
+    }
+    match seen {
+        .Some(area) => render.camera_fit_box(mut s.stage.c, render.Span4 { x0: area.x, y0: area.y, x1: area.x + area.w, y1: area.y + area.h }, BOARD_FIT_MARGIN),
+        .None => render.camera_fit_all(mut s.stage.c, BOARD_FIT_MARGIN),
+    }
+}
+
+/// Draws the page on the stage, as many frames as it takes to have it whole.
+priv fn page_picture(mut s: Session, designs: library.Designs, page: pagemap.PageScene) -> pagemap.Pixels needs { App } fails { design.Error } {
+    let ratio = s.stage.c.p.pixel_ratio
+    let w = (s.stage.c.css_w * ratio + 0.5).max(1.0).to_u64()
+    let h = (s.stage.c.css_h * ratio + 0.5).max(1.0).to_u64()
+    let target = gfx.target_create(mut s.stage.c.p.gpu, w, h)
+    if target == 0 { fail bad("can't draw the page") }
+
+    let pixels: Vec<u8> = []
+    for now in 0..PAGE_MAX_FRAMES {
+        let _ = stage_poll(mut s)
+        render.clock_set(mut s.stage.c, now.to_f64() * 16.0)
+        render.canvas_begin(mut s.stage.c)
+        gfx.offscreen_frame(mut s.stage.c.p.gpu)
+        let back = s.stage.c.p.background
+        render.draw_begin(mut s.stage.c, target, .Some(back))
+        render.scene_push(mut s.stage.c)
+        let routes = pagemap.route_arrows(mut s.stage.c, designs, page)
+        pagemap.draw_arrows(mut s.stage.c, page.arrows, routes)
+        render.draw_end(mut s.stage.c)
+        let _ = gfx.texture_read(mut s.stage.c.p.gpu, target, mut pixels)
+        let more = render.canvas_end(mut s.stage.c)
+        if !more && !stage_poll(mut s) && render.painter_pending(s.stage.c.p) == 0 { break }
+    }
+    gfx.texture_destroy(mut s.stage.c.p.gpu, target)
+    if pixels.is_empty() { fail bad("can't draw the page") }
+    pagemap.Pixels { w, h, bytes: move pixels }
+}
+
+/// A page settles in a few frames; past these it's drawn as far as it got.
+priv const PAGE_MAX_FRAMES: u64 = 600
+
+priv fn cli_board(mut s: Session, args: CliArgs) needs { App } fails { design.Error } {
+    let id = cli_need_id(args, 1, "board")?
+    let project = library.page_project(mut s.c, id)?
+    let path = picture_path(args, "board-$id")
+    let w = BOARD_SHOT_W
+    let h = BOARD_SHOT_H
+    let sides = design.split_on(args.flag("size"), 'x')
+    if sides.len() == 2 {
+        w = library.parse_int(sides[0].to_owned()) ?? 0
+        h = library.parse_int(sides[1].to_owned()) ?? 0
+    }
+    let only = args.flag("only")
+    if only != "" { let _ = cli_ids(only)? }
+
+    let designs = library.load_designs(mut s.c, s.env, project)
+    let page = page_scene(mut s, designs, id)
+    page_open(mut s, mut designs, page, only, w, h)?
+    let pixels = page_picture(mut s, designs, page)?
+    pagemap.save_png(path, pixels)?
+    say(path)
+
+    let rects = board_rects(mut s, designs, page, only)
+    let report = board_issues(mut s.stage.c, designs, page, only)
+    let duplicates = duplicate_issues(mut s, mut designs, rects, look_alikes(pixels, rects))?
+    if duplicates.len() > 0 { report = report.replace("no issues\n", "") }
+    print("$report${std.text.join(["issue: $line\n" for line in duplicates], "")}")
+
+    let ids = ["${designs.frames[at].id}" for at in frames_on(designs, id) if designs.frames[at].parent == 0]
+    say("share: [Open in Designobo](https://designobo.com/open/projects/$project?frames=${std.text.join(ids, ",")})")
+}

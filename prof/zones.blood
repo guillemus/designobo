@@ -1,0 +1,81 @@
+namespace prof
+
+// Hand-placed timers. Between `start` and `stop` each thread writes down its zones, and `take` hands
+// them over:
+//   let started = prof.zone_begin()
+//   defer { prof.zone_end("scene build", started) }
+
+/// Times are of std.perf.now_ns.
+pub struct ZoneEvent {
+    pub name: str
+    pub start: u64
+    pub duration: u64
+}
+
+/// What one thread wrote down.
+pub struct Zones {
+    pub thread_id: u64
+    pub name: str
+    pub events: Vec<ZoneEvent>
+}
+
+/// Names the calling thread, for its zones and for macOS.
+pub fn thread_label(name: str) needs { Prof } { Prof.thread_label(name) }
+
+pub fn on() -> bool needs { Prof } { Prof.on() != 0 }
+
+/// When it began, for zone_end; 0 when nobody's recording.
+pub fn zone_begin() -> u64 needs { Prof } { if Prof.on() != 0 { std.perf.now_ns() } else { 0 } }
+
+pub fn zone_end(name: str, started: u64) needs { Prof } {
+    if started != 0 { Prof.zone_add(name, started, std.perf.now_ns()) }
+}
+
+pub fn zone_add(name: str, started: u64, ended: u64) needs { Prof } { Prof.zone_add(name, started, ended) }
+
+pub fn thread_id() -> u64 needs { Prof } { Prof.thread_id() }
+
+/// Forgets the zones there are and records from now on.
+pub fn start() needs { Prof } { Prof.start() }
+
+pub fn stop() needs { Prof } { Prof.stop() }
+
+/// The zones of every thread that has had any, which are then forgotten.
+pub fn take() -> Vec<Zones> needs { Prof } {
+    let taken: Vec<Zones> = []
+    let count = Prof.take_begin()
+    let index: u32 = 0
+    while index < count {
+        taken.push(take_track(index))
+        index += 1
+    }
+    Prof.take_end()
+    move taken
+}
+
+priv fn take_track(index: u32) -> Zones needs { Prof } {
+    let info: [u64; 4] = [0; 4]
+    let name = std.Vec.zeroed_u8(NAME_SIZE)
+    Prof.take_track(index, mut info, mut name)
+
+    let numbers: Vec<u64> = Vec.filled(info[1] * 3, 0)
+    Prof.take_events(index, mut numbers)
+    let names: Vec<str> = []
+    while names.len() < info[2] {
+        let id = names.len().to_u32()
+        let bytes = std.Vec.zeroed_u8(Prof.take_name_size(index, id).to_u64())
+        Prof.take_name(index, id, mut bytes)
+        names.push(std.text.from_utf8_lossy(bytes))
+    }
+    Prof.take_track_end(index)
+
+    let events: Vec<ZoneEvent> = []
+    events.reserve(info[1])
+    let at: u64 = 0
+    while at < numbers.len() {
+        events.push(ZoneEvent { name: names[numbers[at]].clone(), start: numbers[at + 1], duration: numbers[at + 2] })
+        at += 3
+    }
+    name.truncate(info[3])
+    Zones { thread_id: info[0], name: std.text.from_utf8_lossy(name), events: move events }
+}

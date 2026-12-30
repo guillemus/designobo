@@ -1,0 +1,408 @@
+namespace render
+
+// The formatting of the edited text: bold and italic, and in a note its links, headings and lists.
+
+/// design.BULLET as bullets are made here.
+priv const BULLET_MARKER: str = "•  "
+priv const MIN_BOLD_WEIGHT: i64 = 600
+
+@derive(Copy, Eq, Show)
+pub enum TextMark { Bold, Italic }
+
+/// What formatting a part of the text does to each format in it.
+priv enum FormatChange {
+    Mark { mark: TextMark, on: bool }
+    /// 0 for body text.
+    Heading { level: u64 }
+    /// "" for none.
+    Link { link: str }
+}
+
+/// How a run of the text in a style is drawn.
+priv fn edit_span(mut c: Canvas, style: design.Span) -> text.Span needs { text.TextLib } {
+    let refs = text.FontRefs {}
+    let span = text.span_from_design(mut refs, c.text_edit.base, style)
+    let ids = text.font_refs_intern(mut c.p.text.fonts, refs)
+    span.font = ids.fonts[span.font.to_u64()]
+    span.features = ids.features[span.features.to_u64()]
+    span
+}
+
+/// The format that writes a style.
+priv fn format_of(mut c: Canvas, style: design.Span) -> u64 needs { text.TextLib } {
+    let count = c.text_edit.formats.len()
+    for i in 0..count { if design.same_format(c.text_edit.formats[i].style, style) { return i } }
+
+    let span = edit_span(mut c, style)
+    c.text_edit.formats.push(EditFormat { span, style: design.Span { text: "", ..style.clone() } })
+    count
+}
+
+/// The format of the character at a byte, or of the last one past the end.
+priv fn run_format(edit: TextEdit, offset: u64) -> u64 {
+    for run in edit.runs { if offset < run.end { return run.format } }
+    edit.runs[edit.runs.len() - 1].format
+}
+
+/// The format typed text takes: the first selected character's, else the one before the caret, or at the start of
+/// a line the one after it.
+priv fn format_at(mut c: Canvas, from: u64, to: u64) -> u64 needs { text.TextLib } {
+    let edit = c.text_edit
+    if from == to && edit.typing is .Some(format) { return format }
+
+    let end = edit.text.len()
+    let starts_line = from == 0 || edit.text.byte(from - 1) == '\n'
+    let line_has_text = from < end && edit.text.byte(from) != '\n'
+    let after = from < to || (starts_line && line_has_text) || from == 0
+    let format = run_format(edit, if after { from } else { from - 1 })
+    let style = edit.formats[format].style
+    if from != to || style.link.is_empty() { return format }
+
+    // A link's ends are outside it: what is typed there isn't part of it.
+    let inside = from > 0 && from < end && link_at(edit, from - 1) == style.link && link_at(edit, from) == style.link
+    if inside { return format }
+    let plain = design.link_span(style, "")
+    format_of(mut c, plain)
+}
+
+priv fn link_at(edit: TextEdit, offset: u64) -> view str from { edit } { edit.formats[run_format(edit, offset)].style.link }
+
+priv fn format_marked(edit: TextEdit, format: u64, mark: TextMark) -> bool {
+    let style = edit.formats[format].style
+    match mark {
+        .Bold => (style.font_weight ?? edit.base.font_weight) >= MIN_BOLD_WEIGHT,
+        .Italic => style.italic ?? edit.base.italic,
+    }
+}
+
+priv fn format_level(edit: TextEdit, format: u64) -> u64 { design.heading_level(edit.formats[format].style.font_size ?? edit.base.font_size, edit.base.font_size) }
+
+priv fn format_changed(mut c: Canvas, format: u64, change: FormatChange) -> u64 needs { text.TextLib } {
+    let style = c.text_edit.formats[format].style.clone()
+    let base_size = c.text_edit.base.font_size
+    let base_weight = c.text_edit.base.font_weight
+    match change {
+        .Mark { mark, on } => {
+            if format_marked(c.text_edit, format, mark) == on { return format }
+            match mark {
+                .Bold => {
+                    let base_bold = base_weight >= MIN_BOLD_WEIGHT
+                    style.font_weight = if on == base_bold { .None } else if on { .Some(design.BOLD_WEIGHT.to_i64()) } else { .Some(400) }
+                }
+                .Italic => style.italic = if on == c.text_edit.base.italic { .None } else { .Some(on) },
+            }
+        }
+        .Heading { level } => {
+            let weight = design.HEADING_WEIGHT.to_i64()
+            let was_heading = format_level(c.text_edit, format) > 0
+            if was_heading && style.font_weight == .Some(weight) { style.font_weight = .None }
+            if was_heading { style.font_size = .None }
+            if level > 0 {
+                style.font_size = .Some(design.heading_size(level, base_size))
+                if style.font_weight.is_none() && base_weight < weight { style.font_weight = .Some(weight) }
+            }
+        }
+        .Link { link } => style = design.link_span(style, link),
+    }
+    format_of(mut c, style)
+}
+
+/// A format without what marks words out, for the marker of a list item.
+priv fn format_plain(mut c: Canvas, format: u64) -> u64 needs { text.TextLib } {
+    let style = c.text_edit.formats[format].style
+    let plain = design.Span { font_family: style.font_family.clone(), color: style.color }
+    format_of(mut c, plain)
+}
+
+priv fn typing_set(mut c: Canvas, format: u64) {
+    c.text_edit.typing = .Some(format)
+    edited_dirty(mut c)
+}
+
+/// Changes the format of each run of from..to.
+priv fn runs_format(mut c: Canvas, from: u64, to: u64, change: FormatChange) needs { text.TextLib } {
+    let pieces = runs_between(c.text_edit.runs, 0, from)
+    for run in runs_between(c.text_edit.runs, from, to) {
+        let format = format_changed(mut c, run.format, change)
+        pieces.push(EditRun { end: run.end, format })
+    }
+    for run in runs_between(c.text_edit.runs, to, c.text_edit.text.len()) { pieces.push(run) }
+    c.text_edit.runs = runs_joined(pieces, c.text_edit.runs[0].format)
+}
+
+/// Makes the selection bold or italic, or no longer when all of it is. Without one, it's for what is typed next.
+pub fn text_edit_mark_toggle(mut c: Canvas, mark: TextMark) needs { text.TextLib } {
+    if !c.text_edit.active || !c.text_edit.rich { return }
+
+    let (from, to) = edit_selected(c.text_edit)
+    if from == to {
+        let format = format_at(mut c, from, to)
+        let on = !format_marked(c.text_edit, format, mark)
+        let marked = format_changed(mut c, format, .Mark { mark, on })
+        typing_set(mut c, marked)
+        return
+    }
+
+    let all_marked = true
+    for run in runs_between(c.text_edit.runs, from, to) { if !format_marked(c.text_edit, run.format, mark) { all_marked = false } }
+    step_push(mut c.text_edit, .Other)
+    runs_format(mut c, from, to, .Mark { mark, on: !all_marked })
+    edit_commit(mut c)
+    edit_changed(mut c.text_edit)
+}
+
+// Links of a note
+
+/// Bytes of the edited text and the link they are.
+@derive(Eq, Show)
+pub struct EditLink {
+    pub link: str
+    pub from: u64
+    pub to: u64
+}
+
+/// The link the selection starts in, or the caret touches.
+pub fn text_edit_link_range(c: Canvas) -> Option<EditLink> {
+    let edit = c.text_edit
+    let from = edit_selected(edit).0
+    let found = EditLink { link: "", from: 0, to: 0 }
+    let start: u64 = 0
+    for run in edit.runs {
+        let link = edit.formats[run.format].style.link
+        if link != found.link {
+            if link_touched(found, from) { return .Some(found) }
+            found.link = link.clone()
+            found.from = start
+        }
+        found.to = run.end
+        start = run.end
+    }
+    if link_touched(found, from) { .Some(found) } else { .None }
+}
+
+priv fn link_touched(link: EditLink, at: u64) -> bool { !link.link.is_empty() && at >= link.from && at <= link.to }
+
+/// Makes from..to of the text a link, or text again with "".
+pub fn text_edit_link_set(mut c: Canvas, from: u64, to: u64, link: str) needs { text.TextLib } {
+    if !c.text_edit.active || !c.text_edit.blocks { return }
+    let first = c.text_edit.text.floor_char_boundary(from)
+    let last = c.text_edit.text.floor_char_boundary(to)
+    if first >= last { return }
+
+    step_push(mut c.text_edit, .Other)
+    c.text_edit.composing = .None
+    runs_format(mut c, first, last, .Link { link: link.clone() })
+    c.text_edit.caret = last
+    c.text_edit.anchor = last
+    c.text_edit.typing = .None
+    edit_commit(mut c)
+    edit_changed(mut c.text_edit)
+}
+
+/// Puts a link that says `label` in place of from..to of the text.
+pub fn text_edit_link_insert(mut c: Canvas, from: u64, to: u64, label: str, link: str) needs { text.TextLib } {
+    if !c.text_edit.active || !c.text_edit.blocks || label.is_empty() { return }
+    let first = c.text_edit.text.floor_char_boundary(from)
+    let last = std.num.max(c.text_edit.text.floor_char_boundary(to), first)
+
+    step_push(mut c.text_edit, .Other)
+    c.text_edit.composing = .None
+    let around = format_at(mut c, first, last)
+    let format = format_changed(mut c, around, .Link { link: link.clone() })
+    edit_replace(mut c, first, last, label, format)
+    edit_changed(mut c.text_edit)
+}
+
+/// The link of the edited text at a point, in CSS px, "" for none.
+pub fn text_edit_link_at(mut c: Canvas, css_x: f32, css_y: f32) -> str needs { text.TextLib } {
+    if !c.text_edit.active { return "" }
+    let run = text_run_at(mut c, c.text_edit.id.clone(), css_x.to_f64(), css_y.to_f64()) ?? { return "" }
+    if run >= c.text_edit.runs.len() { return "" }
+    c.text_edit.formats[c.text_edit.runs[run].format].style.link.clone()
+}
+
+// Lines of a note: headings and list items
+
+/// The heading level of a line of the text, 0 for body text.
+priv fn line_level(mut c: Canvas, from: u64, to: u64) -> u64 needs { text.TextLib } {
+    if from < to {
+        let format = format_at(mut c, from, to)
+        return format_level(c.text_edit, format)
+    }
+    let format = c.text_edit.typing ?? { return 0 }
+    if c.text_edit.caret == from { format_level(c.text_edit, format) } else { 0 }
+}
+
+priv fn line_set_level(mut c: Canvas, from: u64, to: u64, level: u64) needs { text.TextLib } {
+    runs_format(mut c, from, to, .Heading { level })
+    if from == to && c.text_edit.caret == from {
+        let around = format_at(mut c, from, to)
+        let format = format_changed(mut c, around, .Heading { level })
+        typing_set(mut c, format)
+    }
+}
+
+/// Where the lines the selection touches start, the last first: changing one leaves the others where they are.
+priv fn lines_selected(edit: TextEdit) -> Vec<u64> {
+    let (from, to) = edit_selected(edit)
+    let starts: Vec<u64> = []
+    let at = para_bounds(edit.text, to).0
+    starts.push(at)
+    while at > from {
+        at = para_bounds(edit.text, at - 1).0
+        starts.push(at)
+    }
+    starts
+}
+
+/// Makes the selected lines headings of a level, or body text for 0 or when they all are one already.
+pub fn text_edit_heading(mut c: Canvas, level: u64) needs { text.TextLib } {
+    if !c.text_edit.active || !c.text_edit.blocks { return }
+
+    let starts = lines_selected(c.text_edit)
+    let all_have = true
+    for start in starts {
+        let to = para_bounds(c.text_edit.text, start).1
+        if line_level(mut c, start, to) != level { all_have = false }
+    }
+
+    step_push(mut c.text_edit, .Other)
+    for start in starts {
+        let to = para_bounds(c.text_edit.text, start).1
+        line_set_level(mut c, start, to, if all_have { 0 } else { level })
+    }
+    edit_commit(mut c)
+    edit_changed(mut c.text_edit)
+}
+
+priv fn marker_at(edit: TextEdit, start: u64) -> design.LineMarker { design.line_marker(edit.text[start..para_bounds(edit.text, start).1]) }
+
+/// Makes the selected lines items of a list, or plain lines when they all are items of that kind already.
+pub fn text_edit_list(mut c: Canvas, ordered: bool) needs { text.TextLib } {
+    if !c.text_edit.active || !c.text_edit.blocks { return }
+
+    let starts = lines_selected(c.text_edit)
+    let all_have = true
+    for start in starts {
+        let marker = marker_at(c.text_edit, start)
+        if marker.length == 0 || marker.ordered != ordered { all_have = false }
+    }
+
+    step_push(mut c.text_edit, .Other)
+    let number = starts.len()
+    for start in starts {
+        let marker = marker_at(c.text_edit, start)
+        let written = if all_have { "" } else if ordered { "$number. " } else { BULLET_MARKER }
+        let around = format_at(mut c, start, start)
+        let format = format_plain(mut c, around)
+        edit_splice(mut c.text_edit, start + marker.indent, start + marker.length, written, format)
+        number -= 1
+    }
+    c.text_edit.typing = .None
+
+    lines_renumber(mut c, starts[starts.len() - 1])
+    edit_commit(mut c)
+    edit_changed(mut c.text_edit)
+}
+
+/// Makes the numbers of the list items after the line at a byte go on from its own.
+priv fn lines_renumber(mut c: Canvas, offset: u64) needs { text.TextLib } {
+    let (from, to) = para_bounds(c.text_edit.text, offset)
+    let previous = marker_at(c.text_edit, from)
+    while previous.ordered && to < c.text_edit.text.len() {
+        let next = to + 1
+        let marker = marker_at(c.text_edit, next)
+        if !marker.ordered || marker.indent != previous.indent { return }
+
+        let number = previous.number + 1
+        if marker.number != number {
+            let written = design.line_marker_text(c.text_edit.text[next..c.text_edit.text.len()], marker, number)
+            let format = format_at(mut c, next, next + 1)
+            edit_splice(mut c.text_edit, next, next + marker.length, written, format)
+        }
+        previous = design.LineMarker { number, ..marker }
+        to = para_bounds(c.text_edit.text, next).1
+    }
+}
+
+/// Turns what was typed at the start of a line, now followed by a space, into what it stands for: #, ## and ###
+/// into headings, - and * into a bullet. It's a step of its own, so undoing it leaves the characters.
+priv fn line_shortcut(mut c: Canvas) needs { text.TextLib } {
+    let caret = c.text_edit.caret
+    let from = para_bounds(c.text_edit.text, caret).0
+    let level: u64 = match c.text_edit.text[from..caret] {
+        "# " => 1,
+        "## " => 2,
+        "### " => 3,
+        "- " | "* " => 0,
+        _ => { return }
+    }
+
+    step_push(mut c.text_edit, .Other)
+    let typed = format_at(mut c, from, caret)
+    if level == 0 {
+        let format = format_plain(mut c, typed)
+        edit_splice(mut c.text_edit, from, caret, BULLET_MARKER, format)
+    } else {
+        edit_replace(mut c, from, caret, "", typed)
+        let to = para_bounds(c.text_edit.text, from).1
+        line_set_level(mut c, from, to, level)
+    }
+    edit_commit(mut c)
+}
+
+/// Takes the marker of a list item, or a heading's size, away from the line whose words start at the caret, as
+/// Backspace does there before it joins lines. Whether it did.
+priv fn line_unformat(mut c: Canvas) -> bool needs { text.TextLib } {
+    let caret = c.text_edit.caret
+    let (from, to) = para_bounds(c.text_edit.text, caret)
+    let marker = marker_at(c.text_edit, from)
+    if marker.length > 0 && caret == from + marker.length {
+        step_push(mut c.text_edit, .Other)
+        let format = format_at(mut c, from, from + 1)
+        edit_replace(mut c, from, caret, "", format)
+        return true
+    }
+    if caret != from || line_level(mut c, from, to) == 0 { return false }
+
+    step_push(mut c.text_edit, .Other)
+    line_set_level(mut c, from, to, 0)
+    edit_commit(mut c)
+    true
+}
+
+/// Enter. In a note it goes on with a list, ends it on an empty item, and leaves a heading for body text. plain:
+/// Shift is held, for a line break and no more.
+pub fn text_edit_newline(mut c: Canvas, plain: bool) needs { text.TextLib } {
+    if !c.text_edit.active { return }
+    if !c.text_edit.blocks || plain {
+        text_edit_insert(mut c, "\n", false)
+        return
+    }
+
+    let (from, to) = edit_selected(c.text_edit)
+    step_push(mut c.text_edit, .Other)
+    c.text_edit.composing = .None
+    let format = format_at(mut c, from, to)
+    if from != to { edit_replace(mut c, from, to, "", format) }
+
+    let (line_from, line_to) = para_bounds(c.text_edit.text, from)
+    let marker = marker_at(c.text_edit, line_from)
+    let in_item = marker.length > 0 && from >= line_from + marker.length
+    if in_item && line_from + marker.length == line_to {
+        edit_replace(mut c, line_from, line_to, "", format)
+    } else if in_item {
+        let next = design.line_marker_text(c.text_edit.text[line_from..line_to], marker, marker.number + 1)
+        let plain_format = format_plain(mut c, format)
+        edit_replace(mut c, from, from, "\n", format)
+        edit_replace(mut c, from + 1, from + 1, next, plain_format)
+        lines_renumber(mut c, line_from)
+        edit_commit(mut c)
+        c.text_edit.typing = .Some(format)
+    } else {
+        let leaves_heading = from == line_to && from > line_from && format_level(c.text_edit, format) > 0
+        if leaves_heading { format = format_changed(mut c, format, .Heading { level: 0 }) }
+        edit_replace(mut c, from, from, "\n", format)
+    }
+    edit_changed(mut c.text_edit)
+}

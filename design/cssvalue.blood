@@ -1,0 +1,663 @@
+namespace design
+
+/// Splits an inline style into declarations, respecting quotes and parentheses (data: URLs
+/// contain semicolons) and dropping comments and !important.
+pub fn parse_style_attr(text: str) -> Vec<Decl> {
+    let style = strip_comments(text)
+    let decls: Vec<Decl> = []
+    let at: u64 = 0
+    while next_top(style, mut at, ';') is .Some(part) {
+        let .Some(halves) = cut(part, ":") else { continue }
+        let prop = trim_lower(halves.0)
+        if prop == "" { continue }
+        decls.push(Decl { prop: move prop, value: drop_important(halves.1.trim_view()).to_owned() })
+    }
+    move decls
+}
+
+pub fn drop_important(value: view str) -> view str {
+    let n = value.len()
+    let b: [u8] = value
+    if n < 10 || b[n - 10] != '!' || !equal_fold(value[n - 10..n], "!important") { return value[0..n] }
+    trim_in(value, 0, n - 10)
+}
+
+pub fn strip_comments(s: str) -> str {
+    if !s.contains("/*") { return s.clone() }
+    let out = std.text.Builder.new()
+    let from: u64 = 0
+    while true {
+        let start = s.find_from("/*", from) ?? { break }
+        out.push_str(s[from..start])
+        let end = s.find_from("*/", start + 2) ?? { return move out.finish() }
+        out.push_byte(' ')
+        from = end + 2
+    }
+    out.push_str(s[from..s.len()])
+    move out.finish()
+}
+
+/// Splits `s` on `sep` outside quotes and parentheses; ' ' splits on any whitespace.
+pub fn split_top(s: view str, sep: u8) -> Vec<view str> from { s } {
+    let parts: Vec<view str> = []
+    let at: u64 = 0
+    while next_top(s, mut at, sep) is .Some(part) { parts.push(move part) }
+    parts
+}
+
+/// The next part of `s` from `at` up to `sep` outside quotes and parentheses, trimmed and not
+/// empty; `at` moves past it.
+pub fn next_top(s: view str, mut at: u64, sep: u8) -> Option<view str> from { s } {
+    let b: [u8] = s
+    let n = b.len()
+    while at < n {
+        let start = at
+        let end = n
+        let next = n
+        let depth: u64 = 0
+        let i = at
+        while i < n {
+            let c = b[i]
+            if c == '"' || c == '\'' {
+                i = if index_byte_from(s, c, i + 1) is .Some(close) { close + 1 } else { n }
+                continue
+            }
+            if c == '(' {
+                depth += 1
+            } else if c == ')' {
+                if depth > 0 { depth -= 1 }
+            } else if depth == 0 && (c == sep || (sep == ' ' && css_is_space(c))) {
+                end = i
+                next = i + 1
+                break
+            }
+            i += 1
+        }
+        at = next
+        let part = trim_in(s, start, end)
+        if part.len() > 0 { return .Some(part) }
+    }
+    .None
+}
+
+/// The index of the first quote, < or > from `i` on, or the length.
+pub fn tag_skip(s: str, from: u64) -> u64 {
+    let b: [u8] = s
+    let i = from
+    while i < b.len() && b[i] != '"' && b[i] != '\'' && b[i] != '<' && b[i] != '>' { i += 1 }
+    i
+}
+
+/// Cuts `s` around the first `sep` outside quotes and parentheses.
+pub fn cut_top(s: view str, sep: u8) -> Option<(view str, view str)> from { s } {
+    let b: [u8] = s
+    let depth: u64 = 0
+    let quote: u8 = 0
+    for i in 0..b.len() {
+        let c = b[i]
+        if quote != 0 {
+            if c == quote { quote = 0 }
+        } else if c == '"' || c == '\'' {
+            quote = c
+        } else if c == '(' {
+            depth += 1
+        } else if c == ')' {
+            if depth > 0 { depth -= 1 }
+        } else if c == sep && depth == 0 {
+            return .Some((s[0..i], s[i + 1..b.len()]))
+        }
+    }
+    .None
+}
+
+/// Splits "name(args)" when the whole value is one function call.
+pub fn css_function(value: view str) -> Option<(str, view str)> {
+    let open = index_byte(value, '(') ?? { return .None }
+    if open == 0 || !value.ends_with(")") { return .None }
+    let at: u64 = 0
+    let _ = next_top(value, mut at, ' ')
+    if next_top(value, mut at, ' ') is .Some(_) { return .None }
+    .Some((trim_lower(value[0..open]), trim_in(value, open + 1, value.len() - 1)))
+}
+
+/// Resolves CSS lengths to px for one element.
+@derive(Copy, Eq)
+pub struct Lengths {
+    pub font_size: f64 = 0.0
+    pub viewport: Dimensions = Dimensions {}
+    /// the base that % resolves against, when known
+    pub percent: Option<f64> = .None
+    /// the font's 0 advance, x-height and line height in px; 0 when unknown
+    pub ch: f64 = 0.0
+    pub ex: f64 = 0.0
+    pub lh: f64 = 0.0
+}
+
+/// The px of one ch, ex or lh, falling back to CSS's defaults when the font's is unknown.
+pub fn font_unit(lengths: Lengths, unit: str) -> f64 {
+    match unit {
+        "ch" => if lengths.ch > 0.0 { lengths.ch } else { lengths.font_size * 0.5 },
+        "ex" => if lengths.ex > 0.0 { lengths.ex } else { lengths.font_size * 0.5 },
+        "lh" => if lengths.lh > 0.0 { lengths.lh } else { lengths.font_size * 1.2 },
+        _ => 0.0,
+    }
+}
+
+pub const ROOT_FONT_SIZE: f64 = 16.0
+
+/// Bounds every length in px, far past any frame, so arithmetic on nodes stays finite.
+pub const MAX_LENGTH: f64 = 1e6
+
+pub fn in_range(v: f64) -> bool { std.f64.abs(v) <= MAX_LENGTH }
+
+/// Reports a number in `value` beyond MAX_LENGTH, such as the 1e300 of "width: 1e300px".
+pub fn too_big(value: str) -> bool {
+    if value.contains("url(") || value.contains("data:") { return false }
+    let b: [u8] = value
+    let start: u64 = 0
+    for i in 0..=b.len() {
+        if i < b.len() && b[i] != ' ' && b[i] != ',' && b[i] != '/' && b[i] != '(' && b[i] != ')' { continue }
+        let end = i
+        while end > start && (std.text.is_ascii_lower(b[end - 1]) || b[end - 1] == '%') { end -= 1 }
+        if end > start {
+            if css_number(value[start..end]) is .Some(number) { if !in_range(number) { return true } }
+        }
+        start = i + 1
+    }
+    false
+}
+
+/// Resolves a length. Bare numbers are read as px, the way agents mean them.
+pub fn lengths_px(lengths: Lengths, value: str) -> Option<f64> {
+    let px = lengths_raw_px(lengths, value) ?? { return .None }
+    if in_range(px) { .Some(px) } else { .None }
+}
+
+/// The px of one `unit`, when it's a length unit.
+pub fn unit_px(lengths: Lengths, unit: str) -> Option<f64> {
+    let viewport = lengths.viewport
+    match unit {
+        "px" => .Some(1.0),
+        "rem" => .Some(ROOT_FONT_SIZE),
+        "em" => .Some(lengths.font_size),
+        "ch" | "ex" | "lh" => .Some(font_unit(lengths, unit)),
+        "vw" | "dvw" | "svw" | "lvw" | "vi" => .Some(viewport.w / 100.0),
+        "vh" | "dvh" | "svh" | "lvh" | "vb" => .Some(viewport.h / 100.0),
+        "vmin" => .Some(std.f64.min(viewport.w, viewport.h) / 100.0),
+        "vmax" => .Some(std.f64.max(viewport.w, viewport.h) / 100.0),
+        "pt" => .Some(4.0 / 3.0),
+        "pc" => .Some(16.0),
+        "in" => .Some(96.0),
+        "cm" => .Some(96.0 / 2.54),
+        "mm" => .Some(96.0 / 25.4),
+        _ => .None,
+    }
+}
+
+pub fn lengths_raw_px(lengths: Lengths, text: str) -> Option<f64> {
+    let value = trim_lower(text)
+    let b: [u8] = value
+    let end = b.len()
+    while end > 0 && std.text.is_ascii_lower(b[end - 1]) { end -= 1 }
+    if end < b.len() {
+        let .Some(scale) = unit_px(lengths, value[end..b.len()]) else { return .None }
+        return css_number(value[0..end]).map { move amount => round2(amount * scale) }
+    }
+
+    if value.starts_with("calc(") {
+        let result = eval_math(value, lengths.viewport, .None, .Some(lengths)) ?? { return .None }
+        if result.percent == 0.0 { return .Some(round2(result.value)) }
+        return lengths.percent.map { move base => round2(result.value + result.percent / 100.0 * base) }
+    }
+    if cut_suffix(value, "%") is .Some(number) {
+        let base = lengths.percent ?? { return .None }
+        return css_number(number).map { move amount => round2(amount / 100.0 * base) }
+    }
+    css_number(value)
+}
+
+priv enum Axis { X, Y, Either }
+
+/// Reads a CSS background-position or object-position in keywords and percentages.
+pub fn parse_position(value: str) -> Option<[f64; 2]> {
+    let low = lower(value)
+    let words = fields(low)
+    if words.len() == 0 || words.len() > 2 { return .None }
+    let first = position_word(words[0]) ?? { return .None }
+    if words.len() == 1 { return .Some(if first.1 is .Y { [0.5, first.0] } else { [first.0, 0.5] }) }
+
+    let second = position_word(words[1]) ?? { return .None }
+    if (first.1 is .X && second.1 is .X) || (first.1 is .Y && second.1 is .Y) { return .None }
+
+    // Keywords may come in either order ("top left"); other values are x then y.
+    if first.1 is .Y || second.1 is .X {
+        return if is_percent(words[0]).is_some() { .None } else { .Some([second.0, first.0]) }
+    }
+    .Some([first.0, second.0])
+}
+
+priv fn position_word(word: str) -> Option<(f64, Axis)> {
+    match word {
+        "left" => .Some((0.0, .X)),
+        "right" => .Some((1.0, .X)),
+        "top" => .Some((0.0, .Y)),
+        "bottom" => .Some((1.0, .Y)),
+        "center" => .Some((0.5, .Either)),
+        _ => {
+            if is_percent(word) is .Some(percent) { return .Some((percent / 100.0, .Either)) }
+            if css_number(word) == .Some(0.0) { .Some((0.0, .Either)) } else { .None }
+        },
+    }
+}
+
+/// A position as fractions of the free space plus px offsets.
+@derive(Copy, Eq)
+pub struct Placed { pub fraction: [f64; 2], pub offset: [f64; 2] = [0.0, 0.0] }
+
+@derive(Copy)
+priv struct PositionPart { fraction: f64 = 0.0, px: f64 = 0.0, axis: i64 = -1, edge: bool = false }
+
+/// Reads a CSS position including lengths, calc() and the edge offset forms such as right 12px
+/// center.
+pub fn background_position(value: str, lengths: Lengths) -> Option<Placed> {
+    let low = trim_lower(value)
+    let words = split_top(low, ' ')
+    let count = words.len()
+    if count == 0 || count > 4 { return .None }
+
+    let parts: Vec<PositionPart> = []
+    let i: u64 = 0
+    while i < count {
+        let part = position_part(words[i], lengths) ?? { return .None }
+        // With three or four values, an edge keyword may take an offset from it.
+        if part.edge && count > 2 && i + 1 < count {
+            if position_part(words[i + 1], lengths) is .Some(next) {
+                if next.axis < 0 && next.fraction != 0.5 {
+                    let far = part.fraction == 1.0
+                    part.fraction = if far { 1.0 - next.fraction } else { next.fraction }
+                    part.px = if far { -next.px } else { next.px }
+                    i += 1
+                }
+            }
+        }
+        parts.push(part)
+        i += 1
+    }
+
+    if parts.len() == 1 {
+        let p = parts[0]
+        return .Some(if p.axis == 1 {
+            Placed { fraction: [0.5, p.fraction], offset: [0.0, p.px] }
+        } else {
+            Placed { fraction: [p.fraction, 0.5], offset: [p.px, 0.0] }
+        })
+    }
+    if parts.len() != 2 { return .None }
+    let first = parts[0]
+    let second = parts[1]
+    if first.axis == 1 || second.axis == 0 {
+        if first.axis == 0 || second.axis == 1 { return .None }
+        return .Some(Placed { fraction: [second.fraction, first.fraction], offset: [second.px, first.px] })
+    }
+    .Some(Placed { fraction: [first.fraction, second.fraction], offset: [first.px, second.px] })
+}
+
+priv fn position_part(word: str, lengths: Lengths) -> Option<PositionPart> {
+    match word {
+        "left" => .Some(PositionPart { axis: 0, edge: true }),
+        "right" => .Some(PositionPart { fraction: 1.0, axis: 0, edge: true }),
+        "top" => .Some(PositionPart { axis: 1, edge: true }),
+        "bottom" => .Some(PositionPart { fraction: 1.0, axis: 1, edge: true }),
+        "center" => .Some(PositionPart { fraction: 0.5 }),
+        _ => {
+            if is_percent(word) is .Some(percent) { return .Some(PositionPart { fraction: percent / 100.0 }) }
+            if word.starts_with("calc(") {
+                return eval_math(word, lengths.viewport, .None, .Some(lengths)).map { move r => PositionPart { fraction: r.percent / 100.0, px: r.value } }
+            }
+            lengths_px(lengths, word).map { move px => PositionPart { px } }
+        },
+    }
+}
+
+/// Writes a position with px offsets back as CSS.
+pub fn background_position_css(position: [f64; 2], offset: [f64; 2]) -> str {
+    if offset == [0.0, 0.0] { return position_css(position) }
+    "${axis_css(position[0], offset[0])} ${axis_css(position[1], offset[1])}"
+}
+
+priv fn axis_css(fraction: f64, px: f64) -> str {
+    if px == 0.0 { return css_percent(fraction * 100.0) }
+    if fraction == 0.0 { return css_px(px) }
+    let sign = if px >= 0.0 { "+" } else { "-" }
+    "calc(${css_percent(fraction * 100.0)} $sign ${css_px(std.f64.abs(px))})"
+}
+
+/// Writes a position with keywords where they are exact.
+pub fn position_css(position: [f64; 2]) -> str {
+    if position == [0.5, 0.5] { return "center" }
+    "${axis_word(position[0], "left", "right")} ${axis_word(position[1], "top", "bottom")}"
+}
+
+priv fn axis_word(fraction: f64, low: str, high: str) -> str {
+    if fraction == 0.0 {
+        low.clone()
+    } else if fraction == 0.5 {
+        "center"
+    } else if fraction == 1.0 {
+        high.clone()
+    } else {
+        css_percent(fraction * 100.0)
+    }
+}
+
+pub fn is_percent(value: str) -> Option<f64> {
+    let .Some(number) = cut_suffix(value.trim_view(), "%") else { return .None }
+    css_number(number)
+}
+
+/// Expands 1–4 CSS box values to which of them the top, right, bottom and left take.
+pub fn boxes(count: u64) -> Option<[u64; 4]> {
+    match count {
+        1 => .Some([0, 0, 0, 0]),
+        2 => .Some([0, 1, 0, 1]),
+        3 => .Some([0, 1, 2, 1]),
+        4 => .Some([0, 1, 2, 3]),
+        _ => .None,
+    }
+}
+
+pub fn percent_length(value: f64) -> Length { Length { value, percent: true } }
+
+/// Reads a linear, radial or conic gradient, repeating or not, and a note on what it left out.
+/// Lengths in em resolve against font_size; what depends on the box (corner directions,
+/// percentages of it) stays relative for the renderer.
+pub fn parse_gradient(value: str, current: Color, font_size: f64) -> Option<(Gradient, str)> {
+    let .Some(call) = css_function(value) else { return .None }
+    let repeating = cut_prefix(call.0, "repeating-")
+    let gradient = Gradient { repeating: repeating.is_some(), at: [percent_length(50.0), percent_length(50.0)] }
+    match repeating ?? call.0 {
+        "linear-gradient" => { gradient.angle = 180.0 },
+        "radial-gradient" => { gradient.kind = .Radial },
+        "conic-gradient" => { gradient.kind = .Conic },
+        _ => { return .None },
+    }
+
+    let parts = split_top(call.1, ',')
+    if parts.len() == 0 { return .None }
+    let lengths = Lengths { font_size }
+    let note = ""
+    let start: u64 = 0
+    if !gradient_starts_with_color(parts[0], current) {
+        note = gradient_prelude(mut gradient, lower(parts[0]), lengths) ?? { return .None }
+        start = 1
+    }
+
+    for part_at in start..parts.len() {
+        let part = parts[part_at]
+        let tokens = split_top(part, ' ')
+        let colored: Option<(u64, Color)> = .None
+        for i in 0..tokens.len() {
+            if gradient_color(tokens[i], current) is .Some(color) {
+                colored = .Some((i, color))
+                break
+            }
+        }
+
+        let .Some(found) = colored else {
+            let hint = gradient_stop_position(gradient.kind, part, lengths) ?? { return .None }
+            let n = gradient.stops.len()
+            if n == 0 || part_at + 1 >= parts.len() || gradient.stops[n - 1].hint { return .None }
+            hint.hint = true
+            gradient.stops.push(hint)
+            continue
+        }
+
+        let positions: u64 = 0
+        for i in 0..tokens.len() {
+            if i == found.0 { continue }
+            let .Some(stop) = gradient_stop_position(gradient.kind, tokens[i], lengths) else {
+                note = "stop positions are % or lengths (angles in conic gradients)"
+                continue
+            }
+            stop.color = found.1
+            gradient.stops.push(stop)
+            positions += 1
+        }
+        if positions == 0 { gradient.stops.push(Stop { color: found.1 }) }
+    }
+
+    let n = gradient.stops.len()
+    if n == 0 { return .None }
+    if n > MAX_GRADIENT_STOPS {
+        let last = gradient.stops[n - 1]
+        gradient.stops.truncate(MAX_GRADIENT_STOPS - 1)
+        gradient.stops.push(last)
+        note = "gradients keep at most $MAX_GRADIENT_STOPS stops"
+    }
+    .Some((move gradient, move note))
+}
+
+pub fn gradient_color(token: str, current: Color) -> Option<Color> {
+    if equal_fold(token, "currentcolor") { .Some(current) } else { parse_color(token) }
+}
+
+pub fn gradient_starts_with_color(part: str, current: Color) -> bool {
+    let tokens = split_top(part, ' ')
+    if tokens.len() == 0 { return false }
+    if gradient_color(tokens[0], current).is_some() { return true }
+    // A stop may put its position first: "10% red".
+    tokens.len() == 2 && gradient_color(tokens[1], current).is_some()
+}
+
+/// Reads what comes before the stops: a direction, shape, size or centre. Returns a note on
+/// what it left out, or `.None` when it can't be read.
+pub fn gradient_prelude(mut gradient: Gradient, prelude: str, lengths: Lengths) -> Option<str> {
+    let all = split_top(prelude, ' ')
+    let note = ""
+
+    // "in oklab" and the like name the colour space stops mix in.
+    let from = all.len()
+    let end = all.len()
+    if all.find_index({ w => w == "in" }) is .Some(at) {
+        from = at
+        end = std.num.min(at + 2, all.len())
+        match (if at + 1 < all.len() { all[at + 1].to_owned() } else { "" }) {
+            "srgb" => {},
+            "oklab" | "lab" => { gradient.space = .Oklab },
+            "oklch" | "lch" => {
+                gradient.space = .Oklch
+                if end + 1 < all.len() && all[end + 1] == "hue" { end += 2 }
+            },
+            "srgb-linear" => { gradient.space = .LinearSrgb },
+            _ => { note = "gradients mix colours in srgb, srgb-linear, oklab or oklch; srgb was used" },
+        }
+    }
+    let words: Vec<view str> = []
+    for i in 0..all.len() { if i < from || i >= end { words.push(move all[i][0..all[i].len()]) } }
+    let count = words.len()
+    if count == 0 { return .Some(move note) }
+
+    match gradient.kind {
+        .Linear => {
+            if words[0] == "to" {
+                let direction = direction_of(words, 1) ?? { return .None }
+                gradient.corner = direction.0
+                gradient.angle = direction.1
+                return .Some(move note)
+            }
+            if count != 1 { return .None }
+            gradient.angle = round2(angle(words[0]) ?? { return .None })
+        },
+        .Conic => {
+            let i: u64 = 0
+            while i < count {
+                if words[i] == "from" {
+                    if i + 1 >= count { return .None }
+                    gradient.angle = round2(angle(words[i + 1]) ?? { return .None })
+                    i += 2
+                } else if words[i] == "at" {
+                    gradient.at = gradient_position(words, i + 1, lengths) ?? { return .None }
+                    break
+                } else {
+                    return .None
+                }
+            }
+        },
+        .Radial => {
+            let sizes: Vec<Length> = []
+            for i in 0..count {
+                match words[i] {
+                    "circle" => { gradient.circle = true },
+                    "ellipse" => {},
+                    "closest-side" => { gradient.extent = .ClosestSide },
+                    "closest-corner" => { gradient.extent = .ClosestCorner },
+                    "farthest-side" => { gradient.extent = .FarthestSide },
+                    "farthest-corner" => { gradient.extent = .FarthestCorner },
+                    "at" => {
+                        gradient.at = gradient_position(words, i + 1, lengths) ?? { return .None }
+                        break
+                    },
+                    _ => {
+                        if is_percent(words[i]) is .Some(percent) {
+                            sizes.push(percent_length(percent))
+                            continue
+                        }
+                        let px = lengths_px(lengths, words[i]) ?? { return .None }
+                        if px < 0.0 { return .None }
+                        sizes.push(Length { value: px })
+                    },
+                }
+            }
+            if sizes.len() == 1 {
+                if sizes[0].percent { return .None }
+                gradient.circle = true
+                gradient.extent = .Sized
+                gradient.radius = [sizes[0], sizes[0]]
+            } else if sizes.len() == 2 {
+                if gradient.circle { return .None }
+                gradient.extent = .Sized
+                gradient.radius = [sizes[0], sizes[1]]
+            } else if sizes.len() > 2 {
+                return .None
+            }
+        },
+    }
+    .Some(move note)
+}
+
+/// Reads a centre from `words[from..]`: one or two keywords, percentages or lengths.
+pub fn gradient_position(words: Vec<view str>, from: u64, lengths: Lengths) -> Option<[Length; 2]> {
+    let count = words.len() - std.num.min(from, words.len())
+    if count == 0 || count > 2 { return .None }
+    let first = center_word(words[from], lengths) ?? { return .None }
+    let middle = percent_length(50.0)
+    if count == 1 { return .Some(if first.1 is .Y { [middle, first.0] } else { [first.0, middle] }) }
+
+    let second = center_word(words[from + 1], lengths) ?? { return .None }
+    if first.1 is .Y || second.1 is .X {
+        return if first.1 is .X || second.1 is .Y { .None } else { .Some([second.0, first.0]) }
+    }
+    .Some([first.0, second.0])
+}
+
+priv fn center_word(word: str, lengths: Lengths) -> Option<(Length, Axis)> {
+    match word {
+        "left" => .Some((percent_length(0.0), .X)),
+        "right" => .Some((percent_length(100.0), .X)),
+        "top" => .Some((percent_length(0.0), .Y)),
+        "bottom" => .Some((percent_length(100.0), .Y)),
+        "center" => .Some((percent_length(50.0), .Either)),
+        _ => {
+            if is_percent(word) is .Some(percent) { return .Some((percent_length(percent), .Either)) }
+            lengths_px(lengths, word).map { move px => (Length { value: px }, .Either) }
+        },
+    }
+}
+
+pub fn gradient_stop_position(kind: GradientKind, token: str, lengths: Lengths) -> Option<Stop> {
+    if is_percent(token) is .Some(percent) { return .Some(Stop { pos: .Some(round4(percent / 100.0)) }) }
+    if kind == .Conic { return angle(token).map { move degrees => Stop { pos: .Some(round4(degrees / 360.0)) } } }
+    lengths_px(lengths, token).map { move px => Stop { pos: .Some(round4(px)), px: px != 0.0 } }
+}
+
+/// Reads the words from `from` on, after "to": a side has an angle, a corner takes its angle
+/// from the box it paints (Gradient.corner); 45 degree multiples until then.
+pub fn direction_of(words: Vec<view str>, from: u64) -> Option<([i8; 2], f64)> {
+    let vertical: i8 = 0
+    let horizontal: i8 = 0
+    for i in from..words.len() {
+        match words[i] {
+            "top" => { vertical = -1 },
+            "bottom" => { vertical = 1 },
+            "left" => { horizontal = -1 },
+            "right" => { horizontal = 1 },
+            _ => { return .None },
+        }
+    }
+    if vertical == 0 && horizontal == 0 { return .None }
+    if horizontal == 0 { return .Some(([0, 0], if vertical < 0 { 0.0 } else { 180.0 })) }
+    if vertical == 0 { return .Some(([0, 0], if horizontal > 0 { 90.0 } else { 270.0 })) }
+    let corner = [horizontal, vertical]
+    .Some((corner, corner_angle(corner, 1.0, 1.0)))
+}
+
+/// The CSS angle of a gradient to `corner` across a w*h box: perpendicular to the diagonal
+/// between the other two corners.
+pub fn corner_angle(corner: [i8; 2], w: f64, h: f64) -> f64 {
+    let toward = if w > 0.0 && h > 0.0 { std.f64.atan2(h, w) * 180.0 / std.f64.PI } else { 45.0 }
+    round2(if corner[0] == 1 && corner[1] == -1 {
+        toward
+    } else if corner[0] == 1 && corner[1] == 1 {
+        180.0 - toward
+    } else if corner[0] == -1 && corner[1] == 1 {
+        180.0 + toward
+    } else {
+        360.0 - toward
+    })
+}
+
+/// Reads a box-shadow list, and a note on what it left out.
+pub fn parse_shadows(value: str, lengths: Lengths, current: Color) -> Option<(Vec<Shadow>, str)> {
+    if equal_fold(value.trim_view(), "none") { return .Some(([], "")) }
+    let shadows: Vec<Shadow> = []
+    for part in split_top(value, ',') {
+        let numbers: Vec<f64> = []
+        let shadow = Shadow { color: current }
+        for token in split_top(part, ' ') {
+            if equal_fold(token, "inset") {
+                shadow.inset = true
+            } else if equal_fold(token, "currentcolor") {
+                shadow.color = current
+            } else if lengths_px(lengths, token) is .Some(px) {
+                numbers.push(px)
+            } else {
+                shadow.color = parse_color(token) ?? { return .None }
+            }
+        }
+        if numbers.len() < 2 || numbers.len() > 4 { return .None }
+        shadow.x = numbers[0]
+        shadow.y = numbers[1]
+        if numbers.len() > 2 { shadow.blur = std.f64.max(numbers[2], 0.0) }
+        if numbers.len() > 3 { shadow.spread = numbers[3] }
+        shadows.push(shadow)
+    }
+    let note = if shadows.len() > MAX_SHADOWS { "nodes keep at most 8 shadows" } else { "" }
+    shadows.truncate(MAX_SHADOWS)
+    .Some((move shadows, move note))
+}
+
+/// Reads url(...) and returns its unquoted target.
+pub fn css_url(value: str) -> Option<view str> {
+    let .Some(call) = css_function(value) else { return .None }
+    if call.0 != "url" { return .None }
+    let args = call.1
+    let b: [u8] = args
+    let from: u64 = 0
+    let to = b.len()
+    while from < to && (b[from] == '"' || b[from] == '\'' || b[from] == ' ') { from += 1 }
+    while to > from && (b[to - 1] == '"' || b[to - 1] == '\'' || b[to - 1] == ' ') { to -= 1 }
+    .Some(args[from..to])
+}
+
+/// Quotes a CSS string with single quotes, which need no escaping in a style attribute.
+pub fn quote_css(s: str) -> str { "'${s.replace("\\", "\\\\").replace("'", "\\'")}'" }

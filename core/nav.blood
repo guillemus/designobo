@@ -1,0 +1,85 @@
+namespace core
+
+// Back and forward between places, like a browser. A place is the dashboard, or a page of a project with its
+// camera and selection. Jumps add places (opening a project, a page, the dashboard, a palette result);
+// panning and selecting don't. In memory only.
+
+@derive(Eq)
+priv struct Place {
+    /// 0 for the dashboard.
+    project: i64 = 0
+    page: i64 = 0
+    camera: render.Camera = render.Camera {}
+    selection: Vec<str> = []
+}
+
+pub struct Nav {
+    back: Vec<Place> = []
+    forward: Vec<Place> = []
+    /// Nested opens, and going back or forward, record nothing.
+    inside: u64 = 0
+    /// Something has been shown.
+    ready: bool = false
+}
+
+priv const NAV_MAX: u64 = 50
+
+priv fn here(a: App) -> Place {
+    if a.screen == .Dashboard { return Place {} }
+    Place { project: a.project.id, page: a.page, camera: a.c.camera, selection: a.selection.clone() }
+}
+
+/// Called before any jump: remembers where we were, and drops the way forward.
+pub fn nav_leave(mut a: App) {
+    if !a.nav.ready || a.nav.inside > 0 { return }
+    let place = here(a)
+    let count = a.nav.back.len()
+    if count == 0 || a.nav.back[count - 1] != place {
+        a.nav.back.push(move place)
+        if count == NAV_MAX { a.nav.back.drop_front(1) }
+    }
+    a.nav.forward = []
+}
+
+pub fn nav_back(mut a: App) needs { Host } {
+    while a.nav.back.len() > 0 {
+        let place = a.nav.back.pop() ?? Place {}
+        if !place_exists(mut a, place) { continue }
+        a.nav.forward.push(here(a))
+        nav_to(mut a, place)
+        return
+    }
+}
+
+pub fn nav_forward(mut a: App) needs { Host } {
+    while a.nav.forward.len() > 0 {
+        let place = a.nav.forward.pop() ?? Place {}
+        if !place_exists(mut a, place) { continue }
+        a.nav.back.push(here(a))
+        nav_to(mut a, place)
+        return
+    }
+}
+
+/// How many places there are to go back and forward to.
+pub fn nav_counts(a: App) -> [u64; 2] { [a.nav.back.len(), a.nav.forward.len()] }
+
+priv fn nav_to(mut a: App, place: Place) needs { Host } {
+    a.nav.inside += 1
+    defer a.nav.inside -= 1
+
+    if place.project == 0 {
+        open_dashboard(mut a)
+        return
+    }
+    if a.screen != .Editor || a.project.id != place.project {
+        open_project(mut a, place.project, place.page)
+    } else if a.page != place.page {
+        open_page(mut a, place.page)
+    }
+    render.camera_set_view(mut a.c, place.camera.x, place.camera.y, place.camera.zoom)
+    select_only(mut a, place.selection.clone())
+    prune_selection(mut a)
+}
+
+priv fn place_exists(mut a: App, place: Place) -> bool needs { Host } { place.project == 0 || page_in_project(mut a, place.page, place.project) }

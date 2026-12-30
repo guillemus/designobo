@@ -1,0 +1,24 @@
+namespace design
+
+/// Form controls export as their elements with their state, without the defaults they were given, and read back to the same
+/// HTML.
+test "controls export as their elements" {
+    let lib = no_lib()
+    let src = r##"<div data-name="form" style="display: flex; flex-direction: column">
+	  <input data-name="mail" type="email" value="a@b.c" placeholder="Email" style="padding: 8px">
+	  <input data-name="agree" type="checkbox" checked>
+	  <select data-name="pick"><option>One</option><option selected>Two</option></select>
+	  <textarea data-name="note" rows="4">Hi</textarea>
+	  <button data-name="go" style="background: #2563eb">Go</button>
+	</div>"##
+    let doc = quietly_written(lib, src)?
+    let form = id_named(doc, "form")?
+    let out = must_html(lib, doc, form)?
+
+    let kept = ["<input", r#"type="email""#, r#"value="a@b.c""#, r#"placeholder="Email""#, r#"type="checkbox" checked"#, "<select", "<option selected>Two</option>", "<textarea", r#"rows="4""#, "<button"]
+    for want in kept { expect_has(out, want) }
+    for unwanted in ["#efefef", "#a8a8a8", "#767676", "padding: 2px", r#"<div data-name="size""#] { expect_lacks(out, unwanted) }
+
+    let again = quietly_written(lib, out)?
+    assert must_html(lib, again, form)? == out
+}

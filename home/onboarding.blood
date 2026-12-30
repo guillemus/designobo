@@ -1,0 +1,407 @@
+namespace home
+
+// The first run: the welcome animation, then setting up the agents, then the tour's project. The palette opens it again.
+
+const FADE_S: f32 = 0.6
+const HOLD_S: f32 = 0.5
+const RISE_S: f32 = 1.3
+/// A timer that just started: 0 is one that doesn't run.
+const TIMER_START: f32 = 0.001
+const SETUP_TITLE: str = "Set up "
+const SETUP_WORD: str = "Designobo"
+const SETUP_W: f32 = 560.0
+const AGENT_H: f32 = 46.0
+const SHARED_NAME: str = "Codex, Cursor, OpenCode, Gemini CLI, GitHub Copilot and more"
+const MARK_SIZE: f32 = 44.0
+const TITLE_TEXT: kit.Text = kit.Text { variant: .Heading, weight: .Heading }
+
+@derive(Copy, Eq, Show)
+pub enum Step { Animation, Setup }
+
+struct Welcome {
+    step: Step = .Animation
+    /// Seconds of animation, and when it was tapped, -1 before.
+    clock: f32 = 0.0
+    tapped_at: f32 = -1.0
+    hover: f32 = 0.0
+    fade: f32 = 0.0
+    /// The animation's mark and word on their way to the setup's.
+    rise: f32 = 0.0
+    /// What to open at the end, 0 for the dashboard.
+    return_project: i64 = 0
+    report: library.SetupReport = library.SetupReport {}
+    /// The agents ticked, as library.SETUP_AGENTS has them.
+    picked: Vec<bool> = []
+    installing: bool = false
+    /// What was pressed since the last turn.
+    tap: bool = false
+    go: bool = false
+    skip: bool = false
+}
+
+/// Work for a thread, as it waits for other programs.
+pub enum Job {
+    Install { env: config.Config, picked: Vec<str> }
+    /// Puts the command on the terminal's PATH.
+    Path(config.Config)
+}
+
+pub enum Done { Installed(library.SetupReport), Path }
+
+pub fn jobs_take(mut s: State) -> Vec<Job> { std.mem.take(mut s.jobs) }
+
+pub fn job_run(job: Job) -> Done needs { embed.Assets, library.Native, std.sys.Fs, std.sys.Process } {
+    match job {
+        .Install { env, picked } => .Installed(library.setup_run(env, picked, true))
+        .Path(env) => {
+            let _ = library.setup_path(env)
+            .Path
+        }
+    }
+}
+
+pub fn job_done(mut s: State, mut a: core.App, done: Done) needs { core.Host } {
+    let .Installed(report) = done else { return }
+    s.welcome.installing = false
+    s.welcome.report = report.clone()
+    if report.link.ok { s.jobs.push(.Path(a.config.clone())) }
+    if a.screen == .Welcome && report.link.ok && report.skill.ok && !setup_failed(report) { onboarding_finish(mut s, mut a) }
+}
+
+/// What the app opens on: the welcome the first time, then the project of the last time, else the dashboard.
+pub fn start(mut s: State, mut a: core.App) needs { core.Host, std.sys.Process } {
+    if !onboarding_seen(mut a) { s.tour = tour_pages() }
+    if onboarding_due(mut a) {
+        onboarding_begin(mut s, mut a, .Animation)
+        return
+    }
+    let last = std.num.parse_i64(db.pref_get(mut a.db, "project") ?? "") ?? 0
+    if last > 0 && a.config.control == "" {
+        a.projects = db.project_list(mut a.db, a.sort) ?? []
+        core.open_project(mut a, last)
+    } else { core.open_dashboard(mut a) }
+    core.open_take(mut a)
+    let _ = core.open_asked(mut a)
+}
+
+/// Whether this is the first run, and nothing drives the app.
+/// Where the welcome is, for a script.
+pub fn welcome_step(s: State) -> str { "${s.welcome.step}" }
+
+pub fn onboarding_due(mut a: core.App) -> bool needs { core.Host } { a.config.control == "" && a.config.steps == "" && !onboarding_seen(mut a) }
+
+pub fn onboarding_seen(mut a: core.App) -> bool needs { core.Host } { (db.pref_get(mut a.db, "onboarded") ?? "") != "" }
+
+/// Opens it again. An empty page's "Set up agents" goes straight to them.
+pub fn onboarding_open(mut s: State, mut a: core.App) needs { core.Host, std.sys.Process } {
+    let empty = a.screen == .Editor && a.frames.len() == 0
+    onboarding_begin(mut s, mut a, if empty { .Setup } else { .Animation })
+}
+
+pub fn onboarding_begin(mut s: State, mut a: core.App, step: Step) needs { core.Host, std.sys.Process } {
+    let back = if a.screen == .Editor { a.project.id } else { 0 }
+    core.open_dashboard(mut a)
+    let report = library.setup_check(a.config)
+    // Until the skill is installed, start with the agents this Mac has. After that, an unlinked one was unticked.
+    let first = !report.skill.ok
+    let picked: Vec<bool> = [agent.linked || (first && agent.found) for agent in report.agents]
+    s.welcome = Welcome { step, return_project: back, report, picked }
+    a.screen = .Welcome
+}
+
+/// Marks it as done and leaves. The first time in an empty library it makes the tour, in the same transaction.
+pub fn onboarding_finish(mut s: State, mut a: core.App) needs { core.Host } {
+    match try onboarding_save(mut a, s.tour) {
+        .Err(e) => core.toast_failed(mut a, e, "Can't finish setup")
+        .Ok(0) => {
+            core.open_dashboard(mut a)
+            if s.welcome.return_project != 0 { core.open_project(mut a, s.welcome.return_project) }
+        }
+        .Ok(tour) => core.open_project(mut a, tour)
+    }
+}
+
+/// The tour's project, 0 for none.
+priv fn onboarding_save(mut a: core.App, pages: Vec<str>) -> i64 needs { core.Host } fails { db.Error } {
+    db.begin(mut a.db)?
+    try {
+        let tour: i64 = 0
+        if db.pref_get(mut a.db, "onboarded")? == "" {
+            if pages.len() > 0 && db.project_list(mut a.db)?.len() == 0 {
+                tour = tour_create(mut a.db, pages)?
+                // It opens again with the view the camera was fitted to.
+                db.pref_set(mut a.db, "focus", "1")?
+                db.pref_set(mut a.db, "project", "$tour")?
+            }
+            db.pref_set(mut a.db, "onboarded", "1")?
+        }
+        db.commit(mut a.db)?
+        tour
+    } catch {
+        e => {
+            let _ = try db.rollback(mut a.db)
+            fail e
+        }
+    }
+}
+
+fn setup_failed(report: library.SetupReport) -> bool { report.link.err != "" || report.skill.err != "" || report.agents.any({ agent => agent.err != "" }) }
+
+/// Another agent is ticked than those set up.
+fn setup_changed(w: Welcome) -> bool {
+    for i in 0..w.report.agents.len() { if i < w.picked.len() && w.report.agents[i].linked != w.picked[i] { return true } }
+    false
+}
+
+priv fn installed(w: Welcome) -> bool { w.report.link.ok && w.report.skill.ok }
+
+/// The setup is shown and nothing covers it.
+fn setup_ready(w: Welcome) -> bool { w.step == .Setup && w.rise <= 0.0 && !(w.fade > 0.0 && w.fade < 0.75) && !w.installing }
+
+fn agent_pick(mut s: State, i: u64) { if s.welcome.rise <= 0.0 && !s.welcome.installing && i < s.welcome.picked.len() { s.welcome.picked[i] = !s.welcome.picked[i] } }
+
+fn welcome_key(mut s: State, mut a: core.App, pressed: core.Shortcut) -> bool needs { core.Host } {
+    let enter = pressed == core.shortcut_of(core.NO_MODS, .Enter)
+    if enter || (pressed == core.shortcut_of(core.NO_MODS, .Space) && s.welcome.step == .Animation) {
+        s.welcome.go = true
+        return true
+    }
+    if pressed == core.shortcut_of(core.NO_MODS, .Escape) {
+        s.welcome.skip = true
+        return true
+    }
+    if pressed != core.shortcut_of(core.CMD, .W) { return false }
+    if onboarding_seen(mut a) { onboarding_finish(mut s, mut a) } else { core.ask(mut a, .CloseWindow) }
+    true
+}
+
+fn welcome_tick(mut s: State, mut a: core.App) needs { core.Host } {
+    let go = std.mem.replace(mut s.welcome.go, false)
+    let skip = std.mem.replace(mut s.welcome.skip, false)
+    let tap = std.mem.replace(mut s.welcome.tap, false)
+    let dt = a.clock.dt.to_f32()
+    a.cursor = .Default
+    if s.welcome.step == .Animation { animation_step(mut s, mut a, tap, go, skip, dt) } else {
+        setup_step(mut s, mut a, go, skip)
+        if a.screen != .Welcome { return }
+        if s.welcome.rise > 0.0 {
+            s.welcome.rise += dt
+            if s.welcome.rise >= HOLD_S + RISE_S { s.welcome.rise = 0.0 }
+            a.clock.animating = true
+        }
+    }
+    if s.welcome.fade <= 0.0 { return }
+    s.welcome.fade += dt / FADE_S
+    if s.welcome.step == .Animation && s.welcome.fade >= 0.5 { s.welcome.step = .Setup }
+    if s.welcome.fade >= 1.0 { s.welcome.fade = 0.0 }
+    a.clock.animating = true
+}
+
+priv fn animation_step(mut s: State, mut a: core.App, tap: bool, go: bool, skip: bool, dt: f32) {
+    // A word waits for its font: the animation waits with it.
+    if s.motion.waiting {
+        a.clock.busy = true
+        return
+    }
+    a.clock.animating = true
+    let now = s.welcome.clock
+    let since = if s.welcome.tapped_at >= 0.0 { now - s.welcome.tapped_at } else { -1.0 }
+    s.welcome.clock += dt
+    if s.welcome.fade > 0.0 { return }
+
+    if since < 0.0 {
+        let over = anim.welcome_orb_hit(s.motion, a.pointer[0], a.pointer[1])
+        let step = dt / anim.HOVER_S
+        s.welcome.hover = if over { (s.welcome.hover + step).min(1.0) } else { (s.welcome.hover - step * 1.4).max(0.0) }
+        if over { a.cursor = .Pointer }
+        if tap || go { s.welcome.tapped_at = now } else if skip { s.welcome.fade = TIMER_START }
+        return
+    }
+    if since >= anim.WELCOME_LENGTH - HOLD_S {
+        s.welcome.step = .Setup
+        s.welcome.rise = TIMER_START
+    } else if go || skip || (tap && since > 0.4) { s.welcome.fade = TIMER_START }
+}
+
+priv fn setup_step(mut s: State, mut a: core.App, go: bool, skip: bool) needs { core.Host } {
+    if !setup_ready(s.welcome) { return }
+    if go && !(installed(s.welcome) && !setup_changed(s.welcome)) {
+        let picked: Vec<str> = []
+        for i in 0..s.welcome.picked.len() { if s.welcome.picked[i] { picked.push(library.SETUP_AGENTS[i].id.clone()) } }
+        s.welcome.installing = true
+        s.jobs.push(.Install { env: a.config.clone(), picked })
+    } else if go || skip { onboarding_finish(mut s, mut a) }
+}
+
+/// Where the setup's rows are in the window, and how much of each shows.
+@derive(Copy)
+struct SetupPlace {
+    x: f32
+    w: f32
+    top: f32
+    rise: f32
+    shown: [f32; 3]
+}
+
+priv const CARD_H: f32 = AGENT_H * 4.0 + 16.0
+
+fn setup_place(w: Welcome, a: core.App) -> SetupPlace {
+    let width = SETUP_W.min(a.window.w - 48.0)
+    let h = 44.0 + 12.0 + 34.0 + 24.0 + 16.0 + CARD_H + 16.0 + 36.0
+    let rise = if w.rise > 0.0 { anim.progress(w.rise, HOLD_S, RISE_S) } else { 1.0 }
+    SetupPlace { x: (a.window.w - width) / 2.0, w: width, top: ((a.window.h - h) / 2.0).max(16.0), rise, shown: [row_shown(rise, 0.0), row_shown(rise, 1.0), row_shown(rise, 2.0)] }
+}
+
+/// The rows come one after another.
+priv fn row_shown(rise: f32, i: f32) -> f32 { anim.ease(rise, 0.46 + 0.07 * i, 0.4, anim.EASE_OUT) }
+
+/// The animation, or what's behind the setup.
+fn welcome_paint(mut s: State, mut a: core.App) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let w = a.window.w
+    let h = a.window.h
+    anim.set_view(mut s.motion, 0.0, 0.0, 1.0, a.window.density, w, h)
+    anim.rrect(mut s.motion, mut a.c.p, render.Rect { x: 0.0, y: 0.0, w, h }, 0.0, theme.SURFACE)
+    a.c.p.ui_text = true
+    if s.welcome.step == .Animation {
+        s.motion.waiting = false
+        let since = if s.welcome.tapped_at >= 0.0 { s.welcome.clock - s.welcome.tapped_at } else { -1.0 }
+        anim.welcome_tap(mut s.motion, mut a.c.p, since, s.welcome.clock, s.welcome.hover)
+    } else {
+        anim.backdrop(mut s.motion, mut a.c.p, w, h, 1.2)
+        let place = setup_place(s.welcome, a)
+        if s.welcome.rise > 0.0 { rise_paint(mut s.motion, mut a, place) } else { anim.mark(mut s.motion, mut a.c.p, w / 2.0, place.top + 22.0, MARK_SIZE) }
+    }
+    a.c.p.ui_text = false
+}
+
+/// The mark and the word gliding from where the animation left them to the setup's title.
+priv fn rise_paint(mut m: anim.Motion, mut a: core.App, place: SetupPlace) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let w = a.window.w
+    let from = anim.welcome_lockup(mut m, mut a.c.p)
+    anim.set_view(mut m, 0.0, 0.0, 1.0, a.window.density, w, a.window.h)
+    let size = theme.TYPE_HEADING.size
+    let top = place.top + 56.0
+    let lead = anim.measure(mut a.c.p, SETUP_TITLE, size, anim.HEADING)
+    let title_x = w / 2.0 - anim.measure(mut a.c.p, "$SETUP_TITLE$SETUP_WORD", size, anim.HEADING) / 2.0
+
+    let move_t = anim.progress(place.rise, 0.0, 0.72)
+    let eased = anim.bezier(anim.EASE_IN_OUT, move_t)
+    let word_size = anim.lerp(from.word_size, size, eased)
+    let word = glide(from.word, [title_x + lead, top + theme.TYPE_HEADING.line_height / 2.0 + size * look.BASELINE_OFFSET], anim.progress(place.rise, 0.04, 0.72))
+    let shown = anim.ease(place.rise, 0.36, 0.4, anim.EASE_OUT)
+    anim.push_alpha(mut m, shown)
+    let lead_w = anim.measure(mut a.c.p, SETUP_TITLE, word_size, anim.HEADING)
+    let _ = anim.text(mut m, mut a.c.p, word[0] - lead_w - 10.0 * (1.0 - shown), word[1], SETUP_TITLE, word_size, theme.INK, anim.HEADING)
+    anim.pop_alpha(mut m)
+    let _ = anim.text(mut m, mut a.c.p, word[0], word[1], SETUP_WORD, word_size, theme.INK, anim.HEADING)
+    let mark = glide(from.mark, [w / 2.0, top - 34.0], move_t)
+    anim.mark(mut m, mut a.c.p, mark[0], mark[1], anim.lerp(from.mark_size, MARK_SIZE, eased))
+}
+
+priv fn glide(from: [f32; 2], to: [f32; 2], t: f32) -> [f32; 2] {
+    [anim.lerp(from[0], to[0], anim.bezier([0.55, 0.0, 0.2, 1.0], t)), anim.lerp(from[1], to[1], anim.bezier([0.35, 0.0, 0.15, 1.0], t))]
+}
+
+fn welcome_draw<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, mut v: ui.View<M>) {
+    if s.welcome.step == .Setup { setup_draw(s, a, mut v) } else {
+        // The title bar still moves the window.
+        kit.at(mut v, "tap", ui.Rect.new(0.0, core.TITLE_H, a.window.w, a.window.h - core.TITLE_H), ui.Box {}) { mut v =>
+            v.stack("area", ui.Box { w: .Fill, h: .Fill }) { mut _ => }
+            v.on_input { move e => if e.kind is .Down { .. } { .Send(Host.from_home<M>(.Tap)) } else { .Pass } }
+        }
+    }
+    if s.welcome.fade <= 0.0 { return }
+    let cover = 1.0 - (2.0 * s.welcome.fade - 1.0).abs()
+    let style = v.style(ui.Style { bg: .Some(kit.ink(kit.alpha(theme.SURFACE, (cover * 255.0).to_u8()))) })
+    kit.at(mut v, "fade", ui.Rect.new(0.0, 0.0, a.window.w, a.window.h), ui.Box { style }) { mut _ => }
+}
+
+priv fn setup_draw<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, mut v: ui.View<M>) {
+    let w = s.welcome
+    let p = setup_place(w, a)
+    let top = p.top + 56.0
+    let line = theme.TYPE_HEADING.line_height
+    // While it rises the title is the canvas's.
+    if w.rise <= 0.0 { setup_row(mut v, "title", p, top, line, 1.0) { mut v => kit.label(mut v, "$SETUP_TITLE$SETUP_WORD", TITLE_TEXT) } }
+    setup_row(mut v, "skill", p, top + line, 24.0, p.shown[0]) { mut v =>
+        kit.label(mut v, if w.report.skill.ok { "Designobo skill installed" } else { "Installs the Designobo skill for your agents" }, kit.Text { tone: .Muted })
+    }
+    setup_row(mut v, "agents", p, top + line + 40.0, CARD_H, p.shown[1]) { mut v => setup_card(w, p, mut v) }
+    setup_row(mut v, "actions", p, top + line + 56.0 + CARD_H, 36.0, p.shown[2]) { mut v => setup_actions(w, a, mut v) }
+}
+
+/// A row of the setup, a little lower and see-through until it's shown.
+priv fn setup_row<M: std.Clone>(mut v: ui.View<M>, key: str, p: SetupPlace, y: f32, h: f32, shown: f32, body: |mut ui.View<M>| -> ()) {
+    if shown <= 0.0 { return }
+    let style = v.style(ui.Style { opacity: shown })
+    kit.at(mut v, key, ui.Rect.new(p.x, y + 14.0 * (1.0 - shown), p.w, h), ui.Box { style }) { mut v =>
+        v.col("row", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => body(mut v) }
+    }
+}
+
+priv fn setup_card<M: Host + kit.Host + std.Clone + std.Storable>(w: Welcome, p: SetupPlace, mut v: ui.View<M>) {
+    let style = v.style(ui.Style { radius: 10.0, bg: .Some(kit.ink(theme.CANVAS)), border_w: 1.0, border: .Some(kit.ink(theme.LINE)) })
+    v.col("card", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(8.0), style }) { mut v =>
+        v.row("shared", agent_box(.Fill, ui.StyleId.none())) { mut v =>
+            kit.checkbox(mut v, "box", "", true, kit.Checkbox { indicator: true, disabled: true }, Host.from_home<M>(.PickAgent(0)))
+            v.col("text", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                kit.label(mut v, SHARED_NAME, kit.Text { width: .Fill })
+                kit.label(mut v, "~/.agents/skills", kit.Text { variant: .Label, tone: .Muted, width: .Fill })
+            }
+        }
+        for y in 0..3u64 {
+            v.row_ix(y, ui.Box { w: .Fill, h: pt(AGENT_H) }) { mut v =>
+                for i in y * 2..y * 2 + 2 { setup_agent(w, mut v, i, (p.w - 16.0) / 2.0) }
+            }
+        }
+    }
+}
+
+priv fn agent_box(w: ui.Sizing, style: ui.StyleId) -> ui.Box { ui.Box { w, h: pt(AGENT_H), pad: ui.Insets.xy(10.0, 0.0), gap: 10.0, align: .Center, style } }
+
+priv fn setup_agent<M: Host + kit.Host + std.Clone + std.Storable>(w: Welcome, mut v: ui.View<M>, i: u64, width: f32) {
+    if i >= w.report.agents.len() { return }
+    let agent = library.SETUP_AGENTS[i].clone()
+    let state = w.report.agents[i].clone()
+    let style = v.style(ui.Style { radius: 6.0, hover_bg: .Some(kit.ink_over(theme.CANVAS, theme.FILL)) })
+    v.row(agent.id, agent_box(pt(width), style)) { mut v =>
+        kit.checkbox(mut v, "box", "", w.picked[i], kit.Checkbox { indicator: true }, Host.from_home<M>(.PickAgent(i)))
+        v.col("text", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            v.row("name", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                kit.label(mut v, agent.name, kit.Text {})
+                if state.found { kit.label(mut v, "Detected", kit.Text { variant: .Label, tone: .Muted }) }
+            }
+            let failed = state.err != ""
+            kit.label(mut v, if failed { state.err.clone() } else { "~/${agent.skills}" }, kit.Text { variant: .Label, tone: if failed { .Danger } else { .Muted }, width: .Fill })
+        }
+    }
+    v.on_click(Host.from_home<M>(.PickAgent(i)))
+    v.describe(if w.picked[i] { ui.CHECKED } else { 0 }, "")
+    kit.role(mut v, "checkbox", agent.name)
+}
+
+/// What's said beside the buttons, and whether it's bad.
+fn setup_note(report: library.SetupReport) -> (str, bool) {
+    if report.link.err != "" { return (report.link.err.clone(), true) }
+    if report.skill.err != "" { return (report.skill.err.clone(), true) }
+    (if report.link.ok && report.skill.ok { "" } else { "Also adds the designobo command to your terminal." }, false)
+}
+
+/// The words of the main button and the other, "" for no other. back: there's work to go back to.
+fn setup_buttons(w: Welcome, back: bool) -> (str, str) {
+    if installed(w) && !setup_changed(w) { return (if back { "Done" } else { "Start designing" }, "") }
+    if setup_failed(w.report) { return ("Try again", "Continue anyway") }
+    (if installed(w) { "Update" } else { "Install" }, "Skip for now")
+}
+
+priv fn setup_actions<M: Host + kit.Host + std.Clone + std.Storable>(w: Welcome, a: core.App, mut v: ui.View<M>) {
+    let (note, bad) = setup_note(w.report)
+    let (main, other) = setup_buttons(w, w.return_project != 0 || a.projects.len() > 0)
+    v.row("row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        v.row("note", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { right: 8.0 } }) { mut v =>
+            if note != "" { kit.label(mut v, note, kit.Text { variant: .Label, tone: if bad { .Danger } else { .Muted }, width: .Fill }) }
+        }
+        if other != "" { kit.button(mut v, "other", other, kit.Button {}, Host.from_home<M>(.SetupSkip)) }
+        kit.button(mut v, "main", main, kit.Button { kind: .Inverse, pad: 18.0 }, Host.from_home<M>(.SetupGo))
+    }
+}

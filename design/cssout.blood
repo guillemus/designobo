@@ -1,0 +1,675 @@
+namespace design
+
+// A node's style written back as CSS.
+
+priv fn add_decl(mut decls: Vec<Decl>, prop: str, value: str) { decls.push(Decl { prop: prop.clone(), value: value.clone() }) }
+
+/// A node's inline style in the HTML subset, relative to its parent's context.
+pub fn css_of(node: Node, parent: ParentContext) -> Vec<Decl> {
+    let decls: Vec<Decl> = []
+    if node.kind is .Box(box) { display_css(mut decls, node, box, parent) }
+    base_css(mut decls, node, parent)
+
+    match node.kind {
+        .Box(box) => box_css(mut decls, node, box, parent),
+        .Rect(rect) => {
+            // An <hr> has browser margins and an inset border the rect does not.
+            let none = Margin {}
+            if node.base.margin == none { add_decl(mut decls, "margin", "0") }
+            add_decl(mut decls, "border", "0")
+            paint_css(mut decls, rect.paint)
+        },
+        .Text(text) => text_css(mut decls, text, parent),
+        .Image(image) => {
+            if image.fit != image_default_fit(image) { add_decl(mut decls, "object-fit", fit_name(image.fit)) }
+            if image.position != [0.5, 0.5] || image.offset != [0.0, 0.0] {
+                add_decl(mut decls, "object-position", background_position_css(image.position, image.offset))
+            }
+            padding_css(mut decls, image.padding, image.paint, node.base.percents.padding)
+            paint_css(mut decls, image.paint)
+        },
+        .Svg(svg) => {
+            if svg.color != parent.inherit.typo.color || svg.own_color { add_decl(mut decls, "color", color_css(svg.color)) }
+            padding_css(mut decls, svg.padding, svg.paint, node.base.percents.padding)
+            paint_css(mut decls, svg.paint)
+        },
+        .Instance(instance) => {
+            // On the axis its parent stretches it, fit-content also aligns it.
+            let base = node.base
+            let hugs = if base.align_self.is_some() || base.justify_self.is_some() { "fit-content" } else { "auto" }
+            if instance.sized_w && base.w.mode == .Hug && !base.min_content_w && !base.max_content_w { add_decl(mut decls, "width", hugs) }
+            if instance.sized_h && base.h.mode == .Hug { add_decl(mut decls, "height", hugs) }
+            for prop in sorted_keys(instance.css) {
+                let value = instance.css.lookup_str(prop) ?? ""
+                if !value.is_empty() { add_decl(mut decls, prop, value) }
+            }
+        },
+    }
+    decls
+}
+
+pub fn sorted_keys(map: Map<str, str>) -> Vec<str> {
+    let keys = map.keys()
+    keys.sort_by { a, b => a.cmp(b) }
+    keys
+}
+
+priv fn display_css(mut decls: Vec<Decl>, node: Node, box: BoxNode, parent: ParentContext) {
+    if box.table == .Table && parent.inline {
+        add_decl(mut decls, "display", "inline-table")
+    } else if box.table != .None {
+        // The tag of a table part carries its display.
+    } else if node.base.marker.is_some() && block_item(box) {
+        // An <li> is a list item, which any other display would end.
+    } else if parent.inline && box.inline_block && block_item(box) {
+        add_decl(mut decls, "display", "inline-block")
+    } else if box.layout == .Grid {
+        add_decl(mut decls, "display", if parent.inline { "inline-grid" } else { "grid" })
+    } else {
+        add_decl(mut decls, "display", if parent.inline { "inline-flex" } else { "flex" })
+        let direction: str = if box.layout == .Row { "row" } else { "column" }
+        if box.reversed { direction.push("-reverse") }
+        if direction != "row" { add_decl(mut decls, "flex-direction", direction) }
+        if box.wrap { add_decl(mut decls, "flex-wrap", if box.wrap_back { "wrap-reverse" } else { "wrap" }) }
+    }
+}
+
+/// A list item box laid out as a block, which CSS can write as a list item; any other layout needs a
+/// display that ends it.
+priv fn block_item(box: BoxNode) -> bool {
+    box.layout == .Column && !box.wrap && !box.reversed && box.gap == 0.0 && box.align == .Stretch && box.justify == .Start
+}
+
+priv fn box_css(mut decls: Vec<Decl>, node: Node, box: BoxNode, parent: ParentContext) {
+    if box.table == .Table {
+        table_css(mut decls, box)
+    } else if box.layout == .Grid {
+        decls.append_move(grid_css(box))
+    }
+    if box.table != .Table { gap_css(mut decls, node.base, box) }
+    if box.wrap {
+        if box.grid.align_content is .Some(align) { add_decl(mut decls, "align-content", safe_css(box.safe_content, justify_css(align))) }
+    }
+
+    padding_css(mut decls, box.padding, box.paint, node.base.percents.padding)
+    if box.table == .Cell { add_decl(mut decls, "vertical-align", valign_name(box.cell.valign)) }
+
+    if box.table == .None && box.align != .Stretch {
+        let align = if box.layout == .Grid { grid_align_css(box.align) } else { align_css(box.align) }
+        add_decl(mut decls, "align-items", safe_css(box.safe_align, align))
+    }
+    if box.justify != .Start && box.table == .None { add_decl(mut decls, "justify-content", safe_css(box.safe_justify, justify_css(box.justify))) }
+    paint_css(mut decls, box.paint)
+
+    // Absolute children are placed against their box; in a browser that takes this.
+    if node.base.positioning == .Static && node.children.find_index({ child => child.base.positioning == .Absolute }).is_some() {
+        add_decl(mut decls, "position", "relative")
+    }
+
+    if box.clip_x {
+        add_decl(mut decls, "overflow-x", "clip")
+    } else if box.clip_y {
+        add_decl(mut decls, "overflow-y", "clip")
+    } else if box.clip_only {
+        add_decl(mut decls, "overflow", "clip")
+    } else if box.clip {
+        add_decl(mut decls, "overflow", "hidden")
+    }
+    text_style_css(mut decls, box.text_style, parent.inherit.typo.font_features)
+}
+
+priv fn text_css(mut decls: Vec<Decl>, text: TextNode, parent: ParentContext) {
+    if parent.inline { add_decl(mut decls, "display", "inline-block") }
+    typography_css(mut decls, text.typography, text.own, parent.inherit)
+    if text.transform != parent.inherit.transform || has_prop(text.own, .Transform) {
+        add_decl(mut decls, "text-transform", transform_name(text.transform))
+    }
+
+    if text.max_lines == 1 {
+        add_decl(mut decls, "white-space", "nowrap")
+        add_decl(mut decls, "overflow", "hidden")
+        add_decl(mut decls, "text-overflow", "ellipsis")
+        return
+    }
+    if text.max_lines > 1 {
+        // Browsers clamp only a vertical -webkit-box.
+        add_decl(mut decls, "display", "-webkit-box")
+        add_decl(mut decls, "-webkit-box-orient", "vertical")
+        add_decl(mut decls, "overflow", "hidden")
+        add_decl(mut decls, "-webkit-line-clamp", "${text.max_lines}")
+    }
+    if needs_pre_wrap(plain_text(text)) {
+        add_decl(mut decls, "white-space", "pre-wrap")
+    } else if text.no_wrap {
+        add_decl(mut decls, "white-space", "nowrap")
+    }
+}
+
+/// Whether a text has spaces that only show with white-space: pre-wrap.
+pub fn needs_pre_wrap(text: str) -> bool {
+    text.starts_with(" ") || text.ends_with(" ") || text.contains("  ") || text.contains("\t") || text.contains(" \n") || text.contains("\n ")
+}
+
+priv fn gap_css(mut decls: Vec<Decl>, base: Base, box: BoxNode) {
+    // A column's gap is the one between its rows.
+    let gaps: [f64; 2] = [box.gap, box.gap]
+    if box.wrap || box.layout == .Grid {
+        if box.grid.row_gap is .Some(across) { if box.layout == .Column { gaps[1] = across } else { gaps[0] = across } }
+    }
+    let percents = base.percents.gap
+    if gaps == [0.0, 0.0] && percents == [0.0, 0.0] { return }
+    let row = side_css(gaps[0], percents[0])
+    let column = side_css(gaps[1], percents[1])
+    add_decl(mut decls, "gap", if row == column { row } else { "$row $column" })
+}
+
+/// A percentage with what min(), max() or clamp() keep it between.
+priv fn limited_css(size: Size, percent: str) -> str {
+    if size.lo > 0.0 && size.hi > 0.0 { return "clamp(${css_px(size.lo)}, $percent, ${css_px(size.hi)})" }
+    if size.lo > 0.0 { return "max($percent, ${css_px(size.lo)})" }
+    if size.hi > 0.0 { return "min($percent, ${css_px(size.hi)})" }
+    percent.clone()
+}
+
+/// A length of px plus a percentage.
+pub fn side_css(px: f64, percent: f64) -> str { calc_css(CalcValue { value: px, px: true, percent }) }
+
+const NONE: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+
+/// The padding of a node whose `padding` includes its border.
+priv fn padding_css(mut decls: Vec<Decl>, padding: [f64; 4], paint: Paint, percents: [f64; 4]) {
+    let border = inside_stroke(paint)
+    let own = NONE
+    for i in 0..4 { own[i] = std.f64.max(padding[i] - border[i], 0.0) }
+    add_padding(mut decls, own, percents)
+}
+
+pub fn add_padding(mut decls: Vec<Decl>, padding: [f64; 4], percents: [f64; 4]) {
+    if percents != NONE {
+        add_decl(mut decls, "padding", std.text.join([side_css(padding[i], percents[i]) for i in 0..4], " "))
+    } else if padding != NONE {
+        add_decl(mut decls, "padding", box_value(padding))
+    }
+}
+
+/// flex, for a node that fills its parent's main axis.
+priv fn flex_css(base: Base) -> str {
+    let grow = css_format_number(if base.grow > 0.0 { base.grow } else { 1.0 })
+    let shrink = base.shrink ?? 1.0
+    if base.basis.is_none() && shrink == 1.0 { return grow }
+    let basis: str = "0"
+    if base.basis is .Some(size) {
+        basis = if size.mode != .Hug { side_css(size.px, base.percents.basis) } else if base.basis_min { "min-content" } else { "auto" }
+    }
+    "$grow ${css_format_number(shrink)} $basis"
+}
+
+/// Placement and size.
+priv fn base_css(mut decls: Vec<Decl>, node: Node, parent: ParentContext) {
+    let base = node.base
+    if base.positioning != .Static {
+        add_decl(mut decls, "position", position_name(base.positioning))
+        let border = if base.positioning == .Absolute { parent.border } else { NONE }
+        let offsets: [(str, Option<f64>, u64); 4] = [("left", base.x, 3), ("top", base.y, 0), ("right", base.right, 1), ("bottom", base.bottom, 2)]
+        for offset in offsets {
+            if offset.1 is .Some(value) { add_decl(mut decls, offset.0, side_css(value - border[offset.2], base.percents.inset[offset.2])) }
+        }
+    }
+
+    let width_is_main = parent.layout != .Column
+    let in_flex = !out_of_flow(base.positioning) && parent.layout != .None && parent.layout != .Grid && parent.layout != .Table
+    let sides: [(str, Size, bool); 2] = [("width", base.w, width_is_main), ("height", base.h, !width_is_main)]
+    for side in sides {
+        let size = side.1
+        match size.mode {
+            .Fixed => add_decl(mut decls, side.0, css_px(size.px)),
+            .Fill => {
+                if side.2 && in_flex {
+                    add_decl(mut decls, "flex", flex_css(base))
+                    if size.px > 0.0 { add_decl(mut decls, side.0, css_px(size.px)) }
+                } else {
+                    add_decl(mut decls, side.0, "100%")
+                }
+            },
+            .Percent => add_decl(mut decls, side.0, limited_css(size, side_css(size.offset, size.percent))),
+            .Hug => {
+                if side.0 == "width" && base.min_content_w { add_decl(mut decls, "width", "min-content") }
+                if side.0 == "width" && base.max_content_w { add_decl(mut decls, "width", "max-content") }
+            },
+        }
+    }
+
+    if base.text_trim != [.None, .None] {
+        let trim = if base.text_trim[0] == .None { "trim-end" } else if base.text_trim[1] == .None { "trim-start" } else { "trim-both" }
+        add_decl(mut decls, "text-box", "$trim ${trim_edge(base.text_trim[0])} ${trim_edge(base.text_trim[1])}")
+    }
+
+    let limits: [str; 4] = ["min-width", "max-width", "min-height", "max-height"]
+    for i in 0..4 { if base.content_limits[i] != .None { add_decl(mut decls, limits[i], content_size_name(base.content_limits[i])) } }
+
+    let is_root = parent.layout == .None && !out_of_flow(base.positioning)
+    let fills = base.w.mode == .Fill || base.h.mode == .Fill
+    if (in_flex || is_root) && !fills { if base.shrink is .Some(shrink) { add_decl(mut decls, "flex-shrink", css_format_number(shrink)) } }
+    if in_flex && !fills {
+        if base.basis is .Some(basis) {
+            let css: str = if base.basis_min { "min-content" } else if basis.mode == .Hug { "content" } else { side_css(basis.px, base.percents.basis) }
+            add_decl(mut decls, "flex-basis", css)
+        }
+    }
+
+    if base.aspect > 0.0 {
+        let ratio = css_format_number(round4(base.aspect))
+        add_decl(mut decls, "aspect-ratio", if base.aspect_inner { "auto $ratio" } else { ratio })
+    }
+
+    let bounds: [(Option<f64>, f64); 4] = [(base.min_w, 0.0), (base.max_w, 0.0), (base.min_h, base.percents.min_h), (base.max_h, base.percents.max_h)]
+    for i in 0..4 { if bounds[i].0 is .Some(value) { add_decl(mut decls, limits[i], side_css(value, bounds[i].1)) } }
+    if base.min_w_pct > 0.0 { add_decl(mut decls, "min-width", side_css(base.min_w_offset, base.min_w_pct * 100.0)) }
+    if base.max_w_pct > 0.0 { add_decl(mut decls, "max-width", side_css(base.max_w_offset, base.max_w_pct * 100.0)) }
+
+    if base.align_self is .Some(align) {
+        let css = if parent.layout == .Grid { grid_align_css(align) } else { align_css(align) }
+        add_decl(mut decls, "align-self", safe_css(base.safe_align_self, css))
+    }
+    if base.valign.align is .Some(align) {
+        add_decl(mut decls, "vertical-align", inline_align_name(align))
+    } else if base.valign.shift != 0.0 {
+        add_decl(mut decls, "vertical-align", css_px(base.valign.shift))
+    }
+    if base.opacity is .Some(opacity) { add_decl(mut decls, "opacity", css_format_number(opacity)) }
+    effects_css(mut decls, base.effects)
+
+    let no_margin = Margin {}
+    if base.percents.margin != NONE {
+        let sides: Vec<str> = [if base.margin.auto[i] { "auto" } else { side_css(base.margin.px[i], base.percents.margin[i]) } for i in 0..4]
+        add_decl(mut decls, "margin", std.text.join(sides, " "))
+    } else if base.margin != no_margin {
+        add_decl(mut decls, "margin", margin_value(base.margin))
+    }
+    if base.z is .Some(z) { add_decl(mut decls, "z-index", "$z") }
+
+    // The frame's root is the page, a stacking context in the renderer: say so to browsers when
+    // it matters, as it does under negative z-index children.
+    if base.isolate || (is_frame_root(base.id) && under_content(node)) { add_decl(mut decls, "isolation", "isolate") }
+    if base.marker is .Some(marker) { add_decl(mut decls, "list-style-type", marker_name(marker.view().kind)) }
+    if base.transforms.len() > 0 { add_decl(mut decls, "transform", transform_css(base.transforms)) }
+    if base.origin is .Some(origin) { add_decl(mut decls, "transform-origin", origin_css(origin)) }
+    if base.perspective > 0.0 { add_decl(mut decls, "perspective", css_px(base.perspective)) }
+    if base.perspective_origin is .Some(origin) { add_decl(mut decls, "perspective-origin", origin_css(origin)) }
+    if base.backface_hidden { add_decl(mut decls, "backface-visibility", "hidden") }
+    if base.invisible != parent.inherit.invisible { add_decl(mut decls, "visibility", if base.invisible { "hidden" } else { "visible" }) }
+
+    if parent.layout == .Grid && !out_of_flow(base.positioning) {
+        let column = grid_place_css(base.grid_column)
+        if !column.is_empty() { add_decl(mut decls, "grid-column", column) }
+        let row = grid_place_css(base.grid_row)
+        if !row.is_empty() { add_decl(mut decls, "grid-row", row) }
+        if base.justify_self is .Some(align) { add_decl(mut decls, "justify-self", safe_css(base.safe_justify_self, grid_align_css(align))) }
+    }
+}
+
+/// text-box needs both edges, text where only the other is cut.
+priv fn trim_edge(edge: TextEdge) -> str { text_edge_name(if edge == .None { .Text } else { edge }) }
+
+priv fn is_frame_root(id: str) -> bool { try { parse_node_id(id)?.number == 0 && !id.contains(".") } catch { Error { .. } => false } }
+
+/// Whether a descendant has a negative z-index, which CSS paints under the box unless the box is a
+/// stacking context.
+priv fn under_content(node: Node) -> bool {
+    if !(node.kind is .Box(_)) { return false }
+    for child in node.children { if (child.base.z ?? 0) < 0 || under_content(child) { return true } }
+    false
+}
+
+/// What a table sets beyond its tag: its spacing or collapsing, and fixed layout.
+priv fn table_css(mut decls: Vec<Decl>, table: BoxNode) {
+    if table.collapse {
+        add_decl(mut decls, "border-collapse", "collapse")
+    } else if table.spacing != [2.0, 2.0] {
+        add_decl(mut decls, "border-spacing", "${css_px(table.spacing[0])} ${css_px(table.spacing[1])}")
+    }
+    if table.fixed_layout { add_decl(mut decls, "table-layout", "fixed") }
+}
+
+/// 1 to 4 CSS box values, shortest first.
+pub fn box_value(sides: [f64; 4]) -> str { short_box([css_px(side) for side in sides]) }
+
+pub fn margin_value(margin: Margin) -> str { short_box([if margin.auto[i] { "auto" } else { css_px(margin.px[i]) } for i in 0..4]) }
+
+priv fn short_box(values: Vec<str>) -> str {
+    if values[1] == values[3] {
+        if values[0] != values[2] { return "${values[0]} ${values[1]} ${values[2]}" }
+        return if values[0] == values[1] { values[0].clone() } else { "${values[0]} ${values[1]}" }
+    }
+    std.text.join(values, " ")
+}
+
+/// Background layers as the lists CSS writes them in.
+priv struct FillLayers { images: Vec<str> = [], sizes: Vec<str> = [], positions: Vec<str> = [], repeats: Vec<str> = [], tiled: bool = false }
+
+pub fn paint_css(mut decls: Vec<Decl>, paint: Paint) {
+    let last = std.num.min(paint.layers.len(), MAX_FILLS - 1)
+    let color_alone = true
+    match paint.fill {
+        .Solid(color) => add_decl(mut decls, "background-color", color_css(color)),
+        .None => {},
+        _ => {
+            color_alone = false
+            if paint.under.a > 0 { add_decl(mut decls, "background-color", color_css(paint.under)) }
+            let layers = FillLayers {}
+            fill_layer_css(mut layers, paint.fill)
+            for fill in paint.layers { fill_layer_css(mut layers, fill) }
+            // The colour is drawn inside the last layer's box, which can be one with no image.
+            if paint.under.a > 0 && paint.fill_clips[last] != paint.bg_clip {
+                layers.images.push("none")
+                layers.sizes.push("auto")
+                layers.positions.push("0% 0%")
+                layers.repeats.push("repeat")
+            }
+            add_decl(mut decls, "background-image", std.text.join(layers.images, ", "))
+            if layers.tiled {
+                add_decl(mut decls, "background-size", std.text.join(layers.sizes, ", "))
+                add_decl(mut decls, "background-position", std.text.join(layers.positions, ", "))
+                add_decl(mut decls, "background-repeat", std.text.join(layers.repeats, ", "))
+            }
+        },
+    }
+
+    if paint.stroke is .Some(stroke) { stroke_css(mut decls, stroke) }
+    radii_css(mut decls, paint)
+
+    let clips: Vec<str> = []
+    let origins: Vec<str> = []
+    let same_clips = true
+    let same_origins = true
+    for i in 0..last + 1 {
+        clips.push(clip_name(paint.fill_clips[i]))
+        origins.push(origin_name(paint.fill_origins[i]))
+        if paint.fill_clips[i] != paint.bg_clip { same_clips = false }
+        if paint.fill_origins[i] != paint.fill_origins[0] { same_origins = false }
+    }
+    if paint.text_clip {
+        add_decl(mut decls, "background-clip", "text")
+    } else if !color_alone && !same_clips {
+        if paint.under.a > 0 && paint.fill_clips[last] != paint.bg_clip { clips.push(clip_name(paint.bg_clip)) }
+        add_decl(mut decls, "background-clip", std.text.join(clips, ", "))
+    } else if paint.bg_clip != .BorderBox {
+        add_decl(mut decls, "background-clip", clip_name(paint.bg_clip))
+    }
+    if !color_alone {
+        if !same_origins {
+            add_decl(mut decls, "background-origin", std.text.join(origins, ", "))
+        } else if paint.fill_origins[0] != .PaddingBox {
+            add_decl(mut decls, "background-origin", origins[0])
+        }
+    }
+    if paint.outline is .Some(outline) {
+        add_decl(mut decls, "outline", "${css_px(outline.width)} ${stroke_style_name(outline.style)} ${color_css(outline.color)}")
+        if outline.offset != 0.0 { add_decl(mut decls, "outline-offset", css_px(outline.offset)) }
+    }
+    if paint.shadows.len() > 0 { add_decl(mut decls, "box-shadow", shadows_css(paint.shadows)) }
+}
+
+priv fn clip_name(clip: BackgroundClip) -> str { match clip { .BorderBox => "border-box", .PaddingBox => "padding-box", .ContentBox => "content-box" } }
+
+priv fn origin_name(origin: BackgroundOrigin) -> str { match origin { .BorderBox => "border-box", .PaddingBox => "padding-box", .ContentBox => "content-box" } }
+
+priv fn stroke_css(mut decls: Vec<Decl>, stroke: Stroke) {
+    let widths = stroke.width
+    let uniform = widths[0] == widths[1] && widths[1] == widths[2] && widths[2] == widths[3]
+    let line = "${css_px(widths[0])} ${stroke_style_name(stroke.style)} ${color_css(stroke.color)}"
+    if uniform && stroke.align != .Inside {
+        add_decl(mut decls, "outline", line)
+        if stroke.align == .Center { add_decl(mut decls, "outline-offset", css_px(-widths[0] / 2.0)) }
+        return
+    }
+    if uniform && stroke.side_colors.is_none() && stroke.side_styles.is_none() {
+        add_decl(mut decls, "border", line)
+        return
+    }
+    for i in 0..4 {
+        if widths[i] <= 0.0 { continue }
+        let style = if stroke.side_styles is .Some(styles) { styles[i] } else { stroke.style }
+        add_decl(mut decls, "border-${SIDES[i]}", "${css_px(widths[i])} ${stroke_style_name(style)} ${color_css(stroke_side_color(stroke, i))}")
+    }
+}
+
+priv fn radii_css(mut decls: Vec<Decl>, paint: Paint) {
+    if paint.radius_pct != NONE || paint.radius_pct_y != NONE {
+        let across: Vec<str> = [side_css(paint.radius[i], paint.radius_pct[i]) for i in 0..4]
+        let down: Vec<str> = []
+        for i in 0..4 {
+            let own = paint.radius_y[i] != 0.0 || paint.radius_pct_y[i] != 0.0
+            down.push(if own { side_css(paint.radius_y[i], paint.radius_pct_y[i]) } else { across[i].clone() })
+        }
+        let value = std.text.join(across, " ")
+        if down != across { value.push(" / ${std.text.join(down, " ")}") }
+        add_decl(mut decls, "border-radius", value)
+    } else if paint.radius != NONE {
+        let value = radius_value(paint.radius)
+        if paint.radius_y != NONE { value.push(" / ${radius_value(paint.radius_y)}") }
+        add_decl(mut decls, "border-radius", value)
+    }
+}
+
+pub fn shadows_css(shadows: [Shadow]) -> str {
+    let parts: Vec<str> = []
+    for shadow in shadows {
+        let inset = if shadow.inset { "inset " } else { "" }
+        parts.push("$inset${css_px(shadow.x)} ${css_px(shadow.y)} ${css_px(shadow.blur)} ${css_px(shadow.spread)} ${color_css(shadow.color)}")
+    }
+    std.text.join(parts, ", ")
+}
+
+pub fn radius_value(corners: [f64; 4]) -> str {
+    if corners[0] == corners[1] && corners[1] == corners[2] && corners[2] == corners[3] { return css_px(corners[0]) }
+    std.text.join([css_px(corner) for corner in corners], " ")
+}
+
+priv fn repeat_css(repeat: [bool; 2]) -> str {
+    if repeat[0] { if repeat[1] { "repeat" } else { "repeat-x" } } else if repeat[1] { "repeat-y" } else { "no-repeat" }
+}
+
+priv fn tile_size_css(size: [f64; 2], pct: [bool; 2]) -> str {
+    let parts: Vec<str> = [if pct[axis] { css_percent(size[axis] * 100.0) } else if size[axis] > 0.0 { css_px(size[axis]) } else { "auto" } for axis in 0..2]
+    std.text.join(parts, " ")
+}
+
+/// Adds one background layer's image, size, position and repeat; `tiled` is set once any layer
+/// needs more than its image.
+priv fn fill_layer_css(mut out: FillLayers, fill: Fill) {
+    match fill {
+        .Gradient(gradient) => {
+            out.images.push(gradient_css(gradient))
+            let tile = gradient.tile
+            out.sizes.push(if tile.sized { tile_size_css(tile.size, tile.size_pct) } else { "auto" })
+            let position = origin_css(tile.position)
+            if tile.offset != [0.0, 0.0] {
+                let fraction: [f64; 2] = [0.0, 0.0]
+                let offset = tile.offset
+                for axis in 0..2 {
+                    let at = tile.position[axis]
+                    if at.percent { fraction[axis] = at.value / 100.0 } else { offset[axis] = at.value }
+                }
+                position = background_position_css(fraction, offset)
+            }
+            out.positions.push(move position)
+            out.repeats.push(repeat_css(tile.repeat))
+            let start = Length { value: 0.0, percent: true }
+            if tile.sized || tile.repeat != [true, true] || tile.position != [start, start] { out.tiled = true }
+        },
+        .Image(image) => {
+            out.images.push("url(${quote_css(image.src)})")
+            let size: str = if image.sized { tile_size_css(image.size, image.size_pct) } else if image.fit == .Contain { "contain" } else if image.fit == .Fill { "100% 100%" } else { "cover" }
+            out.sizes.push(move size)
+            out.positions.push(background_position_css(image.position, image.offset))
+            out.repeats.push(repeat_css(image.repeat))
+            out.tiled = true
+        },
+        _ => {},
+    }
+}
+
+pub fn gradient_css(gradient: Gradient) -> str {
+    let prelude: str = ""
+    match gradient.kind {
+        .Linear => {
+            prelude = if gradient.corner == [1, -1] { "to top right" } else if gradient.corner == [1, 1] { "to bottom right" } else if gradient.corner == [-1, 1] { "to bottom left" } else if gradient.corner == [-1, -1] { "to top left" } else { "${css_format_number(gradient.angle)}deg" }
+        },
+        .Radial => {
+            let words: Vec<str> = []
+            if gradient.circle { words.push("circle") }
+            match gradient.extent {
+                .FarthestCorner => {},
+                .FarthestSide => words.push("farthest-side"),
+                .ClosestCorner => words.push("closest-corner"),
+                .ClosestSide => words.push("closest-side"),
+                .Sized => {
+                    words.push(length_css(gradient.radius[0]))
+                    if !gradient.circle { words.push(length_css(gradient.radius[1])) }
+                },
+            }
+            words.push("at ${origin_css(gradient.at)}")
+            prelude = std.text.join(words, " ")
+        },
+        .Conic => { prelude = "from ${css_format_number(gradient.angle)}deg at ${origin_css(gradient.at)}" },
+    }
+    match gradient.space {
+        .Srgb => {},
+        .LinearSrgb => prelude.push(" in srgb-linear"),
+        .Oklab => prelude.push(" in oklab"),
+        .Oklch => prelude.push(" in oklch"),
+    }
+
+    let parts: Vec<str> = [move prelude]
+    for stop in gradient.stops {
+        let part = color_css(stop.color)
+        if stop.pos is .Some(position) {
+            let at = if stop.px { css_px(position) } else if gradient.kind == .Conic { "${css_format_number(round2(position * 360.0))}deg" } else { css_percent(position * 100.0) }
+            if stop.hint { part = move at } else { part.push(" $at") }
+        }
+        parts.push(move part)
+    }
+    let name = match gradient.kind { .Linear => "linear-gradient", .Radial => "radial-gradient", .Conic => "conic-gradient" }
+    "${if gradient.repeating { "repeating-" } else { "" }}$name(${std.text.join(parts, ", ")})"
+}
+
+/// What effects set.
+priv fn effects_css(mut decls: Vec<Decl>, effects: Effects) {
+    if effects.filter.len() > 0 { add_decl(mut decls, "filter", filters_css(effects.filter)) }
+    if effects.backdrop.len() > 0 { add_decl(mut decls, "backdrop-filter", filters_css(effects.backdrop)) }
+    if effects.blend != .Normal { add_decl(mut decls, "mix-blend-mode", blend_name(effects.blend)) }
+    if effects.clip is .Some(clip) { add_decl(mut decls, "clip-path", clip_path_css(clip)) }
+    if effects.mask == .None { return }
+    let layers = FillLayers {}
+    fill_layer_css(mut layers, effects.mask)
+    if layers.images.len() == 0 { return }
+    add_decl(mut decls, "mask-image", layers.images[0])
+    if layers.tiled {
+        add_decl(mut decls, "mask-size", layers.sizes[0])
+        add_decl(mut decls, "mask-position", layers.positions[0])
+        add_decl(mut decls, "mask-repeat", layers.repeats[0])
+    }
+}
+
+priv fn text_style_css(mut decls: Vec<Decl>, style: TextStyle, parent_features: str) {
+    if style.color is .Some(color) { add_decl(mut decls, "color", color_css(color)) }
+    if style.font_family is .Some(family) { add_decl(mut decls, "font-family", quote_family(family)) }
+    if style.font_size is .Some(size) { add_decl(mut decls, "font-size", css_px(size)) }
+    if style.font_weight is .Some(weight) { add_decl(mut decls, "font-weight", "$weight") }
+    if style.italic is .Some(italic) { add_decl(mut decls, "font-style", italic_css(italic)) }
+    if style.line_height is .Some(line_height) { add_decl(mut decls, "line-height", span_line_height_css(line_height)) }
+    if style.letter_spacing is .Some(spacing) { add_decl(mut decls, "letter-spacing", css_px(spacing)) }
+    if style.word_spacing is .Some(spacing) { add_decl(mut decls, "word-spacing", css_px(spacing)) }
+    if style.text_indent is .Some(indent) { add_decl(mut decls, "text-indent", indent_css(indent)) }
+    if style.text_align_last is .Some(align) { add_decl(mut decls, "text-align-last", text_align_last_name(align)) }
+    if style.text_align is .Some(align) { add_decl(mut decls, "text-align", text_align_name(align)) }
+    if style.decoration is .Some(decoration) { decoration_decls(mut decls, decoration) }
+    if style.text_transform is .Some(transform) { add_decl(mut decls, "text-transform", transform_name(transform)) }
+    if style.wrap is .Some(wrap) { wrap_css(mut decls, wrap, TextWrap {}, true) }
+    if style.shadows is .Some(shadows) { add_decl(mut decls, "text-shadow", text_shadows_css(shadows)) }
+    if style.stroke is .Some(stroke) { add_decl(mut decls, "-webkit-text-stroke", text_stroke_css(stroke)) }
+    if style.weight_axis is .Some(weight) { add_decl(mut decls, "font-variation-settings", weight_axis_css(weight)) }
+    if style.font_features is .Some(features) { own_features_css(mut decls, features, parent_features, true) }
+}
+
+/// Features as what they change from the parent's, or in full when they're the element's own and
+/// change nothing.
+priv fn own_features_css(mut decls: Vec<Decl>, features: str, parent: str, own: bool) {
+    let written = features_css(features, parent)
+    if written.len() == 0 && own { written = features_css(features, "") }
+    decls.append_move(move written)
+}
+
+priv fn italic_css(italic: bool) -> str { if italic { "italic" } else { "normal" } }
+
+pub fn text_stroke_css(stroke: TextStroke) -> str { "${css_px(stroke.width)} ${if stroke.color is .Some(color) { color_css(color) } else { "currentcolor" }}" }
+
+pub fn weight_axis_css(weight: i64) -> str { if weight == 0 { "normal" } else { "'wght' $weight" } }
+
+pub fn indent_css(indent: TextIndent) -> str {
+    if indent.pct == 0.0 { return css_px(indent.px) }
+    if indent.px == 0.0 { return css_percent(indent.pct * 100.0) }
+    "calc(${css_px(indent.px)} + ${css_percent(indent.pct * 100.0)})"
+}
+
+/// The parts of `wrap` that differ from the parent's, or all of them when the element's own.
+priv fn wrap_css(mut decls: Vec<Decl>, wrap: TextWrap, parent: TextWrap, own: bool) {
+    if wrap.word_break != parent.word_break || own { add_decl(mut decls, "word-break", word_break_name(wrap.word_break)) }
+    if wrap.overflow_wrap != parent.overflow_wrap || own { add_decl(mut decls, "overflow-wrap", overflow_wrap_name(wrap.overflow_wrap)) }
+    if wrap.style != parent.style || own { add_decl(mut decls, "text-wrap-style", wrap_style_name(wrap.style)) }
+}
+
+/// What a text declares: what differs from what it inherits, and what it owns.
+priv fn typography_css(mut decls: Vec<Decl>, typography: Typography, own: TextProps, inherited: Inherited) {
+    let parent = inherited.typo
+    if typography.color != parent.color || has_prop(own, .Color) { add_decl(mut decls, "color", color_css(typography.color)) }
+    if typography.font_family != parent.font_family || has_prop(own, .FontFamily) { add_decl(mut decls, "font-family", quote_family(typography.font_family)) }
+    if typography.font_size != parent.font_size || has_prop(own, .FontSize) { add_decl(mut decls, "font-size", css_px(typography.font_size)) }
+    if typography.font_weight != parent.font_weight || has_prop(own, .FontWeight) { add_decl(mut decls, "font-weight", "${typography.font_weight}") }
+    if typography.italic != parent.italic || has_prop(own, .Italic) { add_decl(mut decls, "font-style", italic_css(typography.italic)) }
+    let line_height = line_height_multiple(inherited.line_height, typography.font_size)
+    if round4(typography.line_height) != round4(line_height) || has_prop(own, .LineHeight) {
+        add_decl(mut decls, "line-height", line_height_css(typography.line_height))
+    }
+    if typography.letter_spacing != parent.letter_spacing || has_prop(own, .LetterSpacing) { add_decl(mut decls, "letter-spacing", css_px(typography.letter_spacing)) }
+    if typography.word_spacing != parent.word_spacing || has_prop(own, .WordSpacing) { add_decl(mut decls, "word-spacing", css_px(typography.word_spacing)) }
+    if typography.text_indent != parent.text_indent || has_prop(own, .TextIndent) { add_decl(mut decls, "text-indent", indent_css(typography.text_indent)) }
+    if typography.text_align_last != parent.text_align_last || has_prop(own, .TextAlignLast) {
+        add_decl(mut decls, "text-align-last", text_align_last_name(typography.text_align_last))
+    }
+    if typography.text_align != parent.text_align || has_prop(own, .TextAlign) { add_decl(mut decls, "text-align", text_align_name(typography.text_align)) }
+    if typography.decoration != parent.decoration || has_prop(own, .Decoration) { decoration_decls(mut decls, typography.decoration) }
+    wrap_css(mut decls, typography.wrap, parent.wrap, has_prop(own, .Wrap))
+    if typography.shadows != parent.shadows || has_prop(own, .Shadows) { add_decl(mut decls, "text-shadow", text_shadows_css(typography.shadows)) }
+    if typography.stroke != parent.stroke || has_prop(own, .Stroke) { add_decl(mut decls, "-webkit-text-stroke", text_stroke_css(typography.stroke)) }
+    if typography.weight_axis != parent.weight_axis || has_prop(own, .WeightAxis) {
+        add_decl(mut decls, "font-variation-settings", weight_axis_css(typography.weight_axis))
+    }
+    own_features_css(mut decls, typography.font_features, parent.font_features, has_prop(own, .FontFeatures))
+}
+
+pub fn line_height_css(multiple: f64) -> str { if multiple == 0.0 { "normal" } else { css_format_float(round4(multiple)) } }
+
+priv fn span_line_height_css(line_height: LineHeight) -> str { if line_height.px { css_px(line_height.value) } else { line_height_css(line_height.value) } }
+
+/// The style that gives a run its format inside an element styled as `base`.
+pub fn span_decls(span: Span, base: Typography) -> Vec<Decl> {
+    let decls: Vec<Decl> = []
+    if span.font_family is .Some(family) { add_decl(mut decls, "font-family", quote_family(family)) }
+    if span.font_weight is .Some(weight) { add_decl(mut decls, "font-weight", "$weight") }
+    if span.italic is .Some(italic) { add_decl(mut decls, "font-style", italic_css(italic)) }
+    if span.color is .Some(color) { add_decl(mut decls, "color", color_css(color)) }
+    if span.decoration is .Some(decoration) { decoration_decls(mut decls, decoration) }
+    if span.font_features is .Some(features) { decls.append_move(features_css(features, base.font_features)) }
+    if span.font_size is .Some(size) { add_decl(mut decls, "font-size", css_px(size)) }
+    if span.line_height is .Some(line_height) { add_decl(mut decls, "line-height", span_line_height_css(line_height)) }
+    if span.letter_spacing is .Some(spacing) { add_decl(mut decls, "letter-spacing", css_px(spacing)) }
+    if span.word_spacing is .Some(spacing) { add_decl(mut decls, "word-spacing", css_px(spacing)) }
+    if span.shadows is .Some(shadows) { add_decl(mut decls, "text-shadow", text_shadows_css(shadows)) }
+    if span.stroke is .Some(stroke) { add_decl(mut decls, "-webkit-text-stroke", text_stroke_css(stroke)) }
+    if span.weight_axis is .Some(weight) { add_decl(mut decls, "font-variation-settings", weight_axis_css(weight)) }
+    if span.shift is .Some(shift) { add_decl(mut decls, "vertical-align", css_px(shift)) }
+    if span.align is .Some(align) { add_decl(mut decls, "vertical-align", inline_align_name(align)) }
+    decls
+}

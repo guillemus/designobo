@@ -1,0 +1,53 @@
+namespace text
+
+// The bundled fonts, as file ids: Funnel Display (the app's own font) for that family, Inter for
+// every other, each with the emoji font behind it.
+pub const FONT_UPRIGHT: u32 = 0
+pub const FONT_ITALIC: u32 = 1
+pub const FONT_EMOJI: u32 = 2
+pub const FONT_FUNNEL: u32 = 3
+
+/// The app's answer for a family that isn't bundled (Google Fonts, installed fonts).
+@derive(Copy, Eq, Show)
+pub enum FamilyFile {
+    Unknown
+    /// It is being fetched: its style stays loading until it arrives.
+    Loading
+    /// Its file's id, 4 or more, and whether an upright file stands for the italic.
+    File { id: u32, synth_italic: bool }
+}
+
+/// Whether families_resolve needs the app's answer for a family.
+pub fn family_has_source(family: str) -> bool {
+    !std.text.eq_fold(family, EMOJI_FAMILY) && !std.text.eq_fold(family, "Funnel Display")
+        && !std.text.eq_fold(family, "Inter") && !std.text.eq_fold(family, DEFAULT_FAMILY)
+}
+
+/// The words on_font_style takes for a request. `source` is the app's answer when
+/// family_has_source; `.None` when the app has no fonts but the bundled ones. No answer while the
+/// family is loading.
+pub fn families_resolve(request: FontRequest, source: Option<FamilyFile>) -> Option<Vec<u32>> {
+    let upright_or_italic = if request.italic { FONT_ITALIC } else { FONT_UPRIGHT }
+
+    if std.text.eq_fold(request.family, EMOJI_FAMILY) { return .Some([0, 0, 1, FONT_EMOJI, 0]) }
+
+    if std.text.eq_fold(request.family, "Funnel Display") {
+        let italic: u32 = if request.italic { 1 } else { 0 }
+        return .Some([italic, weight_word(request.weight, 300, 800), 3, FONT_FUNNEL, 0, FONT_UPRIGHT, 0, FONT_EMOJI, 0])
+    }
+
+    if source is .Some(answer) && family_has_source(request.family) {
+        return match answer {
+            .Loading => .None,
+            .Unknown => .Some([]),
+            .File { id, synth_italic } => {
+                let italic: u32 = if synth_italic { 1 } else { 0 }
+                .Some([italic, weight_word(request.weight, 1, 1000), 3, id, 0, upright_or_italic, 0, FONT_EMOJI, 0])
+            }
+        }
+    }
+
+    .Some([0, weight_word(request.weight, 100, 900), 2, upright_or_italic, 0, FONT_EMOJI, 0])
+}
+
+priv fn weight_word(weight: i32, lo: i32, hi: i32) -> u32 { std.f32.to_bits(std.num.clamp(weight, lo, hi).to_f32()) }

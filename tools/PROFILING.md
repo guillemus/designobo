@@ -3,19 +3,19 @@
 To see whether a change made some kind of design slower to draw, run `mise bench`
 ([tests/bench](../tests/bench/README.md)), or `mise bench:canvas` for panning, zooming and editing. This page is about finding out why.
 
-The quick way, about 10 s once built (a build after a change in `src` adds about 17 s):
+The quick way, about 10 s once built (a build after a change in the app's packages adds about 17 s):
 
 ```sh
 tools/profile.nu run idle "open:Port: Logs workspace" "page:medium frames stress test" fit idle x4 \
   wheel:900,500|2|3 x60 idle x2 cmdwheel:860,560|3 x25 idle x2
 ```
 
-`PROFILE_HIDDEN=1` keeps the window hidden; the app draws offscreen, and `DESIGNOBO_HZ` sets the rate.
+`PROFILE_HIDDEN=1` keeps the window hidden; the app draws offscreen.
 
 Then read `report.md`. Pass each step as its own argument: `STEP xN` repeats a step N times in
 all, and a single argument holding several steps (`$steps` in zsh does not split) is refused.
 
-`tools/profile.nu` (or `mise profile ...`) profiles the app. Results land in
+`tools/profile.nu` (or `mise run profile ...`) profiles the app. `blood profile` profiles Blood itself. Results land in
 `~/Library/Caches/designobo/profile/<kind>-<time>/` (`PROFILE_ROOT` to change it), linked from
 `build/profile`. They live outside `~/Documents` because a binary that xctrace launches is its own
 responsible process for macOS privacy: touching `~/Documents` would ask for folder access on every
@@ -36,8 +36,8 @@ and nodes drawn, the footprint before and after, the main thread's CPU by functi
 screenshot in `shots/`. Its first lines say which checkout, commit and build it profiled. The app
 saves shots as uncompressed `.tif` (`shot:path.tif`, a few ms) and they become PNGs while the CPU
 samples export. The app writes `trace.tsv` (a line per step and per frame, wall-clock ms)
-when `DESIGNOBO_TRACE` is set in a build with `-define:DESIGNOBO_TRACE=true` (`mise build:trace`;
-`profile.nu` builds its own), and the report lines it up with the CPU samples.
+when launched with `--trace FILE` in a dev build (`desktop.dev.main`; `profile.nu` builds its
+own), and the report lines it up with the CPU samples.
 
 ```sh
 tools/profile.nu run idle "open:Port: Logs workspace" page:Workspace fit idle wheel:900,500|2|3 ...
@@ -52,20 +52,20 @@ tools/profile.nu lines build/profile/cpu-... 5000                   # hottest so
 - `mem.txt` starts with the `memory` step's table, which any script can also run: GPU memory by
   what we allocated (buffers, render target, atlases, images) next to Metal's own total for the
   process, frame data by array next to what the frame arenas hold, and the renderer's big buffers.
-- `cpu` and `mem` run the `DESIGNOBO_DO`/`ctl` steps from `src/script.odin` on a copy of
+- `cpu` and `mem` run the `--do`/`ctl` steps from `drive/script.blood` on a copy of
   `tmp/dev.db` (`PROFILE_DB` to change it) in a 1728x1080 window, then quit. `live` and
   `live-mem` open `tmp/dev.db` itself and close a dev app already open.
 - `cpu`: xctrace Time Profiler. `cpu.txt` has CPU per thread, self and inclusive time per function
   and a timeline in 500 ms buckets (find where loading ends there). `cpu.trace` opens in Instruments.
 - `mem`: runs with `MallocStackLogging=1`, then `malloc_history` lists every memory map with its
-  stack. Odin arenas grow by mapping blocks, so `mem.txt` ranks the lines that grew an arena: a
+  stack. Blood's arenas grow by mapping blocks, so `mem.txt` ranks the lines that grew an arena: a
   proxy for who allocates, not exact bytes. `footprint.txt` is the footprint by region.
-- `build`: Odin's optimized build omits frame pointers, so stacks would stop at the first Odin
-  function. The binary is built from Odin's `-o:speed` LLVM IR, split with `llvm-split` and
-  compiled by parallel `llc -frame-pointer=non-leaf` (Homebrew `llvm@21`). Builds live in
-  `bin/<opt>-<hash of src>/` and are shared by every checkout with the same sources (the newest 8
-  are kept, `PROFILE_KEEP_BUILDS`). Each run keeps a clone of its binary and dSYM in `bin/`, which
-  `lines` reads.
+- `build`: Blood's optimized build omits frame pointers, so stacks would stop at the first Blood
+  function. `tools/profile.nu` builds its own copy with `blood build desktop.dev.main --symbols`, which keeps
+  function names for profilers. Builds live in `bin/<opt>-<hash of sources>/` and are shared by
+  every checkout with the same sources (the newest 8 are kept, `PROFILE_KEEP_BUILDS`). Each run
+  keeps a clone of its binary and dSYM in `bin/`, which `lines` reads. For profiling inside
+  Blood itself, `blood profile` records Blood-native profile data.
 
 ## The smoothness gate
 
@@ -80,7 +80,7 @@ tools/profile.nu smooth --pages big --scenarios pan,zoom --repeat 2
 tools/profile.nu smooth --full --out DIR                   # every page, 3 repeats, quality
 tools/profile.nu smooth --write-reference DIR              # settled screenshots to compare against
 tools/profile.nu smooth --pages small --reference DIR      # also compare screenshots with DIR
-tools/profile.nu smooth --hz 60                            # as on a 60 Hz display (DESIGNOBO_HZ)
+tools/profile.nu smooth --hz 60                            # as on a 60 Hz display (--hz)
 ```
 
 - Scenarios: `open` (always runs), `idle`, `pan`, `zoom`, `revisit`, `session`, each on the small,
@@ -104,14 +104,14 @@ tools/profile.nu smooth --hz 60                            # as on a 60 Hz displ
   reference's 4 neighbours. A shot fails over 0.5% differing pixels. Diff images are saved next to
   the shots.
 
-`DESIGNOBO_TRACE` lines, tab separated, times in wall-clock ms:
+`--trace` file lines, tab separated, times in wall-clock ms:
 
 - `tick`: one per drawn loop iteration: `t work_ms wait_ms total_ms step_ms frame_ms load_ms
   trace_ms visible sharp soft flat_never flat_regressed dots pictured screens more_frames quiet
   zooming moving scene_builds instances footprint sched_spent sched_busy layer_moves`. `work_ms` is
   the iteration without vsync, GPU fence waits and the trace's own time. `quiet` says the loop would
   have slept without a script. `layer_moves` counts scene draws that moved the last frame's pixels
-  and drew only the strips that came into view (`src/render/layer.odin`).
+  and drew only the strips that came into view (`render/layer.blood`).
 - `gpu`: one per tick: `t gpu_ms`, the GPU time of the frames that finished since the last tick, so a
   tick's own cost shows a tick or two later (Metal only). The GPU clocks down between spaced-out
   frames and the same work then takes 2 to 3 times as long: compare runs of the same steps, and use
@@ -147,12 +147,12 @@ It zooms in fast from 2% on the big stress page and prints, per case, how long s
 A run whose frames weren't paced by the display (the window was covered) is INVALID.
 
 `record-real:path.mp4` in any script records every frame on the real clock; `path.log` gets each
-frame's wall-clock time, which lines up with `DESIGNOBO_TRACE`.
+frame's wall-clock time, which lines up with the `--trace` file.
 
 ## Recording what happens by hand
 
-In `mise dev`, `mise dev:fast` and an app installed with `mise dev:install` (builds with
-`-define:DESIGNOBO_DEV=true`), ⌃⌘R starts a perf trace and a red "Recording perf" pill shows top
+In `mise dev`, `mise dev:fast` and an app installed with `mise dev:install` (builds of
+`desktop.dev.main`), ⌃⌘R starts a perf trace and a red "Recording perf" pill shows top
 right; ⌃⌘R again saves it into `/tmp/designobo/perf-traces/<date>_<time>/` (`latest` links to the
 newest). Start with its
 `report.md`. Its summary counts the frames that came late while you were doing something, each with
@@ -170,11 +170,11 @@ CPU per thread, memory, the inputs, and the functions `sample` caught on top of 
   `memory.txt` (the `memory` table at the start and the end).
 - `trace.json`: the zones per thread with counters and inputs, for https://ui.perfetto.dev.
 - `sample.txt`: `/usr/bin/sample` of the whole process every 1 ms. The optimized build stops its
-  stacks at the first Odin function; the dev build has whole stacks.
+  stacks at the first Blood function; the dev build has whole stacks.
 
-Zones are `prof.zone("name")` (`src/prof`) at the top of a scope; add one wherever a frame needs
+Zones are `prof.zone("name")` (`prof/`) at the top of a scope; add one wherever a frame needs
 splitting. Off, a zone costs a thread-local store. The process measurements (footprint, Metal,
-IOKit GPU stats, mach threads, `sample`) live in `src/prof/process.odin`. While recording the main
+IOKit GPU stats, mach threads, `sample`) live in `prof/process.blood`. While recording the main
 thread spends about 0.3 ms per captured frame on the video (shown as `video capture` and
 `video copy`); encoding and sampling run on their own threads and in ffmpeg and `sample`.
 

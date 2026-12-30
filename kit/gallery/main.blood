@@ -1,0 +1,310 @@
+namespace gallery
+
+pub enum Msg {
+    None
+    Kit(kit.Event)
+    Name(str)
+    Close
+}
+
+impl kit.Host for Msg { fn from_kit(move e: kit.Event) -> Msg { .Kit(e) } }
+
+pub struct App {
+    scene: str
+    kit: kit.State = kit.State {}
+    name: str = "Rectangle"
+    picture: ui.ImageId = ui.ImageId.none()
+}
+
+const W: f32 = 900.0
+const H: f32 = 700.0
+
+/// build/gallery SCENE OUT, from the repo's root: writes OUT.png and OUT.tsv.
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, ui.WindowHost, kit.KitFonts } {
+        let args = std.os.args()
+        let sh = ui.Window.open(W, H, "gallery", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless)
+        if !sh.is_open() { return 2 }
+        defer sh.close()
+        let font = std.sys.Fs.read("assets/fonts/FunnelDisplay-Variable.ttf")?
+        if !kit.fonts(mut sh, font.view_of()) { std.sys.Stdio.eprintln("no fonts") }
+        let app = App { scene: args[0].clone() }
+        let w = ui.Scene.new<Msg>(W, H)
+        let steps = script(app.scene)
+        let turn: u64 = 0
+        if app.scene == "choice" { app.kit.say("Copied to the clipboard") }
+        if app.scene == "host" {
+            let pixels: Vec<u8> = []
+            for i in 0u64..4096 {
+                pixels.push((i % 64 * 4).to_u8())
+                pixels.push((i / 64 * 4).to_u8())
+                pixels.push(160)
+                pixels.push(255)
+            }
+            app.picture = sh.upload_image(pixels.view_of(), 64, 64)
+        }
+        let quiet: u64 = 0
+        while quiet < 3 {
+            let kind = w.step_host_with(app, mut sh, draw)
+            sh.encode(w, kind)
+            let _ = sh.present_offscreen(mut w, kind, false)
+            let next = app.kit.after_step(mut w)
+            if next.len() == 0 && !w.wants_frame_now() {
+                if turn < steps.len() {
+                    next.push(steps[turn].clone())
+                    turn = turn + 1
+                } else { quiet = quiet + 1 }
+            }
+            for ev in next { feed(mut w, mut app, ev) }
+        }
+        let _ = sh.screenshot("${args[1]}.png")
+        std.sys.write_text("${args[1]}.tsv", boxes(w))?
+    }
+    0
+}
+
+fn feed(mut w: ui.Scene<Msg>, mut app: App, ev: ui.Input) {
+    if app.kit.before_input(mut w, ev) { return }
+    w.input_with(mut app, ev, draw, on)
+}
+
+fn on(mut app: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Kit(e) => app.kit.on(move e)
+        .Name(name) => app.name = name
+        _ => {}
+    }
+    cmds
+}
+
+/// The inputs that bring a scene to the state it shows.
+fn script(scene: str) -> Vec<ui.Input> {
+    match scene {
+        "menu" => [.Move { x: 60.0, y: 36.0 }, .Down { x: 60.0, y: 36.0 }, .Tick { now_ns: 400_000_000 }, .Up { x: 60.0, y: 36.0 }, .Key { key: .Down }, .Key { key: .Down }]
+        "submenu" => [.Down { x: 60.0, y: 36.0 }, .Tick { now_ns: 400_000_000 }, .Up { x: 60.0, y: 36.0 }, .Key { key: .End }, .Key { key: .Right }]
+        "popover" => [.Down { x: 200.0, y: 36.0 }, .Up { x: 200.0, y: 36.0 }]
+        "tip" => [.Move { x: 300.0, y: 36.0 }, .Tick { now_ns: 900_000_000 }]
+        "focus" => [.Key { key: .Tab }, .Key { key: .Tab }]
+        "field" => [.Down { x: 60.0, y: 36.0 }, .Up { x: 60.0, y: 36.0 }]
+        "input" => [.Down { x: 60.0, y: 228.0 }, .Up { x: 60.0, y: 228.0 }]
+        "area" => [.Down { x: 60.0, y: 36.0 }, .Up { x: 60.0, y: 36.0 }, .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }]
+        "check" => [.Key { key: .Tab }, .Key { key: .Tab }, .Key { key: .Tab }, .Key { key: .Tab }]
+        "switch" => [.Key { key: .Tab }, .Key { key: .Tab }, .Key { key: .Tab }, .Key { key: .Tab }, .Key { key: .Tab }, .Key { key: .Tab }, .Key { key: .Tab }]
+        "ring" => [.Key { key: .Tab }, .Key { key: .Tab }]
+        "slide" => [.Down { x: 240.0, y: 80.0 }, .Up { x: 240.0, y: 80.0 }, .Key { key: .Tab }, .Key { key: .Tab }, .Key { key: .Tab }]
+        "list" => [.Tick { now_ns: 1_000_000_000 }, .Wheel { x: 50.0, y: 60.0, dy: 200.0, dx: 0.0 }]
+        "drag" => [.Down { x: 300.0, y: 40.0 }, .Move { x: 310.0, y: 100.0 }]
+        "grid" => [.Down { x: 550.0, y: 40.0 }, .Move { x: 700.0, y: 60.0 }]
+        _ => []
+    }
+}
+
+fn page_row(mut v: ui.View<Msg>, i: u64, on: bool) {
+    let style = v.style(ui.Style { radius: 6.0, bg: if on { .Some(kit.ink(theme.SELECTED)) } else { .None }, hover_bg: .Some(kit.ink(theme.SURFACE_RAISED)) })
+    v.row("page", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 4.0, pad: ui.Insets { left: 8.0, right: 2.0 }, align: .Center, style }) { mut v =>
+        kit.label(mut v, "Page $i", kit.Text { variant: .Compact, width: .Fill })
+    }
+}
+
+fn lists(app: App, mut v: ui.View<Msg>) {
+    v.row("lists", ui.Box { h: .Hug, gap: 20.0 }) { mut v =>
+        kit.scroll(mut v, app.kit, "rows", ui.Box { w: .Fixed { pt: 220.0 }, h: .Fixed { pt: 400.0 }, style: v.style(kit.surface(.Well)) }) { mut v =>
+            kit.rows(mut v, app.kit, "rows", kit.Rows { count: 100, height: 32.0 }) { mut v, i => page_row(mut v, i, i == 8) }
+        }
+        v.col("pages", ui.Box { w: .Fixed { pt: 220.0 }, h: .Hug }) { mut v =>
+            kit.reorder(mut v, app.kit, "pages", kit.Order { gap: 2.0 }, 6, { _, _ => Msg.None }) { mut v, i => page_row(mut v, i, i == 1) }
+        }
+        v.col("cards", ui.Box { w: .Fixed { pt: 340.0 }, h: .Hug }) { mut v =>
+            kit.reorder(mut v, app.kit, "cards", kit.Order { cols: 3, gap: 20.0, free: true, cancel_outside: true, slot: true }, 5, { _, _ => Msg.None }) { mut v, i =>
+                v.row("card", ui.Box { w: .Fill, h: .Fixed { pt: 80.0 }, style: v.style(kit.surface(.Well)) }) { mut v => kit.label(mut v, "Card $i", kit.Text {}) }
+            }
+        }
+    }
+}
+
+const NOTES: str = "One primary button per screen.\nKeep the corners at six points, also inside of cards and in menus.\n\nNo shadows."
+
+fn areas(app: App, mut v: ui.View<Msg>) {
+    let f = kit.Field { style: .Filled, pad: 10.0, rows: 3, max_rows: 12, width: .Fixed { pt: 240.0 }, text: kit.Text { variant: .Compact } }
+    v.row("areas", ui.Box { h: .Hug, gap: 20.0 }) { mut v =>
+        kit.text_area(mut v, app.kit, "notes", NOTES, f.clone()) { move _ => Msg.None }
+        kit.text_area(mut v, app.kit, "empty", "", kit.Field { placeholder: "One guideline per line.", ..f.clone() }) { move _ => Msg.None }
+        kit.text_area(mut v, app.kit, "long", "One\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight", kit.Field { rows: 5, max_rows: 5, ..f.clone() }) { move _ => Msg.None }
+    }
+}
+
+fn choices(app: App, mut v: ui.View<Msg>) {
+    v.row("seg", ui.Box { w: .Fixed { pt: 240.0 }, h: .Hug }) { mut v => kit.segmented(mut v, "mode", ["Light", "Dark"], 0) { _ => Msg.None } }
+    v.row("slide", ui.Box { w: .Fixed { pt: 240.0 }, h: .Hug }) { mut v => kit.slider(mut v, app.kit, "slide", 30.0, kit.Slider {}) { _ => Msg.None } }
+    v.row("scrub", ui.Box { w: .Fixed { pt: 240.0 }, h: .Hug }) { mut v => kit.slider(mut v, app.kit, "slide", 0.7, kit.Slider { max: 1.0, step: 0.01, track: 4.0, thumb: 12.0 }) { _ => Msg.None } }
+    v.row("checks", ui.Box { h: .Hug, gap: 20.0 }) { mut v =>
+        kit.checkbox(mut v, "off", "Off", false, kit.Checkbox {}, Msg.None)
+        kit.checkbox(mut v, "on", "On", true, kit.Checkbox {}, Msg.None)
+        kit.checkbox(mut v, "offd", "Disabled", false, kit.Checkbox { disabled: true }, Msg.None)
+        kit.checkbox(mut v, "ond", "Disabled on", true, kit.Checkbox { disabled: true }, Msg.None)
+        kit.checkbox(mut v, "mixed", "Mixed", false, kit.Checkbox { mixed: true }, Msg.None)
+    }
+    v.row("switches", ui.Box { h: .Hug, gap: 20.0 }) { mut v =>
+        kit.toggle(mut v, "off", false, kit.Toggle {}, Msg.None)
+        kit.toggle(mut v, "on", true, kit.Toggle {}, Msg.None)
+        kit.spinner(mut v, app.kit, 14.0, theme.ACCENT)
+        kit.spinner(mut v, app.kit, 16.0, theme.MUTED)
+    }
+    v.col("options", ui.Box { w: .Fixed { pt: 240.0 }, h: .Hug }) { mut v =>
+        kit.option(mut v, "a", "Plain", kit.Choice {}, Msg.None)
+        kit.option(mut v, "b", "Selected", kit.Choice { on: true, hint: "Now" }, Msg.None)
+        kit.option(mut v, "c", "With an icon", kit.Choice { icon: .Search }, Msg.None)
+    }
+}
+
+fn draw(app: App, mut v: ui.View<Msg>) {
+    let back = v.style(ui.Style { bg: .Some(kit.ink(theme.CANVAS)), pad: ui.Insets.all(20.0) })
+    kit.root(mut v, app.kit) { mut v =>
+        v.col("root", ui.Box { style: back, w: .Fill, h: .Fill, gap: 16.0 }) { mut v =>
+            match app.scene {
+                "text" => texts(mut v)
+                "icons" => icons(mut v)
+                "choice" | "ring" | "check" | "switch" | "slide" => choices(app, mut v)
+                "list" | "drag" | "grid" => lists(app, mut v)
+                "host" => hosts(app, mut v)
+                "area" | "areas" => areas(app, mut v)
+                "field" | "input" => fields(app, mut v)
+                "menu" | "submenu" | "popover" | "tip" | "focus" | "dialog" => menus(app, mut v)
+                _ => buttons(mut v)
+            }
+        }
+        kit.drag_preview(mut v, app.kit, "pages", kit.Preview { style: ui.Style { bg: .Some(kit.ink(theme.SURFACE_RAISED)), radius: 6.0 } }) { mut v, i => page_row(mut v, i, false) }
+        kit.drag_preview(mut v, app.kit, "cards", kit.Preview { style: ui.Style { bg: .Some(kit.ink(theme.SURFACE_RAISED)), radius: 8.0 } }) { mut v, i => kit.label(mut v, "Card $i", kit.Text {}) }
+        kit.menu(mut v, app.kit, "more", kit.MenuBox {}) { mut m =>
+            m.label("Layer")
+            m.item("Rename", kit.Item { icon: .Pencil, shortcut: "⌘R" }, Msg.None)
+            m.item("Duplicate", kit.Item { icon: .Copy, shortcut: "⌘D", disabled: true }, Msg.None)
+            m.separator()
+            m.item("Snap", kit.Item { checked: .Some(true) }, Msg.None)
+            m.item("Guides", kit.Item { checked: .Some(false) }, Msg.None)
+            m.separator()
+            m.item("Delete", kit.Item { icon: .Trash, danger: true }, Msg.None)
+            m.sub("Export", kit.Item { icon: .Download }) { mut m =>
+                m.item("PNG", kit.Item {}, Msg.None)
+                m.item("SVG", kit.Item {}, Msg.None)
+            }
+        }
+        kit.popover(mut v, app.kit, "pop", kit.Popover { width: .Fixed { pt: 260.0 } }) { mut v =>
+            kit.label(mut v, "Share", kit.Text { weight: .Semibold })
+            kit.button(mut v, "copy", "Copy link", kit.Button { kind: .Primary, width: .Fill }, Msg.None)
+        }
+        if app.scene == "dialog" {
+            kit.dialog(mut v, "del", kit.Dialog { title: "Delete project?", text: "This removes the project, its pages and every file in it. You can't undo it afterwards." }, Msg.Close) { mut v =>
+                v.row("feet", ui.Box { h: .Hug, gap: 8.0, justify: .End, pad: ui.Insets { top: 24.0 } }) { mut v =>
+                    kit.button(mut v, "no", "Cancel", kit.Button {}, Msg.Close)
+                    kit.button(mut v, "yes", "Delete", kit.Button { kind: .Danger }, Msg.Close)
+                }
+            }
+        }
+    }
+}
+
+fn hosts(app: App, mut v: ui.View<Msg>) {
+    v.row("hosts", ui.Box { w: .Fixed { pt: 500.0 }, h: .Hug, gap: 20.0 }) { mut v =>
+        kit.host(mut v, "wide", ui.Box { w: .Fill, h: .Fixed { pt: 64.0 } }, app.picture)
+        kit.host(mut v, "framed", ui.Box { w: .Fixed { pt: 64.0 }, h: .Fixed { pt: 64.0 }, style: v.style(ui.Style { radius: 12.0, clip_children: true }) }, app.picture)
+        kit.host(mut v, "none", ui.Box { w: .Fixed { pt: 64.0 }, h: .Fixed { pt: 64.0 }, style: v.style(kit.surface(.Well)) }, ui.ImageId.none())
+    }
+}
+
+fn menus(app: App, mut v: ui.View<Msg>) {
+    v.row("bar", ui.Box { h: .Hug, gap: 12.0 }) { mut v =>
+        kit.menu_button(mut v, "more", "More", kit.Button { chevron: true, width: .Fixed { pt: 120.0 } }, "more")
+        kit.menu_button(mut v, "pop", "Share", kit.Button { width: .Fixed { pt: 120.0 } }, "pop")
+        kit.icon_button(mut v, "tip", .Copy, kit.IconButton { tip: "Copy  ⌘C" }, Msg.None)
+        kit.icon_button(mut v, "tip2", .Copy, kit.IconButton { tip: "Copy  ⌘C" }, Msg.None)
+    }
+}
+
+fn fields(app: App, mut v: ui.View<Msg>) {
+    let styles: Vec<kit.FieldStyle> = [.Ghost, .Boxed, .Bare, .Filled, .Input]
+    for i in 0..5 {
+        v.row_ix(i, ui.Box { h: .Hug, gap: 12.0 }) { mut v =>
+            let width: ui.Sizing = .Fixed { pt: 160.0 }
+            kit.field(mut v, app.kit, "a", app.name, kit.Field { style: styles[i], width }) { move t => Msg.Name(t) }
+            kit.field(mut v, app.kit, "b", "", kit.Field { style: styles[i], width, placeholder: "Search", prefix_icon: .Search }) { move t => Msg.Name(t) }
+            kit.field(mut v, app.kit, "c", "240", kit.Field { style: styles[i], width, prefix: "W" }) { move t => Msg.Name(t) }
+            kit.field(mut v, app.kit, "d", "100%", kit.Field { style: styles[i], width, align_right: true, text: kit.Text { variant: .Label, tone: .Secondary } }) { move t => Msg.Name(t) }
+        }
+    }
+}
+
+fn texts(mut v: ui.View<Msg>) {
+    let variants: Vec<look.Variant> = [.Meta, .Label, .Compact, .Body, .Emphasis, .Title, .Heading, .Display]
+    let weights: Vec<look.Weight> = [.Regular, .Medium, .Semibold, .Heading, .Bold]
+    for variant in variants {
+        v.hstack(24.0) { mut v =>
+            for weight in weights { kit.label(mut v, "Hamburg 123", kit.Text { variant, weight }) }
+        }
+    }
+    v.row("cut", ui.Box { w: .Fixed { pt: 200.0 }, h: .Hug, gap: 8.0 }) { mut v =>
+        kit.label(mut v, "A name too long for its row", kit.Text { width: .Fill })
+        kit.icon(mut v, .Check, 16.0, theme.INK)
+    }
+    kit.text(mut v, "The quick brown fox jumps over the lazy dog, then has a rest in the shade of a well-known tree.", 220.0, kit.Text { tone: .Secondary, variant: .Label })
+    v.row("keys", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
+        kit.kbd(mut v, "⇧⌘F")
+        kit.kbd(mut v, "⌘K")
+        kit.kbd(mut v, "Esc")
+    }
+}
+
+fn icons(mut v: ui.View<Msg>) {
+    let all = look.ICONS
+    for line in 0..7 {
+        v.hstack(24.0) { mut v =>
+            for i in 0..9 {
+                let at = line * 9 + i
+                if at < all.len() { kit.icon(mut v, all[at], if line < 4 { 48.0 } else { 16.0 }, theme.INK) }
+            }
+        }
+    }
+}
+
+fn buttons(mut v: ui.View<Msg>) {
+    let kinds: Vec<kit.ButtonKind> = [.Secondary, .Primary, .Inverse, .Danger, .Ghost]
+    let names = ["secondary", "primary", "inverse", "danger", "ghost"]
+    v.row("kinds", ui.Box { h: .Hug, gap: 12.0 }) { mut v =>
+        for i in 0..5 { kit.button(mut v, names[i], names[i], kit.Button { kind: kinds[i] }, Msg.None) }
+    }
+    v.row("icons", ui.Box { h: .Hug, gap: 12.0 }) { mut v =>
+        for i in 0..5 { kit.button(mut v, names[i], names[i], kit.Button { kind: kinds[i], icon: .Check, chevron: true }, Msg.None) }
+    }
+    v.row("sizes", ui.Box { h: .Hug, gap: 12.0 }) { mut v =>
+        kit.button(mut v, "small", "Small", kit.Button { height: 28.0, pad: 10.0 }, Msg.None)
+        kit.button(mut v, "wide", "Wide", kit.Button { width: .Fixed { pt: 200.0 }, kind: .Primary }, Msg.None)
+    }
+    v.row("ib", ui.Box { h: .Hug, gap: 12.0 }) { mut v =>
+        kit.icon_button(mut v, "a", .Copy, kit.IconButton { tip: "Copy  ⌘C" }, Msg.None)
+        kit.icon_button(mut v, "b", .Copy, kit.IconButton { on: true }, Msg.None)
+        kit.icon_button(mut v, "c", .Trash, kit.IconButton { on: true, raised: true }, Msg.None)
+        kit.icon_button(mut v, "d", .Trash, kit.IconButton { size: 24.0 }, Msg.None)
+    }
+    let kinds2: Vec<look.Surface> = [.Card, .Popover, .Dialog, .Well, .Panel, .Toast, .Tip, .Input]
+    v.row("surfaces", ui.Box { h: .Hug, gap: 24.0, pad: ui.Insets.xy(0.0, 20.0) }) { mut v =>
+        for i in 0..8 {
+            let style = v.style(kit.surface(kinds2[i]))
+            v.row_ix(i, ui.Box { w: .Fixed { pt: 80.0 }, h: .Fixed { pt: 80.0 }, style }) { mut _ => }
+        }
+    }
+}
+
+/// Every box that's drawn, text and icon, in the order declared.
+fn boxes(w: ui.Scene<Msg>) -> str {
+    let out = std.text.Builder.new()
+    let d = w.slab.v.decl
+    for i in 0..d.id.len() {
+        let .Some(r) = w.rect_of(d.id[i]) else { continue }
+        let s = d.styles[d.style[i].to_u64()]
+        let what = if d.text_len[i] > 0 { "text" }
+            else if s.bg is .Some(_) || s.border_w > 0.0 { "box" }
+            else { continue }
+        out.push_str("$what\t${r.x}\t${r.y}\t${r.w}\t${r.h}\t${s.radius}\n")
+    }
+    out.finish()
+}

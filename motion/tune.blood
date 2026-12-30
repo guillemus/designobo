@@ -1,0 +1,73 @@
+namespace anim
+
+/// A number of the animation that can be changed while looking at it.
+@derive(Eq)
+pub struct Knob {
+    pub name: str
+    pub default: f32
+}
+
+/// The numbers changed, and every one the animation asked for so far.
+pub struct Tunes {
+    pub values: Map<str, f32> = Map.new()
+    /// Places in order.
+    pub seen: Map<str, u64> = Map.new()
+    pub order: Vec<Knob> = []
+}
+
+pub fn tune(mut m: Motion, name: str, default: f32) -> f32 {
+    if m.tunes.seen.get_view_str(name) is .None {
+        m.tunes.seen.insert(name.clone(), m.tunes.order.len())
+        m.tunes.order.push(Knob { name: name.clone(), default })
+    }
+    m.tunes.values.lookup(name) ?? default
+}
+
+pub fn tune_set(mut tunes: Tunes, name: str, value: f32) { tunes.values.insert(name.clone(), value) }
+
+/// Takes the numbers set from lines of `name = value`, with # comments.
+pub fn tune_parse(mut tunes: Tunes, source: str) {
+    tunes.values.clear()
+    for line in source.split("\n") {
+        let end = line.find("#") ?? line.len()
+        let setting = std.text.trim(line[0..end])
+        let name_end = name_length(setting)
+        if name_end == 0 || name_end == setting.len() { continue }
+
+        let value_at = name_end
+        while value_at < setting.len() && is_gap(setting.byte(value_at)) { value_at += 1 }
+        let value = try { std.num.parse_f32(setting[value_at..setting.len()])? } catch { std.Malformed { .. } => continue }
+        tune_set(mut tunes, setting[0..name_end].clone(), value)
+    }
+}
+
+priv fn name_length(setting: str) -> u64 {
+    for at in 0..setting.len() { if is_gap(setting.byte(at)) { return at } }
+    setting.len()
+}
+
+/// An equals sign, a space or a tab.
+@inline
+priv fn is_gap(byte: u8) -> bool { byte == '=' || byte == ' ' || byte == '\t' }
+
+/// The numbers asked for that aren't set, as tune_parse reads them.
+pub fn tune_missing(tunes: Tunes) -> str {
+    let out = std.text.Builder.new()
+    for knob in tunes.order {
+        if tunes.values.contains(knob.name) { continue }
+
+        out.push_str(knob.name)
+        for _ in std.text.char_count(knob.name)..20 { out.push_str(" ") }
+        out.push_str(" = ${number(knob.default)}\n")
+    }
+    move out.finish()
+}
+
+/// A number with up to three decimals.
+pub fn number(x: f32) -> str {
+    let digits = std.text.fmt_f32_fixed_ties_even(x, 3)
+    let end = digits.len()
+    while end > 0 && digits.byte(end - 1) == '0' { end -= 1 }
+    if end > 0 && digits.byte(end - 1) == '.' { end -= 1 }
+    if end == 0 || digits[0..end] == "-0" { "0" } else { digits[0..end].clone() }
+}

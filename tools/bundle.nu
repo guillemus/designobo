@@ -17,6 +17,10 @@ def main [binary = "build/designobo", --release] {
   let version = if $stamp.version in [dev nightly] { "0.0.0" } else { $stamp.version }
   ^plutil -replace CFBundleShortVersionString -string $version $"($contents)/Info.plist"
   ^plutil -replace CFBundleVersion -string $"($stamp.build)" $"($contents)/Info.plist"
+  ^plutil -replace DesignoboVersion -string $stamp.version $"($contents)/Info.plist"
+  ^plutil -replace DesignoboCommit -string $stamp.commit $"($contents)/Info.plist"
+  ^plutil -replace DesignoboChannel -string $stamp.channel $"($contents)/Info.plist"
+  ^plutil -replace DesignoboReleased -string (if $stamp.released { "1" } else { "0" }) $"($contents)/Info.plist"
   cp assets/icon.icns $"($contents)/Resources/Designobo.icns"
   cp -r licenses $"($contents)/Resources/licenses"
   cp $binary $"($contents)/MacOS/designobo"

@@ -1,0 +1,45 @@
+namespace design
+
+// Changing what only one kind of node has, in place.
+
+/// Changes a text's own part; false when the node isn't a text.
+pub fn edit_text_node(mut node: Node, edit: |mut TextNode| -> ()) -> bool {
+    let is_text = node.kind is .Text(_)
+    if !is_text { return false }
+    match move std.mem.replace(mut node.kind, .Rect(RectNode {})) {
+        .Text(text) => {
+            edit(mut text)
+            node.kind = .Text(move text)
+        },
+        other => { node.kind = move other },
+    }
+    true
+}
+
+/// Changes a box's own part; false when the node isn't a box.
+pub fn edit_box_node(mut node: Node, edit: |mut BoxNode| -> ()) -> bool {
+    let is_box = node.kind is .Box(_)
+    if !is_box { return false }
+    match move std.mem.replace(mut node.kind, .Rect(RectNode {})) {
+        .Box(box) => {
+            edit(mut box)
+            node.kind = .Box(move box)
+        },
+        other => { node.kind = move other },
+    }
+    true
+}
+
+/// Changes an instance's own part; false when the node isn't one.
+pub fn edit_instance_node(mut node: Node, edit: |mut InstanceNode| -> ()) -> bool {
+    let is_instance = node.kind is .Instance(_)
+    if !is_instance { return false }
+    match move std.mem.replace(mut node.kind, .Rect(RectNode {})) {
+        .Instance(instance) => {
+            edit(mut instance)
+            node.kind = .Instance(move instance)
+        },
+        other => { node.kind = move other },
+    }
+    true
+}

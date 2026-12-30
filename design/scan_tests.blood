@@ -1,0 +1,54 @@
+namespace design
+
+priv fn expect_parts(value: str, separator: u8, want: [str]) needs { std.test.Asserts } { expect_list(split_top(value, separator), want) }
+
+test "values come apart outside quotes and parentheses" {
+    expect_parts("a: 1; b: 2", ';', ["a: 1", "b: 2"])
+    expect_parts(";; a ;  ; b;", ';', ["a", "b"])
+    expect_parts("", ';', [])
+    expect_parts(r#"content: "a;b"; x: 1"#, ';', [r#"content: "a;b""#, "x: 1"])
+    expect_parts(r#"a: 'x"y;z'; b"#, ';', [r#"a: 'x"y;z'"#, "b"])
+    expect_parts("background: url(a;b); c: d", ';', ["background: url(a;b)", "c: d"])
+    expect_parts("f(g(;)); x", ';', ["f(g(;))", "x"])
+    expect_parts("a) ; b", ';', ["a)", "b"])
+    expect_parts(r#"a: "x; b: 2"#, ';', [r#"a: "x; b: 2"#])
+    expect_parts("a(; b", ';', ["a(; b"])
+    expect_parts("rgb(1, 2, 3), red", ',', ["rgb(1, 2, 3)", "red"])
+    expect_parts("1px\tsolid\nred\u{0C}blue\rgreen  x", ' ', ["1px", "solid", "red", "blue", "green", "x"])
+    expect_parts("a\u{0B}b c", ' ', ["a\u{0B}b", "c"])
+    expect_parts("url(a b) 'c d' e", ' ', ["url(a b)", "'c d'", "e"])
+    expect_parts(r#"font-family: "Ünï; x"; a: ü"#, ';', [r#"font-family: "Ünï; x""#, "a: ü"])
+    expect_parts(" \u{A0}a\u{A0} ;b", ';', ["a", "b"])
+}
+
+test "values of any length come apart" {
+    for length in 0..40u64 {
+        let pad = "x".repeat(length)
+        if length == 0 {
+            expect_parts(";y", ';', ["y"])
+        } else {
+            expect_parts("${pad};y", ';', [pad.clone(), "y"])
+            expect_parts("${pad} y", ' ', [pad.clone(), "y"])
+        }
+        expect_parts("\"${pad};\"${pad};z", ';', ["\"${pad};\"${pad}", "z"])
+        expect_parts("(${pad};)${pad};z", ';', ["(${pad};)${pad}", "z"])
+    }
+}
+
+test "a tag closes past its quotes, and not at another tag" {
+    assert tag_close(r#"<a href="x>y">"#, 2) == .Some(13)
+    assert tag_close(r#"<a x='>' y=">">"#, 2) == .Some(14)
+    assert tag_close(r#"<a x="<">"#, 2) == .Some(8)
+    assert tag_close("<a <b>", 2) is .None
+    assert tag_close(r#"<a x="y>"#, 2) is .None
+    assert tag_close("<a x=y", 2) is .None
+    assert tag_close("<a>", 3) is .None
+
+    for length in 0..40u64 {
+        let pad = " ".repeat(length)
+        assert tag_close("${pad}>", 0) == .Some(length)
+        assert tag_close("${pad}<>", 0) is .None
+        let quoted_close = "\"${pad}>\"${pad}>"
+        assert tag_close(quoted_close, 0) == .Some(quoted_close.len() - 1)
+    }
+}

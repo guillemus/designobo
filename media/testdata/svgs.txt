@@ -1,0 +1,3062 @@
+parse	media/testdata/images/broken.svg	255	no
+parse	media/testdata/images/broken.svg	862375040	no
+draw	media/testdata/images/drawing.svg	255	16	16	0	16	true 871ce7f3b41e07e0
+draw	media/testdata/images/drawing.svg	255	100	37	0	37	true 7dd923a650c27fb5
+draw	media/testdata/images/drawing.svg	255	100	37	5	7	true 7fed6bb49dc98dea
+draw	media/testdata/images/drawing.svg	255	301	299	298	1	true bc80f63883df8c8d
+draw	media/testdata/images/drawing.svg	255	640	480	0	480	true 26487450980e4e8d
+draw	media/testdata/images/drawing.svg	862375040	16	16	0	16	true 71acb0b6ec621525
+draw	media/testdata/images/drawing.svg	862375040	100	37	0	37	true 5f21089ce961e0ba
+draw	media/testdata/images/drawing.svg	862375040	100	37	5	7	true 63e41444334b8835
+draw	media/testdata/images/drawing.svg	862375040	301	299	298	1	true bc80f63883df8c8d
+draw	media/testdata/images/drawing.svg	862375040	640	480	0	480	true 4e093cc53e24657a
+draw	media/testdata/images/huge.svg	255	16	16	0	16	true f1f1101b5c7419a5
+draw	media/testdata/images/huge.svg	255	100	37	0	37	true 2ca09f8eb9875dbb
+draw	media/testdata/images/huge.svg	255	100	37	5	7	true 6449de539c89be2f
+draw	media/testdata/images/huge.svg	255	301	299	298	1	true 43f7d0cf0371fb08
+draw	media/testdata/images/huge.svg	255	640	480	0	480	true c793ea620cc11b25
+draw	media/testdata/images/huge.svg	862375040	16	16	0	16	true f1f1101b5c7419a5
+draw	media/testdata/images/huge.svg	862375040	100	37	0	37	true 2ca09f8eb9875dbb
+draw	media/testdata/images/huge.svg	862375040	100	37	5	7	true 6449de539c89be2f
+draw	media/testdata/images/huge.svg	862375040	301	299	298	1	true 43f7d0cf0371fb08
+draw	media/testdata/images/huge.svg	862375040	640	480	0	480	true c793ea620cc11b25
+draw	media/testdata/images/icon.svg	255	16	16	0	16	true d5d0807a8a140e25
+draw	media/testdata/images/icon.svg	255	100	37	0	37	true 62a6ebf75e84995f
+draw	media/testdata/images/icon.svg	255	100	37	5	7	true 2879f83408e03335
+draw	media/testdata/images/icon.svg	255	301	299	298	1	true f6abb1f819c724cd
+draw	media/testdata/images/icon.svg	255	640	480	0	480	true f81ee001cb248325
+draw	media/testdata/images/icon.svg	862375040	16	16	0	16	true d5d0807a8a140e25
+draw	media/testdata/images/icon.svg	862375040	100	37	0	37	true 62a6ebf75e84995f
+draw	media/testdata/images/icon.svg	862375040	100	37	5	7	true 2879f83408e03335
+draw	media/testdata/images/icon.svg	862375040	301	299	298	1	true f6abb1f819c724cd
+draw	media/testdata/images/icon.svg	862375040	640	480	0	480	true f81ee001cb248325
+draw	assets/icon.svg	255	16	16	0	16	true 4fd6ec7d512f89f4
+draw	assets/icon.svg	255	100	37	0	37	true b31c219b0c43ac95
+draw	assets/icon.svg	255	100	37	5	7	true 5ddd1c6739842670
+draw	assets/icon.svg	255	301	299	298	1	true f6abb1f819c724cd
+draw	assets/icon.svg	255	640	480	0	480	true 66dce623e416df24
+draw	assets/icon.svg	862375040	16	16	0	16	true 4fd6ec7d512f89f4
+draw	assets/icon.svg	862375040	100	37	0	37	true b31c219b0c43ac95
+draw	assets/icon.svg	862375040	100	37	5	7	true 5ddd1c6739842670
+draw	assets/icon.svg	862375040	301	299	298	1	true f6abb1f819c724cd
+draw	assets/icon.svg	862375040	640	480	0	480	true 66dce623e416df24
+draw	assets/logo.svg	255	16	16	0	16	true 1aaece426c7febf0
+draw	assets/logo.svg	255	100	37	0	37	true b2c50cf467b162ed
+draw	assets/logo.svg	255	100	37	5	7	true df5d4d13b2d82884
+draw	assets/logo.svg	255	301	299	298	1	true f6abb1f819c724cd
+draw	assets/logo.svg	255	640	480	0	480	true cf7b48ceeb7146a0
+draw	assets/logo.svg	862375040	16	16	0	16	true 1aaece426c7febf0
+draw	assets/logo.svg	862375040	100	37	0	37	true b2c50cf467b162ed
+draw	assets/logo.svg	862375040	100	37	5	7	true df5d4d13b2d82884
+draw	assets/logo.svg	862375040	301	299	298	1	true f6abb1f819c724cd
+draw	assets/logo.svg	862375040	640	480	0	480	true cf7b48ceeb7146a0
+draw	tests/css/assets/logo.svg	255	16	16	0	16	true 1db2c2f01e601dad
+draw	tests/css/assets/logo.svg	255	100	37	0	37	true d452032737f530d4
+draw	tests/css/assets/logo.svg	255	100	37	5	7	true 9197ecafb9b1b841
+draw	tests/css/assets/logo.svg	255	301	299	298	1	true f6abb1f819c724cd
+draw	tests/css/assets/logo.svg	255	640	480	0	480	true ca08e4978dd15aa6
+draw	tests/css/assets/logo.svg	862375040	16	16	0	16	true 1db2c2f01e601dad
+draw	tests/css/assets/logo.svg	862375040	100	37	0	37	true d452032737f530d4
+draw	tests/css/assets/logo.svg	862375040	100	37	5	7	true 9197ecafb9b1b841
+draw	tests/css/assets/logo.svg	862375040	301	299	298	1	true f6abb1f819c724cd
+draw	tests/css/assets/logo.svg	862375040	640	480	0	480	true ca08e4978dd15aa6
+size	<SVG width="inf">	no
+size	<svgx width=1e height=0 viewBox=	no
+size	<svg width=12.5 px viewBox="0 0 24 24" data-width="9">	24 24
+size	<svg width='100' height=50% viewBox="" ></svg>	100 100
+size	 \n\t<a:b:svg stroke-width=inf height="px" viewBox="0 0 3px 4"	no
+size	<?xml version="1.0"?><a:b:svg width="33.5" height="\t8\n" viewBox=0 0 3px 4	no
+size	<!-- <svg width="3"> --><svg width=100 height="nan" viewBox="a 0 5 5" ></svg>	100 100
+size	x<<svg width=1e3 height= 12.5 >	no
+size	<s:svg height="12.5 px" ></svg>	100 13
+size	<a:b:svg width='abc' height="99999999" viewBox=0 0 24 24/>	100 16777216
+size	<s:svg height=1e viewBox='0 0 5 -1' ></svg>	100 100
+size	<SVG width ="12.5 px" height="3em"/>	no
+size	<a:b:svg width=' 12.5 ' viewBox=""	no
+size	<!-- <svg width="3"> --><svg width=99999999 height='3em' viewBox=" 0  0 , 7.5 2.5 "	no
+size	<svg width ='99999999' height="-5" viewBox="a 0 5 5" data-width="9">	16777216 100
+size	<!-- <svg width="3"> --><svg viewBox="a 0 5 5"	no
+size	 \n\t<s:svg Width="nan">	100 100
+size	<g><svg height="0.4" viewBox=0 0 24 24/>	no
+size	<g><s:svg width='16777217' height="99999999"	no
+size	<a:b:svg width="nan" viewBox="0 0 5 -1"/>	100 100
+size	<a:b:svg width=-5 height='nan'	no
+size	<svgx width="100" height=".5" viewBox="0 0 3px 4"/>	no
+size	<!-- open <svg width=50% viewBox="0 0 1e30 1e-30"/>	no
+size	<svg width=".5" height=+7 viewBox="" data-width="9">	1 100
+size	<SVG width="5." ></svg>	no
+size	<svgx stroke-width=" 12.5 " height="-5"	no
+size	<svg height="33.5" ></svg>	100 34
+size	 \n\t<svg height="1e-99" viewBox="0 0 5 -1" ></svg>	100 100
+size	<s:svg width="inf" viewBox="0 0 0 5"	no
+size	<!-- open <svgx width=0 viewBox="a 0 5 5"	no
+size	<SVG width="0.4" height="16777217" viewBox="0 0 1e30 1e-30" data-width="9">	no
+size	x<<a:b:svg width="0" height="nan" viewBox="0 0 5 -1"/>	no
+size	<svg width="1e99" height="\t8\n" viewBox=0 0 5 -1	no
+size	<s:svg height="0" viewBox=0 0 24 24 data-width="9">	100 100
+size	x<<a:b:svg width=1e3	no
+size	<svgx viewBox=0 0 1e30 1e-30 ></svg>	no
+size	<!-- <svg width="3"> --><a:b:svg width="0.4" viewBox=" 0  0 , 7.5 2.5 "	no
+size	x<<a:b:svg width="0.4" height="1e3" viewBox="0 0 3px 4" data-width="9">	no
+size	<svg width='px' height="12.5 px" viewBox="0 0 24 24" data-width="9">	13 13
+size	<svg data-width="9">	100 100
+size	text <svgx height="abc" viewBox="0 0 1e30 1e-30"/>	no
+size	﻿<svg height="" viewBox="a 0 5 5" data-width="9">	100 100
+size	<?xml version="1.0"?><s:svg viewBox="0 0 10" data-width="9">	100 100
+size	<SVG width="-5" viewBox='0 0 5 -1'	no
+size	<s:svg height='+7' viewBox='0,0,30,60' ></svg>	4 7
+size	x<<svg width=0.4 height= 12.5  viewBox="0 0 24 24">	no
+size	<svgx width='nan' height='16777217' viewBox="1e99 0 4 4"/>	no
+size	<SVG width=" 12.5 " height=abc viewBox="0,0,30,60"	no
+size	<svg stroke-width=+7 height=1e data-width="9">	100 100
+size	<svg width=1e-99 height='-5' data-width="9">	100 100
+size	<a:b:svg width\n=.5>	100 100
+size	<svg viewBox="0 0 0 5"/>	100 100
+size	<!-- open <svgx width\n=12.5 px	no
+size	<s:svg height="33.5" data-width="9">	100 34
+size	<a:b:svg width="" height="1e3"/>	100 1000
+size	﻿<svg viewBox=0 0 1e30 1e-30>	100 100
+size	<s:svg Width="nan" viewBox=0 0 10	no
+size	x<<svg width='50%' viewBox='a 0 5 5'>	no
+size	text <svg width="100" viewBox="0,0,30,60" data-width="9">	no
+size	<svg height="100px" viewBox="0 0 5 -1"	no
+size	<a:b:svg width='16777217' height="1e-99" viewBox="0 0 5 -1" ></svg>	16777216 100
+size	<!DOCTYPE svg><svg height=".5" viewBox=0 0 1e30 1e-30>	100 1
+size	x<<a:b:svg width='-5' viewBox="0 0 3px 4">	no
+size	<svg width="inf" height=50% viewBox='0 0 24 24' data-width="9">	24 24
+size	<svg width='99999999' height="1e" viewBox=0 0 5 -1/>	16777216 100
+size	x<<svg height=abc viewBox='0 0 3px 4'	no
+size	<svg width="33.5" height=1e-99	no
+size	<s:svg width="50%" viewBox="0 0 1e30 1e-30" ></svg>	16777216 1
+size	<!-- <svg width="3"> --><svgx width="100" height="99999999" viewBox=0 0 3px 4 data-width="9">	no
+size	<svg viewBox='1e99 0 4 4' ></svg>	100 100
+size	<!DOCTYPE svg><svg width='1e-99' viewBox=""	no
+size	<svg width="nan" height=1e3 viewBox="0 0 1e30 1e-30"	no
+size	<svgx width=100px height="100" viewBox="0 0 5 -1"/>	no
+size	<svg width=0 height="100" viewBox="a 0 5 5">	100 100
+size	<s:svg width="99999999" height="100" viewBox="0 0 3px 4">	16777216 100
+size	<svg width='1e-99' height="0.4" viewBox=0,0,30,60	no
+size	﻿<SVG width=nan height="+7" viewBox="0 0 9 3 1"	no
+size	<!-- <svg width="3"> --><SVG width='0' data-width="9">	no
+size	<SVG height="\t8\n" viewBox="1e99 0 4 4" ></svg>	no
+size	<SVG width="33.5"	no
+size	x<<svg>	no
+size	<?xml version="1.0"?><s:svg width= height="3em">	100 100
+size	<svg height="100px" viewBox=0 0 0 5 ></svg>	100 100
+size	<svg	no
+size	<a:b:svg height=inf>	100 100
+size	<SVG height=\t8\n viewBox="a 0 5 5"/>	no
+size	<a:b:svg viewBox=' 0  0 , 7.5 2.5 ' data-width="9">	8 3
+size	<!-- open <svg Width="+7" viewBox="1e99 0 4 4"/>	no
+size	<a:b:svg width=3em height='0' viewBox=" 0  0 , 7.5 2.5 " ></svg>	8 3
+size	x<<a:b:svg width='50%' height="" viewBox="0 0 10"	no
+size	<SVG width=\t8\n height= 12.5  viewBox='0 0 5 -1'/>	no
+size	<svg Width="1e" height="px" viewBox=" 0  0 , 7.5 2.5 "/>	8 3
+size	<!DOCTYPE svg><svg height=px viewBox="1e99 0 4 4"	no
+size	<svg height="\t8\n" ></svg>	100 8
+size	<svgx viewBox="0 0 3px 4" ></svg>	no
+size	<svg viewBox="0,0,30,60">	30 60
+size	<?xml version="1.0"?><svg height="-5" viewBox='0 0 10' ></svg>	100 100
+size	<a:b:svg viewBox="0 0 10"/>	100 100
+size	<?xml version="1.0"?><s:svg width='0.4' height=px viewBox=0 0 9 3 1/>	1 100
+size	<svg width="0" height=" 12.5 " viewBox=0 0 9 3 1 ></svg>	100 13
+size	<!DOCTYPE svg><svg width="50%" height="50%" viewBox=a 0 5 5 ></svg>	100 100
+size	<svgx width ="100px" viewBox="0 0 24 24"/>	no
+size	x<<s:svg viewBox="a 0 5 5">	no
+size	<svg width='abc' height=+7 viewBox="0 0 9 3 1"	no
+size	<svgx width = 12.5  height="1e" viewBox=''>	no
+size	<a:b:svg width=" 12.5 " height=33.5/>	13 100
+size	<svgx width="100">	no
+size	<svg width='1e-99' height="inf" ></svg>	100 100
+size	﻿<a:b:svg Width='50%' height=+7 ></svg>	100 100
+size	<s:svg Width=5. height=.5 viewBox="0 0 1e30 1e-30"/>	16777216 1
+size	<g><svgx width\n="inf" viewBox="0 0 9 3 1" data-width="9">	no
+size	<svg width=16777217 viewBox=0 0 10 data-width="9">	100 100
+size	<SVG width=' 12.5 ' height='33.5' data-width="9">	no
+size	<svg width=1e height="12.5 px" viewBox='0 0 9 3 1' data-width="9">	38 13
+size	<s:svg height='3em' viewBox="0 0 10"/>	100 100
+size	<g><svg height='abc' viewBox='0 0 3px 4'	no
+size	<s:svg width='inf' viewBox='0 0 1e30 1e-30'>	16777216 1
+size	<svg>	100 100
+size	<a:b:svg width="3em" viewBox=0 0 0 5 ></svg>	100 100
+size	<svgx width=.5 viewBox="1e99 0 4 4" ></svg>	no
+size	<!-- <svg width="3"> --><svg width=0.4>	100 100
+size	<s:svg width=0.4/>	100 100
+size	<a:b:svg viewBox=" 0  0 , 7.5 2.5 "	no
+size	<svgx width=' 12.5 ' height=33.5>	no
+size	<svg width="\t8\n" height="3em" viewBox= 0  0 , 7.5 2.5 	no
+size	<SVG width=100px height="">	no
+size	<s:svg width=50% height=16777217 viewBox="0 0 9 3 1"/>	9 3
+size	<s:svg width="nan" ></svg>	100 100
+size	<s:svg width='' viewBox=""/>	100 100
+size	<svg width="100px" height=inf viewBox="0 0 24 24">	100 100
+size	<a:b:svg height=0 viewBox="0 0 3px 4" ></svg>	100 100
+size	﻿<svg height=+7 viewBox=" 0  0 , 7.5 2.5 "/>	8 3
+size	 \n\t<svg Width="99999999" height="0.4"	no
+size	x<<svg viewBox="0 0 1e30 1e-30" ></svg>	no
+size	<svg width='3em'	no
+size	<svg height="abc"/>	100 100
+size	<svg width ='1e99' viewBox=0 0 0 5 ></svg>	100 100
+size	<a:b:svg width="1e3" height='px' viewBox="0 0 10"	no
+size	<SVG width='1e99' viewBox="0 0 5 -1"/>	no
+size	<svg width=inf viewBox='0 0 1e30 1e-30'>	16777216 1
+size	<svgx width=+7 height="">	no
+size	<?xml version="1.0"?><svg width=inf height="inf" viewBox=" 0  0 , 7.5 2.5 "	no
+size	<svg width=".5" height="5." viewBox=0 0 0 5>	1 5
+size	<svgx width =abc height=1e3 data-width="9">	no
+size	<svgx width="16777217" height='99999999'>	no
+size	<?xml version="1.0"?><svgx width= viewBox= 0  0 , 7.5 2.5 >	no
+size	<svg width="99999999" viewBox= 0  0 , 7.5 2.5 />	16777216 100
+size	<SVG width="-5" height="-5"	no
+size	<SVG width= 12.5 />	no
+size	<svg width="px" height='99999999' viewBox="0 0 3px 4" data-width="9">	100 16777216
+size	<?xml version="1.0"?><SVG width=50% height= viewBox="0 0 5 -1">	no
+size	<!-- open <s:svg height="16777217" viewBox="0 0 9 3 1" data-width="9">	no
+size	<a:b:svg height=abc viewBox='0 0 5 -1'	no
+size	<s:svg width='-5' height=33.5>	100 100
+size	<svg width='100' height=inf viewBox="0 0 1e30 1e-30" data-width="9">	100 100
+size	<SVG viewBox="0 0 0 5"/>	no
+size	<a:b:svg width=+7 viewBox="0,0,30,60"/>	30 60
+size	text <SVG width="16777217" viewBox=0,0,30,60	no
+size	text <svg height= 12.5  viewBox=0 0 10	no
+size	<a:b:svg viewBox="1e99 0 4 4"	no
+size	﻿<SVG Width="1e3" viewBox="0 0 5 -1" ></svg>	no
+size	<svg height=.5 viewBox="0 0 1e30 1e-30"/>	16777216 1
+size	<a:b:svg height="5." viewBox="0 0 9 3 1"/>	15 5
+size	<svgx width='inf' height="99999999">	no
+size	<s:svg width="+7" height="\t8\n"/>	7 8
+size	<SVG height="99999999" ></svg>	no
+size	<s:svg width ="5." height=100 viewBox= 0  0 , 7.5 2.5 />	5 100
+size	<s:svg height=1e-99 viewBox='0 0 5 -1' data-width="9">	100 100
+size	<svg width\n=5. ></svg>	100 100
+size	<!-- open <svg width='abc'	no
+size	<a:b:svg width="\t8\n" viewBox='0 0 0 5'/>	8 100
+size	<!DOCTYPE svg><svg width='0' height=100	no
+size	<svg width='100px' viewBox=>	100 100
+size	<!-- <svg width="3"> --><svgx>	no
+size	<s:svg viewBox="0 0 10">	100 100
+size	 \n\t<SVG viewBox='0,0,30,60'	no
+size	<svg width=+7 height=0/>	100 100
+size	<!DOCTYPE svg><svgx width="+7" height="100" viewBox=0 0 0 5/>	no
+size	<g><SVG Width=".5" viewBox="0 0 1e30 1e-30"/>	no
+size	<svgx viewBox=" 0  0 , 7.5 2.5 ">	no
+size	text <svg height='5.' viewBox=0 0 0 5	no
+size	<s:svg width="+7" height="50%">	7 100
+size	<SVG width\n=.5 viewBox="0 0 10"	no
+size	<!-- <svg width="3"> --><svgx width="100px" height='0.4' viewBox="0 0 24 24" ></svg>	no
+size	<svg width="px" height="-5" viewBox= 0  0 , 7.5 2.5 />	100 100
+size	x<<svg width=50% height="inf" viewBox=''>	no
+size	<?xml version="1.0"?><a:b:svg stroke-width="1e-99" viewBox='0 0 3px 4'>	100 100
+size	<?xml version="1.0"?><s:svg width="33.5" viewBox="0 0 0 5" ></svg>	34 100
+size	<svgx width="99999999" viewBox= 0  0 , 7.5 2.5  ></svg>	no
+size	<?xml version="1.0"?><SVG height="5." ></svg>	no
+size	<a:b:svg width="1e" viewBox=0 0 10>	100 100
+size	<g><svgx width="0.4" height=100 viewBox='1e99 0 4 4'/>	no
+size	<svg width='0' viewBox="0 0 5 -1"	no
+size	<s:svg width ="1e" height="16777217" viewBox="0 0 0 5" data-width="9">	100 16777216
+size	<svg width="px" viewBox="1e99 0 4 4" ></svg>	100 100
+size	<SVG height=1e-99/>	no
+size	<svgx width ="1e-99" height='100' viewBox="0 0 0 5"/>	no
+size	<svgx width='16777217' height=3em viewBox='0 0 3px 4'/>	no
+size	<SVG height='+7' data-width="9">	no
+size	<SVG width='16777217' height="99999999"/>	no
+size	<svg width=' 12.5 ' height='+7' viewBox="a 0 5 5"/>	13 7
+size	<?xml version="1.0"?><svg width='100' height="33.5" viewBox='0 0 3px 4'>	100 34
+size	<svgx width=50% height="33.5" viewBox='0 0 10' ></svg>	no
+size	<SVG width=''/>	no
+size	<svg width="3em" height='-5' ></svg>	100 100
+size	<s:svg stroke-width="50%" height="0.4" viewBox=" 0  0 , 7.5 2.5 "	no
+size	<s:svg width="+7" viewBox=a 0 5 5>	7 100
+size	<svg width=16777217 height=.5 viewBox='0 0 24 24' ></svg>	24 24
+size	<s:svg height='abc' viewBox=0 0 10>	100 100
+size	<?xml version="1.0"?><SVG stroke-width="1e3" height="\t8\n" data-width="9">	no
+size	<s:svg width='inf' height=16777217 viewBox=>	100 100
+size	<!-- open <svg viewBox=0 0 3px 4 ></svg>	no
+size	<svgx height="1e99" viewBox="0 0 1e30 1e-30"	no
+size	<SVG height="abc"/>	no
+size	<SVG width="-5" height="nan" ></svg>	no
+size	<SVG width="0.4" height= 12.5  viewBox="0 0 3px 4"	no
+size	<SVG width="3em"	no
+size	<svg width="1e3" height="abc"	no
+size	<a:b:svg width\n="inf" viewBox="0 0 9 3 1">	9 3
+size	﻿<svgx width="1e" viewBox='' data-width="9">	no
+size	<a:b:svg width="1e99" height='12.5 px' viewBox="a 0 5 5" ></svg>	100 13
+size	<s:svg width='nan' height=inf viewBox=0 0 9 3 1 ></svg>	100 100
+size	<svg Width="12.5 px" viewBox=0 0 9 3 1	no
+size	<svgx width =1e-99 height="\t8\n" viewBox=""	no
+size	<SVG/>	no
+size	<svg width=+7 height= 12.5 	no
+size	<svg width=50% height=" 12.5 " viewBox='0 0 5 -1'>	100 13
+size	<svg width\n="1e-99" height=1e3>	100 100
+size	<s:svg height='99999999' viewBox="0 0 3px 4"	no
+size	x<<a:b:svg width=" 12.5 " height='1e3' viewBox='0 0 3px 4' data-width="9">	no
+size	<g><s:svg width=-5 height=abc viewBox="0 0 3px 4" ></svg>	no
+size	 \n\t<svg width="12.5 px" height=100px viewBox=' 0  0 , 7.5 2.5 '/>	13 4
+size	<svgx height= 12.5  viewBox=" 0  0 , 7.5 2.5 " data-width="9">	no
+size	<svg height="5." viewBox='0 0 5 -1'	no
+size	<svg height=1e99 viewBox=0 0 0 5 ></svg>	100 100
+size	<a:b:svg width='1e3' height='+7' viewBox="a 0 5 5"/>	1000 7
+size	<a:b:svg height="12.5 px" viewBox=" 0  0 , 7.5 2.5 "/>	38 13
+size	<a:b:svg width="12.5 px" ></svg>	13 100
+size	<svg height="5." viewBox="0 0 9 3 1" data-width="9">	15 5
+size	<!-- <svg width="3"> --><SVG viewBox="0 0 0 5">	no
+size	<svg viewBox="a 0 5 5" ></svg>	100 100
+size	<a:b:svg width= height="nan" viewBox="0 0 3px 4" ></svg>	100 100
+size	<SVG width\n='100px' height="nan"	no
+size	<a:b:svg width= 12.5  height=abc viewBox="0 0 3px 4"	no
+size	<svg width="abc" height="100" viewBox=0 0 0 5>	100 100
+size	<svg height="abc" viewBox="0 0 9 3 1"	no
+size	<svgx width="3em" height='100px' ></svg>	no
+size	<svgx height="100px"/>	no
+size	﻿<svg width='5.' height= viewBox='0 0 0 5'	no
+size	<a:b:svg height='100' viewBox='0 0 3px 4'	no
+size	<svgx width="100px" height="1e99" viewBox=0 0 24 24 ></svg>	no
+size	<SVG width=1e99 height=".5"/>	no
+size	<SVG stroke-width=0 height=1e3 viewBox=" 0  0 , 7.5 2.5 "/>	no
+size	<svg height="5." viewBox='0 0 5 -1' data-width="9">	100 5
+size	<s:svg width=" 12.5 " viewBox="0 0 1e30 1e-30"/>	100 100
+size	<s:svg width="1e-99" height="inf" ></svg>	100 100
+size	<svgx height="\t8\n" viewBox="a 0 5 5"	no
+size	<s:svg width="1e3" height="0.4" viewBox=1e99 0 4 4>	1000 1
+size	<svgx Width="33.5" height="+7" ></svg>	no
+size	<svg height="+7" viewBox=0 0 10>	100 7
+size	<s:svg width=\t8\n height="3em" viewBox="0 0 5 -1">	100 100
+size	text <a:b:svg height="12.5 px" viewBox= data-width="9">	no
+size	<a:b:svg height='33.5' viewBox='0 0 0 5'/>	100 34
+size	x<<svgx width="12.5 px" height=" 12.5 "/>	no
+size	<svgx width=nan height="inf">	no
+size	<svgx stroke-width="0.4" height='99999999' viewBox='0 0 9 3 1'>	no
+size	text <svg viewBox="0 0 24 24">	no
+size	<!DOCTYPE svg><SVG width="3em" viewBox=1e99 0 4 4 data-width="9">	no
+size	<svg height="nan" viewBox="" data-width="9">	100 100
+size	<svg stroke-width="0.4" ></svg>	100 100
+size	<svg width='99999999' height=".5" viewBox="0 0 24 24"/>	16777216 1
+size	x<<SVG height='1e3' viewBox="0 0 1e30 1e-30">	no
+size	<svg width="99999999" height="100" viewBox='0 0 3px 4'>	16777216 100
+size	<s:svg Width="" height="abc"	no
+size	<s:svg height="" ></svg>	100 100
+size	<svg height="-5" ></svg>	100 100
+size	<a:b:svg width="1e">	100 100
+size	<?xml version="1.0"?><svgx width='+7' height=' 12.5 ' viewBox=0 0 0 5 ></svg>	no
+size	<svgx width=12.5 px viewBox=0 0 3px 4	no
+size	<svgx viewBox=0 0 9 3 1 ></svg>	no
+size	<svgx height=12.5 px viewBox='0,0,30,60' data-width="9">	no
+size	<svgx height="12.5 px">	no
+size	<svg viewBox="0 0 3px 4" ></svg>	100 100
+size	<SVG width="0.4" viewBox=a 0 5 5 ></svg>	no
+size	<s:svg height="inf" viewBox="0,0,30,60" ></svg>	30 60
+size	<svg width="0" height=1e viewBox=" 0  0 , 7.5 2.5 " ></svg>	8 3
+size	﻿<a:b:svg width=-5 viewBox=0 0 3px 4	no
+size	<s:svg width=-5 viewBox="0 0 1e30 1e-30">	16777216 1
+size	<!-- <svg width="3"> --><svgx width='abc' height='+7' viewBox=""/>	no
+size	<a:b:svg width='1e3' height="1e3" viewBox=0 0 3px 4 ></svg>	1000 1000
+size	<svg height=abc viewBox='0 0 10'>	100 100
+size	<svg width="50%" height="\t8\n" viewBox="0 0 0 5"/>	100 8
+size	<s:svg height='33.5' viewBox='0 0 5 -1'	no
+size	<g><svgx>	no
+size	<a:b:svg	no
+size	<svgx/>	no
+size	<SVG width="-5" height="5."/>	no
+size	<s:svg width=100px height="5." viewBox="0,0,30,60" data-width="9">	3 5
+size	<svg width=3em height="1e99" ></svg>	100 100
+size	<a:b:svg width='.5' height='100px' viewBox='0 0 5 -1' data-width="9">	1 100
+size	<a:b:svg width\n=1e viewBox="0 0 5 -1"/>	100 100
+size	x<<SVG width="12.5 px" height="100"	no
+size	﻿<a:b:svg width=".5" height=\t8\n viewBox='0 0 1e30 1e-30'/>	100 100
+size	<SVG height="1e-99" viewBox=0 0 24 24	no
+size	 \n\t<s:svg viewBox="0 0 10">	100 100
+size	<svgx width ='0' height='16777217' viewBox='0 0 10'	no
+size	<a:b:svg height="100px"	no
+size	<?xml version="1.0"?><svgx viewBox="0 0 9 3 1" data-width="9">	no
+size	<SVG width="\t8\n" viewBox=0 0 0 5 data-width="9">	no
+size	<a:b:svg height='abc' viewBox="0,0,30,60" data-width="9">	30 60
+size	<svg>	100 100
+size	<svg height="1e3" viewBox='0 0 5 -1' ></svg>	100 1000
+size	<svg height="100" viewBox="0,0,30,60" data-width="9">	50 100
+size	<?xml version="1.0"?><a:b:svg height='100px' viewBox="1e99 0 4 4"	no
+size	<a:b:svg width="12.5 px" height="3em" viewBox="0 0 1e30 1e-30"	no
+size	<svg height=nan viewBox="a 0 5 5"	no
+size	<svgx height='100' viewBox=0 0 5 -1/>	no
+size	<s:svg width="+7" viewBox="0 0 0 5">	7 100
+size	<a:b:svg Width=1e-99 height="99999999">	100 16777216
+size	<svgx width\n="100" height='nan' viewBox="a 0 5 5"	no
+size	<!DOCTYPE svg><svg height="3em"	no
+size	<svgx width=abc height='100px'>	no
+size	<svg width=" 12.5 " height=+7>	13 100
+size	<svgx width=".5" height=0 viewBox="">	no
+size	<svgx width="33.5"	no
+size	<svg width="33.5" viewBox="0 0 0 5"/>	34 100
+size	<!-- <svg width="3"> --><SVG height="1e" viewBox=' 0  0 , 7.5 2.5 '	no
+size	<svg width='3em' height=16777217 viewBox='0,0,30,60'>	30 60
+size	<svgx width='abc' height=" 12.5 " viewBox="0,0,30,60" ></svg>	no
+size	<!-- <svg width="3"> --><SVG width='\t8\n' height="" viewBox="" data-width="9">	no
+size	<s:svg height=abc>	100 100
+size	 \n\t<svg width="1e3" height="50%" viewBox="a 0 5 5" data-width="9">	1000 100
+size	<!-- <svg width="3"> --><svg width="0" viewBox="0 0 10">	100 100
+size	<svg width ="1e3" height=nan viewBox="0 0 0 5">	1000 100
+size	<a:b:svg width="inf" height='33.5' viewBox='a 0 5 5'>	100 34
+size	x<<svg viewBox="0 0 0 5" data-width="9">	no
+size	<SVG width='1e3' height='33.5'	no
+size	<SVG width=.5/>	no
+size	<svg width='+7' height=".5" viewBox="0 0 0 5" ></svg>	7 1
+size	<svgx width='1e3' height="33.5"/>	no
+size	<?xml version="1.0"?><s:svg width=inf viewBox= 0  0 , 7.5 2.5 >	100 100
+size	<svg viewBox='' ></svg>	100 100
+size	<s:svg width="99999999" height="1e3"	no
+size	<svg width="1e-99" height='inf'/>	100 100
+size	﻿<svg width=nan viewBox='0 0 0 5'>	100 100
+size	<a:b:svg width=".5" height='.5' viewBox=0,0,30,60/>	1 1
+size	x<<SVG width='+7' viewBox=1e99 0 4 4>	no
+size	<svg width ='100' height="nan" viewBox= 0  0 , 7.5 2.5  data-width="9">	100 100
+size	<g><svg width="1e-99" viewBox='0 0 9 3 1'	no
+size	<a:b:svg stroke-width="5." height=100px viewBox='a 0 5 5' ></svg>	100 100
+size	<!DOCTYPE svg><s:svg width='1e3'/>	1000 100
+size	<SVG viewBox='0 0 5 -1' ></svg>	no
+size	<svgx height="\t8\n"/>	no
+size	<a:b:svg width="1e" height=33.5/>	100 100
+size	<SVG viewBox="0 0 10">	no
+size	<SVG viewBox='0 0 3px 4'	no
+size	<svg width='50%' viewBox="0 0 10" data-width="9">	100 100
+size	<svgx width='' viewBox=0 0 1e30 1e-30 data-width="9">	no
+size	text <a:b:svg width=99999999 height="0" viewBox="0 0 3px 4" ></svg>	no
+size	<svg width=100 height='\t8\n'	no
+size	<SVG width='0' viewBox="0 0 1e30 1e-30">	no
+size	<s:svg width="-5" height='3em'>	100 100
+size	<s:svg height="1e-99" viewBox="0 0 5 -1"/>	100 100
+size	<svg height="abc">	100 100
+size	<svg width='1e3' height=0 ></svg>	1000 100
+size	<!-- <svg width="3"> --><s:svg height=-5 viewBox=" 0  0 , 7.5 2.5 ">	8 3
+size	x<<svg height=nan viewBox="0 0 0 5" ></svg>	no
+size	<!DOCTYPE svg><svg width=abc height=0 viewBox=0,0,30,60 ></svg>	100 100
+size	<!DOCTYPE svg><svgx width\n="16777217" viewBox=0 0 0 5/>	no
+size	<!-- <svg width="3"> --><svg width="3em" height="99999999" viewBox=1e99 0 4 4>	100 16777216
+size	<?xml version="1.0"?><svg width=.5 height='3em' viewBox='0 0 24 24'/>	24 24
+size	﻿<svgx width="0" height="inf" viewBox='0 0 0 5'	no
+size	﻿<svg height='-5' data-width="9">	100 100
+size	<svg width=px height="\t8\n"	no
+size	<svgx width='1e-99' ></svg>	no
+size	<g><a:b:svg width=100 height="3em"	no
+size	<!-- <svg width="3"> --><svg stroke-width="-5" height="16777217" viewBox=0 0 1e30 1e-30 ></svg>	100 16777216
+size	<svg width\n='3em' height="12.5 px" viewBox=0 0 5 -1/>	100 13
+size	<svgx height="1e3" viewBox="0 0 10">	no
+size	<svg Width="1e" height=5./>	100 100
+size	x<<svg width="inf" height="abc" viewBox="1e99 0 4 4" data-width="9">	no
+size	<SVG width=1e-99 height="16777217" viewBox=>	no
+size	<svg width='0' height=1e99 viewBox= 0  0 , 7.5 2.5 	no
+size	<SVG width=' 12.5 '>	no
+size	 \n\t<svg width\n="12.5 px" height=12.5 px/>	13 100
+size	<!-- open <svg height="33.5" viewBox='0 0 10'>	no
+size	<svg Width='100' height="px" viewBox="0 0 5 -1" ></svg>	100 100
+size	<svgx width=16777217 height="abc" viewBox=0 0 5 -1 ></svg>	no
+size	<g><svg viewBox=0 0 0 5 data-width="9">	no
+size	<svg	no
+size	<a:b:svg width= 12.5  height='inf' viewBox=0 0 3px 4/>	100 100
+size	<svg width=inf height='16777217' viewBox=0 0 24 24/>	100 16777216
+size	text <svg height="99999999" viewBox="0,0,30,60"	no
+size	<svgx width=1e-99 height="0" viewBox=0 0 0 5>	no
+size	<svg width=" 12.5 " height='nan'/>	13 100
+size	<svg viewBox='0 0 3px 4' ></svg>	100 100
+size	<s:svg width=100px height="3em" viewBox="0,0,30,60" ></svg>	30 60
+size	<svg width="1e" height='0' viewBox="0 0 9 3 1"	no
+size	<s:svg width="100" height='50%' viewBox="0 0 10"/>	100 100
+size	<s:svg width=inf viewBox='1e99 0 4 4'	no
+size	<a:b:svg width =5. height="1e">	100 100
+size	<?xml version="1.0"?><svgx viewBox="" ></svg>	no
+size	<g><a:b:svg height="12.5 px" viewBox=""	no
+size	<SVG width\n=nan viewBox=1e99 0 4 4/>	no
+size	<!DOCTYPE svg><SVG viewBox='0 0 10'>	no
+size	<svgx width="" height=1e ></svg>	no
+size	<SVG height=5. viewBox=""	no
+size	<svgx height="nan" viewBox="0 0 0 5"	no
+size	<!-- open <svg width="99999999"/>	no
+size	text <svgx width="33.5" height="inf" viewBox=" 0  0 , 7.5 2.5 "/>	no
+size	<g><a:b:svg width="50%" height="100"	no
+size	<svg viewBox='1e99 0 4 4' data-width="9">	100 100
+size	text <SVG width="1e-99" height= viewBox='1e99 0 4 4'	no
+size	<svg width="nan" viewBox="0 0 10"	no
+size	<s:svg width="0.4" height="0" viewBox="1e99 0 4 4">	1 100
+size	<!DOCTYPE svg><svg height=33.5 viewBox="0,0,30,60"	no
+size	<s:svg width='1e-99' height=12.5 px viewBox='0,0,30,60' ></svg>	30 60
+size	﻿<svg height='px'	no
+size	<!-- <svg width="3"> --><svg Width="1e99" height='1e' viewBox=" 0  0 , 7.5 2.5 " ></svg>	8 3
+size	<!-- <svg width="3"> --><svg stroke-width=5. height=".5" viewBox="0 0 0 5"	no
+size	<svgx height="+7"/>	no
+size	text <svgx width='1e3' height="nan" viewBox="0 0 5 -1" data-width="9">	no
+size	<s:svg/>	100 100
+size	<g><a:b:svg width='abc' height="nan" viewBox="0,0,30,60">	no
+size	<s:svg height='0.4' viewBox="a 0 5 5"	no
+size	<a:b:svg height=".5" viewBox="1e99 0 4 4"/>	100 1
+size	<!-- open <svg width=12.5 px height="100px" viewBox="0 0 1e30 1e-30">	no
+size	<svg width\n="99999999" height="100" viewBox="0 0 0 5">	16777216 100
+size	<svg width="px" height=" 12.5 " data-width="9">	100 13
+size	<g><svg width\n='33.5' height=3em viewBox=" 0  0 , 7.5 2.5 " data-width="9">	no
+size	<s:svg width="px" height="16777217" viewBox="0 0 9 3 1"/>	16777216 16777216
+size	<svg height='-5' viewBox="" ></svg>	100 100
+size	<svg width='3em' height=\t8\n viewBox=0,0,30,60 data-width="9">	100 100
+size	<s:svg viewBox="0 0 3px 4"	no
+size	<SVG width='px'/>	no
+size	<svg width=+7/>	100 100
+size	<s:svg height=100px/>	100 100
+size	<svg viewBox=0 0 0 5/>	100 100
+size	 \n\t<svg height="99999999" viewBox="0 0 0 5" ></svg>	100 16777216
+size	<SVG width="1e99" height= 12.5  viewBox=''	no
+size	<svg width=0 height="px" viewBox=0 0 24 24 ></svg>	100 100
+size	<svg width='\t8\n' viewBox='0,0,30,60' data-width="9">	8 16
+size	<s:svg stroke-width='16777217' height='99999999' viewBox='a 0 5 5'	no
+size	<svg height=0/>	100 100
+size	<svg width='100px' height=0.4 viewBox=0 0 10>	100 100
+size	<svg height=1e data-width="9">	100 100
+size	x<<svg width="1e3">	no
+size	<SVG width="0" height='-5' viewBox='0 0 10'	no
+size	﻿<svgx viewBox="0 0 1e30 1e-30">	no
+size	<s:svg height="100" viewBox='0,0,30,60' ></svg>	50 100
+size	<a:b:svg height="-5" data-width="9">	100 100
+size	<svgx width="+7" height='.5' viewBox=0 0 24 24 data-width="9">	no
+size	<svg height="3em"/>	100 100
+size	<g><SVG width="3em" height="100" viewBox='' data-width="9">	no
+size	<!DOCTYPE svg><svg width=\t8\n height='0.4' viewBox='0 0 9 3 1' data-width="9">	1 1
+size	﻿<SVG width =100px height="16777217" viewBox=1e99 0 4 4 ></svg>	no
+size	<s:svg width='50%' height='100' viewBox='0 0 5 -1'	no
+size	<svgx height=-5 viewBox="0 0 0 5">	no
+size	<g><svgx height="0.4" viewBox='0 0 0 5' data-width="9">	no
+size	<a:b:svg width='inf' viewBox=0 0 1e30 1e-30 ></svg>	100 100
+size	 \n\t<svg width="12.5 px" height=3em viewBox="0 0 1e30 1e-30" data-width="9">	100 100
+size	<svg height="px">	100 100
+size	<svgx width='3em' height="inf"/>	no
+size	<svgx height="+7" ></svg>	no
+size	<svgx width='100' viewBox='0 0 9 3 1'/>	no
+size	<svg stroke-width="-5" height=50% viewBox='0 0 5 -1'>	100 100
+size	<svgx width='1e' height=abc data-width="9">	no
+size	<a:b:svg width="50%" height=33.5 viewBox='0,0,30,60'>	30 60
+size	<a:b:svg stroke-width=100px viewBox="0 0 9 3 1" ></svg>	9 3
+size	<svgx width='33.5' height="+7" ></svg>	no
+size	<!-- open <SVG width="1e3" height='100' data-width="9">	no
+size	<!-- <svg width="3"> --><svg height="1e-99"/>	100 100
+size	<?xml version="1.0"?><a:b:svg width='3em' viewBox=0,0,30,60 data-width="9">	100 100
+size	<svg stroke-width='12.5 px' height="inf"	no
+size	<svg width='nan' viewBox="1e99 0 4 4">	100 100
+size	<s:svg width=12.5 px height="1e" viewBox="0 0 24 24">	24 24
+size	<svg width="16777217" height="99999999" viewBox="0 0 1e30 1e-30">	16777216 16777216
+size	<g><SVG width= 12.5  height="nan" viewBox=0,0,30,60	no
+size	<SVG viewBox=0 0 1e30 1e-30/>	no
+size	<svg width ='-5' height="+7" viewBox='0 0 5 -1'>	100 7
+size	<SVG width="16777217" height="\t8\n">	no
+size	<svg height= 12.5 >	100 100
+size	<s:svg height="12.5 px" viewBox="0,0,30,60"	no
+size	<a:b:svg width=16777217 height=100 viewBox="0 0 24 24" data-width="9">	24 24
+size	<SVG stroke-width=1e3 viewBox=0 0 24 24	no
+size	<svgx width="">	no
+size	<?xml version="1.0"?><svg height='33.5'/>	100 34
+size	<a:b:svg width="0.4" height='1e3' viewBox='' data-width="9">	1 1000
+size	<svg width="1e-99" viewBox="1e99 0 4 4"/>	100 100
+size	﻿<s:svg width=0.4 height=\t8\n viewBox='0 0 5 -1'>	100 100
+size	<svg width="" height=1e3 ></svg>	100 100
+size	<svg width="inf" viewBox="0 0 3px 4">	100 100
+size	<a:b:svg height="abc" viewBox='0 0 3px 4'>	100 100
+size	text <s:svg	no
+size	<svg height="1e3" viewBox="0 0 10" data-width="9">	100 1000
+size	<svg width="100" height='3em'/>	100 100
+size	<svg width=' 12.5 ' viewBox=0 0 0 5	no
+size	<!-- open <SVG width\n=0.4 height=12.5 px ></svg>	no
+size	<a:b:svg width='50%' height="+7" viewBox="0 0 0 5">	100 7
+size	<s:svg width\n="inf" height=.5 viewBox=1e99 0 4 4/>	100 100
+size	<s:svg height="0.4" viewBox=0 0 5 -1	no
+size	<svg height='1e-99' viewBox=" 0  0 , 7.5 2.5 ">	8 3
+size	<svg width=100 height="\t8\n"	no
+size	 \n\t<s:svg width='nan' height=12.5 px viewBox=" 0  0 , 7.5 2.5 " ></svg>	8 3
+size	<svgx height='1e99' viewBox= 0  0 , 7.5 2.5 	no
+size	<SVG width =33.5 ></svg>	no
+size	<svg height=inf data-width="9">	100 100
+size	<SVG width='12.5 px' height="99999999" viewBox="0,0,30,60"	no
+size	<!DOCTYPE svg><svg height="+7" viewBox=" 0  0 , 7.5 2.5 "/>	21 7
+size	<s:svg width ='1e-99'/>	100 100
+size	<a:b:svg viewBox="0 0 24 24">	24 24
+size	<svg width\n='inf' height='0.4' viewBox="0 0 10"/>	100 1
+size	<a:b:svg width='0' height="0" viewBox="0 0 1e30 1e-30"	no
+size	<!-- <svg width="3"> --><svg height=inf viewBox= 0  0 , 7.5 2.5  ></svg>	100 100
+size	<a:b:svg height="1e3">	100 1000
+size	<svg Width=" 12.5 " data-width="9">	100 100
+size	<svg viewBox='0 0 5 -1' ></svg>	100 100
+size	<!-- open <svg width="5." height=0 viewBox="0 0 0 5"	no
+size	<svg height="nan" viewBox="0,0,30,60" data-width="9">	30 60
+size	<SVG height="16777217" viewBox=""/>	no
+size	<svg	no
+size	<svgx width='100' viewBox=0,0,30,60>	no
+size	<!-- open <svg height="0"	no
+size	x<<s:svg ></svg>	no
+size	<svg width="1e3" height=.5 viewBox='0 0 0 5'>	1000 100
+size	<SVG width ='3em' viewBox='0 0 10'>	no
+size	<svg width\n='0.4' height="16777217" viewBox='0 0 24 24'	no
+size	<svgx viewBox='0 0 24 24' data-width="9">	no
+size	<svg>	100 100
+size	<svgx width =px height="" viewBox='0 0 24 24'	no
+size	<SVG width='50%' ></svg>	no
+size	<SVG width="px" data-width="9">	no
+size	<a:b:svg width="inf" viewBox='0 0 10'/>	100 100
+size	<svg viewBox="0 0 5 -1" data-width="9">	100 100
+size	x<<svg width=" 12.5 " height="16777217">	no
+size	<a:b:svg width='33.5'>	34 100
+size	<SVG height=" 12.5 " viewBox="1e99 0 4 4" ></svg>	no
+size	<svgx height="-5"	no
+size	<svg width\n=33.5 viewBox="0 0 3px 4" data-width="9">	100 100
+size	<SVG height=".5" viewBox="0 0 0 5" data-width="9">	no
+size	<svg width=" 12.5 " height='33.5' viewBox="0 0 0 5"	no
+size	<s:svg Width='1e' data-width="9">	100 100
+size	<a:b:svg stroke-width="1e3" height="99999999" data-width="9">	100 16777216
+size	<s:svg width='0' height=1e99 viewBox=0 0 0 5>	100 100
+size	<a:b:svg width='33.5' height="0.4" ></svg>	34 1
+size	<SVG stroke-width='99999999'>	no
+size	<SVG width='1e3' height=1e99 viewBox=	no
+size	<svg height=5. viewBox='0 0 1e30 1e-30' data-width="9">	16777216 1
+size	<svg viewBox="0 0 10" ></svg>	100 100
+size	<svg height="0" viewBox="a 0 5 5">	100 100
+size	<SVG width='0.4' height=100 ></svg>	no
+size	<svg width="abc" height=100 viewBox="0 0 10" ></svg>	100 100
+size	<svg width=' 12.5 ' height="1e99" viewBox="" data-width="9">	13 100
+size	<svg height=" 12.5 " viewBox=1e99 0 4 4>	100 13
+size	<svg height="1e99" viewBox=0 0 24 24 ></svg>	100 100
+size	<svg width="50%" viewBox=0 0 24 24>	100 100
+size	<SVG width=99999999 height=1e3 viewBox=0 0 3px 4/>	no
+size	<svgx	no
+size	<!DOCTYPE svg><svg data-width="9">	100 100
+size	<svg width=3em height="1e-99" viewBox="1e99 0 4 4" data-width="9">	100 100
+size	<svg height="33.5" data-width="9">	100 34
+size	<svgx height=3em viewBox= 0  0 , 7.5 2.5  ></svg>	no
+size	x<<svg width="-5" height=" 12.5 " viewBox="0 0 24 24">	no
+size	<SVG width=0 height="1e" viewBox="0 0 0 5" data-width="9">	no
+size	<svg data-width="9">	100 100
+size	<svg width='50%' viewBox="1e99 0 4 4" ></svg>	100 100
+size	x<<svgx width=nan height="1e3"/>	no
+size	<svg stroke-width=".5" viewBox=""/>	100 100
+size	<SVG height=99999999 viewBox=0 0 24 24 ></svg>	no
+size	<svg width='99999999' height="nan" viewBox="0 0 5 -1" ></svg>	16777216 100
+size	<svgx height='1e-99' viewBox="0 0 3px 4" ></svg>	no
+size	<svgx viewBox="0 0 3px 4">	no
+size	<s:svg width='50%' height="33.5" viewBox=0 0 3px 4 ></svg>	100 34
+size	<a:b:svg viewBox="0 0 10" data-width="9">	100 100
+size	<s:svg width ="1e" height="1e3" viewBox='0 0 9 3 1'>	3000 1000
+size	<a:b:svg width=.5 viewBox= ></svg>	100 100
+size	<svg width="99999999"	no
+size	<!DOCTYPE svg><SVG viewBox=0 0 9 3 1/>	no
+size	<svg width ="33.5" height="50%" viewBox=1e99 0 4 4	no
+size	<svg width=50% height="12.5 px" data-width="9">	100 13
+size	 \n\t<s:svg/>	100 100
+size	<a:b:svg width='\t8\n' height='99999999' ></svg>	8 16777216
+size	<SVG width=0 data-width="9">	no
+size	<!DOCTYPE svg><svg width="0.4" viewBox=0 0 10 data-width="9">	1 100
+size	<s:svg width='1e' height=0 viewBox='0 0 0 5'>	100 100
+size	<a:b:svg width='1e99' height='-5' viewBox=0 0 24 24/>	100 100
+size	<?xml version="1.0"?><svgx height="1e-99" viewBox=" 0  0 , 7.5 2.5 "	no
+size	<SVG stroke-width=3em height='1e3' viewBox="a 0 5 5">	no
+size	<a:b:svg width="100px" viewBox='0 0 0 5'>	100 100
+size	<svg width='12.5 px' height=".5" viewBox="0 0 24 24"	no
+size	<SVG width=100 height=inf ></svg>	no
+size	<!DOCTYPE svg><a:b:svg width="0" viewBox="0,0,30,60" ></svg>	30 60
+size	<svg width="inf" height="" ></svg>	100 100
+size	<s:svg width ="abc" viewBox="">	100 100
+size	<!DOCTYPE svg><s:svg width="+7" height="100px" viewBox='0 0 24 24'	no
+size	<svg width=" 12.5 " height='0'	no
+size	x<<svgx height="inf" ></svg>	no
+size	<svg width="0.4" height="0" viewBox=0 0 24 24 data-width="9">	1 100
+size	<a:b:svg width=33.5 height="\t8\n" viewBox=" 0  0 , 7.5 2.5 "/>	24 8
+size	<SVG width="inf" height=16777217>	no
+size	<!-- open <s:svg height='' viewBox='0 0 24 24' data-width="9">	no
+size	<svg width='nan' ></svg>	100 100
+size	<?xml version="1.0"?><svg width="1e" viewBox="0 0 24 24"/>	24 24
+size	<a:b:svg viewBox='0 0 24 24'>	24 24
+size	text <svg height="16777217">	no
+size	<!-- open <svg width=".5"/>	no
+size	<!-- open <svg width='50%' height=.5 viewBox="0 0 3px 4" data-width="9">	no
+size	<svgx width="1e3" height="0">	no
+size	<!-- <svg width="3"> --><svgx width ='' height="abc" ></svg>	no
+size	<a:b:svg width="16777217" data-width="9">	16777216 100
+size	 \n\t<s:svg height="100px"/>	100 100
+size	<!-- open <svg width ='0' viewBox="0 0 10"	no
+size	<g><svgx Width='+7' viewBox=0 0 3px 4 ></svg>	no
+size	<svg height="33.5" viewBox="1e99 0 4 4"/>	100 34
+size	<svg width='99999999' viewBox=0 0 24 24>	16777216 100
+size	<svg width="px" height='5.' viewBox="0 0 10" ></svg>	100 5
+size	<svgx height="100" data-width="9">	no
+size	<?xml version="1.0"?><svgx height='px' viewBox=" 0  0 , 7.5 2.5 " data-width="9">	no
+size	<svg viewBox='0 0 24 24'/>	24 24
+size	<!-- open <a:b:svg viewBox=" 0  0 , 7.5 2.5 "/>	no
+size	<a:b:svg width=px height=0.4 data-width="9">	100 100
+size	<svg width='1e3'>	1000 100
+size	<a:b:svg height="1e-99" viewBox="0,0,30,60"/>	30 60
+size	<SVG width="33.5" height="16777217" viewBox="0 0 3px 4" data-width="9">	no
+size	 \n\t<svg width=""	no
+size	<svg width='33.5' height="3em" viewBox="a 0 5 5" data-width="9">	34 100
+size	<a:b:svg height="nan" viewBox="">	100 100
+size	<svg height='\t8\n'/>	100 8
+size	<a:b:svg width=12.5 px height='33.5' viewBox=0 0 5 -1/>	100 34
+size	<a:b:svg height=-5>	100 100
+size	<svg width\n=-5 height=0.4/>	100 100
+size	<svg width=50% height="-5" viewBox="0 0 3px 4" data-width="9">	100 100
+size	<!DOCTYPE svg><svg data-width="9">	100 100
+size	﻿<svg width="+7" height= 12.5  viewBox='0 0 3px 4' data-width="9">	7 100
+size	<svg data-width="9">	100 100
+size	<svg height="0" viewBox="0 0 10"	no
+size	x<<s:svg width="5." height="nan"	no
+size	<svg width=99999999/>	100 100
+size	﻿<svg viewBox='' ></svg>	100 100
+size	<svgx width=99999999 height="100px" viewBox="1e99 0 4 4" data-width="9">	no
+size	<s:svg width='1e3' height=99999999 viewBox="a 0 5 5"	no
+size	<svg width='3em' height='100' viewBox=0 0 10>	100 100
+size	<svg height='1e3' viewBox="1e99 0 4 4" data-width="9">	100 1000
+size	 \n\t<svg width="16777217" height=100 data-width="9">	16777216 100
+size	<svg width='100px' height=abc ></svg>	100 100
+size	<SVG height="0" viewBox=	no
+size	text <s:svg viewBox=/>	no
+size	<svg height=abc/>	100 100
+size	<!DOCTYPE svg><svg width=16777217 data-width="9">	100 100
+size	<g><svg width=1e/>	no
+size	text <svg height=16777217	no
+size	<!DOCTYPE svg><svg height="-5" viewBox="0 0 0 5"	no
+size	<a:b:svg width ='.5' height='3em' viewBox=/>	1 100
+size	<a:b:svg height="1e99" viewBox='a 0 5 5' ></svg>	100 100
+size	<SVG height="" viewBox= 0  0 , 7.5 2.5 	no
+size	<svg viewBox= ></svg>	100 100
+size	<svg width=0.4 height='5.' viewBox='0 0 1e30 1e-30'/>	100 100
+size	<s:svg width=px height=1e99 viewBox=1e99 0 4 4>	100 100
+size	<s:svg	no
+size	<a:b:svg height='100px' viewBox='0 0 9 3 1'	no
+size	<svg width =0.4 height="+7" viewBox='0 0 9 3 1'/>	21 7
+size	<?xml version="1.0"?><svg width="3em" height="1e-99">	100 100
+size	<svg height=-5 viewBox=" 0  0 , 7.5 2.5 " ></svg>	8 3
+size	<svg Width=5. data-width="9">	100 100
+size	<!DOCTYPE svg><svg height= 12.5 	no
+size	<svg width="px" height="1e3" viewBox="0 0 0 5" data-width="9">	100 1000
+size	<a:b:svg width=1e height='1e3' viewBox='0 0 9 3 1' data-width="9">	3000 1000
+size	<SVG height=+7 viewBox=0 0 10>	no
+size	 \n\t<svgx width=nan height='12.5 px' viewBox='a 0 5 5'>	no
+size	<s:svg height="33.5"	no
+size	<!-- open <SVG width='99999999' viewBox="" data-width="9">	no
+size	<a:b:svg>	100 100
+size	<?xml version="1.0"?><SVG width="nan" viewBox='0,0,30,60'	no
+size	<g><svg width=" 12.5 " height="5."/>	no
+size	<!DOCTYPE svg><a:b:svg height='100px' data-width="9">	100 100
+size	<SVG width='abc' ></svg>	no
+size	<g><svg width="16777217" height=".5" viewBox="1e99 0 4 4"	no
+size	<svgx Width="\t8\n" height=' 12.5 ' viewBox="0 0 3px 4"	no
+size	<svg width="99999999" height='1e-99' viewBox="0 0 10"	no
+size	<a:b:svg width='inf'	no
+size	 \n\t<svg width=\t8\n height="100px" viewBox="0 0 10"/>	100 100
+size	<svgx width=3em viewBox="0 0 1e30 1e-30" data-width="9">	no
+size	<svg width ='0' viewBox='0,0,30,60' data-width="9">	30 60
+size	<svg Width=.5 viewBox="0 0 1e30 1e-30">	16777216 1
+size	<a:b:svg width="0" height=100px viewBox="0 0 1e30 1e-30"	no
+size	<a:b:svg stroke-width=" 12.5 " height='1e3' viewBox=0 0 5 -1/>	100 1000
+size	<SVG width="5." viewBox="0 0 1e30 1e-30"/>	no
+size	x<<a:b:svg width=12.5 px viewBox=0 0 0 5 data-width="9">	no
+size	<svg height=3em data-width="9">	100 100
+size	<s:svg height="nan" viewBox="0 0 1e30 1e-30"	no
+size	<svg height="+7" ></svg>	100 7
+size	<svg height='33.5' viewBox=0 0 0 5 data-width="9">	100 34
+size	<svg height="0.4"	no
+size	<svg height="1e-99">	100 100
+size	<svg viewBox=a 0 5 5/>	100 100
+size	<a:b:svg height=+7	no
+size	<svg width="100px" height="100px">	100 100
+size	<!-- open <svg height="100" viewBox=0 0 10 data-width="9">	no
+size	<svg width="50%" height=''	no
+size	<s:svg height="33.5" viewBox=0,0,30,60 ></svg>	100 34
+size	<SVG viewBox="a 0 5 5">	no
+size	<s:svg	no
+size	<!-- open <a:b:svg width= 12.5  viewBox=''/>	no
+size	<a:b:svg width=+7 viewBox="0 0 1e30 1e-30" data-width="9">	16777216 1
+size	<svg Width=nan>	100 100
+size	<s:svg width="inf" height=".5" viewBox='0 0 10'>	100 1
+size	<a:b:svg width='5.' ></svg>	5 100
+size	<SVG width='' height="16777217" viewBox="a 0 5 5" ></svg>	no
+size	<svgx height='1e-99' viewBox="0 0 3px 4" data-width="9">	no
+size	<?xml version="1.0"?><svgx height=" 12.5 " viewBox="0 0 1e30 1e-30" ></svg>	no
+size	<!DOCTYPE svg><svg width="inf" height='50%'	no
+size	﻿<svgx width ="33.5">	no
+size	<s:svg width="1e3" height="nan" viewBox=0,0,30,60/>	1000 100
+size	<a:b:svg viewBox="0 0 10" ></svg>	100 100
+size	<svg width=px height="-5" viewBox='0 0 24 24'/>	24 24
+size	<svg width="12.5 px" viewBox=0,0,30,60>	13 100
+size	<svgx height="99999999" viewBox="0 0 9 3 1" data-width="9">	no
+size	<a:b:svg height="+7" viewBox=1e99 0 4 4	no
+size	<!-- <svg width="3"> --><a:b:svg viewBox='0 0 3px 4' ></svg>	100 100
+size	<svgx Width="\t8\n" height="inf" data-width="9">	no
+size	<s:svg width=".5" height="\t8\n" viewBox=""	no
+size	x<<svg height="" viewBox="0 0 24 24"/>	no
+size	<svgx width="16777217" height=16777217>	no
+size	<svg width\n="inf" height="0" viewBox="1e99 0 4 4"	no
+size	<!-- open <svgx viewBox="0 0 0 5">	no
+size	<a:b:svg width=99999999 data-width="9">	100 100
+size	x<<svgx width\n="33.5" height=0 viewBox=0 0 5 -1/>	no
+size	<SVG width\n='inf' ></svg>	no
+size	<svg Width="1e-99" height="\t8\n" data-width="9">	100 8
+size	<SVG width="px" height=3em data-width="9">	no
+size	<svg width=".5" height="33.5" data-width="9">	1 34
+size	﻿<svgx width\n="1e99" height='.5'	no
+size	<svg Width="+7" height="1e" viewBox="0,0,30,60"/>	30 60
+size	<svg width=0 height=abc viewBox="0 0 5 -1">	100 100
+size	<s:svg width="+7" ></svg>	7 100
+size	<svg width="inf" height=-5 viewBox='0 0 0 5'	no
+size	<svgx width="1e" height="100" viewBox="0 0 24 24" data-width="9">	no
+size	<svg width="\t8\n" height="100px">	8 100
+size	<s:svg width=99999999 height= 12.5  viewBox="0 0 24 24" data-width="9">	24 24
+size	<svgx width="inf"	no
+size	x<<svg width=1e height="100" viewBox='' data-width="9">	no
+size	<svg width="100px" height="px" viewBox="0 0 5 -1" data-width="9">	100 100
+size	<s:svg width='1e-99'	no
+size	<s:svg width=100 height="\t8\n" viewBox='0 0 0 5'>	100 8
+size	<a:b:svg height=100px/>	100 100
+size	﻿<s:svg viewBox=0 0 5 -1 data-width="9">	100 100
+size	<svg width='1e3' height="abc"/>	1000 100
+size	<svg viewBox='0 0 0 5'	no
+size	<SVG/>	no
+size	<svg width="3em" height= 12.5  viewBox="0 0 3px 4" ></svg>	100 100
+size	<svg stroke-width='16777217' height=\t8\n viewBox="0,0,30,60"/>	30 60
+size	<svg width="1e" viewBox="0 0 24 24">	24 24
+size	<svgx	no
+size	<svg width="50%" height="0.4" viewBox=""	no
+size	<svg height="3em"/>	100 100
+size	<svgx width="99999999" height='1e99' viewBox="1e99 0 4 4" ></svg>	no
+size	<a:b:svg height=".5" viewBox=0 0 3px 4>	100 1
+size	<svgx width=12.5 px height='1e99'	no
+size	x<<s:svg width ="16777217" viewBox="0 0 24 24"	no
+size	<SVG height=1e viewBox='0 0 10'>	no
+size	<a:b:svg width="1e99" height="3em" viewBox=' 0  0 , 7.5 2.5 '>	8 3
+size	<svgx height="12.5 px" viewBox=0 0 3px 4 data-width="9">	no
+size	<SVG width="50%" height="-5"	no
+size	<svgx width=px data-width="9">	no
+size	<a:b:svg width=.5 height=abc viewBox="0 0 1e30 1e-30"	no
+size	<svg width ="px" viewBox='1e99 0 4 4'>	100 100
+size	<svg width="99999999" viewBox=''	no
+size	<a:b:svg viewBox='0,0,30,60'>	30 60
+size	<svg width="1e" height="50%" viewBox='1e99 0 4 4'	no
+size	<svgx height="1e" viewBox="0 0 5 -1"	no
+size	<s:svg width= 12.5  height='inf' viewBox='0 0 0 5' data-width="9">	100 100
+size	<svg height=+7 viewBox="0 0 1e30 1e-30" data-width="9">	16777216 1
+size	<svgx width="1e" height='1e-99' viewBox=0 0 9 3 1	no
+size	x<<a:b:svg height="33.5" viewBox=''	no
+size	<!-- <svg width="3"> --><svg stroke-width='abc' height="12.5 px" viewBox=0 0 5 -1 ></svg>	100 13
+size	x<<svg width="+7" height=abc viewBox=0 0 1e30 1e-30/>	no
+size	<a:b:svg width="50%" height="50%" viewBox='0 0 3px 4' ></svg>	100 100
+size	<a:b:svg height="inf" viewBox=1e99 0 4 4/>	100 100
+size	<g><a:b:svg width\n=abc viewBox="0 0 1e30 1e-30"/>	no
+size	<SVG width ='px' height="100px"	no
+size	<a:b:svg width="100" viewBox="0 0 5 -1"	no
+size	<g><s:svg Width="100" viewBox="1e99 0 4 4" ></svg>	no
+size	<svg width\n='1e3' height="0.4" data-width="9">	1000 1
+size	<svgx viewBox="a 0 5 5" ></svg>	no
+size	<?xml version="1.0"?><svg width='\t8\n' height='16777217'	no
+size	<svg Width=3em viewBox='0 0 10' ></svg>	100 100
+size	<SVG height='33.5' viewBox=1e99 0 4 4>	no
+size	<svgx height="100px" viewBox=0 0 9 3 1 ></svg>	no
+size	<!DOCTYPE svg><a:b:svg height="abc" viewBox='0,0,30,60' ></svg>	30 60
+size	<svg width='\t8\n' viewBox=0 0 0 5>	8 100
+size	<s:svg width="px" height='3em'>	100 100
+size	<svgx width="3em"/>	no
+size	<s:svg width\n="px"/>	100 100
+size	x<<svgx Width=abc viewBox='a 0 5 5' ></svg>	no
+size	<svg/>	100 100
+size	<svg ></svg>	100 100
+size	<!DOCTYPE svg><s:svg viewBox="0 0 24 24"/>	24 24
+size	<svg width =50% height='' viewBox='0 0 5 -1'	no
+size	<s:svg width='inf' height='99999999' viewBox="0,0,30,60"	no
+size	<svg width='5.' height="50%" viewBox="0 0 1e30 1e-30">	100 100
+size	<svg viewBox="0 0 10" ></svg>	100 100
+size	<svg viewBox=0 0 5 -1/>	100 100
+size	<!-- <svg width="3"> --><svgx viewBox=0,0,30,60 ></svg>	no
+size	<?xml version="1.0"?><svg viewBox= 0  0 , 7.5 2.5 >	100 100
+size	<s:svg width="100" height="99999999" viewBox="0 0 10"/>	100 16777216
+size	<SVG width="+7" height="1e3" viewBox="0 0 3px 4"	no
+size	<svg height=1e-99 viewBox=' 0  0 , 7.5 2.5 '>	8 3
+size	<SVG width="5." viewBox="" ></svg>	no
+size	 \n\t<SVG height="5.">	no
+size	<s:svg width="50%"	no
+size	<svg width=.5 height="inf" viewBox="0 0 1e30 1e-30">	16777216 1
+size	<SVG width ='99999999' height="99999999" ></svg>	no
+size	<svgx	no
+size	<svgx width="100px" height="99999999" viewBox='0 0 5 -1'	no
+size	<svg viewBox=0 0 9 3 1 ></svg>	100 100
+size	<g><svg width="1e" viewBox="">	no
+size	<s:svg width=".5" height="99999999" viewBox='0 0 10' data-width="9">	1 16777216
+size	<svg width='' height='inf' viewBox="0 0 24 24" data-width="9">	24 24
+size	<a:b:svg width=1e-99 viewBox=''/>	100 100
+size	<a:b:svg width ="abc" viewBox=""	no
+size	<svg viewBox='0 0 1e30 1e-30' ></svg>	16777216 1
+size	<svg height="\t8\n" data-width="9">	100 8
+size	<a:b:svg width="50%" height=""/>	100 100
+size	<svgx width="12.5 px" viewBox=0 0 24 24/>	no
+size	<svg width='1e' viewBox='0 0 10'/>	100 100
+size	<svg width="" ></svg>	100 100
+size	<s:svg width="0" height="0" viewBox="0 0 9 3 1"	no
+size	<svg width='nan' viewBox='0 0 24 24' data-width="9">	24 24
+size	<a:b:svg width="1e-99" height=1e-99	no
+size	<?xml version="1.0"?><svg width="\t8\n" height="1e3" viewBox=''	no
+size	<svgx width='px' viewBox="0 0 10" data-width="9">	no
+size	text <svg viewBox='0 0 24 24'>	no
+size	<g><SVG width='abc' height=\t8\n viewBox="0 0 10"/>	no
+size	<!-- <svg width="3"> --><svg width="1e99" ></svg>	100 100
+size	<svg width='50%' height=".5" ></svg>	100 1
+size	<svg height='inf' viewBox=0,0,30,60 ></svg>	100 100
+size	<!-- open <svg viewBox='0 0 9 3 1'/>	no
+size	x<<svg width='px' height="33.5">	no
+size	<SVG height='3em' ></svg>	no
+size	<svg width=" 12.5 " height=abc viewBox="1e99 0 4 4"	no
+size	<svg height=100 viewBox="0 0 1e30 1e-30" data-width="9">	16777216 1
+size	<svg viewBox='0,0,30,60' ></svg>	30 60
+size	<svg height="50%"	no
+size	<s:svg width="50%" height=12.5 px>	100 100
+size	<SVG width="" height="nan" viewBox='0 0 10' ></svg>	no
+size	<svg ></svg>	100 100
+size	<s:svg viewBox=a 0 5 5 ></svg>	100 100
+size	x<<svg width="3em" viewBox=" 0  0 , 7.5 2.5 "	no
+size	<s:svg width="16777217" height="33.5">	16777216 34
+size	<svg height=+7 viewBox='1e99 0 4 4'>	100 100
+size	 \n\t<svg height=100 viewBox=''>	100 100
+size	<svg width="50%" ></svg>	100 100
+size	text <svgx width=nan	no
+size	<g><svg width="50%" height="5." viewBox=0 0 5 -1	no
+size	<!-- open <svg width="inf" height=1e-99	no
+size	<!-- open <svg width="99999999"/>	no
+size	<svg height='0.4' viewBox=0 0 0 5>	100 1
+size	<s:svg width ='inf' height="+7" viewBox=0 0 10 ></svg>	100 7
+size	<svgx height='100px'/>	no
+size	<SVG Width="" height="nan" viewBox=' 0  0 , 7.5 2.5 ' data-width="9">	no
+size	<a:b:svg width=50% height=99999999 data-width="9">	100 100
+size	<SVG width='3em' height="-5" viewBox=/>	no
+size	<a:b:svg width="3em" height='16777217' viewBox=1e99 0 4 4>	100 16777216
+size	<svg height="12.5 px" viewBox=''	no
+size	text <SVG width="3em" viewBox="0 0 0 5"	no
+size	<svgx width =px height='abc' viewBox='0 0 5 -1'/>	no
+size	<s:svg viewBox='0 0 5 -1'/>	100 100
+size	<s:svg height='.5'/>	100 1
+size	<svg width='100' viewBox=0 0 1e30 1e-30 data-width="9">	100 100
+size	<SVG width\n='100px' height='33.5' viewBox='0,0,30,60' ></svg>	no
+size	<s:svg height="0.4">	100 1
+size	<svgx height=0 viewBox="0 0 24 24"	no
+size	﻿<svg width='100' ></svg>	100 100
+size	<!-- open <a:b:svg width='5.'/>	no
+size	﻿<svg viewBox='0 0 24 24' data-width="9">	24 24
+size	<svg width="3em" height="100px" viewBox=' 0  0 , 7.5 2.5 ' ></svg>	300 100
+size	<s:svg width= 12.5  height="99999999" viewBox="0 0 0 5">	100 16777216
+size	<s:svg width=.5 height="100px" data-width="9">	100 100
+size	<svgx height="5." viewBox=a 0 5 5 ></svg>	no
+size	<g><svg/>	no
+size	<!DOCTYPE svg><svg width\n=100 viewBox="1e99 0 4 4">	100 100
+size	<svgx viewBox=0 0 3px 4/>	no
+size	<s:svg Width=1e-99 ></svg>	100 100
+size	<svgx width=0.4 viewBox="0 0 10">	no
+size	<svgx width='' viewBox="1e99 0 4 4">	no
+size	<svg width=12.5 px viewBox='0 0 10' data-width="9">	100 100
+size	<!DOCTYPE svg><svg width="100" height='16777217'	no
+size	<?xml version="1.0"?><svg width="inf" data-width="9">	100 100
+size	<s:svg height='100px' viewBox=" 0  0 , 7.5 2.5 "/>	300 100
+size	<svg width="\t8\n" height="100px">	8 100
+size	<SVG width='.5' viewBox="0,0,30,60"	no
+size	<g><svg height="-5" data-width="9">	no
+size	<!-- open <svg width=".5" height="+7" viewBox="" ></svg>	no
+size	x<<a:b:svg viewBox="1e99 0 4 4"	no
+size	<svgx height='+7' viewBox="0 0 9 3 1" ></svg>	no
+size	<?xml version="1.0"?><svg height=1e99 viewBox='0,0,30,60' ></svg>	30 60
+size	<svg width="nan" viewBox='0 0 5 -1'	no
+size	<svg viewBox='0 0 3px 4'/>	100 100
+size	<a:b:svg ></svg>	100 100
+size	<svg width=0 height="12.5 px">	100 13
+size	x<<s:svg height="1e"/>	no
+size	<svg viewBox='0 0 10' ></svg>	100 100
+size	<s:svg height="1e99" viewBox='1e99 0 4 4'>	100 100
+size	<s:svg height='px' viewBox='0 0 3px 4'/>	100 100
+size	<svg width="100px" viewBox=0 0 9 3 1/>	100 100
+size	<!-- <svg width="3"> --><svgx width="16777217" height='33.5'>	no
+size	<!-- open <svg width=-5 height="\t8\n"/>	no
+size	<a:b:svg height="0.4">	100 1
+size	<?xml version="1.0"?><svgx width="0" height="nan" viewBox='0 0 5 -1'	no
+size	<svg Width="5." height="5." viewBox="0 0 3px 4" data-width="9">	100 5
+size	<svg width=3em height="nan" viewBox="0,0,30,60"	no
+size	<svgx width="5." viewBox="0 0 3px 4">	no
+size	<a:b:svg width="1e99" height="16777217" viewBox="a 0 5 5" ></svg>	100 16777216
+size	<!-- open <svg width="-5" height='+7'/>	no
+size	<g><svgx width="5." height=inf viewBox='0 0 9 3 1'/>	no
+size	<g><svg height="" viewBox="1e99 0 4 4"	no
+size	 \n\t<svg width=" 12.5 " height="0" viewBox="0 0 3px 4"	no
+size	<!DOCTYPE svg><s:svg width="" height=1e3 viewBox=''	no
+size	<svgx width= height=1e99 viewBox="0 0 9 3 1" data-width="9">	no
+size	<svg height='12.5 px' viewBox="0 0 24 24">	13 13
+size	<s:svg width='50%' height=""/>	100 100
+size	<svg width= height=1e-99	no
+size	text <SVG width="nan" viewBox="">	no
+size	x<<a:b:svg Width="+7" height="px"	no
+size	<a:b:svg width=" 12.5 ">	13 100
+size	<SVG height=3em viewBox=1e99 0 4 4 ></svg>	no
+size	<a:b:svg height=px viewBox=" 0  0 , 7.5 2.5 " data-width="9">	8 3
+size	<svg width='99999999' viewBox=0 0 5 -1 ></svg>	16777216 100
+size	<s:svg width='1e3' viewBox=0 0 3px 4/>	1000 100
+size	<svg height='1e3' data-width="9">	100 1000
+size	<!DOCTYPE svg><SVG height='abc'	no
+size	<!DOCTYPE svg><SVG height=" 12.5 " data-width="9">	no
+size	<SVG data-width="9">	no
+size	<!-- open <svg width="16777217" viewBox=0 0 24 24 ></svg>	no
+size	<!-- <svg width="3"> --><a:b:svg width=.5 height="0" ></svg>	100 100
+size	<svg width="16777217" viewBox="0 0 24 24">	16777216 16777216
+size	 \n\t<s:svg width="33.5" height=" 12.5 "	no
+size	<a:b:svg viewBox=a 0 5 5 ></svg>	100 100
+size	<svg>	100 100
+size	<SVG width="0" height='0.4' viewBox="0 0 3px 4" data-width="9">	no
+size	<svg height="99999999" viewBox='a 0 5 5' data-width="9">	100 16777216
+size	<svg height='50%' viewBox='0 0 24 24' ></svg>	24 24
+size	<svg width="\t8\n" height="+7" viewBox="a 0 5 5">	8 7
+size	<svg width="100px" height='1e-99' viewBox=0 0 24 24 ></svg>	100 100
+size	<svg width="12.5 px" viewBox='' data-width="9">	13 100
+size	<a:b:svg height='abc' viewBox="0 0 10" ></svg>	100 100
+size	<svgx viewBox="0 0 24 24"	no
+size	<!-- open <a:b:svg width="abc" height=\t8\n viewBox="0 0 1e30 1e-30">	no
+size	<svg width=' 12.5 ' ></svg>	13 100
+size	<!DOCTYPE svg><svg width=1e99 height="-5"	no
+size	<!-- open <svgx width="nan" height="99999999" viewBox="0,0,30,60" data-width="9">	no
+size	<!-- open <SVG width="33.5"/>	no
+size	text <svg width='1e99' ></svg>	no
+size	<a:b:svg width="+7" height='1e3' viewBox='0 0 3px 4' data-width="9">	7 1000
+size	<a:b:svg width='+7'>	7 100
+size	<svgx width ="-5" height=".5" viewBox=' 0  0 , 7.5 2.5 '>	no
+size	﻿<a:b:svg width='.5' viewBox="0,0,30,60" ></svg>	1 1
+size	<SVG width='5.' height="100px" viewBox=a 0 5 5/>	no
+size	<a:b:svg width=1e3>	100 100
+size	<!-- <svg width="3"> --><svg/>	100 100
+size	text <svg width="100px" viewBox=0,0,30,60	no
+size	<a:b:svg width='+7' height=" 12.5 " data-width="9">	7 13
+size	<svg width="12.5 px" height='\t8\n' viewBox='0 0 10' ></svg>	13 8
+size	x<<svg height=100	no
+size	<SVG width=nan height="1e99" viewBox=0 0 5 -1>	no
+size	<svg stroke-width=px height="" data-width="9">	100 100
+size	﻿<a:b:svg width='.5' viewBox="a 0 5 5">	1 100
+size	<SVG width=5. height='1e-99' viewBox="0 0 24 24"/>	no
+size	<SVG width="50%" height= viewBox="0 0 10"	no
+size	<s:svg width=100 height="16777217" viewBox="0,0,30,60"	no
+size	<a:b:svg width=1e99 height='-5' viewBox=" 0  0 , 7.5 2.5 " data-width="9">	8 3
+size	<svg width=16777217 height="+7"/>	100 7
+size	<svg width=-5 viewBox="0 0 10" ></svg>	100 100
+size	<svg>	100 100
+size	<a:b:svg width='33.5' height='100' viewBox='0 0 24 24'>	34 100
+size	<a:b:svg width=".5" height=''>	1 100
+size	<SVG width=3em height=" 12.5 " viewBox=a 0 5 5 ></svg>	no
+size	<svg width="50%" height='16777217' viewBox=0 0 5 -1	no
+size	<svgx width='' ></svg>	no
+size	<!-- open <svg Width=.5 height="+7" viewBox=0 0 1e30 1e-30 data-width="9">	no
+size	<SVG width="1e99" height="" viewBox="0 0 3px 4" data-width="9">	no
+size	<a:b:svg width="5." height=' 12.5 ' viewBox='0 0 5 -1' ></svg>	5 13
+size	<a:b:svg height='0' viewBox='0 0 0 5'/>	100 100
+size	<svg width='+7' height='' viewBox=""/>	7 100
+size	<SVG height="px" viewBox="1e99 0 4 4" data-width="9">	no
+size	﻿<svg width="16777217"/>	16777216 100
+size	<SVG height=100 viewBox="">	no
+size	 \n\t<s:svg viewBox="1e99 0 4 4" data-width="9">	100 100
+size	<a:b:svg width="16777217" height="+7" viewBox=" 0  0 , 7.5 2.5 " ></svg>	16777216 7
+size	<a:b:svg width="33.5" height='99999999' viewBox='0 0 1e30 1e-30' ></svg>	34 16777216
+size	<svg height='1e3'	no
+size	<!-- open <svg width=nan height='0.4' viewBox="0,0,30,60" ></svg>	no
+size	<s:svg height=100 data-width="9">	100 100
+size	<g><svgx width=abc height="\t8\n" data-width="9">	no
+size	<svg stroke-width=abc viewBox="a 0 5 5">	100 100
+size	<svgx viewBox=" 0  0 , 7.5 2.5 "	no
+size	<svg width="12.5 px" height=\t8\n viewBox="0 0 1e30 1e-30"	no
+size	<!DOCTYPE svg><a:b:svg height=nan/>	100 100
+size	<a:b:svg width='\t8\n' height="1e">	8 100
+size	<SVG viewBox='' data-width="9">	no
+size	<!DOCTYPE svg><s:svg width=nan height="3em" viewBox="a 0 5 5"/>	100 100
+size	<s:svg height=0.4 viewBox='0 0 0 5'	no
+size	<g><s:svg width="inf" height=16777217 viewBox='0 0 3px 4'	no
+size	x<<svg width="1e" height="px" viewBox='0 0 0 5'	no
+size	<svgx height="px" ></svg>	no
+size	<s:svg height='px' viewBox="1e99 0 4 4">	100 100
+size	<s:svg width=99999999 viewBox= 0  0 , 7.5 2.5 	no
+size	<svg width="12.5 px" viewBox="0 0 5 -1"	no
+size	<!-- open <svg width="1e99" height="99999999" viewBox="0 0 24 24" data-width="9">	no
+size	<a:b:svg Width=-5 height='100' viewBox=0,0,30,60 data-width="9">	100 100
+size	﻿<SVG width=abc viewBox='0 0 9 3 1'>	no
+size	<svg width\n=".5" height="100px" viewBox="0 0 9 3 1" data-width="9">	1 100
+size	<SVG width='abc' height="16777217" viewBox="0 0 3px 4"/>	no
+size	<a:b:svg	no
+size	<svg height="1e99" viewBox="0 0 9 3 1" ></svg>	9 3
+size	<svg height= 12.5  viewBox='a 0 5 5'/>	100 100
+size	<!-- open <svgx height="inf" viewBox=0 0 9 3 1>	no
+size	<svgx width="" height='abc' viewBox="0,0,30,60" ></svg>	no
+size	 \n\t<svg width="0.4" ></svg>	1 100
+size	<svg ></svg>	100 100
+size	<SVG width="3em" height="12.5 px">	no
+size	<svg viewBox= 0  0 , 7.5 2.5 	no
+size	<g><svgx viewBox="" data-width="9">	no
+size	<svg width="100" height='' viewBox='a 0 5 5' ></svg>	100 100
+size	<s:svg width=-5 height="12.5 px"	no
+size	<svg width=1e3/>	100 100
+size	<svgx width="100" height='0.4' viewBox="0 0 3px 4" ></svg>	no
+size	<a:b:svg width='5.' height='100'>	5 100
+size	<s:svg width='1e' height="inf" viewBox="0,0,30,60"/>	30 60
+size	<svg width="1e-99" height="\t8\n" ></svg>	100 8
+size	<svgx height='99999999' viewBox="0,0,30,60">	no
+size	<SVG width="inf" height="1e">	no
+size	<svg height='inf' viewBox=0 0 9 3 1 ></svg>	100 100
+size	<svg height=\t8\n viewBox="0 0 3px 4" ></svg>	100 100
+size	<svg width="1e99" height=-5>	100 100
+size	<SVG width="0.4" height=' 12.5 ' data-width="9">	no
+size	x<<s:svg viewBox=0 0 5 -1 ></svg>	no
+size	﻿<svg height="99999999" viewBox="0 0 9 3 1">	16777216 16777216
+size	<?xml version="1.0"?><svgx height=".5"/>	no
+size	<svgx Width='1e' viewBox="0 0 3px 4"	no
+size	<?xml version="1.0"?><a:b:svg viewBox='0 0 10'	no
+size	<svgx width="1e-99" height="16777217" viewBox="0 0 3px 4"	no
+size	<s:svg width=.5 height="1e99" ></svg>	100 100
+size	<!-- <svg width="3"> --><svg width="50%" height="1e-99" viewBox="0 0 10" data-width="9">	100 100
+size	<svg height=".5" ></svg>	100 1
+size	<svgx width="\t8\n" height=3em	no
+size	<a:b:svg width=5. height="0.4" viewBox=0 0 5 -1 data-width="9">	100 1
+size	<a:b:svg Width='abc' height=5. viewBox="0 0 10">	100 100
+size	<SVG width="+7" height=33.5 viewBox=0 0 9 3 1	no
+size	text <SVG width=-5 height="50%" ></svg>	no
+size	<svg width='5.' height="-5" viewBox= data-width="9">	5 100
+size	<s:svg>	100 100
+size	<a:b:svg height=' 12.5 ' viewBox=" 0  0 , 7.5 2.5 " ></svg>	38 13
+size	<!-- open <svg viewBox=""	no
+size	<svgx width="16777217" viewBox=" 0  0 , 7.5 2.5 "	no
+size	<?xml version="1.0"?><SVG width='0' viewBox="0 0 10"	no
+size	<svg height="16777217" viewBox='1e99 0 4 4' data-width="9">	100 16777216
+size	<svg width="\t8\n" height="nan" viewBox=0 0 9 3 1/>	8 100
+size	<s:svg width="abc" height="" ></svg>	100 100
+size	<s:svg width="50%"/>	100 100
+size	<!-- <svg width="3"> --><svg height="abc" viewBox='0 0 24 24' data-width="9">	24 24
+size	<!-- open <s:svg width\n='-5' height='1e3'/>	no
+size	<SVG height="0.4" viewBox='0,0,30,60' ></svg>	no
+size	<svg width='3em' height="-5" viewBox="0 0 0 5" ></svg>	100 100
+size	<svg>	100 100
+size	<!-- open <SVG stroke-width="12.5 px" height=px>	no
+size	<a:b:svg viewBox="">	100 100
+size	<g><svg height= viewBox=0 0 5 -1>	no
+size	<svgx width="1e3" viewBox="0 0 24 24">	no
+size	<!-- open <a:b:svg height='100px' viewBox=0,0,30,60 ></svg>	no
+size	<a:b:svg stroke-width='1e3' height="1e"	no
+size	<svg width=1e-99 viewBox="0 0 5 -1">	100 100
+size	<svg width=3em height='inf' viewBox="" data-width="9">	100 100
+size	<svg width=.5 height='-5' viewBox=0 0 24 24	no
+size	<svg width="3em" viewBox='a 0 5 5'/>	100 100
+size	<svg width="1e99" viewBox="0 0 24 24">	24 24
+size	<SVG viewBox='0 0 5 -1'>	no
+size	<svg width='16777217' height='nan' ></svg>	16777216 100
+size	<!-- <svg width="3"> --><svg viewBox="0 0 5 -1"/>	100 100
+size	text <svg width=16777217 height='0'	no
+size	<svg viewBox="0 0 24 24"/>	24 24
+size	x<<svg width='px'/>	no
+size	<svgx height='px' viewBox='0 0 9 3 1' ></svg>	no
+size	text <svg height=nan	no
+size	<a:b:svg viewBox="a 0 5 5">	100 100
+size	<a:b:svg height=16777217	no
+size	<SVG width="33.5" viewBox=' 0  0 , 7.5 2.5 ' ></svg>	no
+size	<s:svg width="nan" height="5." viewBox="0 0 24 24">	5 5
+size	 \n\t<s:svg Width="1e99" height='99999999'/>	100 16777216
+size	<g><SVG width=" 12.5 " viewBox=a 0 5 5>	no
+size	<svg height="" viewBox=1e99 0 4 4	no
+size	 \n\t<svg width="1e3" height="0" data-width="9">	1000 100
+size	<svgx height="0.4" viewBox='0,0,30,60'>	no
+size	<!DOCTYPE svg><SVG viewBox="0 0 0 5"/>	no
+size	<s:svg width="0" height='0.4' viewBox='a 0 5 5'>	100 1
+size	<s:svg width="" viewBox='0 0 9 3 1'	no
+size	﻿<svg width="12.5 px" height="abc"/>	13 100
+size	<s:svg data-width="9">	100 100
+size	<svg width ="16777217" height="abc" viewBox=0 0 0 5 ></svg>	16777216 100
+size	<a:b:svg width='px' height=16777217 viewBox="0 0 5 -1"/>	100 100
+size	<svg width="0.4" height="0"	no
+size	<svgx width\n="\t8\n" data-width="9">	no
+size	 \n\t<SVG width=99999999 height="50%" viewBox='0 0 0 5' ></svg>	no
+size	<a:b:svg viewBox=0,0,30,60/>	100 100
+size	<svgx viewBox=' 0  0 , 7.5 2.5 ' ></svg>	no
+size	<svg height=16777217/>	100 100
+size	﻿<a:b:svg height="0" viewBox='0 0 9 3 1'/>	9 3
+size	text <a:b:svg width="\t8\n" height=inf data-width="9">	no
+size	<!DOCTYPE svg><SVG height="nan" viewBox=0 0 9 3 1 ></svg>	no
+size	<SVG width=-5 height=\t8\n/>	no
+size	<SVG viewBox="0 0 9 3 1" ></svg>	no
+size	<a:b:svg width=1e3 height="1e"/>	100 100
+size	<!-- open <svgx viewBox="0 0 24 24"	no
+size	<a:b:svg height=+7 viewBox="0 0 3px 4">	100 100
+size	<s:svg viewBox="a 0 5 5"/>	100 100
+size	text <svg height="99999999" viewBox="0,0,30,60"/>	no
+size	<SVG width="\t8\n" height='0'>	no
+size	<svg height='1e99' viewBox=" 0  0 , 7.5 2.5 "	no
+size	<svg width =5. height=" 12.5 " viewBox="1e99 0 4 4"	no
+size	<a:b:svg width= height="px" data-width="9">	100 100
+size	<a:b:svg width\n="100" height="5." viewBox="0 0 0 5"/>	100 5
+size	<SVG width=50% height=inf data-width="9">	no
+size	text <svg height="33.5" data-width="9">	no
+size	<svg height='1e3'>	100 1000
+size	<s:svg ></svg>	100 100
+size	﻿<SVG height="\t8\n" viewBox=0 0 3px 4	no
+size	<svg width\n="1e" viewBox="a 0 5 5" ></svg>	100 100
+size	﻿<s:svg Width="100px" viewBox=1e99 0 4 4/>	100 100
+size	text <SVG width=1e-99 height=50% viewBox=" 0  0 , 7.5 2.5 " data-width="9">	no
+size	<g><a:b:svg>	no
+size	<svg stroke-width='1e99' height='' viewBox=" 0  0 , 7.5 2.5 " ></svg>	8 3
+size	<!-- <svg width="3"> --><svg width=12.5 px height='16777217'/>	100 16777216
+size	<a:b:svg width="inf" height="px" viewBox="0 0 1e30 1e-30">	16777216 1
+size	<!-- open <s:svg width='50%' height="33.5" viewBox="0 0 9 3 1">	no
+size	<?xml version="1.0"?><svg width='abc' viewBox=a 0 5 5	no
+size	<svg width='3em' height="inf" viewBox="0 0 5 -1"	no
+size	<svg width='' viewBox="0 0 24 24" data-width="9">	24 24
+size	<a:b:svg width="+7" height= 12.5  viewBox=0 0 10 ></svg>	7 100
+size	<svgx width=' 12.5 ' viewBox=0 0 1e30 1e-30 data-width="9">	no
+size	<a:b:svg height=' 12.5 ' ></svg>	100 13
+size	<g><s:svg width="1e99" height="5." viewBox="0 0 0 5"	no
+size	<!-- open <svg width="0" viewBox="" data-width="9">	no
+size	<s:svg stroke-width="50%" height='99999999'>	100 16777216
+size	<svg width\n="50%" viewBox="0 0 10" ></svg>	100 100
+size	 \n\t<s:svg height='1e'	no
+size	<g><svgx height="0.4"	no
+size	<svg width=px/>	100 100
+size	<g><svg width=".5" viewBox=" 0  0 , 7.5 2.5 "	no
+size	<svgx width='99999999' viewBox=0 0 24 24/>	no
+size	<g><svgx height="inf" ></svg>	no
+size	x<<svg width="px" height="abc" viewBox="0 0 1e30 1e-30"/>	no
+size	<svg width=0 height="\t8\n" viewBox="0 0 5 -1" data-width="9">	100 8
+size	<svg width="\t8\n" height=100px viewBox="0 0 24 24" data-width="9">	8 8
+size	<svgx width="inf" height="0" viewBox='0 0 24 24'/>	no
+size	<SVG width="99999999" height=".5" viewBox="0 0 1e30 1e-30"	no
+size	<svg Width=99999999 viewBox= 0  0 , 7.5 2.5 	no
+size	<a:b:svg height='inf' viewBox='0 0 0 5'	no
+size	﻿<SVG width='16777217' height=' 12.5 ' viewBox='1e99 0 4 4'	no
+size	<svgx stroke-width=16777217>	no
+size	<g><svg height='100px'/>	no
+size	<svgx height="0.4" ></svg>	no
+size	<SVG viewBox="0 0 0 5" data-width="9">	no
+size	<s:svg height="33.5" viewBox="0 0 1e30 1e-30"/>	100 100
+size	<s:svg height='33.5' viewBox="0 0 1e30 1e-30"/>	100 100
+size	<svgx height="inf" viewBox=0 0 10	no
+size	<SVG height="5." viewBox= ></svg>	no
+size	<svg width=\t8\n ></svg>	100 100
+size	<SVG width= 12.5  viewBox=0,0,30,60/>	no
+size	<svg width=5. viewBox= 0  0 , 7.5 2.5 	no
+size	<svg width="1e" height="100" viewBox="0 0 10"/>	100 100
+size	x<<s:svg stroke-width=33.5 height='\t8\n' viewBox=0 0 5 -1 data-width="9">	no
+size	<SVG width=0.4 height="1e-99" viewBox= 0  0 , 7.5 2.5 >	no
+size	<a:b:svg width=' 12.5 ' viewBox=0 0 3px 4/>	13 100
+size	<svg width='16777217' height=0 viewBox=' 0  0 , 7.5 2.5 ' data-width="9">	16777216 5592406
+size	<svg width="1e-99" height="" viewBox=1e99 0 4 4>	100 100
+size	<SVG width\n='\t8\n' ></svg>	no
+size	<?xml version="1.0"?><svg viewBox="" ></svg>	100 100
+size	<svg height=' 12.5 ' viewBox=>	100 13
+size	<svgx height=" 12.5 " viewBox="0 0 0 5"	no
+size	<g><svgx width ='1e99' height=0 ></svg>	no
+size	text <SVG width=1e height=nan viewBox="0 0 1e30 1e-30">	no
+size	text <a:b:svg width="12.5 px" height=50% viewBox='0 0 0 5' ></svg>	no
+size	<a:b:svg width="33.5" height="99999999" viewBox=0,0,30,60>	34 16777216
+size	<svgx height=0.4/>	no
+size	<SVG height=33.5 viewBox="0 0 0 5">	no
+size	<SVG width=" 12.5 " viewBox="0 0 10"/>	no
+size	<svg width='5.'/>	5 100
+size	<?xml version="1.0"?><s:svg width="1e99" height="5." viewBox="0 0 9 3 1" ></svg>	15 5
+size	<svg Width=100px height="0" ></svg>	100 100
+size	<SVG width=abc viewBox="0 0 5 -1"/>	no
+size	 \n\t<s:svg height='+7' viewBox="a 0 5 5" ></svg>	100 7
+size	x<<svg Width='nan' height="" viewBox='0 0 1e30 1e-30'>	no
+size	text <SVG width\n="33.5">	no
+size	<!DOCTYPE svg><svg width=\t8\n height="12.5 px" viewBox="0 0 24 24">	13 13
+size	<svg viewBox="0 0 9 3 1" data-width="9">	9 3
+size	<svg width=1e-99 height='1e-99' viewBox= 0  0 , 7.5 2.5  data-width="9">	100 100
+size	<SVG width="3em" viewBox=""	no
+size	<svg height="1e3" ></svg>	100 1000
+size	<svg width="5." ></svg>	5 100
+size	<?xml version="1.0"?><svg width='nan' viewBox="0 0 1e30 1e-30">	16777216 1
+size	<!DOCTYPE svg><a:b:svg width="1e" height="abc" viewBox='0 0 1e30 1e-30' data-width="9">	16777216 1
+size	<a:b:svg width=px viewBox='0 0 0 5'	no
+size	<svgx width="5." height=16777217 viewBox=0 0 0 5	no
+size	x<<svg width=0.4 height=" 12.5 " viewBox="0 0 1e30 1e-30" data-width="9">	no
+size	<svg width="1e" height=" 12.5 " viewBox="1e99 0 4 4" data-width="9">	100 13
+size	<svgx width="abc" viewBox="0,0,30,60">	no
+size	<svg width="3em" height=" 12.5 " ></svg>	100 13
+size	 \n\t<s:svg width="16777217" height="1e">	16777216 100
+size	<svg height='+7' ></svg>	100 7
+size	<a:b:svg height="5.">	100 5
+size	<svg width="abc" height=99999999>	100 100
+size	<s:svg height="50%"	no
+size	<!-- open <svg width=nan viewBox='0,0,30,60'	no
+size	<svg width='99999999' height=" 12.5 " viewBox=0 0 5 -1/>	16777216 13
+size	<svg width=33.5 viewBox=0 0 0 5 ></svg>	100 100
+size	<s:svg width=nan height=inf viewBox="0 0 0 5"/>	100 100
+size	text <a:b:svg width ="50%" height=" 12.5 " viewBox="0 0 3px 4" data-width="9">	no
+size	<svg viewBox="a 0 5 5">	100 100
+size	text <s:svg width="16777217" height=99999999 ></svg>	no
+size	<SVG width\n= 12.5  height="16777217" ></svg>	no
+size	<svg width="0.4" height='abc' viewBox='0 0 9 3 1' data-width="9">	1 1
+size	<svg height='abc' viewBox="0 0 9 3 1" data-width="9">	9 3
+size	<SVG width=".5" viewBox='0 0 5 -1'	no
+size	<SVG viewBox=0 0 5 -1/>	no
+size	<!-- open <svg height="100">	no
+size	<svg viewBox="0 0 5 -1"	no
+size	<s:svg width=33.5 height="inf" data-width="9">	100 100
+size	<svg width="99999999" height=12.5 px viewBox='0 0 1e30 1e-30'/>	100 100
+size	<g><SVG height=1e viewBox="0 0 0 5"	no
+size	<a:b:svg width="3em" height="3em" viewBox="0 0 3px 4"	no
+size	<svgx width='inf' height="1e-99" viewBox= 0  0 , 7.5 2.5 	no
+size	<svg width=0.4 ></svg>	100 100
+size	<svgx height= 12.5  viewBox='0 0 5 -1'	no
+size	<svg viewBox="0 0 24 24"/>	24 24
+size	<a:b:svg width="nan" height='1e3' viewBox='0 0 10'>	100 1000
+size	text <svg height='1e3' viewBox=0 0 3px 4>	no
+size	<s:svg/>	100 100
+size	<!-- open <svg width="\t8\n" viewBox="0 0 0 5"	no
+size	<svg width\n="99999999" height="abc"	no
+size	<!-- <svg width="3"> --><svg width=16777217 height="100">	100 100
+size	<svg width='inf' height='3em'	no
+size	<svg height="px"/>	100 100
+size	<svg Width="1e" height='33.5' viewBox="0 0 0 5">	100 34
+size	<svg height=.5 ></svg>	100 100
+size	<a:b:svg height="99999999" viewBox="0 0 3px 4" data-width="9">	100 16777216
+size	<?xml version="1.0"?><svgx width='inf' height="1e">	no
+size	x<<svg height=".5" viewBox= data-width="9">	no
+size	<g><a:b:svg width="+7" viewBox="0 0 9 3 1" ></svg>	no
+size	<svg viewBox=' 0  0 , 7.5 2.5 ' ></svg>	8 3
+size	<svg width='1e3' viewBox='0 0 0 5'>	1000 100
+size	<svgx height="1e" viewBox=1e99 0 4 4	no
+size	<svg height="5." viewBox="0 0 9 3 1"/>	15 5
+size	<svg height="-5"/>	100 100
+size	<a:b:svg width='12.5 px' height='100px' viewBox=0 0 3px 4/>	13 100
+size	<g><svg width="-5" viewBox=0 0 1e30 1e-30/>	no
+size	<svg width=+7 height="1e3" viewBox=0 0 10/>	100 1000
+size	<svg width="50%" ></svg>	100 100
+size	<SVG viewBox=" 0  0 , 7.5 2.5 "/>	no
+size	<s:svg>	100 100
+size	<svg width="0" height='1e99' viewBox='1e99 0 4 4'>	100 100
+size	<s:svg height="1e99" viewBox=0 0 0 5 data-width="9">	100 100
+size	<a:b:svg width=nan height="-5"	no
+size	<svg width="99999999" viewBox='a 0 5 5' data-width="9">	16777216 100
+size	<svg width=1e3 height="-5" ></svg>	100 100
+size	<SVG>	no
+size	<svg height='+7' viewBox=""/>	100 7
+size	<svg width=-5 viewBox=0 0 0 5/>	100 100
+size	<svg width="1e-99" viewBox='0 0 3px 4' ></svg>	100 100
+size	<svg width="1e99" height="12.5 px" viewBox=0,0,30,60	no
+size	 \n\t<SVG width='\t8\n' height='100px'/>	no
+size	 \n\t<a:b:svg width="0" height="-5" viewBox="a 0 5 5" data-width="9">	100 100
+size	<svg Width=nan viewBox='0 0 0 5'/>	100 100
+size	<svg width='inf' height="px" viewBox=""	no
+size	<?xml version="1.0"?><s:svg width=inf viewBox='a 0 5 5' data-width="9">	100 100
+size	 \n\t<svgx height='nan'>	no
+size	<SVG width="1e" viewBox="0 0 1e30 1e-30"/>	no
+size	<g><a:b:svg width="16777217" data-width="9">	no
+size	<SVG width="99999999" viewBox='0 0 3px 4' data-width="9">	no
+size	<svg width="\t8\n" height=.5/>	8 100
+size	<a:b:svg width="0" height="-5" viewBox=''>	100 100
+size	x<<svg width="0" height='100px' viewBox=1e99 0 4 4/>	no
+size	text <svg height="px" viewBox='0 0 1e30 1e-30' data-width="9">	no
+size	<svg width="1e-99" height="100px" viewBox=1e99 0 4 4	no
+size	<svg width=33.5 height='-5' viewBox="0,0,30,60">	30 60
+size	<s:svg width ="abc" height="99999999" viewBox='0 0 24 24' data-width="9">	16777216 16777216
+size	<s:svg	no
+size	<svg height="" viewBox="0 0 3px 4"	no
+size	<SVG height='3em' viewBox="0 0 0 5"/>	no
+size	<s:svg width\n="100px" height=px viewBox=" 0  0 , 7.5 2.5 " data-width="9">	100 33
+size	 \n\t<svg width=-5 viewBox="0 0 0 5"	no
+size	<svgx viewBox='0 0 5 -1' data-width="9">	no
+size	<svg width='1e-99' viewBox="0 0 3px 4"	no
+size	<s:svg width="0.4" height="5." viewBox='0 0 0 5' ></svg>	1 5
+size	<!DOCTYPE svg><a:b:svg height="0" viewBox='0 0 0 5'>	100 100
+size	<svgx height=" 12.5 " viewBox=1e99 0 4 4/>	no
+size	<svg width\n='100' height="\t8\n" viewBox="0 0 5 -1">	100 8
+size	<s:svg viewBox="0 0 3px 4">	100 100
+size	<svg stroke-width="" height='inf' viewBox="0 0 0 5" data-width="9">	100 100
+size	text <SVG width="1e-99" height='\t8\n' ></svg>	no
+size	<svg height="-5" viewBox="0 0 0 5" data-width="9">	100 100
+size	<svg height="33.5">	100 34
+size	<SVG width=".5" height="" viewBox='0 0 1e30 1e-30'>	no
+size	<!DOCTYPE svg><SVG height="5." ></svg>	no
+size	<svg width=1e3 ></svg>	100 100
+size	<g><s:svg viewBox='0 0 10'>	no
+size	<svgx width="100" height="inf" viewBox="0 0 10" ></svg>	no
+size	<!-- <svg width="3"> --><s:svg stroke-width=0	no
+size	<?xml version="1.0"?><svg height=0.4 viewBox='0 0 5 -1'/>	100 100
+size	<svg viewBox="0 0 9 3 1"/>	9 3
+size	<svg height=0.4 viewBox="1e99 0 4 4"	no
+size	<svgx viewBox="0 0 1e30 1e-30" ></svg>	no
+size	<!-- open <svg	no
+size	<!-- open <a:b:svg width="3em" height='nan'	no
+size	<g><svg width="3em"	no
+size	<svgx width="100px" viewBox="" ></svg>	no
+size	text <svgx width="5." viewBox=0 0 24 24	no
+size	x<<svgx height=\t8\n viewBox="0 0 0 5" data-width="9">	no
+size	<SVG width= height='abc' viewBox="0,0,30,60" data-width="9">	no
+size	<svg Width="1e" ></svg>	100 100
+size	<!-- open <s:svg height=+7 ></svg>	no
+size	<svg width=-5 viewBox="0 0 0 5">	100 100
+size	<svg width='100' viewBox='0,0,30,60'>	100 200
+size	<svg width='.5' height=inf viewBox="a 0 5 5"/>	1 100
+size	<svg width="1e99" height="inf" data-width="9">	100 100
+size	<SVG width="100" height=50% viewBox="0 0 10">	no
+size	<svg viewBox="0 0 9 3 1">	9 3
+size	<!-- <svg width="3"> --><svgx viewBox=""	no
+size	<SVG stroke-width="+7" height="5." viewBox="0 0 5 -1" ></svg>	no
+size	<SVG height='.5' viewBox="0 0 1e30 1e-30" data-width="9">	no
+size	﻿<a:b:svg width='33.5' height='inf'/>	34 100
+size	<svg width="12.5 px" viewBox='0 0 0 5' data-width="9">	13 100
+size	<g><a:b:svg width="3em" height=" 12.5 " viewBox="0,0,30,60"	no
+size	<a:b:svg width='100' height='33.5' ></svg>	100 34
+size	<!-- <svg width="3"> --><svgx width='33.5' height=1e-99 viewBox=0 0 1e30 1e-30 data-width="9">	no
+size	<a:b:svg height='abc' viewBox=0 0 3px 4 ></svg>	100 100
+size	<svg width="100px" height="-5" viewBox=0 0 9 3 1	no
+size	<svg width="abc" height='3em'	no
+size	<?xml version="1.0"?><a:b:svg width='99999999' height="3em" viewBox="0 0 3px 4"/>	16777216 100
+size	<SVG width="100" height=-5 viewBox=" 0  0 , 7.5 2.5 ">	no
+size	<svg height=1e viewBox= 0  0 , 7.5 2.5  ></svg>	100 100
+size	x<<SVG height='50%'>	no
+size	<svg/>	100 100
+size	<g><s:svg width\n="33.5" height="-5"	no
+size	<svg height="16777217"	no
+size	<svg height=100 ></svg>	100 100
+size	<s:svg height=inf viewBox="0 0 1e30 1e-30">	16777216 1
+size	 \n\t<svg height="-5"	no
+size	<s:svg width=1e99 height='.5' viewBox="0 0 5 -1" ></svg>	100 1
+size	<a:b:svg height='\t8\n' viewBox="0,0,30,60" data-width="9">	4 8
+size	<!DOCTYPE svg><s:svg width="5." viewBox="0 0 24 24">	5 5
+size	<svg width="16777217" height=5. viewBox="0 0 24 24"	no
+size	<svgx width='1e3' height="5." data-width="9">	no
+size	<a:b:svg width="100" height="0" viewBox='a 0 5 5' data-width="9">	100 100
+size	<SVG>	no
+size	<svg width="nan" height="12.5 px">	100 13
+size	<a:b:svg width="0.4" height="99999999" viewBox=""/>	1 16777216
+size	<?xml version="1.0"?><SVG width='.5' height='16777217' viewBox='0 0 1e30 1e-30'	no
+size	<SVG width="nan" height="1e99" data-width="9">	no
+size	<svg height="\t8\n" viewBox="0 0 10"/>	100 8
+size	<svgx stroke-width=inf height=.5 viewBox="0,0,30,60"/>	no
+size	<a:b:svg height='1e99' viewBox='0 0 24 24'>	24 24
+size	<?xml version="1.0"?><SVG width ='' height="1e3" viewBox=''>	no
+size	<svg width="12.5 px" ></svg>	13 100
+size	<?xml version="1.0"?><svg data-width="9">	100 100
+size	﻿<svgx viewBox="a 0 5 5">	no
+size	x<<svg width="" viewBox='0 0 0 5' ></svg>	no
+size	<SVG width="1e-99" height='1e99' viewBox="0 0 0 5">	no
+size	x<<svg height='99999999'/>	no
+size	<svgx width="inf" viewBox="0,0,30,60"	no
+size	<?xml version="1.0"?><SVG width=\t8\n height="" viewBox="0,0,30,60">	no
+size	<!-- <svg width="3"> --><svgx stroke-width=1e99 height=nan/>	no
+size	<svg width="1e-99" height=50% data-width="9">	100 100
+size	<?xml version="1.0"?><s:svg width=-5 height="+7" viewBox=0 0 0 5 data-width="9">	100 7
+size	<svg width =nan viewBox='0 0 3px 4' ></svg>	100 100
+size	<svgx viewBox="1e99 0 4 4" ></svg>	no
+size	<svg width="1e-99" data-width="9">	100 100
+size	<svg height=\t8\n data-width="9">	100 100
+size	<s:svg height=3em viewBox='0,0,30,60'	no
+size	<svg width="-5" height="5."	no
+size	<!-- <svg width="3"> --><svg width= height="px" viewBox="0 0 0 5" data-width="9">	100 100
+size	<SVG width="12.5 px" height="5." viewBox=' 0  0 , 7.5 2.5 ' ></svg>	no
+size	<a:b:svg width="0"/>	100 100
+size	<SVG width='5.' height='inf' viewBox='0 0 10'>	no
+size	<svg width='3em' height=\t8\n viewBox="0 0 10"	no
+size	<svgx width='0.4' viewBox='0 0 1e30 1e-30'/>	no
+size	<svg width='abc' viewBox="0 0 9 3 1"/>	9 3
+size	<svgx width="1e-99" viewBox=''>	no
+size	<svg width=12.5 px height=" 12.5 " viewBox=a 0 5 5>	100 13
+size	<svgx width='0' height= 12.5 />	no
+size	<svgx height="+7">	no
+size	<svg width=+7 viewBox=""	no
+size	<svgx width="px"	no
+size	<svg height=12.5 px	no
+size	<a:b:svg Width="5." height=100px ></svg>	100 100
+size	<svgx width="0.4" height="-5" viewBox=1e99 0 4 4 ></svg>	no
+size	<SVG height=100px data-width="9">	no
+size	<svg width="33.5" height="px" ></svg>	34 100
+size	<?xml version="1.0"?><a:b:svg width="5." height="\t8\n" viewBox="0 0 0 5"	no
+size	<svg width="abc" viewBox="0 0 10" data-width="9">	100 100
+size	<!DOCTYPE svg><svg stroke-width='0' height=".5" viewBox="0 0 0 5">	100 1
+size	<SVG width='33.5' height=100px viewBox='0 0 24 24'	no
+size	 \n\t<s:svg height="100" data-width="9">	100 100
+size	<SVG width="1e3" height=" 12.5 " viewBox=""	no
+size	<SVG width="33.5" height="-5" data-width="9">	no
+size	<SVG width="inf" data-width="9">	no
+size	<a:b:svg width='100' viewBox="0 0 10"	no
+size	<g><s:svg data-width="9">	no
+size	<s:svg height="3em" viewBox="0 0 1e30 1e-30"/>	16777216 1
+size	<SVG width='99999999' viewBox='1e99 0 4 4' ></svg>	no
+size	<SVG width="1e99" height="0" viewBox=""	no
+size	<svg width="1e3" height="50%" viewBox="0 0 5 -1"/>	1000 100
+size	<?xml version="1.0"?><svg Width="1e3" height="nan" viewBox='0 0 3px 4' ></svg>	100 100
+size	<s:svg width="px" height="0.4" viewBox= ></svg>	100 1
+size	<svg width=100px height="16777217" viewBox="1e99 0 4 4"	no
+size	<svg height="100px" viewBox=/>	100 100
+size	<svg/>	100 100
+size	﻿<svgx width=100 height=".5">	no
+size	<SVG width=abc	no
+size	<!-- open <svg height=\t8\n viewBox=0 0 3px 4 data-width="9">	no
+size	<!-- <svg width="3"> --><s:svg width ='nan' height='abc' viewBox="0 0 1e30 1e-30" ></svg>	16777216 1
+size	<!-- <svg width="3"> --><svg height='1e-99' viewBox="0 0 3px 4"	no
+size	<SVG width="3em" height='-5' viewBox='0,0,30,60'>	no
+size	<a:b:svg width="-5" height=+7 viewBox= 0  0 , 7.5 2.5 	no
+size	<svg width="1e99" height=3em viewBox= 0  0 , 7.5 2.5  data-width="9">	100 100
+size	<SVG width=-5 height="1e3" viewBox='1e99 0 4 4' data-width="9">	no
+size	x<<svg height=1e3 viewBox=a 0 5 5 ></svg>	no
+size	<SVG width="px" height='\t8\n' ></svg>	no
+size	<svg height="12.5 px" viewBox='0,0,30,60'>	6 13
+size	<g><svg width\n="+7" height='12.5 px' viewBox=0 0 24 24/>	no
+size	<SVG width="" height='-5' viewBox=0 0 1e30 1e-30 ></svg>	no
+size	﻿<svg height='16777217' viewBox='1e99 0 4 4'	no
+size	<svg width\n=.5 height="33.5" ></svg>	100 34
+size	x<<svgx height=50% ></svg>	no
+size	<!DOCTYPE svg><svg width=1e99 height="nan" viewBox='0 0 1e30 1e-30'/>	16777216 1
+size	<?xml version="1.0"?><svgx height='.5' ></svg>	no
+size	﻿<SVG height="1e3"	no
+size	﻿<svg width="1e"	no
+size	<svg Width="px" height="16777217" viewBox="0 0 3px 4"	no
+size	x<<svgx viewBox="0 0 24 24" ></svg>	no
+size	<svg>	100 100
+size	text <svg width=-5 height="nan" ></svg>	no
+size	<svg width=100 viewBox="0 0 5 -1" ></svg>	100 100
+size	<a:b:svg width=0.4 height="abc" viewBox="1e99 0 4 4">	100 100
+size	<svg width="+7" height= viewBox="">	7 100
+size	<!-- open <svg height="99999999" data-width="9">	no
+size	<!-- open <svg width=px height=1e3 data-width="9">	no
+size	<!-- <svg width="3"> --><svgx width="5." viewBox=1e99 0 4 4	no
+size	<SVG width=nan height="" viewBox="0 0 1e30 1e-30" data-width="9">	no
+size	<g><a:b:svg width ="100px" viewBox="0 0 24 24" data-width="9">	no
+size	<svgx stroke-width=abc viewBox="1e99 0 4 4" ></svg>	no
+size	<svg width="+7" height='+7' viewBox='0 0 9 3 1' ></svg>	7 7
+size	<a:b:svg width="-5" height='nan'>	100 100
+size	 \n\t<svgx stroke-width='0' height='1e-99' viewBox='0 0 9 3 1' ></svg>	no
+size	<svg viewBox=''	no
+size	<a:b:svg height="3em"/>	100 100
+size	<SVG width="0"/>	no
+size	<a:b:svg>	100 100
+size	<svgx width="\t8\n" height="0" viewBox="1e99 0 4 4">	no
+size	<svg viewBox="a 0 5 5" ></svg>	100 100
+size	x<<svg width="1e-99" height=' 12.5 ' viewBox=0 0 5 -1 ></svg>	no
+size	<!-- <svg width="3"> --><svg viewBox=0 0 0 5>	100 100
+size	 \n\t<svg height=nan ></svg>	100 100
+size	﻿<a:b:svg width='-5' height="3em" viewBox="0 0 5 -1" data-width="9">	100 100
+size	﻿<svg viewBox=0 0 9 3 1 data-width="9">	100 100
+size	<svg height="-5" viewBox="0 0 24 24" data-width="9">	24 24
+size	<SVG width ="-5" height=100px viewBox="0 0 9 3 1" data-width="9">	no
+size	<svg height="100" data-width="9">	100 100
+size	<SVG width="99999999" height="0" viewBox= 0  0 , 7.5 2.5  ></svg>	no
+size	<svg height="3em" viewBox="0 0 24 24" data-width="9">	24 24
+size	<!DOCTYPE svg><svg width="1e" viewBox=0 0 0 5 data-width="9">	100 100
+size	<a:b:svg width=1e-99 height="99999999" viewBox=>	100 16777216
+size	x<<s:svg width="1e99" viewBox="0 0 24 24" data-width="9">	no
+size	<!DOCTYPE svg><svg height='16777217'>	100 16777216
+size	<?xml version="1.0"?><SVG height='3em' viewBox='0 0 5 -1' data-width="9">	no
+size	<?xml version="1.0"?><svg width='1e-99' height="50%" viewBox="0 0 1e30 1e-30">	16777216 1
+size	x<<SVG height="50%" viewBox=0 0 5 -1>	no
+size	<svg>	100 100
+size	<svg height="1e-99" viewBox=0 0 10 ></svg>	100 100
+size	<s:svg width="1e-99" height=1e viewBox="1e99 0 4 4" ></svg>	100 100
+size	<a:b:svg height="0" data-width="9">	100 100
+size	<svg width=".5" viewBox=""	no
+size	x<<SVG height='1e3' data-width="9">	no
+size	x<<s:svg width=1e-99 viewBox='0 0 1e30 1e-30' data-width="9">	no
+size	<svg width="3em" height="0" viewBox=	no
+size	<a:b:svg stroke-width=" 12.5 " height=100 viewBox="0 0 9 3 1" ></svg>	9 3
+size	<svg width="nan" viewBox='0 0 5 -1'/>	100 100
+size	<svg width=px viewBox='' ></svg>	100 100
+size	<svg height="" viewBox='1e99 0 4 4'>	100 100
+size	<SVG stroke-width=100px height='100'	no
+size	<svg width=1e-99 height='.5' viewBox="0 0 9 3 1">	2 1
+size	<!DOCTYPE svg><s:svg width\n=inf height=".5" viewBox="0 0 1e30 1e-30" ></svg>	100 100
+size	text <a:b:svg height="100" viewBox="0 0 24 24">	no
+size	 \n\t<SVG height='nan' viewBox=' 0  0 , 7.5 2.5 '>	no
+size	<s:svg height=".5" data-width="9">	100 1
+size	<svg/>	100 100
+size	<?xml version="1.0"?><SVG data-width="9">	no
+size	<g><a:b:svg width='0' height=+7 data-width="9">	no
+size	<a:b:svg width='1e' height=12.5 px viewBox='0 0 1e30 1e-30' ></svg>	16777216 1
+size	<SVG width="1e99" height=1e99 viewBox='0 0 10' data-width="9">	no
+size	<!-- <svg width="3"> --><svg width="1e-99" viewBox= 0  0 , 7.5 2.5  ></svg>	100 100
+size	<SVG width=1e99 height="3em" viewBox="0 0 10"/>	no
+size	<svg stroke-width=0 viewBox=0 0 1e30 1e-30 ></svg>	100 100
+size	﻿<a:b:svg width='50%' viewBox="0 0 10"	no
+size	<SVG width="inf" height="33.5" ></svg>	no
+size	<!DOCTYPE svg><svg height=+7/>	100 100
+size	x<<svg height="abc" viewBox=1e99 0 4 4/>	no
+size	<svg viewBox="0 0 10"/>	100 100
+size	<s:svg width="inf" height="0"	no
+size	<s:svg height="0" viewBox='0 0 3px 4'>	100 100
+size	<svg viewBox=0 0 10>	100 100
+size	<svg width="3em" height='0' viewBox="0 0 5 -1"	no
+size	<s:svg width=px height='\t8\n' viewBox="0 0 24 24"	no
+size	<svg width="inf" height="50%" viewBox="0 0 3px 4" ></svg>	100 100
+size	 \n\t<svg height=5./>	100 100
+size	<SVG width=100px height='nan' viewBox='a 0 5 5'>	no
+size	﻿<svg width='+7' viewBox='a 0 5 5'/>	7 100
+size	<svg width="12.5 px"	no
+size	text <svg width="abc" viewBox='a 0 5 5' ></svg>	no
+size	<svg	no
+size	<?xml version="1.0"?><SVG data-width="9">	no
+size	<g><a:b:svg height='+7' viewBox=" 0  0 , 7.5 2.5 "/>	no
+size	<s:svg width ="0" height='99999999'>	100 16777216
+size	<g><SVG width= 12.5 	no
+size	<a:b:svg height=0.4 viewBox=0 0 3px 4 ></svg>	100 100
+size	<svg width ='1e3' data-width="9">	1000 100
+size	<SVG Width="+7" viewBox="0 0 9 3 1"	no
+size	<svg width='\t8\n' height=\t8\n ></svg>	8 100
+size	<?xml version="1.0"?><svg width="3em" viewBox="0 0 9 3 1" ></svg>	9 3
+size	<svg width=px viewBox='1e99 0 4 4'/>	100 100
+size	<s:svg height="16777217" viewBox="1e99 0 4 4" ></svg>	100 16777216
+size	<g><a:b:svg height=\t8\n viewBox="0 0 3px 4" data-width="9">	no
+size	text <svgx width="12.5 px" height=abc data-width="9">	no
+size	<!-- open <s:svg viewBox="0 0 9 3 1" ></svg>	no
+size	<svgx/>	no
+size	<svgx width="0.4" height="px" viewBox="">	no
+size	<!-- open <SVG height=" 12.5 " viewBox="0 0 9 3 1">	no
+size	<SVG width=-5 height=.5 viewBox=0,0,30,60 data-width="9">	no
+size	x<<s:svg width='100' height=""/>	no
+size	<svg height=' 12.5 ' viewBox="0,0,30,60"/>	6 13
+size	﻿<svgx height=100 ></svg>	no
+size	<SVG width= viewBox="0 0 10">	no
+size	<SVG width="50%" height=5.>	no
+size	<svg width='99999999' height=0.4 viewBox='0 0 24 24'	no
+size	<SVG	no
+size	<?xml version="1.0"?><SVG width='1e99' height="1e" ></svg>	no
+size	<g><svg width="33.5" height="99999999" viewBox='0,0,30,60'/>	no
+size	<svg width='5.' height="100px" ></svg>	5 100
+size	<!-- <svg width="3"> --><svg stroke-width=0 height="50%">	100 100
+size	<s:svg width=5. height="nan" viewBox='0 0 9 3 1' data-width="9">	9 3
+size	<svg width="abc" viewBox="0,0,30,60"/>	30 60
+size	text <SVG viewBox=''	no
+size	<svg height="nan" viewBox="0 0 1e30 1e-30">	16777216 1
+size	text <s:svg height=0>	no
+size	<a:b:svg width="" height="abc" viewBox="0 0 1e30 1e-30" ></svg>	16777216 1
+size	﻿<a:b:svg height='px'>	100 100
+size	<svg width="+7" height= 12.5  viewBox="0 0 3px 4" data-width="9">	7 100
+size	<!-- <svg width="3"> --><svg width="100px" height=50% viewBox=''>	100 100
+size	<s:svg height="px"	no
+size	text <a:b:svg height="px" viewBox="" ></svg>	no
+size	<!-- <svg width="3"> --><s:svg width="\t8\n" height=1e	no
+size	<a:b:svg viewBox=0 0 10 data-width="9">	100 100
+size	<?xml version="1.0"?><SVG width='1e99' height=3em viewBox=0 0 5 -1	no
+size	<!DOCTYPE svg><svg width="+7" viewBox="0 0 9 3 1" data-width="9">	7 2
+size	<a:b:svg width="" height=33.5 viewBox="0 0 10"	no
+size	<svg width=' 12.5 ' viewBox=0,0,30,60 data-width="9">	13 100
+size	<svg width='0.4' height="100px" ></svg>	1 100
+size	<svg width='1e' height="1e99" viewBox= data-width="9">	100 100
+size	<!DOCTYPE svg><s:svg height=1e-99/>	100 100
+size	<SVG stroke-width=99999999 height="1e99">	no
+size	<s:svg height=50% viewBox="0 0 10" data-width="9">	100 100
+size	x<<s:svg width=99999999 height='+7'>	no
+size	<s:svg height='.5' viewBox="0 0 10"	no
+size	<SVG height="1e99" viewBox="0,0,30,60">	no
+size	<!-- open <a:b:svg width=1e-99 viewBox=0 0 0 5 data-width="9">	no
+size	<svg width=0 viewBox="0 0 24 24">	24 24
+size	<svg height=".5" viewBox=0 0 3px 4 data-width="9">	100 1
+size	<a:b:svg width="1e99" height=.5 viewBox= 0  0 , 7.5 2.5  ></svg>	100 100
+size	<svg ></svg>	100 100
+size	<SVG width ='100px' viewBox=0 0 0 5	no
+size	<a:b:svg height='3em' viewBox="0 0 9 3 1">	9 3
+size	 \n\t<SVG height="px" viewBox='0 0 3px 4'	no
+size	﻿<svg width='' viewBox="a 0 5 5" ></svg>	100 100
+size	<svg width='.5' height="1e99" viewBox=" 0  0 , 7.5 2.5 " data-width="9">	1 1
+size	<!-- <svg width="3"> --><svg width='nan' viewBox="a 0 5 5" ></svg>	100 100
+size	<svgx height="-5" viewBox=' 0  0 , 7.5 2.5 '>	no
+size	<g><SVG viewBox='a 0 5 5'>	no
+size	<SVG height="5." viewBox="0 0 10"	no
+size	<SVG height='1e-99' viewBox= 0  0 , 7.5 2.5  data-width="9">	no
+size	<s:svg Width="50%" height="nan" viewBox="1e99 0 4 4"	no
+size	<svg width="" viewBox= 0  0 , 7.5 2.5  data-width="9">	100 100
+size	﻿<a:b:svg width='12.5 px' height="16777217" viewBox='0,0,30,60' data-width="9">	13 16777216
+size	<a:b:svg width =.5 height="50%" data-width="9">	100 100
+size	<svg width='100px' viewBox="1e99 0 4 4"	no
+size	<s:svg viewBox="0 0 1e30 1e-30"/>	16777216 1
+size	x<<svgx width='0.4' height="inf" viewBox=0 0 5 -1 ></svg>	no
+size	<svg width="3em" height=1e>	100 100
+size	<svg width=""/>	100 100
+size	<!-- open <SVG height='1e99' viewBox="0 0 9 3 1" ></svg>	no
+size	 \n\t<SVG height="1e3" viewBox=0 0 9 3 1>	no
+size	<s:svg height="">	100 100
+size	<!-- open <SVG width="0" height="" viewBox="1e99 0 4 4" data-width="9">	no
+size	<?xml version="1.0"?><s:svg viewBox='0 0 1e30 1e-30'	no
+size	<svg width="5.">	5 100
+size	<a:b:svg width="\t8\n" data-width="9">	8 100
+size	<s:svg width=" 12.5 " height=0 viewBox="" data-width="9">	13 100
+size	<svg viewBox=0 0 9 3 1/>	100 100
+size	<svg stroke-width="nan"/>	100 100
+size	<svgx height="\t8\n"/>	no
+size	<SVG height='nan' viewBox="0 0 1e30 1e-30"	no
+size	﻿<SVG viewBox=0 0 3px 4 ></svg>	no
+size	<a:b:svg width="px" height=100 viewBox="0 0 0 5">	100 100
+size	<svg height='5.' viewBox='0 0 1e30 1e-30' data-width="9">	100 100
+size	<svg height='0' viewBox="0 0 9 3 1" data-width="9">	9 3
+size	 \n\t<svgx width="abc" data-width="9">	no
+size	<svgx width='\t8\n' viewBox="" data-width="9">	no
+size	<svg	no
+size	text <svg stroke-width=1e data-width="9">	no
+size	<a:b:svg height="-5" viewBox='0 0 3px 4'/>	100 100
+size	<svgx width="1e" height="1e3" viewBox=" 0  0 , 7.5 2.5 "	no
+size	<!DOCTYPE svg><a:b:svg width='+7' viewBox='1e99 0 4 4'>	7 100
+size	<svg viewBox="0 0 24 24" ></svg>	24 24
+size	<!-- <svg width="3"> --><a:b:svg width=' 12.5 ' viewBox="0 0 0 5" ></svg>	13 100
+size	<svgx width="3em" height=99999999 viewBox=" 0  0 , 7.5 2.5 ">	no
+size	<svg width="inf" height='12.5 px'/>	100 13
+size	<svg viewBox="0 0 9 3 1">	9 3
+size	<svg width='3em' viewBox='0,0,30,60'/>	30 60
+size	<!-- open <svg width=-5 viewBox="0 0 24 24">	no
+size	<svg width="nan" ></svg>	100 100
+size	<s:svg viewBox=1e99 0 4 4/>	100 100
+size	<svg width ="\t8\n" height="1e"/>	8 100
+size	<s:svg width='nan' viewBox="0 0 0 5" ></svg>	100 100
+size	text <a:b:svg width="1e-99" height=abc viewBox="0,0,30,60" data-width="9">	no
+size	<svg width= viewBox="0 0 1e30 1e-30">	16777216 1
+size	<SVG width='12.5 px' height="5." data-width="9">	no
+size	<a:b:svg viewBox="0 0 5 -1">	100 100
+size	<!DOCTYPE svg><svg height="" viewBox=0 0 3px 4 ></svg>	100 100
+size	<SVG width=1e data-width="9">	no
+size	x<<svg height="1e3">	no
+size	<svg height=" 12.5 "	no
+size	<svg width='33.5' height="99999999" viewBox="a 0 5 5">	34 16777216
+size	<svgx width='' viewBox="a 0 5 5">	no
+size	<SVG height="12.5 px"	no
+size	<!-- open <svg width=5. height="5." viewBox=" 0  0 , 7.5 2.5 "	no
+size	<SVG width=99999999 height=".5" viewBox='0,0,30,60' data-width="9">	no
+size	 \n\t<s:svg width= height=3em/>	100 100
+size	<a:b:svg width ="0.4" height="abc"/>	1 100
+size	<?xml version="1.0"?><SVG width=1e-99 height="99999999" viewBox="0 0 24 24"/>	no
+size	<!DOCTYPE svg><svg width\n=100px height="100" viewBox="0 0 5 -1"	no
+size	text <svg width\n="1e3" height=".5" viewBox=a 0 5 5 data-width="9">	no
+size	<?xml version="1.0"?><a:b:svg width="0"/>	100 100
+size	<SVG viewBox= 0  0 , 7.5 2.5 >	no
+size	<svg width='0.4'>	1 100
+size	﻿<svgx width= height="0.4" data-width="9">	no
+size	<svg width='\t8\n' height='12.5 px' viewBox="0 0 5 -1">	8 13
+size	<g><svg width="1e" height="\t8\n" viewBox=" 0  0 , 7.5 2.5 " data-width="9">	no
+size	x<<s:svg width=100px height="16777217" viewBox="0 0 5 -1"/>	no
+size	<svg viewBox='0,0,30,60' ></svg>	30 60
+size	<svg width ="-5"/>	100 100
+size	<svgx height="33.5" viewBox= 0  0 , 7.5 2.5 	no
+size	<svg height='5.'>	100 5
+size	x<<svg width="12.5 px" viewBox=' 0  0 , 7.5 2.5 ' data-width="9">	no
+size	<s:svg width\n=".5" height=1e-99 viewBox="0 0 1e30 1e-30" data-width="9">	100 100
+size	<!-- open <svgx width="12.5 px" viewBox="1e99 0 4 4"	no
+size	<SVG width=33.5 height='' viewBox="0 0 9 3 1" ></svg>	no
+size	<!-- <svg width="3"> --><s:svg height=5.	no
+size	<svg width='16777217' height='+7'	no
+size	﻿<SVG width="100px" height=1e3 viewBox=0,0,30,60/>	no
+size	<svg width=100px height=' 12.5 ' viewBox='0 0 10' ></svg>	100 13
+size	<svg stroke-width=' 12.5 ' viewBox='a 0 5 5'>	100 100
+size	<svg width =".5"/>	1 100
+size	<SVG width=abc height=5.	no
+size	<!-- open <svg width="" height='inf'>	no
+size	 \n\t<svg width="px"/>	100 100
+size	<!-- <svg width="3"> --><svg width=' 12.5 ' height='px' viewBox=0 0 3px 4 ></svg>	13 100
+size	<!-- open <SVG width="16777217"/>	no
+size	<!-- open <svgx width=1e viewBox="0 0 0 5" data-width="9">	no
+size	<SVG width="\t8\n" height=nan>	no
+size	<svg width="abc" height="16777217" viewBox='0 0 0 5'	no
+size	<SVG width="abc" viewBox=0 0 0 5 ></svg>	no
+size	<svg height="0.4" viewBox=a 0 5 5 data-width="9">	100 1
+size	<!DOCTYPE svg><a:b:svg height="33.5" viewBox="0 0 5 -1"/>	100 34
+size	 \n\t<s:svg width=1e3 height="1e" viewBox="0 0 24 24"	no
+size	<g><a:b:svg width=100px height="12.5 px" viewBox="0 0 10" data-width="9">	no
+size	<svgx width=' 12.5 ' viewBox= data-width="9">	no
+size	<svg width=nan height=>	100 100
+size	<?xml version="1.0"?><svg width\n= height="0" viewBox="0 0 9 3 1" data-width="9">	9 3
+size	<s:svg height=33.5>	100 100
+size	<svg width="1e99" height='abc' viewBox='0 0 10' ></svg>	100 100
+size	text <SVG height="100px" ></svg>	no
+size	<s:svg width=' 12.5 ' viewBox=0 0 24 24>	13 100
+size	<a:b:svg height=1e viewBox="0 0 1e30 1e-30" ></svg>	16777216 1
+size	﻿<a:b:svg height="1e99" viewBox=0,0,30,60 data-width="9">	100 100
+size	<SVG width="50%" viewBox=a 0 5 5 ></svg>	no
+size	<a:b:svg width\n=50% height="0" viewBox='0,0,30,60' ></svg>	30 60
+size	<svg stroke-width='1e-99' height='\t8\n' ></svg>	100 8
+size	<svg stroke-width='99999999' viewBox="0 0 10">	100 100
+size	<g><svg height='abc' viewBox='0 0 0 5'	no
+size	<!-- <svg width="3"> --><a:b:svg width="inf" ></svg>	100 100
+size	<SVG height="1e99" viewBox="0 0 1e30 1e-30" data-width="9">	no
+size	<s:svg height="-5" viewBox='0 0 5 -1' data-width="9">	100 100
+size	<svg width="50%" height="+7" viewBox=a 0 5 5>	100 7
+size	<svg width='+7' height='' viewBox="" ></svg>	7 100
+size	<s:svg width="abc" height="16777217" viewBox='a 0 5 5'/>	100 16777216
+size	<s:svg width=inf height="nan" viewBox="0 0 0 5" ></svg>	100 100
+size	<svg Width="99999999" viewBox=" 0  0 , 7.5 2.5 "	no
+size	x<<svg width=1e99 height="1e" viewBox="0 0 24 24"	no
+size	<svg ></svg>	100 100
+size	<s:svg data-width="9">	100 100
+size	<a:b:svg/>	100 100
+size	<s:svg height="33.5" viewBox=1e99 0 4 4 ></svg>	100 34
+size	<a:b:svg width="px" height="99999999" viewBox=" 0  0 , 7.5 2.5 "/>	16777216 16777216
+size	<svg Width="" viewBox=0,0,30,60>	100 100
+size	<!-- open <svg width="3em" height="px" ></svg>	no
+size	x<<SVG width ="nan" height="50%" viewBox=0 0 10/>	no
+size	x<<a:b:svg width= 12.5  height="+7" viewBox="0 0 1e30 1e-30"	no
+size	<svg width=0 viewBox= ></svg>	100 100
+size	<!-- <svg width="3"> --><svg width="50%" height="1e" viewBox="0 0 0 5"	no
+size	<SVG height="+7" viewBox="0 0 24 24" ></svg>	no
+size	<a:b:svg width="50%"	no
+size	<s:svg width="\t8\n" viewBox="0 0 24 24"	no
+size	<!-- open <svgx width='nan' height=1e3>	no
+size	<svg width="0.4" viewBox="a 0 5 5"/>	1 100
+size	<s:svg width="-5" height=".5" viewBox='0 0 24 24' ></svg>	1 1
+size	<g><a:b:svg width ="-5" height=5. viewBox=""/>	no
+size	<s:svg width=1e3 height=12.5 px	no
+size	<g><SVG height="px" viewBox="0 0 0 5"/>	no
+size	﻿<svg height='nan' viewBox="">	100 100
+size	<svg height='5.' viewBox=0 0 10/>	100 5
+size	<svg width\n="16777217" viewBox="0 0 10">	16777216 100
+size	﻿<s:svg height="50%" viewBox="0 0 1e30 1e-30">	16777216 1
+size	<svg width="0.4" viewBox="0 0 9 3 1" data-width="9">	1 1
+size	<s:svg width="" height=100 viewBox="0 0 0 5" ></svg>	100 100
+size	<SVG width='nan'>	no
+size	<SVG stroke-width="nan" height="50%" viewBox="0 0 9 3 1" ></svg>	no
+size	<svg width=33.5 height=-5 viewBox=" 0  0 , 7.5 2.5 ">	8 3
+size	<g><svg height="0" data-width="9">	no
+size	<s:svg height='px' viewBox="0,0,30,60"	no
+size	<svg height='50%' viewBox= 0  0 , 7.5 2.5 	no
+size	<svg height=100px viewBox="0 0 0 5">	100 100
+size	<a:b:svg width='.5' height="33.5" ></svg>	1 34
+size	<svg width= height=33.5 ></svg>	100 100
+size	<svgx height="1e99" viewBox="1e99 0 4 4">	no
+size	<svg height=px viewBox=""	no
+size	<svg height=0.4 viewBox='0 0 1e30 1e-30'>	16777216 1
+size	<svg width='3em'	no
+size	x<<SVG width\n='abc' height= viewBox='0 0 10'>	no
+size	x<<svg width="5." height=" 12.5 "/>	no
+size	<svgx width='12.5 px' height="5." viewBox=0 0 9 3 1	no
+size	<svgx width\n="" height='50%' viewBox="0 0 5 -1">	no
+size	<svg width='5.' viewBox=0 0 9 3 1	no
+size	<s:svg viewBox="a 0 5 5"/>	100 100
+size	<s:svg width=5. height=-5 viewBox='0 0 10'>	100 100
+size	x<<svg Width="50%" height="33.5" viewBox='0 0 1e30 1e-30'>	no
+size	<!DOCTYPE svg><svg width='5.' viewBox='1e99 0 4 4'	no
+size	x<<s:svg width="3em" height="-5" viewBox="0 0 5 -1" ></svg>	no
+size	x<<s:svg height="12.5 px" viewBox=" 0  0 , 7.5 2.5 " ></svg>	no
+size	<!DOCTYPE svg><SVG width="50%"	no
+size	<svg height="12.5 px" viewBox="0 0 3px 4"/>	100 13
+size	<svg viewBox='0 0 10'>	100 100
+size	<svg width="0" height='3em' viewBox="1e99 0 4 4" ></svg>	100 100
+size	<s:svg height="\t8\n" viewBox=" 0  0 , 7.5 2.5 "	no
+size	<a:b:svg viewBox="0,0,30,60" data-width="9">	30 60
+size	<?xml version="1.0"?><svg width='+7' height=3em viewBox='1e99 0 4 4'>	7 100
+size	<svg width\n='nan' viewBox="0 0 1e30 1e-30"	no
+size	<svg viewBox='' ></svg>	100 100
+size	<!DOCTYPE svg><svgx width="inf" height=50% viewBox='0 0 9 3 1'/>	no
+size	<!-- open <svgx width=50% viewBox="1e99 0 4 4" data-width="9">	no
+size	<s:svg width="-5" height="0" viewBox="a 0 5 5">	100 100
+size	<svg stroke-width=1e3 viewBox="a 0 5 5"/>	100 100
+size	<svg width ='100px' height=nan ></svg>	100 100
+size	<SVG height='0.4' viewBox='0 0 10'>	no
+size	<!-- <svg width="3"> --><svg width='+7' viewBox="0 0 1e30 1e-30"/>	100 100
+size	<s:svg height='px' viewBox=" 0  0 , 7.5 2.5 " data-width="9">	8 3
+size	<svg Width="1e3" height="-5" viewBox=a 0 5 5 data-width="9">	100 100
+size	<s:svg height='3em'/>	100 100
+size	<!-- open <svg height="1e-99">	no
+size	<svg height="nan" viewBox=" 0  0 , 7.5 2.5 " data-width="9">	8 3
+size	<svgx width="100px" viewBox="0 0 9 3 1"/>	no
+size	﻿<svgx/>	no
+size	<g><svg width="0">	no
+size	<svgx width\n='' viewBox=0 0 9 3 1/>	no
+size	<a:b:svg width= 12.5  height=1e viewBox="0,0,30,60"	no
+size	<svg stroke-width="5." viewBox= data-width="9">	100 100
+size	<s:svg width=12.5 px viewBox="0 0 1e30 1e-30">	16777216 1
+size	<a:b:svg height='0' ></svg>	100 100
+size	 \n\t<s:svg height=16777217>	100 100
+size	<!DOCTYPE svg><svg viewBox='0 0 24 24'>	24 24
+size	<svgx width=5. viewBox="a 0 5 5" data-width="9">	no
+size	<svgx height="100" viewBox="">	no
+size	<!-- open <s:svg viewBox=0 0 5 -1	no
+size	<SVG width="1e" height="1e3" viewBox="0,0,30,60"	no
+size	<svg stroke-width='33.5' height='+7' viewBox='0 0 24 24'/>	7 7
+size	<a:b:svg width="100">	100 100
+size	<svg height="99999999" viewBox="0,0,30,60"/>	16777216 16777216
+size	<svg width=px>	100 100
+size	 \n\t<svg height="" viewBox="0 0 5 -1"	no
+size	<!-- <svg width="3"> --><svg height="5." viewBox=1e99 0 4 4	no
+size	<svg width=99999999 height="1e99" viewBox=0 0 3px 4/>	100 100
+size	<svg width='1e' height=3em viewBox="0 0 9 3 1" ></svg>	9 3
+size	<SVG height="" viewBox="0 0 24 24">	no
+size	<svg width='' height="99999999" viewBox="1e99 0 4 4"/>	100 16777216
+size	text <svg height='1e' viewBox="0 0 3px 4"	no
+size	<svg height="0.4"	no
+size	﻿<a:b:svg viewBox="0 0 9 3 1"	no
+size	x<<a:b:svg width='-5' height=1e3 viewBox='0 0 0 5'	no
+size	 \n\t<s:svg width='0.4' viewBox=''>	1 100
+size	<svg height=50% ></svg>	100 100
+size	<a:b:svg height=+7 viewBox='0,0,30,60' data-width="9">	30 60
+size	<svg height=" 12.5 " viewBox="0 0 9 3 1" data-width="9">	38 13
+size	<svgx width="0" height='1e-99'>	no
+size	<s:svg viewBox='1e99 0 4 4'>	100 100
+size	<svg/>	100 100
+size	<svg height="99999999" data-width="9">	100 16777216
+size	<SVG height=0.4 viewBox=0,0,30,60 ></svg>	no
+size	<s:svg width="1e-99" height="0.4" viewBox=0 0 3px 4 data-width="9">	100 1
+size	<svgx width="-5" viewBox="1e99 0 4 4">	no
+size	<svgx stroke-width=abc height='-5' viewBox=" 0  0 , 7.5 2.5 ">	no
+size	<a:b:svg stroke-width="16777217" height=" 12.5 " viewBox="0 0 1e30 1e-30"/>	100 100
+size	x<<s:svg height='5.'/>	no
+size	<g><svgx height="3em" viewBox="0,0,30,60"	no
+size	<svg width="16777217" height="12.5 px" viewBox="0 0 24 24" data-width="9">	16777216 13
+size	<a:b:svg Width='3em' height=1e-99 viewBox='0 0 10'>	100 100
+size	<svg width=nan viewBox='0 0 9 3 1'	no
+size	<a:b:svg width=".5"	no
+size	<svg width="-5" height='0.4' viewBox=0 0 3px 4 ></svg>	100 1
+size	<SVG width="1e" height="1e" viewBox="0 0 24 24"	no
+size	<!DOCTYPE svg><a:b:svg height="100px"	no
+size	<s:svg width="abc" height='3em' viewBox=0 0 3px 4/>	100 100
+size	<svg height="1e-99" data-width="9">	100 100
+size	<svg width="50%">	100 100
+size	text <svg width="50%" viewBox='0 0 10' ></svg>	no
+size	﻿<svgx width=.5 height="5." viewBox=1e99 0 4 4/>	no
+size	<SVG height='inf' viewBox=0 0 9 3 1/>	no
+size	<!DOCTYPE svg><a:b:svg width="1e3" height="1e3" viewBox='0 0 10'/>	1000 1000
+size	<!-- open <a:b:svg width="0.4" height="1e3"/>	no
+size	<svgx height="0.4" viewBox=' 0  0 , 7.5 2.5 ' ></svg>	no
+size	<svg width="1e99" height="16777217"/>	100 16777216
+size	<svgx width="1e99" height='+7'/>	no
+size	<svg width=1e99 height=5. data-width="9">	100 100
+size	text <SVG width='' height='33.5' viewBox='0 0 10'/>	no
+size	<svg width='1e'/>	100 100
+size	<a:b:svg width="" height='0.4'/>	100 1
+size	<svg height="0" viewBox="" ></svg>	100 100
+size	<s:svg width='16777217' height="0" data-width="9">	16777216 100
+size	<SVG width='0.4' height="+7" viewBox=0,0,30,60	no
+size	<?xml version="1.0"?><svgx width="0" height='16777217' ></svg>	no
+size	<s:svg height='+7'	no
+size	<s:svg width=99999999 height="0"/>	100 100
+size	<svg height="16777217" viewBox=0 0 3px 4 data-width="9">	100 16777216
+size	<svgx width="3em">	no
+size	text <svg width=12.5 px height='100px' viewBox=0,0,30,60 data-width="9">	no
+size	<svg width=" 12.5 " height="5." viewBox="0,0,30,60">	13 5
+size	<g><svg width="100" viewBox="0 0 24 24"	no
+size	<svg width='-5' viewBox=1e99 0 4 4/>	100 100
+size	 \n\t<svg width\n="16777217" height="\t8\n" viewBox="0 0 5 -1"	no
+size	<a:b:svg width=inf height="100px" viewBox=" 0  0 , 7.5 2.5 "/>	300 100
+size	x<<svg height=' 12.5 ' viewBox='0 0 5 -1'	no
+size	<SVG height="-5" viewBox=1e99 0 4 4 data-width="9">	no
+size	text <svg viewBox=" 0  0 , 7.5 2.5 " data-width="9">	no
+size	<s:svg width='\t8\n' height=.5 viewBox='0,0,30,60'	no
+size	<?xml version="1.0"?><s:svg viewBox="0 0 3px 4">	100 100
+size	<!DOCTYPE svg><svg width=-5 height="0.4" viewBox="0 0 10" ></svg>	100 1
+size	x<<svg height="1e-99" viewBox="a 0 5 5"	no
+size	<!DOCTYPE svg><svg height='px' viewBox=0 0 9 3 1 ></svg>	100 100
+size	<!-- <svg width="3"> --><svg width\n=50% height='1e-99'>	100 100
+size	<svg width=0.4 height="1e99"	no
+size	<SVG width="nan" height="-5" viewBox='0 0 1e30 1e-30' ></svg>	no
+size	 \n\t<svg width='+7' height="3em" viewBox="0 0 5 -1" data-width="9">	7 100
+size	<g><svgx width='-5' height=1e3	no
+size	text <svgx width='' height="50%"/>	no
+size	<svg width="5." viewBox="0 0 10" data-width="9">	5 100
+size	﻿<svg width='16777217' height=16777217 viewBox='a 0 5 5' ></svg>	16777216 100
+size	<svg/>	100 100
+size	<svg	no
+size	<svgx height= viewBox='0 0 10' ></svg>	no
+size	﻿<s:svg height=px viewBox="0 0 3px 4">	100 100
+size	<svg height='px' viewBox="0,0,30,60"/>	30 60
+size	<svg height="99999999" viewBox=" 0  0 , 7.5 2.5 ">	16777216 16777216
+size	text <svg width="" height='1e'/>	no
+size	text <svg width=0 height=".5" viewBox="0 0 0 5">	no
+size	<svg width="\t8\n" height='12.5 px' viewBox=" 0  0 , 7.5 2.5 ">	8 13
+size	<svgx width=100 height="16777217" viewBox="0 0 5 -1"/>	no
+size	text <SVG width=\t8\n height='33.5' viewBox=0 0 5 -1 ></svg>	no
+size	text <svg Width="\t8\n"/>	no
+size	<svgx viewBox=" 0  0 , 7.5 2.5 "	no
+size	<!DOCTYPE svg><a:b:svg height='\t8\n' viewBox="0 0 10"	no
+size	text <SVG Width="12.5 px" viewBox="0 0 24 24" data-width="9">	no
+size	<!-- <svg width="3"> --><svg width= height=" 12.5 " viewBox=""	no
+size	<svg width\n='5.' height=" 12.5 ">	5 13
+size	<SVG>	no
+size	<svgx height="1e99" viewBox=""	no
+size	<svgx height="inf">	no
+size	<svg width='1e' height="nan" viewBox=0 0 24 24/>	100 100
+size	<svg height=5. viewBox="1e99 0 4 4" ></svg>	100 100
+size	<svgx width="16777217" height='0' viewBox='0 0 0 5' ></svg>	no
+size	x<<a:b:svg width="1e-99" ></svg>	no
+size	<s:svg width="+7" height=1e99 viewBox=" 0  0 , 7.5 2.5 "/>	7 2
+size	<svg width='1e3' height="5." ></svg>	1000 5
+size	<svg width="-5" height='1e' viewBox='0 0 3px 4' data-width="9">	100 100
+size	<svg Width="0" ></svg>	100 100
+size	<svgx width='' height=100px/>	no
+size	x<<svgx width='5.' height='\t8\n' ></svg>	no
+size	<?xml version="1.0"?><svg height="px" viewBox="0 0 10" data-width="9">	100 100
+size	﻿<svg width='5.' height="+7" data-width="9">	5 7
+size	<SVG width='px' data-width="9">	no
+size	<svg width="100px" viewBox=0 0 3px 4>	100 100
+size	<a:b:svg width="inf" height="1e3"/>	100 1000
+size	<svg width="5." height=33.5 viewBox=0 0 1e30 1e-30/>	5 100
+size	<svg width="5." height=" 12.5 " ></svg>	5 13
+size	<svg viewBox="1e99 0 4 4"	no
+size	<svg height=' 12.5 '>	100 13
+size	<svg height="abc" viewBox='a 0 5 5' ></svg>	100 100
+size	<a:b:svg width="1e3" viewBox=''>	1000 100
+size	<svgx width="50%" height="16777217" viewBox="1e99 0 4 4" ></svg>	no
+size	<svg height='\t8\n'	no
+size	<svg width="100" height="100px" viewBox="0 0 10">	100 100
+size	 \n\t<a:b:svg width= height="5.">	100 5
+size	<a:b:svg width=0 viewBox=0 0 1e30 1e-30 ></svg>	100 100
+size	<s:svg Width="\t8\n" viewBox=0 0 0 5/>	100 100
+size	<a:b:svg width="12.5 px" height=100 viewBox='0 0 10'	no
+size	<svgx height=".5" viewBox="0 0 10"	no
+size	<!DOCTYPE svg><SVG width=.5 height='0.4' data-width="9">	no
+size	<svgx height="+7" ></svg>	no
+size	<SVG height="abc" viewBox="0 0 24 24" ></svg>	no
+size	<a:b:svg height=1e99 viewBox="0 0 3px 4" data-width="9">	100 100
+size	<a:b:svg width="100px" viewBox='0 0 0 5' data-width="9">	100 100
+size	<?xml version="1.0"?><svg ></svg>	100 100
+size	text <svg width='100px'/>	no
+size	<svg width="1e3" height="100px" viewBox="0 0 5 -1"	no
+size	<svg width="3em" height='inf' viewBox="0 0 5 -1" ></svg>	100 100
+size	<s:svg width="-5" data-width="9">	100 100
+size	text <s:svg width\n=50% height="1e-99" ></svg>	no
+size	<a:b:svg height='12.5 px' data-width="9">	100 13
+size	﻿<svg height=100 viewBox=/>	100 100
+size	x<<SVG Width="100" height='' data-width="9">	no
+size	<svg width =1e height="1e3" viewBox="0 0 0 5" data-width="9">	100 1000
+size	<s:svg stroke-width= 12.5  height="1e99"	no
+size	<svg width=1e99 viewBox='0 0 5 -1' ></svg>	100 100
+size	<!-- <svg width="3"> --><svgx height="99999999" viewBox="1e99 0 4 4"/>	no
+size	<svg width="+7" viewBox=" 0  0 , 7.5 2.5 " ></svg>	7 2
+size	<svg width="3em" height="5." viewBox=' 0  0 , 7.5 2.5 '	no
+size	<svg width="99999999" height="\t8\n" ></svg>	16777216 8
+size	<svg height=5. viewBox="0 0 10">	100 100
+size	<svg width="+7" viewBox="0 0 3px 4" data-width="9">	7 100
+size	<svg width="1e99" height="1e99"	no
+size	<svg height=5. viewBox='0 0 3px 4' data-width="9">	100 100
+size	<svg width="" height='33.5' viewBox=0 0 5 -1 data-width="9">	100 34
+size	<svgx width='px' height="0" viewBox="0 0 0 5">	no
+size	<svgx width="12.5 px" height='0.4' viewBox='0 0 24 24'/>	no
+size	 \n\t<svg width=nan height='1e3'	no
+size	<svg width="1e" height="1e-99" viewBox=0,0,30,60 ></svg>	100 100
+size	<svg width\n="+7" viewBox=''/>	7 100
+size	<g><svg width='100' height="abc" viewBox=0 0 10 data-width="9">	no
+size	<svg width="12.5 px" ></svg>	13 100
+size	text <svg width=1e3 height="50%" viewBox=" 0  0 , 7.5 2.5 " data-width="9">	no
+size	<svgx width=+7 viewBox=	no
+size	<SVG width=" 12.5 " height="99999999" viewBox="a 0 5 5" ></svg>	no
+size	<SVG height="-5" viewBox='0 0 3px 4'/>	no
+size	<svg stroke-width="inf" height='+7'>	100 7
+size	<g><SVG height="nan" viewBox=0 0 5 -1>	no
+size	<svg width=3em height="" viewBox="0 0 1e30 1e-30" ></svg>	16777216 1
+size	<s:svg width=abc data-width="9">	100 100
+size	<svgx width="1e" height=px viewBox=' 0  0 , 7.5 2.5 ' data-width="9">	no
+size	<svg width="1e99" height=" 12.5 " viewBox="0 0 0 5">	100 13
+size	<a:b:svg width="99999999" height="-5">	16777216 100
+size	<svgx height=16777217 viewBox='0,0,30,60'/>	no
+size	<SVG	no
+size	<SVG stroke-width=" 12.5 " viewBox=a 0 5 5	no
+size	<svg height='-5' viewBox=0 0 24 24/>	100 100
+size	text <svgx viewBox=0 0 0 5	no
+size	<svg width="-5" height='1e-99' viewBox="0 0 3px 4"	no
+size	<SVG	no
+size	x<<s:svg width="12.5 px" height=1e data-width="9">	no
+size	<a:b:svg width='0.4' viewBox="0 0 24 24">	1 1
+size	<svg height="100px" viewBox='' data-width="9">	100 100
+size	<SVG stroke-width=33.5 viewBox="0 0 5 -1" ></svg>	no
+size	<svg width=" 12.5 " viewBox=0 0 24 24>	13 100
+size	<a:b:svg height='+7'	no
+size	<s:svg viewBox='a 0 5 5' data-width="9">	100 100
+size	<svg viewBox=0 0 9 3 1 ></svg>	100 100
+size	<SVG Width="0" height="abc" viewBox="1e99 0 4 4">	no
+size	<SVG height="1e-99" ></svg>	no
+size	text <a:b:svg width=12.5 px height='100px' ></svg>	no
+size	<svg width='1e' height="12.5 px"	no
+size	<svgx height='+7' ></svg>	no
+size	<a:b:svg width='5.' height='3em' viewBox="0 0 3px 4" ></svg>	5 100
+size	<s:svg viewBox="0 0 9 3 1"	no
+size	<svg height=nan viewBox=" 0  0 , 7.5 2.5 "/>	8 3
+size	<SVG stroke-width="px" height="0" viewBox="0 0 9 3 1" ></svg>	no
+size	<!-- <svg width="3"> --><svg viewBox= 0  0 , 7.5 2.5 	no
+size	<s:svg width="12.5 px" viewBox="1e99 0 4 4" data-width="9">	13 100
+size	<SVG height="1e-99" data-width="9">	no
+size	<!DOCTYPE svg><svg width\n='.5' height="3em" viewBox=' 0  0 , 7.5 2.5 ' ></svg>	1 1
+size	<svgx width='px' height="inf" viewBox=0 0 3px 4>	no
+size	<s:svg width="inf" height="abc" viewBox="0 0 0 5">	100 100
+size	<SVG viewBox="0,0,30,60"/>	no
+size	<g><svg width=50% height='0.4' viewBox=0 0 10>	no
+size	<a:b:svg stroke-width="50%" viewBox='a 0 5 5'>	100 100
+size	<svgx Width="5." height='0' viewBox=0 0 1e30 1e-30 data-width="9">	no
+size	<svgx height="50%" ></svg>	no
+size	<SVG width="99999999" height="\t8\n" viewBox=0 0 5 -1	no
+size	<a:b:svg width=1e height= 12.5  ></svg>	100 100
+size	<a:b:svg width=\t8\n height='16777217' viewBox="a 0 5 5"/>	100 16777216
+size	<!-- open <svg width="33.5" height=100px viewBox="" data-width="9">	no
+size	<SVG stroke-width=12.5 px height='+7' viewBox=0 0 1e30 1e-30 data-width="9">	no
+size	<svg width\n="1e-99" height="0"/>	100 100
+size	<!-- open <svg width=100 height="100px"/>	no
+size	<SVG width ="inf" viewBox="0 0 24 24" data-width="9">	no
+size	<svgx height="1e" ></svg>	no
+size	<a:b:svg height=nan viewBox='0 0 0 5'	no
+size	<svg viewBox="0 0 10">	100 100
+size	<g><SVG width="100px" height="33.5" viewBox="0 0 24 24" data-width="9">	no
+size	<svg stroke-width="16777217" ></svg>	100 100
+size	<s:svg data-width="9">	100 100
+size	<SVG width ='3em' viewBox=a 0 5 5 ></svg>	no
+size	x<<s:svg height="abc" data-width="9">	no
+size	<a:b:svg width="16777217" height=px	no
+size	<s:svg height="\t8\n"/>	100 8
+size	<svg width='33.5' height=inf viewBox="0 0 3px 4"/>	34 100
+size	<s:svg width="50%" data-width="9">	100 100
+size	<!DOCTYPE svg><a:b:svg width\n="5." height='100px'/>	5 100
+size	<?xml version="1.0"?><svg viewBox="0 0 10">	100 100
+size	<svg width="33.5" height='99999999' viewBox='0 0 10'/>	34 16777216
+size	<svg width='16777217' viewBox="a 0 5 5" ></svg>	16777216 100
+size	text <svg width=1e viewBox="0 0 10" data-width="9">	no
+size	<svg width =16777217 height="100px" viewBox= 0  0 , 7.5 2.5  data-width="9">	100 100
+size	<svgx width="12.5 px" height="" viewBox="">	no
+size	<g><a:b:svg viewBox=1e99 0 4 4>	no
+size	<svg ></svg>	100 100
+size	<svg width="3em" height="+7" viewBox='0 0 9 3 1'	no
+size	<a:b:svg viewBox="0 0 1e30 1e-30">	16777216 1
+size	text <svg viewBox="a 0 5 5"/>	no
+size	<svg width='px' height='nan' viewBox=0,0,30,60/>	100 100
+size	<svg Width=1e3 height=1e99 ></svg>	100 100
+size	<svg Width="50%" height='100px' viewBox=" 0  0 , 7.5 2.5 " data-width="9">	300 100
+size	<!DOCTYPE svg><svg height="16777217"/>	100 16777216
+size	﻿<svg width=16777217 viewBox="0 0 9 3 1"/>	9 3
+size	<a:b:svg width=1e99 height=\t8\n viewBox=0 0 9 3 1/>	100 100
+size	<svg width="nan" height=5. data-width="9">	100 100
+size	x<<svg width="+7" viewBox='0,0,30,60' data-width="9">	no
+size	<!-- open <SVG width="" height="16777217">	no
+size	<g><svg width="33.5" data-width="9">	no
+size	 \n\t<svgx height='16777217' data-width="9">	no
+size	<!-- open <a:b:svg width="100px" height=5. viewBox='0 0 9 3 1'	no
+size	<a:b:svg/>	100 100
+size	<svgx width="+7" height='abc' viewBox="0 0 3px 4"/>	no
+size	<svg stroke-width="abc" height=99999999 viewBox='0 0 0 5'>	100 100
+size	<SVG width='' viewBox='0 0 9 3 1'/>	no
+size	<SVG width="inf" height=px viewBox=0 0 5 -1	no
+size	<!-- open <svg height="1e-99"	no
+size	<a:b:svg width= 12.5  height="12.5 px"	no
+size	<svg width="100px" height='abc' viewBox="0 0 3px 4" ></svg>	100 100
+size	<svg width="abc" height="100px" viewBox='0 0 0 5' ></svg>	100 100
+size	<s:svg width='inf' height='-5'	no
+size	<!DOCTYPE svg><svgx width="50%" viewBox="0 0 1e30 1e-30"/>	no
+size	<SVG width="0" height="\t8\n" viewBox='0 0 9 3 1' data-width="9">	no
+size	<SVG width\n="100px"/>	no
+size	<svg width=16777217 height="1e-99"/>	100 100
+size	<SVG width="100" height="100px">	no
+size	<svgx height='abc' viewBox='1e99 0 4 4'/>	no
+size	<svg width=1e-99 height='100' data-width="9">	100 100
+size	<svg width='nan' viewBox=0 0 10 ></svg>	100 100
+size	<?xml version="1.0"?><a:b:svg height="50%" viewBox=0,0,30,60 data-width="9">	100 100
+size	<a:b:svg width =33.5 viewBox='0 0 10' data-width="9">	100 100
+size	<svgx width='1e99' height="abc" viewBox=0 0 10 ></svg>	no
+size	<a:b:svg	no
+size	﻿<svg width="\t8\n" data-width="9">	8 100
+size	<SVG width="inf"	no
+size	<svgx width =0 height='.5' ></svg>	no
+size	<!-- open <SVG width="px" height="+7" viewBox='0 0 0 5' data-width="9">	no
+size	<s:svg height=1e viewBox="0,0,30,60"	no
+size	<svg width="33.5">	34 100
+size	<svgx width=px height="inf"	no
+size	<svg width="-5" height=12.5 px viewBox="0 0 9 3 1"	no
+size	<svgx width=""/>	no
+size	<svgx width="px" height='nan' viewBox=0 0 9 3 1>	no
+size	 \n\t<svg width=\t8\n height="100" data-width="9">	100 100
+size	﻿<SVG width="0.4" height='-5'>	no
+size	<svg height= 12.5  viewBox="0 0 3px 4"	no
+size	<s:svg width='1e99' height="12.5 px" viewBox='0 0 24 24' ></svg>	13 13
+size	<svg width='1e-99' height="1e99" viewBox=0 0 1e30 1e-30/>	100 100
+size	<svg width\n="99999999" height=inf viewBox=0 0 5 -1 data-width="9">	16777216 100
+size	<svg width="\t8\n" height="5." data-width="9">	8 5
+size	<a:b:svg width=nan height='50%' viewBox=0 0 24 24 data-width="9">	100 100
+size	<svg width="1e-99" viewBox=" 0  0 , 7.5 2.5 " data-width="9">	8 3
+size	<SVG width='-5' height='\t8\n' viewBox=0 0 10 ></svg>	no
+size	<s:svg width='50%' height=1e viewBox="0 0 1e30 1e-30">	16777216 1
+size	<svg height='-5' ></svg>	100 100
+size	x<<svg width='16777217' height='\t8\n' viewBox=''	no
+size	<SVG width="1e" height='100' viewBox= ></svg>	no
+size	<SVG width=\t8\n height=px viewBox='0 0 9 3 1' data-width="9">	no
+size	<SVG stroke-width="16777217" height=0.4 ></svg>	no
+size	<?xml version="1.0"?><svgx height="50%" viewBox="" data-width="9">	no
+size	<svgx viewBox="0 0 5 -1" ></svg>	no
+size	<svg viewBox="0 0 1e30 1e-30" data-width="9">	16777216 1
+size	<!DOCTYPE svg><svg/>	100 100
+size	<!DOCTYPE svg><a:b:svg width=1e99 height="-5" viewBox='0 0 5 -1'>	100 100
+size	<a:b:svg height=3em viewBox="0 0 3px 4">	100 100
+size	<svg viewBox=0 0 5 -1	no
+size	 \n\t<a:b:svg width="\t8\n" viewBox='0 0 3px 4'	no
+size	<s:svg width="1e3" height="1e3" data-width="9">	1000 1000
+size	<svg width="50%" height="0" ></svg>	100 100
+size	<svg width="1e-99" height="100px" viewBox=" 0  0 , 7.5 2.5 "	no
+size	<svg width="1e"/>	100 100
+size	<s:svg height=1e99/>	100 100
+size	<a:b:svg viewBox='' data-width="9">	100 100
+size	<?xml version="1.0"?><svg width=100px height=1e-99 viewBox= 0  0 , 7.5 2.5  data-width="9">	100 100
+size	<svg width="12.5 px">	13 100
+size	<!DOCTYPE svg><SVG Width=50% viewBox=''/>	no
+size	<svg ></svg>	100 100
+size	<a:b:svg width='12.5 px' height=12.5 px>	13 100
+size	<svg width="1e99" height="" viewBox="0 0 24 24"/>	24 24
+size	<SVG viewBox='0 0 5 -1'/>	no
+size	<svg width='px' viewBox="0 0 5 -1" ></svg>	100 100
+size	<svgx width=\t8\n	no
+size	<?xml version="1.0"?><svg width=1e3 height='12.5 px' viewBox="0 0 5 -1" data-width="9">	100 13
+size	text <svg width="16777217" height='1e'	no
+size	﻿<svgx height=12.5 px viewBox=0 0 10 ></svg>	no
+size	<svg/>	100 100
+size	<!DOCTYPE svg><svg width ="1e3" height=50% viewBox='1e99 0 4 4' ></svg>	1000 100
+size	<svg ></svg>	100 100
+size	<SVG width=100 height="3em"	no
+size	<!-- <svg width="3"> --><svg width='1e-99'/>	100 100
+size	<s:svg width="33.5" height=1e-99 viewBox='0 0 9 3 1' data-width="9">	34 11
+size	<svg height="+7" viewBox=" 0  0 , 7.5 2.5 " data-width="9">	21 7
+size	<!DOCTYPE svg><svg width='1e99' height="" ></svg>	100 100
+size	<svg width=+7 height='px' viewBox=0 0 10 ></svg>	100 100
+size	<?xml version="1.0"?><svg height="100px" viewBox=0,0,30,60>	100 100
+size	<s:svg width=abc height="100px">	100 100
+size	<svg width='+7' height='px' viewBox='0,0,30,60'	no
+size	<s:svg height=".5" viewBox=" 0  0 , 7.5 2.5 " data-width="9">	2 1
+size	<s:svg width=99999999>	100 100
+size	<svg height=nan viewBox="0 0 5 -1" ></svg>	100 100
+size	<a:b:svg width="+7" height='+7' viewBox="0 0 0 5"	no
+size	<a:b:svg ></svg>	100 100
+size	<a:b:svg width=1e99 height=0.4 data-width="9">	100 100
+size	<svg width="+7" viewBox='0 0 5 -1' data-width="9">	7 100
+size	﻿<s:svg width="inf"/>	100 100
+size	<!-- <svg width="3"> --><a:b:svg width="0" ></svg>	100 100
+size	<SVG width="0.4"/>	no
+size	<s:svg width="1e-99" height=16777217 viewBox='0 0 5 -1'	no
+size	<svgx width=33.5 viewBox="">	no
+size	<!DOCTYPE svg><svg/>	100 100
+size	<g><svgx	no
+size	<!-- open <svgx width='1e' height="0.4" viewBox='0,0,30,60' data-width="9">	no
+size	<s:svg width=50% viewBox='0 0 5 -1' data-width="9">	100 100
+size	<svg width="0" height="12.5 px">	100 13
+size	<!-- open <svg viewBox=0 0 24 24/>	no
+size	<a:b:svg stroke-width='100' height=5. viewBox=' 0  0 , 7.5 2.5 '	no
+size	text <svg height= 12.5  data-width="9">	no
+size	<svg height="1e-99" viewBox=''/>	100 100
+size	<g><svg width\n="1e3" viewBox=0 0 9 3 1	no
+size	<svg width='0.4' height="1e-99" viewBox=0 0 24 24 ></svg>	1 100
+size	<svgx Width="1e3" viewBox="1e99 0 4 4" data-width="9">	no
+size	<SVG width=0 height="99999999"/>	no
+size	<svg width='inf' height='px' viewBox="0 0 24 24"	no
+size	<?xml version="1.0"?><s:svg height="5."	no
+size	<SVG width='1e3' height="1e-99"/>	no
+size	 \n\t<a:b:svg viewBox="0 0 9 3 1">	9 3
+size	<a:b:svg width= 12.5  height='12.5 px'	no
+size	﻿<svg width=5.	no
+size	<!DOCTYPE svg><SVG width ='1e-99' height="nan">	no
+size	<!-- open <svg width=" 12.5 " height="1e3" viewBox='0 0 3px 4'/>	no
+size	<g><svg height='99999999' viewBox='0 0 5 -1'/>	no
+size	<a:b:svg height=16777217 viewBox='0 0 10'/>	100 100
+size	<a:b:svg width="" viewBox="0 0 5 -1"	no
+size	<a:b:svg width='1e'/>	100 100
+size	<svg width='inf'>	100 100
+size	<svg height="abc" viewBox="0 0 24 24" ></svg>	24 24
+size	<?xml version="1.0"?><s:svg width=" 12.5 " height="1e3" viewBox="0 0 1e30 1e-30" ></svg>	13 1000
+size	<s:svg Width="nan" height="99999999" data-width="9">	100 16777216
+size	<g><s:svg height="16777217"/>	no
+size	<!-- <svg width="3"> --><svg height="1e-99" viewBox=0 0 5 -1 data-width="9">	100 100
+size	<svg width=1e99 viewBox='0 0 10'>	100 100
+size	<!-- <svg width="3"> --><s:svg height=99999999 viewBox="0,0,30,60" ></svg>	30 60
+size	<!-- open <svg height='abc' viewBox="0 0 3px 4"/>	no
+size	<svg width\n="\t8\n" height=abc viewBox='0 0 0 5' data-width="9">	8 100
+size	text <SVG width=abc viewBox=1e99 0 4 4	no
+size	<svgx width\n=12.5 px height=50% viewBox="0,0,30,60">	no
+size	<svg width=16777217 height=abc ></svg>	100 100
+size	<svg width="\t8\n" height="16777217" viewBox=" 0  0 , 7.5 2.5 "	no
+size	text <a:b:svg width=1e viewBox=>	no
+size	<svg height='+7' ></svg>	100 7
+size	<svg height=1e ></svg>	100 100
+size	<!-- open <s:svg width=99999999 height="1e"	no
+size	<svgx height='12.5 px' viewBox='1e99 0 4 4' ></svg>	no
+size	<a:b:svg width=""/>	100 100
+size	x<<svg width="3em" height="1e99" ></svg>	no
+size	﻿<a:b:svg width=0.4 height="1e99" viewBox='0 0 24 24'	no
+size	<svgx width=50% viewBox="" ></svg>	no
+size	<s:svg width="0.4" height=.5 viewBox=0 0 3px 4 data-width="9">	1 100
+size	<svg width='nan' height="0">	100 100
+size	<svg width=.5 viewBox=0 0 1e30 1e-30 ></svg>	100 100
+size	<s:svg width=>	100 100
+size	<svg width=nan height="1e" data-width="9">	100 100
+size	<SVG height="\t8\n" viewBox="0,0,30,60" ></svg>	no
+size	<!DOCTYPE svg><svgx width="0" height="">	no
+size	<a:b:svg width='px' ></svg>	100 100
+size	<svgx height=33.5 viewBox=0,0,30,60 ></svg>	no
+size	<s:svg width="99999999" height=".5" viewBox="" data-width="9">	16777216 1
+size	<svgx width='5.' height="12.5 px">	no
+size	<svg width\n='1e' viewBox="0 0 1e30 1e-30" data-width="9">	16777216 1
+size	<svg height='.5' viewBox='0 0 24 24' ></svg>	1 1
+size	 \n\t<svg width="inf" height="50%"	no
+size	<svg width=.5 height='1e3' viewBox="0 0 5 -1">	100 1000
+size	<svg stroke-width=abc height="99999999" viewBox="0,0,30,60">	16777216 16777216
+size	<svg width='3em'	no
+size	<svg Width="-5" height='3em' viewBox="0 0 0 5" data-width="9">	100 100
+size	<svg width=99999999	no
+size	<!-- open <svg height='0'/>	no
+size	<a:b:svg width='100px' height="abc"	no
+size	<svg width='nan' height=-5 viewBox='1e99 0 4 4'>	100 100
+size	<svg width=5. height=1e3	no
+size	<svgx width='px'>	no
+size	<!DOCTYPE svg><svg height="inf"	no
+size	<svg width="-5" height="1e-99" ></svg>	100 100
+size	<!-- open <SVG width='100' viewBox="0 0 10">	no
+size	<s:svg height="12.5 px" viewBox="0 0 10" data-width="9">	100 13
+size	<svg viewBox="0 0 24 24"	no
+size	<s:svg width=99999999 height=50%/>	100 100
+size	<!DOCTYPE svg><svgx width='nan' data-width="9">	no
+size	<!DOCTYPE svg><a:b:svg width=0.4 height="0.4" viewBox=0 0 3px 4 data-width="9">	100 1
+size	<SVG stroke-width='12.5 px' height="16777217" viewBox='0 0 1e30 1e-30'	no
+size	<svg height="1e99" viewBox=0,0,30,60	no
+size	<svg Width='1e99' height='1e3' viewBox=>	100 1000
+size	<svg width=16777217 viewBox=0 0 0 5 ></svg>	100 100
+size	<a:b:svg data-width="9">	100 100
+size	x<<svg width='inf' height='inf' viewBox="0 0 9 3 1"/>	no
+size	<g><svg width=99999999 height="1e" viewBox="0 0 9 3 1" ></svg>	no
+size	﻿<svg width=abc viewBox=""/>	100 100
+size	<svg width="inf" height="100px" viewBox=0 0 0 5 data-width="9">	100 100
+size	<svgx width ='50%' height="5." viewBox="0 0 3px 4" ></svg>	no
+size	<?xml version="1.0"?><a:b:svg width=1e-99 viewBox='0 0 10'	no
+size	<!-- <svg width="3"> --><svgx width=px height=3em viewBox="a 0 5 5" ></svg>	no
+size	<?xml version="1.0"?><svg width=1e3>	100 100
+size	x<<svg width\n="px" height=0>	no
+size	<svg width="33.5" height="16777217" viewBox='1e99 0 4 4' ></svg>	34 16777216
+size	<a:b:svg height='0.4'	no
+size	﻿<svg height='1e-99' viewBox=""/>	100 100
+size	<a:b:svg height='1e' viewBox=" 0  0 , 7.5 2.5 "	no
+size	text <s:svg viewBox='a 0 5 5' data-width="9">	no
+size	<a:b:svg width="33.5" height="5." data-width="9">	34 5
+size	text <SVG width=99999999 height="12.5 px" viewBox="1e99 0 4 4" data-width="9">	no
+size	 \n\t<SVG width='\t8\n' height="99999999" viewBox="0 0 0 5" data-width="9">	no
+size	<svg width="inf" ></svg>	100 100
+size	<SVG width="0">	no
+size	<s:svg width=1e height=".5" viewBox="0 0 3px 4" data-width="9">	100 1
+size	<SVG height=100px data-width="9">	no
+size	<svg height='-5' data-width="9">	100 100
+size	<s:svg width="3em" height="inf"/>	100 100
+size	<SVG width="\t8\n" viewBox="0 0 5 -1"	no
+size	<svg height=" 12.5 " ></svg>	100 13
+size	<svg height='99999999' viewBox='0 0 5 -1' data-width="9">	100 16777216
+size	<!-- <svg width="3"> --><svg height="px" viewBox='0 0 24 24'>	24 24
+size	<s:svg width="12.5 px" height="3em" viewBox=0 0 24 24	no
+size	<g><svg height='5.' viewBox='0 0 5 -1' data-width="9">	no
+size	<a:b:svg height="100" viewBox="0 0 5 -1">	100 100
+size	<svg viewBox="0 0 1e30 1e-30"/>	16777216 1
+size	<!DOCTYPE svg><svg height=".5"	no
+size	<?xml version="1.0"?><svg height=99999999 data-width="9">	100 100
+size	<a:b:svg height="50%" viewBox=0,0,30,60 ></svg>	100 100
+size	<SVG width=16777217 height=" 12.5 " viewBox="a 0 5 5"	no
+size	<svg height='16777217' viewBox="0 0 0 5" ></svg>	100 16777216
+size	<svg width='12.5 px' viewBox="" ></svg>	13 100
+size	<SVG height='nan' data-width="9">	no
+size	x<<svg width ='-5' viewBox='0 0 3px 4'	no
+size	<a:b:svg width=16777217 height='1e-99' viewBox='0 0 5 -1'>	100 100
+size	<svgx width="99999999" height="+7" viewBox="a 0 5 5" ></svg>	no
+size	<g><s:svg width ="50%" viewBox="0 0 10"	no
+size	x<<a:b:svg Width="100" height="1e-99"	no
+size	<SVG height=3em viewBox="0 0 0 5">	no
+size	<s:svg width="0.4" height="100" viewBox="0 0 1e30 1e-30"/>	1 100
+size	<a:b:svg height="100"	no
+size	<svg width='33.5'/>	34 100
+size	<a:b:svg width="-5" height="\t8\n" viewBox='0 0 9 3 1'/>	24 8
+size	<a:b:svg width="33.5"/>	34 100
+size	<svg stroke-width= 12.5  height="1e3" viewBox=0 0 3px 4/>	100 1000
+size	<a:b:svg height="12.5 px" viewBox=" 0  0 , 7.5 2.5 " ></svg>	38 13
+size	<a:b:svg width="0" data-width="9">	100 100
+size	<svg width="1e3" height=".5" viewBox="0 0 5 -1"/>	1000 1
+size	<SVG width='px' height="99999999"/>	no
+size	<svg height="1e3" viewBox="0 0 24 24">	1000 1000
+size	<!-- <svg width="3"> --><svgx/>	no
+size	<s:svg width=1e3 height="33.5" data-width="9">	100 34
+size	﻿<SVG width='\t8\n' height='abc' data-width="9">	no
+size	<svg height="100px" viewBox="0 0 3px 4"	no
+size	<s:svg width='nan' height="nan" viewBox="0,0,30,60">	30 60
+size	<svg width=1e>	100 100
+size	<!-- open <s:svg height="nan" viewBox="0 0 24 24"/>	no
+size	<g><svg width="5." height="0" viewBox=""	no
+size	<SVG width=3em viewBox="0 0 24 24"	no
+size	<!-- <svg width="3"> --><svg stroke-width="1e-99" height=1e3 viewBox="0 0 5 -1" data-width="9">	100 100
+size	<svgx width=inf viewBox=0 0 10/>	no
+size	<svg width="5." viewBox=0 0 0 5 data-width="9">	5 100
+size	<a:b:svg width="100px" height="16777217" viewBox=0 0 1e30 1e-30>	100 16777216
+size	<!-- <svg width="3"> --><a:b:svg height=100px viewBox="0 0 24 24">	24 24
+size	<g><svgx width=5. data-width="9">	no
+size	<svgx width=inf height=.5 viewBox="0 0 10"/>	no
+size	﻿<svg width ="12.5 px" height="1e" viewBox="0 0 0 5">	13 100
+size	<svg viewBox="0 0 24 24" ></svg>	24 24
+size	<s:svg width="" height="0.4" viewBox='0 0 1e30 1e-30'/>	100 100
+size	<SVG width="\t8\n" height="3em"/>	no
+size	<a:b:svg width='\t8\n'>	8 100
+size	<SVG width=".5" height="100" viewBox=''>	no
+size	 \n\t<svg height="3em" ></svg>	100 100
+size	<s:svg width=1e99 height= data-width="9">	100 100
+size	<SVG width=1e99 height="0.4" viewBox=0 0 9 3 1 data-width="9">	no
+size	<svgx width=-5 height="inf" viewBox="0 0 9 3 1"/>	no
+size	<svg width="5." viewBox= 0  0 , 7.5 2.5  ></svg>	5 100
+size	<svg width=1e height="12.5 px" viewBox="0 0 5 -1"/>	100 13
+size	<!-- open <svg height="16777217" viewBox="0 0 10">	no
+size	<s:svg width="16777217" viewBox=" 0  0 , 7.5 2.5 "	no
+size	<!-- <svg width="3"> --><a:b:svg width=0.4 height="abc"/>	100 100
+size	<svg Width=-5 height='' viewBox=0,0,30,60 data-width="9">	100 100
+size	﻿<svgx height="\t8\n" data-width="9">	no
+size	<svg width='nan' height="5." viewBox='0 0 24 24'	no
+size	x<<s:svg width=33.5 height=" 12.5 " viewBox=0 0 0 5/>	no
+size	<svg width="12.5 px"	no
+size	<svg width ='inf' height=/>	100 100
+size	<!DOCTYPE svg><svg width=" 12.5 " viewBox=a 0 5 5 data-width="9">	13 100
+size	 \n\t<svgx height="1e-99"/>	no
+size	text <a:b:svg width=.5 height=' 12.5 ' viewBox='1e99 0 4 4' data-width="9">	no
+size	<a:b:svg width='1e' height="1e3" viewBox='0 0 5 -1'>	100 1000
+size	<svg height="abc" ></svg>	100 100
+size	<a:b:svg width='100' viewBox=1e99 0 4 4/>	100 100
+size	<s:svg width='-5' ></svg>	100 100
+size	<a:b:svg viewBox=" 0  0 , 7.5 2.5 " ></svg>	8 3
+size	<svg width='0' height="100px" viewBox=0 0 3px 4>	100 100
+size	<svg width="50%" height="50%"/>	100 100
+size	<a:b:svg width='1e99' height="abc" viewBox=0 0 1e30 1e-30	no
+size	<!-- <svg width="3"> --><svg height="5." viewBox=a 0 5 5 ></svg>	100 5
+size	﻿<svg viewBox=0 0 1e30 1e-30 ></svg>	100 100
+size	<svg viewBox="a 0 5 5" data-width="9">	100 100
+size	x<<s:svg	no
+size	<svg height='0' viewBox="0 0 24 24">	24 24
+size	x<<svgx height="1e99" viewBox=0 0 5 -1>	no
+size	<svgx width='1e-99' height='50%' viewBox="0 0 9 3 1"	no
+size	<svgx height=50% viewBox="0 0 0 5">	no
+size	<a:b:svg width ='100px' height=1e-99 viewBox="0 0 3px 4" ></svg>	100 100
+size	<svg width="100px" height="16777217" viewBox=0 0 0 5>	100 16777216
+size	<svg width='+7' viewBox="1e99 0 4 4" ></svg>	7 100
+size	<svg width=nan height=' 12.5 ' viewBox='0 0 24 24' data-width="9">	13 13
+size	<svg width=' 12.5 ' viewBox="0 0 5 -1" ></svg>	13 100
+size	<svg width='px'/>	100 100
+size	<!-- open <svg width="100px" height=0.4 data-width="9">	no
+size	<SVG ></svg>	no
+size	<SVG width='1e99' viewBox='0 0 5 -1' data-width="9">	no
+size	<!DOCTYPE svg><SVG height="50%" viewBox=0,0,30,60>	no
+size	<svg data-width="9">	100 100
+size	<a:b:svg width="1e99" height=inf viewBox="a 0 5 5" ></svg>	100 100
+size	<a:b:svg width=+7 height="50%" viewBox='0 0 24 24'/>	24 24
+size	<svgx width="inf" viewBox="0 0 9 3 1"/>	no
+size	 \n\t<s:svg width="+7" viewBox="1e99 0 4 4"/>	7 100
+size	<a:b:svg height='1e-99' viewBox="0 0 0 5"/>	100 100
+size	<SVG height="abc" viewBox="" data-width="9">	no
+size	<svg width=5. height=".5" viewBox="0 0 9 3 1"/>	2 1
+size	<svg height= data-width="9">	100 100
+size	<s:svg width='px' viewBox=0 0 24 24 data-width="9">	100 100
+size	<svgx width="1e3" data-width="9">	no
+size	<svg Width=" 12.5 " height=' 12.5 '/>	100 13
+size	<SVG width=.5 viewBox="0 0 9 3 1">	no
+size	<svg height=33.5 viewBox='0 0 24 24' ></svg>	24 24
+size	<a:b:svg stroke-width='inf' viewBox="0 0 3px 4"/>	100 100
+size	<svg width=px height="1e3" viewBox="" ></svg>	100 1000
+size	<svg width='.5' viewBox="0 0 10">	1 100
+size	<svg width="16777217" height=100px viewBox=0 0 5 -1/>	16777216 100
+size	<svg width="100px" height='' viewBox="0,0,30,60" data-width="9">	100 200
+size	﻿<a:b:svg width='\t8\n' viewBox=0 0 9 3 1/>	8 100
+size	<svgx height=	no
+size	<svg width="100" height='1e'/>	100 100
+size	<svg width =inf viewBox=0 0 1e30 1e-30	no
+size	<!-- open <a:b:svg height="abc" viewBox=>	no
+size	<SVG width\n='inf' height='5.' viewBox="" ></svg>	no
+size	<a:b:svg height='33.5' viewBox="0,0,30,60">	17 34
+size	<a:b:svg width="1e-99"/>	100 100
+size	<s:svg stroke-width="abc" height="0">	100 100
+size	<s:svg width="33.5" viewBox=0 0 9 3 1>	34 100
+size	<svg width="+7" viewBox="1e99 0 4 4" ></svg>	7 100
+size	<a:b:svg width="5." height="5." data-width="9">	5 5
+size	<svgx height="12.5 px" viewBox='0 0 0 5'/>	no
+size	<svg width="1e3" viewBox=0 0 9 3 1 data-width="9">	1000 100
+size	<s:svg height=33.5 viewBox='0 0 5 -1' ></svg>	100 100
+size	<svgx width="3em" height=0 viewBox=" 0  0 , 7.5 2.5 "	no
+size	x<<SVG>	no
+size	<!-- open <s:svg width="1e3" height='33.5'>	no
+size	<!-- open <svg height=16777217 viewBox= 0  0 , 7.5 2.5 	no
+size	<!-- <svg width="3"> --><svg width="3em" height=16777217 viewBox=' 0  0 , 7.5 2.5 ' data-width="9">	8 3
+size	<?xml version="1.0"?><a:b:svg width=" 12.5 ">	13 100
+size	<?xml version="1.0"?><svgx width=abc height="3em"/>	no
+size	<svg width='1e3' height="inf" viewBox="0 0 3px 4"/>	1000 100
+size	<svgx width="99999999" viewBox="0,0,30,60" data-width="9">	no
+size	<svg width='+7' height="33.5" viewBox=0 0 9 3 1 data-width="9">	7 34
+size	<svg height='50%' viewBox="0 0 3px 4">	100 100
+size	<?xml version="1.0"?><svg height=1e-99 viewBox="1e99 0 4 4">	100 100
+size	<svgx width=-5 height=3em viewBox='' ></svg>	no
+size	<svg height=0 viewBox="0 0 0 5" data-width="9">	100 100
+size	<svgx height="3em" viewBox="0 0 24 24"	no
+size	<SVG width='0.4' height=px viewBox="0 0 9 3 1"	no
+size	<a:b:svg height=inf viewBox="0 0 0 5"	no
+size	x<<svg Width=+7 height='1e' viewBox=0 0 0 5/>	no
+size	<svg width="1e-99" height='abc'>	100 100
+size	<a:b:svg width="px" height="33.5"	no
+size	x<<svgx width =+7 data-width="9">	no
+size	<g><svg Width='0.4' height='100px' viewBox=0,0,30,60/>	no
+size	<svg width='100px' data-width="9">	100 100
+size	<svgx height="1e3" viewBox=a 0 5 5	no
+size	text <svg width=-5 viewBox="0 0 0 5" data-width="9">	no
+size	<s:svg width="100" height=" 12.5 " viewBox= 0  0 , 7.5 2.5 	no
+size	<svgx height=-5 viewBox="0 0 5 -1">	no
+size	<s:svg height='5.' viewBox="0 0 10">	100 5
+size	x<<a:b:svg stroke-width='px' height="0.4" viewBox="a 0 5 5">	no
+size	<svg height=33.5 viewBox=" 0  0 , 7.5 2.5 " data-width="9">	8 3
+size	<s:svg height=" 12.5 " viewBox=0 0 9 3 1	no
+size	<?xml version="1.0"?><svgx width=50% height="+7" ></svg>	no
+size	<svgx width="16777217" height='.5'/>	no
+size	<svg width\n='5.'>	5 100
+size	<svg width=50% viewBox="0 0 24 24">	24 24
+size	<a:b:svg height="1e" viewBox=0 0 9 3 1/>	100 100
+size	<a:b:svg width=33.5 height='abc' viewBox="a 0 5 5"	no
+size	text <svg viewBox="0 0 0 5"/>	no
+size	<svg stroke-width=px viewBox=a 0 5 5 data-width="9">	100 100
+size	<!-- open <svgx width="100px" viewBox=0 0 3px 4>	no
+size	<svg height="12.5 px" viewBox="0 0 5 -1"/>	100 13
+size	<g><a:b:svg width='1e-99' height="5." viewBox="0 0 1e30 1e-30">	no
+size	<s:svg width=100px height="16777217" viewBox="0 0 5 -1">	100 16777216
+size	<svg height="99999999"	no
+size	<svg width\n="1e" height="16777217" viewBox="0 0 5 -1">	100 16777216
+size	text <svg width="px"/>	no
+size	<svg width="0.4" height='abc' viewBox="0 0 3px 4" data-width="9">	1 100
+size	<svgx width="0.4" height=inf viewBox="0 0 9 3 1"/>	no
+size	<!-- open <SVG height="100" data-width="9">	no
+size	<a:b:svg width="100" viewBox='0 0 1e30 1e-30' data-width="9">	100 100
+size	<svg width="1e" height="100" viewBox=0 0 3px 4>	100 100
+size	<svg width=33.5 height='16777217' ></svg>	100 16777216
+size	<!DOCTYPE svg><svg height="inf"	no
+size	<a:b:svg width="1e" viewBox=' 0  0 , 7.5 2.5 ' ></svg>	8 3
+size	<a:b:svg width="inf" height='100' viewBox='0,0,30,60' ></svg>	50 100
+size	x<<a:b:svg width=inf height="0.4" ></svg>	no
+size	<?xml version="1.0"?><svg height='inf' viewBox="0 0 0 5"	no
+size	<svgx width="1e" viewBox="0,0,30,60"/>	no
+size	<svg width='33.5' height="1e99" data-width="9">	34 100
+size	 \n\t<SVG width='1e' height="+7" ></svg>	no
+size	<svg width='100px' height='1e' viewBox="0 0 0 5" data-width="9">	100 100
+size	<a:b:svg width="1e" height=3em viewBox="0 0 5 -1">	100 100
+size	﻿<svg height='5.' viewBox=0 0 0 5>	100 5
+size	<!-- <svg width="3"> --><SVG width="1e" height="abc" viewBox="0 0 9 3 1"	no
+size	<svg width="-5" viewBox="0,0,30,60"/>	30 60
+size	<SVG stroke-width="33.5" viewBox='0 0 10'/>	no
+size	﻿<svg width=-5 height="nan"/>	100 100
+size	<a:b:svg width='12.5 px' ></svg>	13 100
+size	<svg width =5. height="nan"	no
+size	<!-- <svg width="3"> --><svg width="-5" height='0' viewBox="a 0 5 5"	no
+size	<svg width=inf	no
+size	<!-- open <SVG width= height="-5" viewBox=0 0 1e30 1e-30>	no
+size	<svg width="+7" height="16777217" viewBox=''/>	7 16777216
+size	<svg width=1e3>	100 100
+size	﻿<a:b:svg width="12.5 px" height=99999999 viewBox=1e99 0 4 4 ></svg>	13 100
+size	<svg width =100 height=5./>	100 100
+size	<s:svg height=".5" viewBox='0 0 3px 4' data-width="9">	100 1
+size	<a:b:svg width='50%' height=abc viewBox=''/>	100 100
+size	<g><svg width=1e height="100px" viewBox="0,0,30,60"	no
+size	<!-- open <a:b:svg height=' 12.5 '/>	no
+size	 \n\t<a:b:svg width='abc' height="50%" viewBox="0 0 9 3 1" data-width="9">	9 3
+size	 \n\t<svgx ></svg>	no
+size	<svg stroke-width=nan height="1e-99"/>	100 100
+size	<svgx height='\t8\n' viewBox="0 0 3px 4">	no
+size	<svg width=abc ></svg>	100 100
+size	<g><svg width="1e">	no
+size	<g><svg width="-5" height=1e99 data-width="9">	no
+size	<s:svg stroke-width="0.4" height='1e-99' viewBox=0,0,30,60 ></svg>	100 100
+size	<!-- open <SVG height="inf" viewBox=0 0 3px 4	no
+size	<!DOCTYPE svg><SVG stroke-width='100px' height="3em" viewBox="a 0 5 5"/>	no
+size	<SVG width="abc" height="33.5" viewBox="" data-width="9">	no
+size	text <svg width\n=100px viewBox="1e99 0 4 4" data-width="9">	no
+size	<a:b:svg viewBox=a 0 5 5>	100 100
+size	 \n\t<SVG viewBox=0 0 0 5>	no
+size	<!-- open <svg height='nan' viewBox=0 0 0 5 data-width="9">	no
+size	<svg width="1e-99" height="1e" viewBox=0 0 3px 4	no
+size	<!-- open <svg width=nan data-width="9">	no
+size	<SVG width=nan height="100" data-width="9">	no
+size	<SVG width="+7" data-width="9">	no
+size	<!DOCTYPE svg><svg width='0.4' height=3em data-width="9">	1 100
+size	<SVG height="3em" viewBox='0,0,30,60'	no
+size	<svg width='3em' height="-5" viewBox=''/>	100 100
+size	<s:svg stroke-width='33.5' height=12.5 px viewBox='0 0 10'/>	100 100
+size	<SVG stroke-width='1e' height="1e" viewBox=" 0  0 , 7.5 2.5 "	no
+size	<svg viewBox='a 0 5 5'	no
+size	﻿<svg width="100"	no
+size	<SVG width="inf" height='16777217' viewBox="0 0 1e30 1e-30" data-width="9">	no
+size	<SVG viewBox="1e99 0 4 4" ></svg>	no
+size	<!-- <svg width="3"> --><SVG stroke-width=".5" height=abc data-width="9">	no
+size	 \n\t<s:svg width="33.5" height=0.4 viewBox=0 0 5 -1 ></svg>	34 100
+size	<svg viewBox="0 0 24 24" ></svg>	24 24
+size	<svg stroke-width='16777217' height="1e-99" viewBox="0,0,30,60" data-width="9">	30 60
+size	<a:b:svg width\n=inf/>	100 100
+size	<!-- open <svg width="px" height=" 12.5 " ></svg>	no
+size	<SVG width=16777217 height="33.5" ></svg>	no
+size	<!-- <svg width="3"> --><svg height=3em viewBox='a 0 5 5' ></svg>	100 100
+size	<svg height="16777217" data-width="9">	100 16777216
+size	﻿<svg width=" 12.5 "	no
+size	<svg height='px' viewBox=0 0 9 3 1 data-width="9">	100 100
+size	<!DOCTYPE svg><svg width="100" height="99999999" viewBox="0,0,30,60">	100 16777216
+size	<s:svg stroke-width="50%" height="100" data-width="9">	100 100
+size	<a:b:svg width='0.4' height=50% viewBox="0,0,30,60"/>	1 1
+size	<svgx height="px"	no
+size	<a:b:svg width="5." height=1e-99 data-width="9">	5 100
+size	<a:b:svg width='100px' height="nan" viewBox="0 0 0 5"/>	100 100
+size	<svg/>	100 100
+size	﻿<svg width="1e3" height='1e' viewBox="0 0 10"/>	1000 100
+size	<svg width="" height="1e" viewBox="a 0 5 5"	no
+size	<svg width=1e3 height=1e3	no
+size	<svgx height='+7' viewBox='1e99 0 4 4' data-width="9">	no
+size	<svg width="0.4" viewBox="0 0 1e30 1e-30"/>	100 100
+size	<a:b:svg width='+7' height="33.5" viewBox="1e99 0 4 4" ></svg>	7 34
+size	<a:b:svg width="99999999" height=.5 ></svg>	16777216 100
+size	<svg height="\t8\n" viewBox=" 0  0 , 7.5 2.5 "/>	24 8
+size	<svg height="+7" data-width="9">	100 7
+size	 \n\t<svg viewBox="1e99 0 4 4">	100 100
+size	<svg height='100' viewBox=" 0  0 , 7.5 2.5 "	no
+size	<svg width='-5'	no
+size	<a:b:svg width="1e3" height=" 12.5 " viewBox='0,0,30,60'/>	1000 13
+size	<svgx height="\t8\n" viewBox='0,0,30,60'/>	no
+size	<svgx height='12.5 px'	no
+size	<a:b:svg width='+7' height="\t8\n" viewBox=""/>	7 8
+size	<!-- <svg width="3"> --><a:b:svg width=100px>	100 100
+size	<!-- <svg width="3"> --><SVG width=1e99 height='' viewBox="0,0,30,60" ></svg>	no
+size	<s:svg width="1e3" height=1e3/>	1000 100
+size	<a:b:svg height=nan viewBox="0 0 3px 4"	no
+size	<!DOCTYPE svg><svgx width='abc' height="0" viewBox="0 0 9 3 1" ></svg>	no
+size	<svg Width="1e-99" viewBox= ></svg>	100 100
+size	<s:svg width="100" height="px" viewBox=0 0 10>	100 100
+size	<s:svg viewBox=" 0  0 , 7.5 2.5 "	no
+size	<?xml version="1.0"?><svg width="16777217" viewBox="0 0 24 24"/>	16777216 16777216
+size	<g><svgx width="33.5" height="1e" viewBox="0 0 5 -1">	no
+size	<g><svg height="1e-99" viewBox="0,0,30,60"	no
+size	<s:svg width=12.5 px viewBox="0 0 1e30 1e-30"/>	16777216 1
+size	<svgx width="100" height='+7' viewBox="0 0 3px 4"	no
+size	<a:b:svg width="" height="inf" viewBox='0 0 3px 4'	no
+size	<svgx width="1e99" viewBox=" 0  0 , 7.5 2.5 "/>	no
+size	<svg width="100px" height=" 12.5 " viewBox='a 0 5 5'	no
+size	<g><SVG height="50%" data-width="9">	no
+size	<svgx height=.5 data-width="9">	no
+size	<SVG height='inf' viewBox='0 0 5 -1' ></svg>	no
+size	<svg width='inf' height=-5 viewBox='0 0 10'>	100 100
+size	<svg width='50%' data-width="9">	100 100
+size	<svg height="100px"	no
+size	<svg width='nan' height="0.4" viewBox=0 0 0 5 ></svg>	100 1
+size	<svg width=' 12.5 ' viewBox="1e99 0 4 4"	no
+size	<a:b:svg width="nan" height=""/>	100 100
+size	<!DOCTYPE svg><svg height='100px'>	100 100
+size	<!-- open <SVG Width=100px height="-5" viewBox='0 0 24 24'	no
+size	<g><svgx width='nan' data-width="9">	no
+size	<s:svg Width=" 12.5 " height="50%" viewBox=0,0,30,60	no
+size	<svg height=0.4 viewBox=>	100 100
+size	<SVG width =1e-99 height="1e3" viewBox="0 0 5 -1" data-width="9">	no
+size	text <svg width=50% height=-5 viewBox=0,0,30,60 data-width="9">	no
+size	<?xml version="1.0"?><svg height=33.5 viewBox=0,0,30,60 data-width="9">	100 100
+size	<a:b:svg stroke-width="abc" height=-5 data-width="9">	100 100
+size	<a:b:svg width="+7" height="0" viewBox="0,0,30,60" data-width="9">	7 14
+size	<svgx width\n=inf height='\t8\n' viewBox=0 0 10>	no
+size	<s:svg viewBox=' 0  0 , 7.5 2.5 '/>	8 3
+size	<?xml version="1.0"?><svg width="abc" height=0.4 viewBox='0 0 0 5' data-width="9">	100 100
+size	<!-- open <SVG width="+7" height='3em' ></svg>	no
+size	 \n\t<svgx width=" 12.5 " height=1e viewBox='0 0 9 3 1'	no
+size	<svg Width=100 height=0.4	no
+size	<a:b:svg width ="99999999" viewBox=	no
+size	<svgx width=1e-99 viewBox="0 0 24 24"	no
+size	﻿<SVG/>	no
+size	x<<SVG width="1e" height='1e3' viewBox='0 0 3px 4'/>	no
+size	<svg height=px ></svg>	100 100
+size	<svgx width='1e99' viewBox='0 0 1e30 1e-30' ></svg>	no
+size	<SVG width='100' height=".5">	no
+size	text <svgx width=1e>	no
+size	<svg>	100 100
+size	<SVG width=1e3 height='\t8\n'	no
+size	<g><s:svg width=50% height="0.4"	no
+size	<!DOCTYPE svg><svgx width=".5" height='1e99'>	no
+size	<svg viewBox=0 0 9 3 1>	100 100
+size	<svg viewBox="0 0 5 -1"	no
+size	<!DOCTYPE svg><svg width="0" height=16777217 viewBox=a 0 5 5 ></svg>	100 100
+size	<svg width='0' viewBox=0 0 24 24 data-width="9">	100 100
+size	<a:b:svg width='16777217' height="33.5" viewBox='0 0 24 24'/>	16777216 34
+size	﻿<svgx width=.5 height=' 12.5 ' viewBox="0 0 3px 4" data-width="9">	no
+size	 \n\t<svgx width=1e99 height="16777217" viewBox="a 0 5 5"/>	no
+size	<svg width='' height="\t8\n" viewBox="0,0,30,60" ></svg>	4 8
+size	<!DOCTYPE svg><a:b:svg width="1e-99" height=".5" viewBox=' 0  0 , 7.5 2.5 '/>	2 1
+size	<!-- open <svg width=.5 height=50% viewBox='0 0 3px 4'/>	no
+size	<svgx width='\t8\n' height='12.5 px' viewBox=' 0  0 , 7.5 2.5 '>	no
+size	<a:b:svg width="5." height='.5'/>	5 1
+size	<svgx Width="1e" viewBox="0 0 1e30 1e-30"/>	no
+size	<!-- <svg width="3"> --><svg width='1e-99' height='3em'	no
+size	<svg width="1e">	100 100
+size	 \n\t<svg ></svg>	100 100
+size	<!-- open <svg viewBox="a 0 5 5" data-width="9">	no
+size	 \n\t<s:svg width="50%" viewBox='a 0 5 5'>	100 100
+size	 \n\t<svg width='0.4' viewBox='0 0 9 3 1' ></svg>	1 1
+size	<svg width="0" height="+7"	no
+size	text <svgx height="50%" viewBox=' 0  0 , 7.5 2.5 ' ></svg>	no
+size	<svg height="1e3" viewBox='0 0 9 3 1' data-width="9">	3000 1000
+size	<svg height="12.5 px"	no
+size	<svgx width= height=5.	no
+size	<svg height="3em" viewBox=1e99 0 4 4/>	100 100
+size	<!-- open <s:svg viewBox="1e99 0 4 4"/>	no
+size	<svgx width=abc height="0.4" ></svg>	no
+size	<!-- <svg width="3"> --><SVG width='100' height="100px" viewBox=0 0 24 24 ></svg>	no
+size	<svg height="3em">	100 100
+size	<svg width="12.5 px" viewBox="0 0 1e30 1e-30"/>	100 100
+size	<svg width="0"	no
+size	<svg width="abc" viewBox="1e99 0 4 4"/>	100 100
+size	﻿<svg Width="0.4" viewBox="0 0 5 -1" data-width="9">	100 100
+size	<svgx width ="inf" viewBox=0 0 1e30 1e-30/>	no
+size	 \n\t<SVG width=" 12.5 " height=" 12.5 " viewBox='0 0 0 5'/>	no
+size	<svg width=3em height='abc' viewBox="0 0 3px 4"	no
+size	<?xml version="1.0"?><a:b:svg stroke-width="+7" height=1e-99/>	100 100
+size	<SVG height="12.5 px">	no
+size	<SVG width="nan">	no
+size	<!-- <svg width="3"> --><svg width=.5 height="16777217" viewBox='0,0,30,60'/>	8388608 16777216
+size	<svg height="px" viewBox="0 0 9 3 1">	9 3
+size	<s:svg stroke-width="0">	100 100
+size	<svg data-width="9">	100 100
+size	<svgx/>	no
+size	<svgx width="3em" height='\t8\n' viewBox="0 0 0 5">	no
+size	<SVG width\n=.5 height='100px' viewBox="0 0 10" data-width="9">	no
+size	<s:svg height='12.5 px' viewBox='a 0 5 5' data-width="9">	100 13
+size	<svgx width="50%" height="1e99" ></svg>	no
+size	<svgx width="\t8\n" height=nan data-width="9">	no
+size	<SVG height="1e99">	no
+size	<s:svg width='3em' height="abc" viewBox="a 0 5 5">	100 100
+size	<svg width=-5 height= viewBox=0 0 10>	100 100
+size	<SVG width=" 12.5 " height="1e3" viewBox='1e99 0 4 4' data-width="9">	no
+size	<svgx height=1e-99/>	no
+size	<svg height="abc">	100 100
+size	<s:svg viewBox='0 0 10'/>	100 100
+size	<svg width="1e3" ></svg>	1000 100
+size	<svgx height="\t8\n">	no
+size	<svg width="12.5 px" height='px' viewBox=0,0,30,60>	13 100
+size	<a:b:svg width='50%' height=" 12.5 " ></svg>	100 13
+size	<?xml version="1.0"?><svg width=1e3 height='\t8\n' viewBox="0 0 10" data-width="9">	100 8
+size	<SVG width='1e99' height="1e3" viewBox="1e99 0 4 4"	no
+size	<a:b:svg height=0 viewBox=0 0 24 24 data-width="9">	100 100
+size	<SVG width='100px' height="100px"	no
+size	<svg height="100"/>	100 100
+size	<svg width=3em height='12.5 px' viewBox=1e99 0 4 4 data-width="9">	100 13
+size	<g><svgx width="1e">	no
+size	<svg height='abc' viewBox="0,0,30,60" data-width="9">	30 60
+size	<svg viewBox=a 0 5 5>	100 100
+size	<SVG width='1e3' height='33.5'/>	no
+size	<svg width="1e99" height="100" data-width="9">	100 100
+size	<svg width=inf height="100" viewBox=" 0  0 , 7.5 2.5 "/>	300 100
+size	<!-- <svg width="3"> --><SVG viewBox=0,0,30,60 ></svg>	no
+size	﻿<a:b:svg height=100 viewBox="1e99 0 4 4"	no
+size	<svg height="inf" viewBox="0 0 3px 4"/>	100 100
+size	<svg height='100' ></svg>	100 100
+size	<svg width="99999999" height="99999999" data-width="9">	16777216 16777216
+size	<svg width='1e3' data-width="9">	1000 100
+size	<a:b:svg width="" viewBox="0 0 0 5" data-width="9">	100 100
+size	<svg width=inf viewBox="0 0 10"	no
+size	<svgx width='100px' height=12.5 px	no
+size	<svg width=100px viewBox="0 0 9 3 1"/>	9 3
+size	text <svg height=100px	no
+size	<svg width\n="0.4" viewBox=0 0 3px 4 data-width="9">	1 100
+size	<svg width\n=px data-width="9">	100 100
+size	<svg width=' 12.5 ' height="5." data-width="9">	13 5
+size	﻿<svg width="1e3" viewBox=0 0 5 -1 data-width="9">	1000 100
+size	<svg width="+7" height='0' viewBox="0,0,30,60"	no
+size	<a:b:svg width='' height='' viewBox='0 0 0 5' data-width="9">	100 100
+size	text <svg width=' 12.5 ' height="12.5 px"	no
+size	<svgx height='-5' viewBox="0 0 1e30 1e-30"/>	no
+size	<svg height=100px viewBox=""/>	100 100
+size	<!DOCTYPE svg><svg width='16777217' height=".5" viewBox=0 0 9 3 1	no
+size	<svgx width=" 12.5 " height=" 12.5 " viewBox="0 0 0 5" ></svg>	no
+size	 \n\t<svg stroke-width='-5' viewBox=0 0 5 -1 data-width="9">	100 100
+size	<a:b:svg width='\t8\n' height="\t8\n" viewBox=" 0  0 , 7.5 2.5 " data-width="9">	8 8
+size	<svg height="1e99" viewBox="a 0 5 5"	no
+size	text <s:svg width=' 12.5 ' height=0 viewBox="0,0,30,60" ></svg>	no
+size	<s:svg width ="" height="100" ></svg>	100 100
+size	<!DOCTYPE svg><a:b:svg width="" height=' 12.5 ' viewBox=0 0 24 24 data-width="9">	100 13
+size	<!DOCTYPE svg><a:b:svg width=" 12.5 " height='12.5 px' ></svg>	13 13
+size	 \n\t<svg width ='px' height="" viewBox=a 0 5 5 data-width="9">	100 100
+size	<svg width="px" height="100" viewBox=0 0 1e30 1e-30 data-width="9">	100 100
+size	<svgx Width=0.4	no
+size	<svgx width="12.5 px" height=50% viewBox='0 0 5 -1'/>	no
+size	<!-- open <svg height="33.5"	no
+size	<svg viewBox=0 0 10	no
+size	<svg width="1e" viewBox='0 0 3px 4' data-width="9">	100 100
+size	<svg width="5." viewBox="0 0 3px 4">	5 100
+size	<svg data-width="9">	100 100
+size	<SVG height='.5' data-width="9">	no
+size	<a:b:svg width="1e99" height="" viewBox="1e99 0 4 4" data-width="9">	100 100
+size	<g><svg height='abc' viewBox="0 0 9 3 1"/>	no
+size	<SVG width="0.4" height='inf'>	no
+size	 \n\t<svgx width="+7" height="abc"	no
+size	<svgx height="nan" viewBox="1e99 0 4 4"/>	no
+size	<svg width="1e99" height="12.5 px" viewBox="0,0,30,60"/>	6 13
+size	<svg width="3em" height="12.5 px" viewBox='0 0 24 24' ></svg>	13 13
+size	<?xml version="1.0"?><SVG width="99999999" height=".5" viewBox="1e99 0 4 4">	no
+size	<g><svg width=".5" viewBox="0 0 5 -1" ></svg>	no
+size	<svg width='abc' viewBox=0 0 9 3 1	no
+size	<svg width='16777217' height="100px" viewBox="a 0 5 5" ></svg>	16777216 100
+size	<SVG width="+7" height='+7' viewBox='0 0 1e30 1e-30' ></svg>	no
+size	<svgx width="16777217" height='100' viewBox='a 0 5 5'/>	no
+size	<svgx width="33.5" height='-5'	no
+size	<svgx data-width="9">	no
+size	<svg height='nan' viewBox="0 0 24 24" data-width="9">	24 24
+size	text <SVG viewBox='0 0 1e30 1e-30' data-width="9">	no
+size	<g><svg viewBox=0,0,30,60	no
+size	<SVG height="-5" viewBox="0,0,30,60" data-width="9">	no
+size	 \n\t<svg width="px" viewBox="0 0 3px 4" ></svg>	100 100
+size	<a:b:svg width="99999999" viewBox="0 0 0 5"	no
+size	<s:svg width="3em" height="\t8\n">	100 8
+size	<?xml version="1.0"?><svg width\n=px height='.5'>	100 1
+size	<svg height="+7" viewBox=	no
+size	<svg width=3em height=".5" viewBox=0 0 1e30 1e-30>	100 1
+size	<svg viewBox='0 0 5 -1' data-width="9">	100 100
+size	<a:b:svg width='50%' height=1e viewBox=0 0 3px 4/>	100 100
+size	<svg height="+7" viewBox='0 0 3px 4' ></svg>	100 7
+size	<g><svg stroke-width= viewBox="0,0,30,60">	no
+size	<svg width='100' height=100px viewBox='0 0 10'/>	100 100
+size	<s:svg width=inf height=1e-99	no
+size	﻿<SVG width="3em" height="1e3" viewBox="0 0 10">	no
+size	<SVG height='0.4'/>	no
+size	<svg width='+7' height="1e99"	no
+size	<svgx width='' height='100' viewBox='0 0 3px 4'>	no
+size	<!DOCTYPE svg><a:b:svg height="16777217" viewBox=''>	100 16777216
+size	<svg height="99999999" viewBox="" data-width="9">	100 16777216
+size	<s:svg width="0" height=px viewBox="1e99 0 4 4"	no
+size	<svg width="99999999" height='16777217'>	16777216 16777216
+size	<SVG height="100px" viewBox="0,0,30,60"	no
+size	<a:b:svg height=100px/>	100 100
+size	<a:b:svg viewBox=0 0 1e30 1e-30	no
+size	<SVG height=100 viewBox= 0  0 , 7.5 2.5 	no
+size	<SVG width=abc height="abc" viewBox=" 0  0 , 7.5 2.5 "	no
+size	<svg width='nan' height="abc" viewBox="0 0 1e30 1e-30"/>	16777216 1
+size	<s:svg width=100 viewBox='0 0 10'/>	100 100
+size	<svgx height='\t8\n' ></svg>	no
+size	<SVG width="100px" viewBox=0 0 24 24	no
+size	<!-- open <svg width="+7" height="3em"	no
+size	<!-- open <svg Width=-5>	no
+size	<SVG width="1e" height=3em>	no
+size	<svg height='abc' viewBox="0,0,30,60"	no
+size	<svg width="100px" height="1e3" viewBox="0 0 9 3 1" ></svg>	100 1000
+size	<!-- <svg width="3"> --><svgx width\n=-5 viewBox="0 0 1e30 1e-30"	no
+size	<?xml version="1.0"?><svg height='3em' viewBox="0,0,30,60" ></svg>	30 60
+size	<svgx width="100" height="\t8\n" data-width="9">	no
+size	<svg width="px" height=+7 viewBox="0 0 9 3 1" data-width="9">	9 3
+size	text <s:svg width ="1e99" viewBox=" 0  0 , 7.5 2.5 " data-width="9">	no
+size	<SVG width='\t8\n' viewBox="a 0 5 5" data-width="9">	no
+size	<a:b:svg width\n='99999999' height='1e3' viewBox= ></svg>	16777216 1000
+size	<s:svg height='.5' ></svg>	100 1
+size	<svg width='+7' height="12.5 px" viewBox=0,0,30,60	no
+size	<SVG viewBox="0 0 1e30 1e-30" ></svg>	no
+size	 \n\t<a:b:svg width= 12.5  height=1e-99 ></svg>	100 100
+size	<a:b:svg width="0"/>	100 100
+size	﻿<svg width\n="3em" height='+7' viewBox="" ></svg>	100 7
+size	<svg width=+7 height=3em	no
+size	<svg width="+7" height="3em" viewBox='0 0 1e30 1e-30' ></svg>	100 100
+size	<svg width=".5" ></svg>	1 100
+size	<SVG width="0.4" viewBox=' 0  0 , 7.5 2.5 '>	no
+size	<svg width="\t8\n" viewBox='1e99 0 4 4' ></svg>	8 100
+size	<svg height="-5" viewBox=" 0  0 , 7.5 2.5 "/>	8 3
+size	<a:b:svg height='5.' ></svg>	100 5
+size	<?xml version="1.0"?><svgx viewBox=0 0 0 5	no
+size	<?xml version="1.0"?><svg height='1e99' viewBox="0 0 5 -1">	100 100
+size	<s:svg Width="abc" height="100" viewBox='0 0 9 3 1' ></svg>	300 100
+size	<svgx viewBox="0 0 24 24"/>	no
+size	<svg width ="1e" height=".5" viewBox=0 0 5 -1 ></svg>	100 1
+size	<SVG height=16777217 viewBox="0 0 0 5" data-width="9">	no
+size	<s:svg width =100px height="16777217">	100 16777216
+size	text <svg width="50%"	no
+size	<SVG width="\t8\n" height="0"	no
+size	<svg width="3em" height='5.'>	100 5
+size	<!-- open <SVG width="1e3" height="1e3" viewBox="a 0 5 5" data-width="9">	no
+size	<SVG height= 12.5  viewBox="0 0 9 3 1" ></svg>	no
+size	<SVG height=px viewBox="a 0 5 5"	no
+size	<!-- <svg width="3"> --><svg width="33.5" viewBox=1e99 0 4 4/>	34 100
+size	<svg width=0 viewBox=0 0 5 -1 data-width="9">	100 100
+size	<!DOCTYPE svg><svg width="1e3" height='1e-99' viewBox=0 0 0 5 data-width="9">	1000 100
+size	<s:svg width="50%" height=''/>	100 100
+size	<svg width='' height="1e3" viewBox=0 0 5 -1	no
+size	<?xml version="1.0"?><s:svg height="0"	no
+size	text <s:svg width="16777217" height='5.'	no
+size	<svg height="0" viewBox="a 0 5 5" ></svg>	100 100
+size	<a:b:svg width="0" viewBox=0 0 10/>	100 100
+size	<!DOCTYPE svg><a:b:svg height=1e-99 viewBox="0 0 1e30 1e-30"/>	16777216 1
+size	<svgx width="5." height="inf" viewBox=' 0  0 , 7.5 2.5 ' data-width="9">	no
+size	<svg height="nan" viewBox="0 0 10">	100 100
+size	<g><s:svg Width=".5" height="1e" viewBox="0 0 5 -1">	no
+size	<s:svg width='33.5' height="1e" viewBox=0 0 9 3 1>	34 100
+size	<s:svg height=" 12.5 " viewBox="1e99 0 4 4"/>	100 13
+size	text <svgx width="0"/>	no
+size	<?xml version="1.0"?><svg width="100px" height=1e3 viewBox=/>	100 100
+size	<svg width="1e99" height=100/>	100 100
+size	<svg width="100px" viewBox="0 0 1e30 1e-30"	no
+size	<!DOCTYPE svg><a:b:svg width=1e viewBox=1e99 0 4 4/>	100 100
+size	<svgx width=1e height=3em viewBox="0 0 3px 4" data-width="9">	no
+size	<svg width=100px height="0" viewBox="0 0 5 -1">	100 100
+size	<svg>	100 100
+size	<!DOCTYPE svg><svg viewBox=	no
+size	<SVG width='px' height=''/>	no
+size	<svg width=nan height="3em" viewBox="a 0 5 5" ></svg>	100 100
+size	<SVG height='1e3' viewBox='1e99 0 4 4'>	no
+size	﻿<svg width='12.5 px' viewBox='0 0 5 -1'	no
+size	<s:svg width="1e-99" height=''/>	100 100
+size	<svg width='inf' viewBox="" ></svg>	100 100
+size	<!-- open <svg Width="0" height="3em" viewBox="0,0,30,60" data-width="9">	no
+size	<svg width\n=0 height="0.4" viewBox="0 0 9 3 1"/>	1 1
+size	<s:svg width="5." viewBox="0 0 5 -1" data-width="9">	5 100
+size	<s:svg width="abc" height="3em" viewBox="0 0 5 -1"	no
+size	<svg height='3em' viewBox="" ></svg>	100 100
+size	<svg width="50%" height='1e-99' viewBox="0 0 9 3 1" ></svg>	9 3
+size	<SVG width="inf" viewBox="0 0 10"/>	no
+size	<a:b:svg height='abc'/>	100 100
+size	<!-- <svg width="3"> --><svg width="px" height="abc"/>	100 100
+size	<SVG stroke-width='px' height="1e3"	no
+size	<s:svg width="16777217" viewBox="a 0 5 5" data-width="9">	16777216 100
+size	<svg Width="3em" height=px viewBox='a 0 5 5'/>	100 100
+size	﻿<svg width=1e height='' ></svg>	100 100
+size	<SVG height='99999999' viewBox='0 0 5 -1' ></svg>	no
+size	<svg data-width="9">	100 100
+size	<s:svg width="3em" viewBox=""	no
+size	<svg width\n=abc height="nan">	100 100
+size	<svg	no
+size	<!-- open <a:b:svg width="1e-99" height="0.4" viewBox='' data-width="9">	no
+size	 \n\t<svg width='100px' viewBox=1e99 0 4 4	no
+size	 \n\t<SVG width='1e99' height="5." viewBox="0 0 9 3 1"/>	no
+size	<a:b:svg width="50%" viewBox="0 0 3px 4"	no
+size	<svg width='99999999' height=12.5 px viewBox='' ></svg>	16777216 100
+size	<?xml version="1.0"?><svgx height='0'	no
+size	<svg viewBox=0 0 3px 4/>	100 100
+size	<!-- open <SVG width =1e-99 height=5./>	no
+size	<s:svg width="0" height="50%">	100 100
+size	<svg width="1e-99" height='99999999' viewBox=a 0 5 5>	100 16777216
+size	﻿<svgx width="abc" height="99999999"	no
+size	<svgx width\n='5.' height="1e" viewBox="0 0 3px 4"/>	no
+size	<svg viewBox='0,0,30,60' ></svg>	30 60
+size	<a:b:svg width="100" height="0" viewBox=0 0 24 24/>	100 100
+size	<svg height="1e-99" viewBox="0,0,30,60">	30 60
+size	<svg height="5." viewBox="0 0 5 -1"/>	100 5
+size	<svgx viewBox="0 0 5 -1" ></svg>	no
+size	<!DOCTYPE svg><svg ></svg>	100 100
+size	<SVG width='33.5' viewBox="0 0 3px 4" data-width="9">	no
+size	<s:svg height="12.5 px">	100 13
+size	<svg	no
+size	<SVG height="+7"/>	no
+size	<svg width="-5" height='5.' ></svg>	100 5
+size	<svg width="1e99" height="3em">	100 100
+size	<svg width='1e-99' height="12.5 px"/>	100 13
+size	<svgx width="100" height='' viewBox=' 0  0 , 7.5 2.5 ' data-width="9">	no
+size	<svg width='100' height=+7 viewBox=" 0  0 , 7.5 2.5 ">	100 33
+size	<s:svg width="16777217" height="1e-99" data-width="9">	16777216 100
+size	<g><svg height="nan" ></svg>	no
+size	<s:svg width='1e-99' height='.5' viewBox='0 0 1e30 1e-30' ></svg>	100 100
+size	<svgx viewBox='0 0 24 24' data-width="9">	no
+size	<?xml version="1.0"?><s:svg viewBox=''>	100 100
+size	<s:svg width='abc' height="1e99" viewBox="">	100 100
+size	<!-- <svg width="3"> --><SVG data-width="9">	no
+size	<svg width="1e"	no
+size	<svgx height=0.4 viewBox="a 0 5 5" data-width="9">	no
+size	﻿<svgx ></svg>	no
+size	<svg height="1e3" viewBox="0 0 9 3 1" ></svg>	3000 1000
+size	<s:svg width='\t8\n' height=".5" viewBox="0 0 24 24"/>	8 1
+size	<svgx data-width="9">	no
+size	<a:b:svg width=1e99 height=1e viewBox=0 0 24 24>	100 100
+size	<s:svg height="px"	no
+size	<!-- open <svgx width='nan' viewBox="0 0 9 3 1"/>	no
+size	<svg width='0.4' height="33.5" viewBox="a 0 5 5">	1 34
+size	<!-- open <SVG width="+7" viewBox=0 0 24 24/>	no
+size	<s:svg width="3em" height="33.5" viewBox="0 0 5 -1"/>	100 34
+size	<svg width=100 height=100 viewBox='0 0 1e30 1e-30'>	16777216 1
+size	<!-- <svg width="3"> --><svg width="1e3" height="16777217"/>	1000 16777216
+size	<a:b:svg width="nan" height="100"	no
+size	<s:svg width\n="+7" viewBox="0 0 3px 4" ></svg>	7 100
+size	<s:svg height="nan"	no
+size	<svg ></svg>	100 100
+size	<s:svg width\n='33.5' viewBox="0 0 9 3 1"	no
+size	<s:svg viewBox="0 0 10"	no
+size	<a:b:svg width="0.4" height='1e3' viewBox='0 0 1e30 1e-30' ></svg>	1 1000
+size	<!-- <svg width="3"> --><a:b:svg width="1e99" height="1e3" viewBox="0 0 5 -1">	100 1000
+size	<svg width="abc" height=" 12.5 " data-width="9">	100 13
+size	text <svg height="-5" viewBox="0 0 9 3 1">	no
+size	<svg width='3em' viewBox='0 0 1e30 1e-30'>	16777216 1
+size	x<<svg width= 12.5  height= 12.5  viewBox='0 0 5 -1' ></svg>	no
+size	<SVG width="50%" height='12.5 px' viewBox="1e99 0 4 4"/>	no
+size	<svg height="inf" viewBox="0 0 5 -1" ></svg>	100 100
+size	<svg	no
+size	<?xml version="1.0"?><svg width="5." height="inf" viewBox=''/>	5 100
+size	<a:b:svg width="99999999">	16777216 100
+size	<svg width='inf' viewBox=0 0 5 -1	no
+size	<a:b:svg width="-5" viewBox=0 0 10 ></svg>	100 100
+size	<SVG viewBox=a 0 5 5>	no
+size	<svgx width="-5" height=0 viewBox='0 0 10'/>	no
+size	<svg width ='0'/>	100 100
+size	<svgx stroke-width='3em' height="" data-width="9">	no
+size	<a:b:svg height="0" viewBox='a 0 5 5'/>	100 100
+size	<g><svg height="px"/>	no
+size	<svgx width="" height="px"/>	no
+size	<svg width=1e-99 height=99999999 viewBox="0,0,30,60" data-width="9">	30 60
+size	<svg viewBox='0 0 3px 4'/>	100 100
+size	<svg width="+7" height="-5"/>	7 100
+size	<svg width="16777217" height="50%"/>	16777216 100
+size	<a:b:svg width="0">	100 100
+size	<svg width="abc"	no
+size	<s:svg width=100 viewBox= 0  0 , 7.5 2.5  data-width="9">	100 100
+size	<SVG height='.5'/>	no
+size	<svgx height=' 12.5 ' viewBox="0,0,30,60"/>	no
+size	<?xml version="1.0"?><s:svg viewBox="a 0 5 5"/>	100 100
+size	<a:b:svg Width='12.5 px' viewBox=1e99 0 4 4 data-width="9">	100 100
+size	<!DOCTYPE svg><svg/>	100 100
+size	<a:b:svg Width=33.5 height="0.4"	no
+size	<a:b:svg height='16777217' viewBox="0 0 3px 4" ></svg>	100 16777216
+size	<SVG viewBox='0 0 3px 4'	no
+size	<svg width='0.4' height='99999999'	no
+size	﻿<svgx width="1e99" height="33.5" viewBox="1e99 0 4 4">	no
+size	<a:b:svg width="-5" height= 12.5  ></svg>	100 100
+size	<svgx height="50%"/>	no
+size	<!-- <svg width="3"> --><svgx width=abc>	no
+size	<a:b:svg Width='1e3' height="\t8\n" viewBox= 0  0 , 7.5 2.5  ></svg>	100 8
+size	<SVG Width="16777217" height="50%" viewBox="0 0 0 5">	no
+size	<s:svg width\n='16777217' data-width="9">	16777216 100
+size	<svgx stroke-width=99999999 height=>	no
+size	<a:b:svg width="-5" viewBox='1e99 0 4 4'	no
+size	 \n\t<svg width='16777217' height=".5" viewBox="0 0 1e30 1e-30" data-width="9">	16777216 1
+size	<a:b:svg width="nan" height= 12.5  viewBox="0 0 9 3 1" ></svg>	9 3
+size	<g><s:svg width='0.4' height=".5" data-width="9">	no
+size	﻿<svg width=\t8\n height=".5" viewBox="0 0 5 -1"/>	100 1
+size	<svg width='50%' height='-5' viewBox=" 0  0 , 7.5 2.5 " ></svg>	8 3
+size	<!DOCTYPE svg><svg height="1e99" data-width="9">	100 100
+size	<SVG width='5.' height="5." ></svg>	no
+size	<a:b:svg width="1e3" viewBox=a 0 5 5>	1000 100
+size	<a:b:svg viewBox='0 0 5 -1' data-width="9">	100 100
+size	<SVG width='5.' height=1e viewBox=" 0  0 , 7.5 2.5 " ></svg>	no
+size	<SVG width='33.5' height='+7' ></svg>	no
+size	<svg height="nan" ></svg>	100 100
+size	<svgx width="1e3" viewBox="0 0 24 24" data-width="9">	no
+size	<!-- <svg width="3"> --><s:svg Width="5." height="\t8\n"/>	100 8
+size	<svg width=".5" height=3em viewBox=0 0 3px 4/>	1 100
+size	text <svg height=".5" viewBox=" 0  0 , 7.5 2.5 ">	no
+size	<s:svg width="+7" height="0" viewBox='0,0,30,60'/>	7 14
+size	<s:svg width="50%" height="12.5 px" ></svg>	100 13
+size	<s:svg width='' height=12.5 px viewBox=a 0 5 5/>	100 100
+size	<g><a:b:svg width=100 viewBox='0 0 5 -1'>	no
+size	<s:svg width=".5" height=1e3 viewBox='a 0 5 5' data-width="9">	1 100
+size	<s:svg width="nan" height="0.4" viewBox=0 0 9 3 1/>	100 1
+size	<svg width='1e' height="12.5 px"	no
+size	﻿<svg Width="" height="inf" viewBox='0 0 10'/>	100 100
+size	text <svg width=0 height=\t8\n viewBox="0 0 9 3 1" ></svg>	no
+size	<svg width="+7" height="" viewBox="0 0 3px 4"/>	7 100
+size	<g><svgx height=.5/>	no
+size	<svg width='.5' viewBox="0,0,30,60" ></svg>	1 1
+size	<a:b:svg width='1e99' height="" viewBox=0,0,30,60	no
+size	<svg width\n='abc' height="100" viewBox= 0  0 , 7.5 2.5 />	100 100
+size	<svg stroke-width="1e99" height=1e99 ></svg>	100 100
+size	<a:b:svg width="3em" height='100px' viewBox=0 0 10/>	100 100
+size	<a:b:svg width="3em" height=-5 viewBox=0 0 5 -1>	100 100
+size	<!-- open <SVG width ="1e3" height=1e3 viewBox="0 0 24 24"/>	no
+size	 \n\t<SVG width =' 12.5 ' data-width="9">	no
+size	<g><svgx width="-5" height="" data-width="9">	no
+size	﻿<svg width="\t8\n" height="3em"/>	8 100
+size	<svg width='1e3' height=" 12.5 " viewBox=0 0 10 data-width="9">	1000 13
+size	text <svg width="1e-99"/>	no
+size	text <svgx viewBox='1e99 0 4 4' ></svg>	no
+size	<svgx width="1e99" height="-5" viewBox=1e99 0 4 4>	no
+size	<svg width ="\t8\n" viewBox="0 0 9 3 1"/>	8 3
+size	<svg width="1e99" height=".5" ></svg>	100 1
+size	<s:svg width="0" viewBox="0 0 0 5"/>	100 100
+size	<!DOCTYPE svg><SVG Width="+7" height='+7'/>	no
+size	<g><svg viewBox=0 0 0 5	no
+size	<g><svg width="+7" height=".5"	no
+size	<svg width=+7 height='12.5 px' viewBox=0 0 0 5	no
+size	<a:b:svg width=12.5 px height="-5" viewBox="0 0 9 3 1">	9 3
+size	x<<svg width="5." data-width="9">	no
+size	<svg width='inf' height="33.5"	no
+size	<a:b:svg height='inf' ></svg>	100 100
+size	<SVG width=0.4 height=99999999 ></svg>	no
+size	<svg height='.5' viewBox=0 0 9 3 1	no
+size	 \n\t<a:b:svg height=5. viewBox='0 0 9 3 1'/>	9 3
+size	<svg height=3em data-width="9">	100 100
+size	<svgx>	no
+size	<SVG height=".5" viewBox="a 0 5 5"	no
+size	<svg stroke-width="1e" viewBox='0 0 5 -1'/>	100 100
+size	<a:b:svg width=-5 viewBox=1e99 0 4 4 ></svg>	100 100
+size	<svg height='50%' viewBox=a 0 5 5 ></svg>	100 100
+size	text <svg height="0" viewBox="a 0 5 5" ></svg>	no
+size	<svgx width="99999999" height='100' viewBox='' ></svg>	no
+size	<!-- open <svg width="50%" height="px">	no
+size	<a:b:svg width="1e">	100 100
+size	<svg width='.5' height=0.4>	1 100
+size	<svgx width=0.4 height="100"	no
+size	<svg height='50%' viewBox="1e99 0 4 4" data-width="9">	100 100
+size	<!DOCTYPE svg><svg width="50%" height="99999999" viewBox="0 0 24 24" ></svg>	16777216 16777216
+size	<g><svgx width="+7" height='33.5' viewBox="0 0 10"/>	no
+size	<svgx width\n=" 12.5 " viewBox="0 0 24 24"/>	no
+size	<?xml version="1.0"?><SVG height=1e99 viewBox="0 0 1e30 1e-30"	no
+size	<SVG width='100'>	no
+size	<!DOCTYPE svg><svg height=100px viewBox='1e99 0 4 4'/>	100 100
+size	<svgx width="5." viewBox= ></svg>	no
+size	x<<svg width=1e height='5.' viewBox='0,0,30,60'	no
+size	<svg width="99999999" viewBox="0,0,30,60">	16777216 16777216
+size	<!DOCTYPE svg><SVG height=+7 viewBox="0 0 1e30 1e-30" data-width="9">	no
+size	text <svg height='33.5' ></svg>	no

@@ -1,0 +1,207 @@
+namespace text
+
+// What a text is laid out from and into. The renderer's frames hold these; design's types stand for
+// what is the same in the document.
+
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct Point {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+}
+
+@derive(Copy, Eq, Show)
+pub enum TextDir {
+    /// From the first strong character, like dir="auto".
+    Auto
+    Ltr
+    Rtl
+}
+
+@derive(Copy, Eq)
+pub struct TextDecoration {
+    pub lines: design.DecorationLines = design.DecorationLines {}
+    pub style: design.DecorationStyle = .Solid
+    /// The text's color without one.
+    pub color: Option<design.Color> = .None
+    pub thickness: f32 = 0.0
+    /// px from the baseline, set by text-underline-offset.
+    pub underline_offset: Option<f32> = .None
+    /// text-decoration-skip-ink: none.
+    pub no_skip: bool = false
+}
+
+/// A run of a text with its own format.
+@derive(Copy, Eq)
+pub struct Span {
+    /// Bytes of the text.
+    pub start: u32 = 0
+    pub end: u32 = 0
+    pub font: u16 = 0
+    pub decoration: TextDecoration = TextDecoration {}
+    pub color: design.Color = design.Color {}
+    pub features: u16 = 0
+    pub size: f32 = 0.0
+    /// letter-spacing and word-spacing, px.
+    pub letter: f32 = 0.0
+    pub word: f32 = 0.0
+    /// A multiple of size, or px; 0 for normal.
+    pub line_height: f32 = 0.0
+    pub line_height_px: bool = false
+    /// Set on the span, not the text's.
+    pub line_height_own: bool = false
+    /// Baseline raised by vertical-align, px.
+    pub shift: f32 = 0.0
+    pub align: Option<design.InlineAlign> = .None
+    pub stroke_width: f32 = 0.0
+    pub stroke: design.Color = design.Color {}
+    /// 1 + the innermost inline box it is in, 0 for none.
+    pub box: u16 = 0
+}
+
+/// An inline element with a box of its own, around some of the text's spans.
+@derive(Copy, Eq)
+pub struct InlineBox {
+    /// 1 + the box around this one, 0 for none.
+    pub parent: u16 = 0
+    /// Top, right, bottom, left.
+    pub padding: [f32; 4] = [0.0; 4]
+    pub margin_left: f32 = 0.0
+    pub margin_right: f32 = 0.0
+    pub font: u16 = 0
+    pub size: f32 = 0.0
+    pub align: Option<design.InlineAlign> = .None
+    pub shift: f32 = 0.0
+}
+
+@derive(Copy, Eq)
+pub struct TextShadow {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub blur: f32 = 0.0
+    pub color: design.Color = design.Color {}
+    /// 1 + the only span of the text it is of, 0 for all of them.
+    pub span: u16 = 0
+}
+
+/// A text node as it is laid out and drawn: what the layout of text reads of
+/// its Node.
+@derive(Eq)
+pub struct TextInfo {
+    pub text: str = ""
+    /// The text before text-transform; empty when it is the text.
+    pub source: str = ""
+    /// font-family as written, before generic families map to Noto.
+    pub family: str = ""
+    /// None means one run in the text's own format.
+    pub spans: Vec<Span> = []
+    /// Each after the one that holds it.
+    pub boxes: Vec<InlineBox> = []
+    /// text-shadow, the first on top.
+    pub shadows: Vec<TextShadow> = []
+    pub font: u16 = 0
+    pub font_size: f32 = 16.0
+    /// A multiple of font_size; 0 for normal.
+    pub line_height: f32 = 0.0
+    /// Set in px: spans of another size keep it.
+    pub line_height_px: bool = false
+    pub letter_spacing: f32 = 0.0
+    pub word_spacing: f32 = 0.0
+    /// text-indent: px plus a fraction of the box width, on the first line only.
+    pub indent_px: f32 = 0.0
+    pub indent_pct: f32 = 0.0
+    pub align: design.TextAlign = .Left
+    pub align_last: design.TextAlignLast = .Auto
+    pub color: design.Color = design.Color {}
+    pub decoration: TextDecoration = TextDecoration {}
+    /// OpenType feature set (feature_intern), 0 for the font's defaults.
+    pub features: u16 = 0
+    pub stroke_width: f32 = 0.0
+    pub stroke: design.Color = design.Color {}
+    pub wrap: design.TextWrap = design.TextWrap {}
+    /// The lines a list item wraps to hang under its words.
+    pub lists: bool = false
+    pub direction: TextDir = .Auto
+    /// 0 for no limit.
+    pub max_lines: u16 = 0
+    pub nowrap: bool = false
+    pub size_probe: bool = false
+    pub round_up: bool = false
+    /// text-box-trim: what the top of the first line and the bottom of the last are cut to.
+    pub trim: [design.TextEdge; 2] = [design.TextEdge.None, design.TextEdge.None]
+}
+
+@derive(Copy, Eq, Show)
+pub struct Glyph {
+    /// Glyph origin (pen plus shaping offset), relative to the text's box.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    /// Glyph index in font.
+    pub id: u32 = 0
+    /// The face used, which may be a fallback.
+    pub font: u16 = 0
+    /// Index into the text's spans (0 when it has none).
+    pub span: u16 = 0
+}
+
+/// Which ends of an inline box are on a line, a bit each.
+pub const BOX_LEFT: u8 = 1
+pub const BOX_RIGHT: u8 = 2
+
+/// A line under, over or through text, or a line's part of an inline box.
+@derive(Copy, Eq)
+pub struct DecorationRect {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub color: design.Color = design.Color {}
+    pub style: design.DecorationStyle = .Solid
+    /// Not a line: the part of the inline box `span`.
+    pub box: bool = false
+    /// Glyphs of the text's line reaching into the band skip_h tall at skip_y open a gap in it; 0
+    /// for none.
+    pub skip_y: f32 = 0.0
+    pub skip_h: f32 = 0.0
+    pub line: u32 = 0
+    pub span: u16 = 0
+    pub ends: u8 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub struct TextLine {
+    /// Line box relative to the text's box.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub baseline: f32 = 0.0
+    pub glyph_first: u32 = 0
+    pub glyph_count: u32 = 0
+    /// Bytes of the text on this line, in logical order.
+    pub start: u32 = 0
+    pub end: u32 = 0
+    /// The line ends in "…".
+    pub ellipsis: bool = false
+    /// The paragraph's base direction.
+    pub rtl: bool = false
+}
+
+/// What layout_text adds to, for as many texts as the caller likes.
+pub struct TextOutput {
+    pub glyphs: Vec<Glyph> = []
+    pub lines: Vec<TextLine> = []
+    pub decorations: Vec<DecorationRect> = []
+}
+
+/// Where a text's part of a TextOutput is, and how tall it is.
+@derive(Copy, Eq, Show)
+pub struct TextLaid {
+    pub glyph_first: u32 = 0
+    pub glyph_count: u32 = 0
+    pub line_first: u32 = 0
+    pub line_count: u32 = 0
+    pub decoration_first: u32 = 0
+    pub decoration_count: u32 = 0
+    pub height: f32 = 0.0
+}

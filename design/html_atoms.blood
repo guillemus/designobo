@@ -1,0 +1,52 @@
+namespace design
+
+// The tag and attribute names HTML knows.
+
+/// Whether name is a tag or attribute name HTML knows.
+pub fn html_is_atom(name: str) -> bool {
+    match name {
+        "a" | "abbr" | "accept" | "accept-charset" | "accesskey" | "acronym" | "action" | "address" | "align" => true,
+        "allowfullscreen" | "allowpaymentrequest" | "allowusermedia" | "alt" | "annotation" | "annotation-xml" => true,
+        "applet" | "area" | "article" | "as" | "aside" | "async" | "audio" | "autocomplete" | "autofocus" => true,
+        "autoplay" | "b" | "base" | "basefont" | "bdi" | "bdo" | "bgsound" | "big" | "blink" | "blockquote" => true,
+        "body" | "br" | "button" | "canvas" | "caption" | "center" | "challenge" | "charset" | "checked" | "cite" => true,
+        "class" | "code" | "col" | "colgroup" | "color" | "cols" | "colspan" | "command" | "content" | "contenteditable" => true,
+        "contextmenu" | "controls" | "coords" | "crossorigin" | "data" | "datalist" | "datetime" | "dd" | "default" => true,
+        "defer" | "del" | "desc" | "details" | "dfn" | "dialog" | "dir" | "dirname" | "disabled" | "div" | "dl" => true,
+        "download" | "draggable" | "dropzone" | "dt" | "em" | "embed" | "enctype" | "face" | "fieldset" | "figcaption" => true,
+        "figure" | "font" | "footer" | "for" | "foreignObject" | "foreignobject" | "form" | "formaction" | "formenctype" => true,
+        "formmethod" | "formnovalidate" | "formtarget" | "frame" | "frameset" | "h1" | "h2" | "h3" | "h4" => true,
+        "h5" | "h6" | "head" | "header" | "headers" | "height" | "hgroup" | "hidden" | "high" | "hr" | "href" => true,
+        "hreflang" | "html" | "http-equiv" | "i" | "icon" | "id" | "iframe" | "image" | "img" | "input" | "inputmode" => true,
+        "ins" | "integrity" | "is" | "isindex" | "ismap" | "itemid" | "itemprop" | "itemref" | "itemscope" => true,
+        "itemtype" | "kbd" | "keygen" | "keytype" | "kind" | "label" | "lang" | "legend" | "li" | "link" | "list" => true,
+        "listing" | "loop" | "low" | "main" | "malignmark" | "manifest" | "map" | "mark" | "marquee" | "math" => true,
+        "max" | "maxlength" | "media" | "mediagroup" | "menu" | "menuitem" | "meta" | "meter" | "method" | "mglyph" => true,
+        "mi" | "min" | "minlength" | "mn" | "mo" | "ms" | "mtext" | "multiple" | "muted" | "name" | "nav" => true,
+        "nobr" | "noembed" | "noframes" | "nomodule" | "nonce" | "noscript" | "novalidate" | "object" | "ol" => true,
+        "onabort" | "onafterprint" | "onautocomplete" | "onautocompleteerror" | "onauxclick" | "onbeforeprint" => true,
+        "onbeforeunload" | "onblur" | "oncancel" | "oncanplay" | "oncanplaythrough" | "onchange" | "onclick" => true,
+        "onclose" | "oncontextmenu" | "oncopy" | "oncuechange" | "oncut" | "ondblclick" | "ondrag" | "ondragend" => true,
+        "ondragenter" | "ondragexit" | "ondragleave" | "ondragover" | "ondragstart" | "ondrop" | "ondurationchange" => true,
+        "onemptied" | "onended" | "onerror" | "onfocus" | "onhashchange" | "oninput" | "oninvalid" | "onkeydown" => true,
+        "onkeypress" | "onkeyup" | "onlanguagechange" | "onload" | "onloadeddata" | "onloadedmetadata" | "onloadend" => true,
+        "onloadstart" | "onmessage" | "onmessageerror" | "onmousedown" | "onmouseenter" | "onmouseleave" | "onmousemove" => true,
+        "onmouseout" | "onmouseover" | "onmouseup" | "onmousewheel" | "onoffline" | "ononline" | "onpagehide" => true,
+        "onpageshow" | "onpaste" | "onpause" | "onplay" | "onplaying" | "onpopstate" | "onprogress" | "onratechange" => true,
+        "onrejectionhandled" | "onreset" | "onresize" | "onscroll" | "onsecuritypolicyviolation" | "onseeked" => true,
+        "onseeking" | "onselect" | "onshow" | "onsort" | "onstalled" | "onstorage" | "onsubmit" | "onsuspend" => true,
+        "ontimeupdate" | "ontoggle" | "onunhandledrejection" | "onunload" | "onvolumechange" | "onwaiting" => true,
+        "onwheel" | "open" | "optgroup" | "optimum" | "option" | "output" | "p" | "param" | "pattern" | "picture" => true,
+        "ping" | "placeholder" | "plaintext" | "playsinline" | "poster" | "pre" | "preload" | "progress" | "prompt" => true,
+        "public" | "q" | "radiogroup" | "rb" | "readonly" | "referrerpolicy" | "rel" | "required" | "reversed" => true,
+        "rows" | "rowspan" | "rp" | "rt" | "rtc" | "ruby" | "s" | "samp" | "sandbox" | "scope" | "scoped" => true,
+        "script" | "seamless" | "search" | "section" | "select" | "selected" | "shape" | "size" | "sizes" => true,
+        "slot" | "small" | "sortable" | "sorted" | "source" | "spacer" | "span" | "spellcheck" | "src" | "srcdoc" => true,
+        "srclang" | "srcset" | "start" | "step" | "strike" | "strong" | "style" | "sub" | "summary" | "sup" => true,
+        "svg" | "system" | "tabindex" | "table" | "target" | "tbody" | "td" | "template" | "textarea" | "tfoot" => true,
+        "th" | "thead" | "time" | "title" | "tr" | "track" | "translate" | "tt" | "type" | "typemustmatch" => true,
+        "u" | "ul" | "updateviacache" | "usemap" | "value" | "var" | "video" | "wbr" | "width" | "workertype" => true,
+        "wrap" | "xmp" => true,
+        _ => false,
+    }
+}

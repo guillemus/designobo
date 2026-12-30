@@ -1,0 +1,552 @@
+namespace design
+
+// The tokenizer of the HTML parser (html_parse.blood), after golang.org/x/net/html. Its names all
+// hang from HtmlTokenizer, as the package has one name space.
+
+@derive(Copy, Eq)
+pub enum HtmlTokenType { Error, Text, StartTag, EndTag, SelfClosing, Comment, Doctype }
+
+@derive(Copy, Eq)
+pub struct HtmlRange { pub start: u64 = 0, pub end: u64 = 0 }
+
+/// Reads `input` a token at a time: `next`, then `token` for what it holds.
+pub struct HtmlTokenizer {
+    pub input: view str
+    /// b is input's bytes.
+    pub b: [u8]
+    /// err is set once a read goes past the end.
+    pub err: bool = false
+    pub raw: HtmlRange = HtmlRange {}
+    pub data: HtmlRange = HtmlRange {}
+    pub token_type: HtmlTokenType = .Error
+    /// The key and value being read.
+    pub key: HtmlRange = HtmlRange {}
+    pub value: HtmlRange = HtmlRange {}
+    /// The names of the tag's attributes in lower case, and where their values are.
+    pub attr_names: Vec<str> = []
+    pub attr_values: Vec<HtmlRange> = []
+    pub duplicate_attr: str = ""
+    /// raw_tag is the open element whose content is text, "" for none.
+    pub raw_tag: str = ""
+    pub text_is_raw: bool = false
+    pub convert_nul: bool = false
+    pub allow_cdata: bool = false
+}
+
+pub struct HtmlToken {
+    pub type: HtmlTokenType = .Error
+    pub data: str = ""
+    pub attrs: Vec<HtmlAttr> = []
+}
+
+pub fn HtmlTokenizer.new(input: view str) -> HtmlTokenizer from { input } { HtmlTokenizer { input, b: input } }
+
+@inline
+priv fn HtmlTokenizer.read_byte(mut t: HtmlTokenizer) -> u8 {
+    let at = t.raw.end
+    if at >= t.b.len() {
+        t.err = true
+        return 0
+    }
+    t.raw.end = at + 1
+    t.b[at]
+}
+
+/// Moves past the next `c`, or to the end.
+priv fn HtmlTokenizer.read_past(mut t: HtmlTokenizer, c: u8) {
+    let n = t.b.len()
+    let at = std.bytes.find_byte(t.b, t.raw.end, n, c)
+    if at == n {
+        t.raw.end = n
+        t.err = true
+    } else {
+        t.raw.end = at + 1
+    }
+}
+
+priv fn HtmlTokenizer.skip_white_space(mut t: HtmlTokenizer) {
+    if t.err { return }
+    while true {
+        let c = t.read_byte()
+        if t.err { return }
+        if !css_is_space(c) {
+            t.raw.end -= 1
+            return
+        }
+    }
+}
+
+priv fn HtmlTokenizer.read_raw_or_rcdata(mut t: HtmlTokenizer) {
+    while true {
+        t.read_past('<')
+        if t.err { break }
+        let c = t.read_byte()
+        if t.err { break }
+        if c != '/' {
+            t.raw.end -= 1
+            continue
+        }
+        if t.read_raw_end_tag() || t.err { break }
+    }
+    t.data.end = t.raw.end
+    // A textarea's or title's RCDATA can contain escaped entities.
+    t.text_is_raw = t.raw_tag != "textarea" && t.raw_tag != "title"
+    t.raw_tag = ""
+}
+
+priv fn HtmlTokenizer.read_raw_end_tag(mut t: HtmlTokenizer) -> bool {
+    let n = t.raw_tag.len()
+    for i in 0..n {
+        let c = t.read_byte()
+        if t.err { return false }
+        if std.text.ascii_lower(c) != t.raw_tag.byte(i) {
+            t.raw.end -= 1
+            return false
+        }
+    }
+    let c = t.read_byte()
+    if t.err { return false }
+    if css_is_space(c) || c == '/' || c == '>' {
+        t.raw.end -= n + 3
+        return true
+    }
+    t.raw.end -= 1
+    false
+}
+
+priv fn HtmlTokenizer.read_comment(mut t: HtmlTokenizer) {
+    t.data.start = t.raw.end
+    t.data.end = std.num.max(t.comment_end(), t.data.start)
+}
+
+/// Reads a comment to its end and returns where its text ends.
+priv fn HtmlTokenizer.comment_end(mut t: HtmlTokenizer) -> u64 {
+    let dashes: u64 = 0
+    let beginning = true
+    while true {
+        let c = t.read_byte()
+        if t.err { return t.abrupt_comment_data_end() }
+        if c == '-' {
+            dashes += 1
+            continue
+        }
+        if c == '>' && (dashes >= 2 || beginning) { return t.raw.end - 3 }
+        if c == '!' && dashes >= 2 {
+            c = t.read_byte()
+            if t.err { return t.abrupt_comment_data_end() }
+            if c == '>' { return t.raw.end - 4 }
+            if c == '-' {
+                dashes = 1
+                beginning = false
+                continue
+            }
+        }
+        dashes = 0
+        beginning = false
+    }
+    t.raw.end
+}
+
+priv fn HtmlTokenizer.abrupt_comment_data_end(t: HtmlTokenizer) -> u64 {
+    let end = t.raw.end
+    if end - t.raw.start < 4 { return end }
+    let raw: view str = t.input[t.raw.start + 4..end]
+    if raw.ends_with("--!") { return end - 3 }
+    if raw.ends_with("--") { return end - 2 }
+    if raw.ends_with("-") { return end - 1 }
+    end
+}
+
+priv fn HtmlTokenizer.read_until_close_angle(mut t: HtmlTokenizer) {
+    t.data.start = t.raw.end
+    t.read_past('>')
+    t.data.end = if t.err { t.raw.end } else { t.raw.end - 1 }
+}
+
+priv fn HtmlTokenizer.read_markup_declaration(mut t: HtmlTokenizer) -> HtmlTokenType {
+    t.data.start = t.raw.end
+    let opening = [0u8, 0]
+    for i in 0..2u64 {
+        opening[i] = t.read_byte()
+        if t.err {
+            t.data.end = if i == 1 && opening[0] == '>' { t.raw.end - 1 } else { t.raw.end }
+            return .Comment
+        }
+    }
+    if opening[0] == '-' && opening[1] == '-' {
+        t.read_comment()
+        return .Comment
+    }
+
+    t.raw.end -= 2
+    if t.read_doctype() { return .Doctype }
+    if t.allow_cdata && t.read_cdata() {
+        t.convert_nul = true
+        return .Text
+    }
+    t.read_until_close_angle()
+    .Comment
+}
+
+/// Moves past `word`, read in any case with `fold`; without it here, stays at data.start.
+priv fn HtmlTokenizer.read_word(mut t: HtmlTokenizer, word: str, fold: bool) -> bool {
+    let end = t.data.start + word.len()
+    // At the end of input the declaration is read again as a comment.
+    let found = false
+    if end <= t.b.len() && t.input.is_char_boundary(end) {
+        let here: view str = t.input[t.data.start..end]
+        found = if fold { std.text.eq_ignore_ascii_case(here, word) } else { here == word }
+    }
+    t.raw.end = if found { end } else { t.data.start }
+    found
+}
+
+priv fn HtmlTokenizer.read_doctype(mut t: HtmlTokenizer) -> bool {
+    if !t.read_word("DOCTYPE", true) { return false }
+    t.skip_white_space()
+    if t.err {
+        t.data = HtmlRange { start: t.raw.end, end: t.raw.end }
+        return true
+    }
+    t.read_until_close_angle()
+    true
+}
+
+priv fn HtmlTokenizer.read_cdata(mut t: HtmlTokenizer) -> bool {
+    if !t.read_word("[CDATA[", false) { return false }
+    t.data.start = t.raw.end
+    let brackets: u64 = 0
+    while true {
+        let c = t.read_byte()
+        if t.err {
+            t.data.end = t.raw.end
+            return true
+        }
+        if c == ']' {
+            brackets += 1
+        } else if c == '>' && brackets >= 2 {
+            t.data.end = t.raw.end - 3
+            return true
+        } else {
+            brackets = 0
+        }
+    }
+    true
+}
+
+priv fn html_raw_tag(tag: str) -> bool {
+    match tag {
+        "iframe" | "noembed" | "noframes" | "noscript" | "plaintext" | "script" | "style" | "textarea" | "title" | "xmp" => true,
+        _ => false,
+    }
+}
+
+priv fn HtmlTokenizer.read_start_tag(mut t: HtmlTokenizer) -> HtmlTokenType {
+    t.read_tag(true)
+    if t.err { return .Error }
+
+    let name = lower(t.input[t.data.start..t.data.end])
+    if html_raw_tag(name) { t.raw_tag = move name }
+
+    let slash_at = t.raw.end - 2
+    let count = t.attr_values.len()
+    let slash_is_in_last_value = count > 0 && slash_at + 1 == t.attr_values[count - 1].end
+    if t.b[slash_at] == '/' && !slash_is_in_last_value { .SelfClosing } else { .StartTag }
+}
+
+priv fn HtmlTokenizer.read_tag(mut t: HtmlTokenizer, save_attr: bool) {
+    t.attr_names.clear()
+    t.attr_values.clear()
+    t.duplicate_attr = ""
+    t.read_tag_name()
+    t.skip_white_space()
+    if t.err { return }
+
+    while true {
+        let c = t.read_byte()
+        if t.err || c == '>' { break }
+
+        t.raw.end -= 1
+        t.read_tag_attr_key()
+        t.read_tag_attr_val()
+        if save_attr && t.key.start != t.key.end {
+            let name = lower(t.input[t.key.start..t.key.end])
+            if !t.attr_names.contains(name) {
+                t.attr_names.push(move name)
+                t.attr_values.push(t.value)
+            } else if t.duplicate_attr.is_empty() {
+                t.duplicate_attr = move name
+            }
+        }
+        t.skip_white_space()
+        if t.err { break }
+    }
+}
+
+priv fn HtmlTokenizer.read_tag_name(mut t: HtmlTokenizer) {
+    t.data.start = t.raw.end - 1
+    while true {
+        let c = t.read_byte()
+        if t.err {
+            t.data.end = t.raw.end
+            return
+        }
+        if css_is_space(c) {
+            t.data.end = t.raw.end - 1
+            return
+        }
+        if c == '/' || c == '>' {
+            t.raw.end -= 1
+            t.data.end = t.raw.end
+            return
+        }
+    }
+}
+
+priv fn HtmlTokenizer.read_tag_attr_key(mut t: HtmlTokenizer) {
+    t.key.start = t.raw.end
+    while true {
+        let c = t.read_byte()
+        if t.err { break }
+        // A key may start with =.
+        if (c == '=' && t.key.start + 1 != t.raw.end) || css_is_space(c) || c == '/' || c == '>' {
+            t.raw.end -= 1
+            break
+        }
+    }
+    t.key.end = t.raw.end
+}
+
+priv fn HtmlTokenizer.read_tag_attr_val(mut t: HtmlTokenizer) {
+    t.value = HtmlRange { start: t.raw.end, end: t.raw.end }
+    t.skip_white_space()
+    if t.err { return }
+    let c = t.read_byte()
+    if t.err || c == '/' { return }
+    if c != '=' {
+        t.raw.end -= 1
+        return
+    }
+    t.skip_white_space()
+    if t.err { return }
+    let quote = t.read_byte()
+    if t.err { return }
+
+    if quote == '>' {
+        t.raw.end -= 1
+        return
+    }
+    if quote == '\'' || quote == '"' {
+        t.value.start = t.raw.end
+        t.read_past(quote)
+        t.value.end = if t.err { t.raw.end } else { t.raw.end - 1 }
+        return
+    }
+    t.value.start = t.raw.end - 1
+    while true {
+        c = t.read_byte()
+        if t.err { break }
+        if css_is_space(c) {
+            t.value.end = t.raw.end - 1
+            return
+        }
+        if c == '>' {
+            t.raw.end -= 1
+            break
+        }
+    }
+    t.value.end = t.raw.end
+}
+
+/// Reads the next token, whose type it returns.
+pub fn HtmlTokenizer.next(mut t: HtmlTokenizer) -> HtmlTokenType {
+    t.token_type = t.read_token()
+    t.token_type
+}
+
+priv fn HtmlTokenizer.read_token(mut t: HtmlTokenizer) -> HtmlTokenType {
+    t.raw.start = t.raw.end
+    t.data = HtmlRange { start: t.raw.end, end: t.raw.end }
+    if t.err { return .Error }
+
+    if !t.raw_tag.is_empty() {
+        if t.raw_tag == "plaintext" {
+            t.raw.end = t.b.len()
+            t.err = true
+            t.data.end = t.raw.end
+            t.text_is_raw = true
+        } else {
+            t.read_raw_or_rcdata()
+        }
+        if t.data.end > t.data.start {
+            t.convert_nul = true
+            return .Text
+        }
+    }
+    t.text_is_raw = false
+    t.convert_nul = false
+
+    while true {
+        t.read_past('<')
+        if t.err { break }
+        let c = t.read_byte()
+        if t.err { break }
+        if !std.text.is_ascii_alpha(c) && c != '/' && c != '!' && c != '?' {
+            t.raw.end -= 1
+            continue
+        }
+
+        let text_end = t.raw.end - 2
+        if t.raw.start < text_end {
+            t.raw.end = text_end
+            t.data.end = text_end
+            return .Text
+        }
+
+        if c == '!' { return t.read_markup_declaration() }
+        if c == '/' {
+            c = t.read_byte()
+            if t.err { break }
+            if c == '>' { return .Comment }
+            if std.text.is_ascii_alpha(c) {
+                t.read_tag(false)
+                return if t.err { .Error } else { .EndTag }
+            }
+        } else if c != '?' {
+            return t.read_start_tag()
+        }
+        t.raw.end -= 1
+        t.read_until_close_angle()
+        return .Comment
+    }
+
+    if t.raw.start < t.raw.end {
+        t.data.end = t.raw.end
+        return .Text
+    }
+    .Error
+}
+
+/// What the token just read holds.
+pub fn HtmlTokenizer.token(mut t: HtmlTokenizer) -> HtmlToken {
+    let type = t.token_type
+    match type {
+        .Text | .Comment | .Doctype => {
+            let data = html_text(t.input[t.data.start..t.data.end], t.convert_nul || type == .Comment, !t.text_is_raw, false)
+            HtmlToken { type, data: move data }
+        }
+        .StartTag | .SelfClosing | .EndTag => {
+            let name = lower(t.input[t.data.start..t.data.end])
+            if index_byte(name, 0) is .Some(_) { name = html_replace_nul(name) }
+            let token = HtmlToken { type, data: move name }
+            if type != .EndTag && t.attr_names.len() > 0 {
+                token.attrs.reserve(t.attr_names.len())
+                for i in 0..t.attr_names.len() {
+                    let name = std.mem.take(mut t.attr_names[i])
+                    let span = t.attr_values[i]
+                    let key = if index_byte(name, 0) is .Some(_) { html_replace_nul(name) } else { move name }
+                    token.attrs.push(HtmlAttr { key: move key, value: html_text(t.input[span.start..span.end], true, true, true) })
+                }
+                t.attr_names.clear()
+            }
+            move token
+        }
+        .Error => HtmlToken {},
+    }
+}
+
+/// `raw` as a node's text or an attribute's value: with \n for every kind of new line, and as asked
+/// U+FFFD for NUL and entities as what they stand for.
+priv fn html_text(raw: view str, nul: bool, unescape: bool, attribute: bool) -> str {
+    let b: [u8] = raw
+    if std.bytes.find_byte3(b, 0, b.len(), '&', '\r', 0) == b.len() { return raw.to_owned() }
+    let text = raw.to_owned()
+    if index_byte(raw, '\r') is .Some(_) { text = text.replace("\r\n", "\n").replace("\r", "\n") }
+    if nul { text = html_replace_nul(text) }
+    if unescape { html_unescape(text, attribute) } else { move text }
+}
+
+pub fn html_replace_nul(text: str) -> str {
+    if index_byte(text, 0) is .None { return text.clone() }
+    text.replace("\0", "\u{FFFD}")
+}
+
+/// What the entity at the start of `text` stands for, one or two characters, and its length. An &
+/// that starts none stands for itself.
+priv fn html_unescape_entity(text: view str, attribute: bool) -> (u32, u32, u64) {
+    let plain: (u32, u32, u64) = ('&', 0, 1)
+    let b: [u8] = text
+    let n = b.len()
+    if n <= 1 { return plain }
+
+    let at: u64 = 1
+    if b[1] == '#' {
+        if n <= 2 { return plain }
+        at = 2
+        let hex = b[2] == 'x' || b[2] == 'X'
+        if hex { at = 3 }
+        let digits_start = at
+        let code: u32 = 0
+        while at < n {
+            let c = b[at]
+            let digit: u32 = if std.text.is_ascii_digit(c) {
+                (c - '0').to_u32()
+            } else if hex && std.text.is_ascii_hexdigit(c) {
+                (std.text.ascii_lower(c) - 'a').to_u32() + 10
+            } else {
+                break
+            }
+            if code <= 0x10FFFF { code = code * (if hex { 16 } else { 10 }) + digit }
+            at += 1
+        }
+        if at == digits_start { return plain }
+        if at < n && b[at] == ';' { at += 1 }
+
+        if code >= 0x80 && code <= 0x9F {
+            code = HTML_REPLACEMENTS[(code - 0x80).to_u64()]
+        } else if code == 0 || (code >= 0xD800 && code <= 0xDFFF) || code > 0x10FFFF {
+            code = 0xFFFD
+        }
+        return (code, 0, at)
+    }
+
+    while at < n && std.text.is_ascii_alnum(b[at]) { at += 1 }
+    let semicolon = at < n && b[at] == ';'
+    if semicolon { at += 1 }
+    if at == 1 { return plain }
+    if attribute && !semicolon && at < n && b[at] == '=' { return plain }
+    if html_entity(text[1..at]) is .Some(entity) { return (entity.0, entity.1, at) }
+
+    if !attribute {
+        // The longest entity that may go without its semicolon has 6 letters.
+        let length = std.num.min(at - 2, 6)
+        while length > 1 {
+            if html_entity(text[1..length + 1]) is .Some(entity) {
+                if entity.1 == 0 { return (entity.0, 0, length + 1) }
+            }
+            length -= 1
+        }
+    }
+    plain
+}
+
+/// `text` with its entities as the characters they stand for, read as in an attribute's value or
+/// as in text.
+pub fn html_unescape(text: str, attribute: bool) -> str {
+    let b: [u8] = text
+    let n = b.len()
+    let at = std.bytes.find_byte(b, 0, n, '&')
+    if at == n { return text.clone() }
+
+    let out = std.text.Builder.with_capacity(n)
+    out.push_str(text[0..at])
+    while at < n {
+        let entity = html_unescape_entity(text[at..n], attribute)
+        let _ = out.push_scalar(entity.0)
+        if entity.1 != 0 { let _ = out.push_scalar(entity.1) }
+        let from = at + entity.2
+        at = std.bytes.find_byte(b, from, n, '&')
+        out.push_str(text[from..at])
+    }
+    move out.finish()
+}

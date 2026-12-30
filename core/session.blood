@@ -1,0 +1,164 @@
+namespace core
+
+// Writing a text on the canvas is one change, however many times it was saved on the way.
+
+priv const SAVE_PAUSE_S: f64 = 0.7
+priv const SAVE_AT_LEAST_S: f64 = 10.0
+
+pub struct TextSession {
+    /// Marks the changes of the open edit, 0 when there is none.
+    id: u64 = 0
+    last_id: u64 = 0
+    /// Of the text when it was last looked at.
+    version: u64 = 0
+    changed_at: f64 = 0.0
+    dirty_from: f64 = 0.0
+    dirty: bool = false
+    /// The text as the edit last read or saved it, to tell whether the agent changed it since.
+    from: str = ""
+    /// The same with its runs, to tell whether there is anything to save.
+    saved: str = ""
+}
+
+pub fn text_session_begin(mut a: App) {
+    if a.session.id != 0 { return }
+    let id = a.session.last_id + 1
+    a.session = TextSession { id, last_id: id, from: a.session.from.clone(), saved: a.session.saved.clone() }
+}
+
+pub fn text_session_end(mut a: App) { a.session.id = 0 }
+
+/// Saves the edited text once typing pauses. `held`: a gesture goes on.
+pub fn text_session_step(mut a: App, held: bool) needs { Host } {
+    let version = a.c.text_edit.version
+    if a.session.version != version {
+        a.session.version = version
+        a.session.changed_at = a.clock.time
+        if !a.session.dirty { a.session.dirty_from = a.clock.time }
+        a.session.dirty = true
+    }
+    if !a.session.dirty { return }
+
+    let paused = a.clock.time - a.session.changed_at >= SAVE_PAUSE_S
+    let overdue = a.clock.time - a.session.dirty_from >= SAVE_AT_LEAST_S
+    if render.text_edit_composing(a.c) || (!paused && !overdue) || held {
+        wake_in(mut a, SAVE_PAUSE_S)
+        return
+    }
+    a.session.dirty = false
+    commit_text_edit(mut a, false)
+}
+
+pub fn end_text_edit(mut a: App) needs { Host } {
+    if !a.c.text_edit.active { return }
+    commit_text_edit(mut a, true)
+    render.text_edit_stop(mut a.c)
+    text_session_end(mut a)
+}
+
+priv fn text_edit_sync(mut a: App, text: str) {
+    a.session.from = text.clone()
+    a.session.saved = render.text_edit_state(a.c)
+}
+
+/// The text a canvas id names in its frame's own document, not one drawn from a component.
+priv fn text_of(mut a: App, id: str) -> Option<design.TextNode> needs { Host } {
+    let at = design_at(a, frame_of_node(a, id)) ?? { return .None }
+    if !library.read_design(mut a.designs, mut a.db, at) { return .None }
+    let node = node_of(a, at, id) ?? { return .None }
+    if node.kind is .Text(text) { .Some(text.clone()) } else { .None }
+}
+
+/// Opens a text for editing, with the formatting its element writes.
+pub fn text_edit_start(mut a: App, id: str) -> bool needs { Host } {
+    let text = text_of(mut a, id) ?? {
+        if !render.text_edit_begin(mut a.c, id) { return false }
+        text_edit_sync(mut a, "")
+        return true
+    }
+
+    let frame = frame_of_node(a, id)
+    let base = design.text_base(text)
+    let formats = design.text_formats(text)
+    let blocks = frame_is_note(a, frame)
+    if !render.text_edit_begin(mut a.c, id, base, formats, blocks) { return false }
+    if !a.c.text_edit.rich {
+        // The canvas shows an older drawing, whose runs aren't the text's.
+        draw_frame(mut a, frame, true)
+        if !render.text_edit_begin(mut a.c, id, base, formats, blocks) { return false }
+    }
+    text_edit_sync(mut a, design.plain_text(text))
+    true
+}
+
+/// Saves the edited text with its runs. `final`: the edit ends, so a text left empty goes, and a note with
+/// nothing else in it too.
+pub fn commit_text_edit(mut a: App, final: bool = false) needs { Host } {
+    if !a.c.text_edit.active { return }
+    let id = a.c.text_edit.id.clone()
+    let content = a.c.text_edit.text.clone()
+    let unchanged = render.text_edit_state(a.c) == a.session.saved
+    if content == "" && !final { return }
+    if content != "" && unchanged { return }
+
+    // The agent's writes since the edit began: read the frame again, not the copy from before them.
+    outside_refresh(mut a)
+    let frame = frame_of_node(a, id)
+    let at = design_at(a, frame) ?? { return }
+    if !library.read_design(mut a.designs, mut a.db, at) { return }
+    let text = text_of(mut a, id) ?? {
+        if !unchanged { commit_instance_text(mut a, frame, id, content) }
+        return
+    }
+
+    let old = design.plain_text(text)
+    let agent_changed = old != a.session.from
+    if content == "" && library.note_emptied(a.designs.frames[at], id) {
+        if unchanged && agent_changed { return }
+        tx_begin(mut a)
+        remove_design(mut a, frame)
+        tx_commit(mut a)
+        return
+    }
+    if unchanged { return }
+
+    let was = if a.designs.frames[at].kind == "note" { library.note_text(a.designs.doc(at)) } else { "" }
+    let spans: Option<Vec<design.Span>> = if a.c.text_edit.rich { .Some(render.text_edit_spans(a.c)) } else { .None }
+    tx_begin(mut a)
+    if editing(mut a, frame) is .Some(now) {
+        if edited(mut a, now, try design.edit_text(a.designs.env, a.designs.library, a.designs.doc(now), id, old, content, spans)) {
+            library.note_rename(mut a.designs, now, was)
+            library.note_height_free(mut a.designs, now)
+            if agent_changed { toast(mut a, "The agent changed this text while you typed. Kept yours.") }
+        } else {
+            draw_frame(mut a, frame)
+        }
+    }
+    tx_commit(mut a)
+    text_edit_sync(mut a, content)
+}
+
+/// An instance shows a text of its component through a text prop, which the edit sets.
+priv fn commit_instance_text(mut a: App, frame: i64, id: str, content: str) needs { Host } {
+    let at = design_at(a, frame) ?? { return }
+    let found = design.instance_text(a.designs.library, a.designs.doc(at), id) ?? {
+        draw_frame(mut a, frame)
+        return
+    }
+    let shown = found.1.default_value.clone()
+    if design.located_node(a.designs.doc(at).root, found.0).kind is .Instance(instance) { shown = instance.props.lookup(found.1.name) ?? shown }
+    if shown == content { return }
+
+    tx_begin(mut a)
+    if editing(mut a, frame) is .Some(now) {
+        if !edited(mut a, now, try design.set_instance_text(a.designs.env, a.designs.library, a.designs.doc(now), id, content)) { draw_frame(mut a, frame) }
+    }
+    tx_commit(mut a)
+}
+
+/// Texts drawn from a component change through the instance's text props alone.
+pub fn editable_text(mut a: App, id: str) -> bool needs { Host } {
+    let at = design_at(a, frame_of_node(a, id)) ?? { return true }
+    if !library.read_design(mut a.designs, mut a.db, at) || node_of(a, at, id).is_some() { return true }
+    design.instance_text(a.designs.library, a.designs.doc(at), id).is_some()
+}

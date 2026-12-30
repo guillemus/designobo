@@ -1,0 +1,91 @@
+namespace design
+
+test "a line's list marker is found" {
+    let cases: [(str, u64, bool, u64); 10] = [
+        ("•  Milk", 5, false, 0),
+        ("  - Milk", 4, false, 0),
+        ("12. Milk", 4, true, 12),
+        ("3.14 is pi", 0, false, 0),
+        ("-5 degrees", 0, false, 0),
+        ("2026. A year", 6, true, 2026),
+        ("12345678. Too long", 0, false, 0),
+        ("•", 0, false, 0),
+        ("Milk", 0, false, 0),
+        ("", 0, false, 0),
+    ]
+    for c in cases {
+        let marker = line_marker(c.0)
+        if marker.length != c.1 || marker.ordered != c.2 || (marker.number != c.3 && marker.length > 0) { std.test.fail_msg("${c.0}: $marker") }
+    }
+    let item = "  9.  Milk"
+    assert line_marker_text(item, line_marker(item), 10) == "  10.  "
+}
+
+/// Text edited on the canvas keeps formatting its whole text shares, which the node also has.
+test "an edited text keeps the format all of it shares" {
+    let lib = no_lib()
+    let doc = written(lib, r#"<p data-name="Bold" data-lists style="font: 400 20px Inter"><b>All bold</b></p>"#)?.doc
+    let id = id_named(doc, "Bold")?
+    let text = text_named(doc, "Bold")?
+    assert text.lists
+    assert text.typography.font_weight == 700
+    assert text_base(text).font_weight == 400
+
+    let formats = text_formats(text)
+    assert formats.len() == 1 && formats[0].font_weight == .Some(700)
+    let bold = Span { text: "Still bold", ..formats[0].clone() }
+    let next = stored_again(lib, edit_text(lib.env, lib.frames, doc, id, "All bold", "Still bold", .Some([bold.clone()]))?)?
+    let out = must_html(lib, next, id)?
+    if !out.contains("700") && !out.contains("<b>") { std.test.fail_msg(out) }
+    expect_has(out, "data-lists")
+    assert text_named(next, "Bold")?.typography.font_weight == 700
+
+    // Part of it made plain again, neighbours of one format joined.
+    let runs = [Span { text: "Still " }, Span { text: "bo", ..bold.clone() }, Span { text: "ld", ..bold.clone() }]
+    let edited = stored_again(lib, edit_text(lib.env, lib.frames, next, id, "Still bold", "Still bold", .Some(runs.to_vec()))?)?
+    assert text_named(edited, "Bold")?.spans.len() == 2
+    assert text_named(edited, "Bold")?.typography.font_weight == 400
+}
+
+test "links survive reading, edits around them and writing" {
+    let lib = no_lib()
+    let doc = written(lib, r##"<p data-name="Line">See <a href="designobo:1:2:3?a=1&amp;b=2" style="color: #4078e8; text-decoration: underline">the plan</a> or <a href="https://x.dev">x</a></p>"##)?.doc
+    let id = id_named(doc, "Line")?
+    let text = text_named(doc, "Line")?
+    assert text.spans.len() == 4
+    assert text_link(text, 0) == ""
+    assert text_link(text, 1) == "designobo:1:2:3?a=1&b=2"
+    assert text_link(text, 3) == "https://x.dev"
+
+    let plain = Span { text: "the plan" }
+    let made = link_span(plain, "designobo:1:2:3?a=1&b=2")
+    assert same_format(text.spans[1], made)
+    // Unlinked, it doesn't keep a link's look.
+    assert link_span(made, "") == plain
+
+    let spans = text_formats(text)
+    for i in 0..spans.len() { spans[i].text = text.spans[i].text.clone() }
+    spans[0].text = "Read "
+    let next = edit_text(lib.env, lib.frames, doc, id, plain_text(text), "Read the plan or x", .Some(move spans))?
+    let out = must_html(lib, stored_again(lib, next)?, id)?
+    expect_has(out, r##"Read <a href="designobo:1:2:3?a=1&amp;b=2" style="color: #4078e8; text-decoration: underline">the plan</a> or "##)
+    expect_has(out, r#"<a href="https://x.dev">x</a>"#)
+}
+
+test "all of a text can be one link, inside its element or around it" {
+    let lib = no_lib()
+    let doc = written(lib, r##"<p data-name="In"><a href="https://in.dev" style="color: #4078e8">All</a></p><a data-name="Own" href="https://own.dev" style="display: block">Own</a><a href="https://box.dev" style="display: flex"><p data-name="Boxed">Boxed</p></a><a data-name="Empty" href="" style="display: block">Empty</a>"##)?.doc
+    for c in [("In", "https://in.dev"), ("Own", "https://own.dev"), ("Boxed", "https://box.dev"), ("Empty", "")] {
+        let id = id_named(doc, c.0)?
+        let text = text_named(doc, c.0)?
+        std.test.assert_eq_str(c.0, text_link(text, 0), c.1)
+
+        // Edited, it's still one link and not one in another.
+        let spans = text_formats(text)
+        spans[0].text = "New"
+        let next = stored_again(lib, edit_text(lib.env, lib.frames, doc, id, plain_text(text), "New", .Some(move spans))?)?
+        let edited = as_text(node_with_id(next, id)?)?
+        std.test.assert_eq_str("${c.0} edited", plain_text(edited), "New")
+        std.test.assert_eq_str("${c.0} edited", text_link(edited, 0), c.1)
+    }
+}

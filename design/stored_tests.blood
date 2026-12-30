@@ -1,0 +1,37 @@
+namespace design
+
+test "a stored frame stays readable when what its instances name changes" {
+    let lib = new_lib()
+    let button = lib_frame(mut lib, 60, "Button", [], r#"<div data-slot="icon" style="display: flex"></div><span data-prop="label">Go</span>"#)?
+    let page = lib_frame(mut lib, 70, "Page", [], r#"<Button label="Save"><svg slot="icon" width="10" height="10"></svg></Button>"#)?
+    let stored = store_frame(lib.env, lib.frames, page)?
+    // A stored instance is pinned to its component.
+    expect_has(stored.html, r#"of="60-0""#)
+
+    // Its component renamed.
+    lib_put(mut lib, 60, "Primary action", button)
+    let _ = load_stored(lib.env, lib.frames, stored)?
+
+    // Another frame named like its component.
+    let _ = lib_frame(mut lib, 80, "Primary action", [], "<p>other</p>")?
+    let _ = load_stored(lib.env, lib.frames, stored)?
+
+    // Its component without its prop and slot.
+    let bare = new_document(lib.env, lib.frames, 60, "Primary action", [("width", "100px"), ("height", "40px")])?
+    lib_put(mut lib, 60, "Primary action", bare.doc)
+    let _ = load_stored(lib.env, lib.frames, stored)?
+
+    // Its component deleted: the instance keeps what it set.
+    lib_remove(mut lib, 60)
+    let left = store_frame(lib.env, lib.frames, load_stored(lib.env, lib.frames, stored)?)?
+    if left.html != stored.html { expect_has(left.html, r#"label="Save""#) }
+}
+
+test "a stored frame moved to another file reads like the moved document" {
+    let lib = new_lib()
+    let doc = lib_frame(mut lib, 60, "Card", [], r#"<p data-name="Title">id="60-1" <b>Hi</b></p><div data-name="Box" title='a id="60-2"'></div>"#)?
+    let moved = stored_with_file_id(store_frame(lib.env, lib.frames, doc)?, 61)?
+    let got = store_frame(lib.env, lib.frames, load_stored(lib.env, lib.frames, moved)?)?
+    let want = store_frame(lib.env, lib.frames, with_file_id(lib.env, lib.frames, doc, 61, Map.new())?)?
+    html_same("moved", got.html, want.html)
+}

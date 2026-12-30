@@ -1,0 +1,149 @@
+size 1000 500 1.5
+put 6 tests/bench/designs/icons.html 2372 1100
+put 6 tests/bench/designs/icons.html 1400 500.5
+settle
+put 7 tests/bench/designs/glass.html 2800 0
+settle
+pan -12 1
+time 16
+frame
+pan 16.169726592850616 -16
+time 16
+frame
+pan 0 -54
+time 16
+frame
+pan 2.5191670213761057 56
+time 16
+frame
+pan -4.329885562471553 48
+time 16
+frame
+settle
+plain f1
+frame
+solo -
+frame
+opts -
+frame
+solo -
+frame
+rows @7.53
+measure 1
+frame
+snap @6.15 151 0 1008 134 b 6
+settle
+zoom 1.159 331 436
+time 16
+frame
+zoom 0.834 780 22
+time 16
+frame
+zoom 0.895 304 599
+time 16
+frame
+frame
+broken @6.26 0
+settle
+camera -146 -71 0.1
+settle
+arrows
+frame
+resizenode @6.19 1400 0 710 485 r
+settle
+plain f1
+settle
+arrow de next 1130 1797 125 1797
+frame
+frame
+tints
+pan 0 59
+time 16
+frame
+pan 0 45
+time 16
+frame
+pan 0 40
+time 16
+frame
+frame
+camera 765 1350 3.7
+frame
+about f2
+pan 15 -28
+time 16
+frame
+pan -7.256917180639508 3
+time 16
+frame
+pan 0 25
+time 16
+frame
+pan 15 31
+time 16
+frame
+frame
+zoom 0.891 807 347
+time 16
+frame
+zoom 0.766 317 87
+time 16
+frame
+zoom 1.038 884 624
+time 16
+frame
+zoom 1.002 414 386
+time 16
+frame
+settle
+nav f7 0
+rows f1
+rows f6
+rect @6.30
+fitbox 1235 951 1376 955 40
+settle
+pan -6.2478261449392924 -2
+time 16
+frame
+pan 12 37
+time 16
+frame
+frame
+pan 0 -16
+time 16
+frame
+pan 0 -54
+time 16
+frame
+settle
+remove f5
+frame
+select @6.5,@6.2
+frame
+around @7.51
+frame
+order f7,f6
+frame
+resizenode @7.39 2787 1100 328 562 r
+frame
+pick 723 878 - deep
+select @6.8
+frame
+rect @7.35
+pick 89 255 @6.7 deep
+select -
+frame
+marquee 610 677 594 847
+inmarquee -
+inmarquee f6
+frame
+marquee 0 0 0 0
+frame
+pick 864 659 - descend
+resize f5 0 1100 689 656
+frame
+camera 844 790 0.25
+frame
+fit 95
+frame
+settle

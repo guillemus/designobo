@@ -1,0 +1,82 @@
+namespace library
+
+// Each open app listens on the first of these ports that is free: several can be open, each on a
+// database of its own. A write tells them all, and they keep the messages about theirs.
+
+pub const NOTIFY_PORT: i64 = 47432
+priv const NOTIFY_PORTS: u32 = 16
+priv const NOTIFY_BUFFER_SIZE: u64 = 4096
+priv const NOTIFY_READ_TIMEOUT_NS: u64 = 1_000_000_000u64
+
+priv fn notify_first_port(env: config.Config) -> u32 {
+    (if env.notify > 0 { env.notify } else { NOTIFY_PORT }).to_u32()
+}
+
+priv fn notify_addr(port: u32) -> std.sys.SocketAddr {
+    std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, port.to_u16())
+}
+
+/// The database's file, named the same way by every process.
+pub fn notify_db_file(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.resolve(path) ?? path.clone() }
+
+/// Tells every open app that the database at `path` was written to.
+pub fn notify_post(env: config.Config, path: str) needs { std.sys.Fs, std.sys.Net } {
+    let first = notify_first_port(env)
+    let message = std.bytes.of_str("${notify_db_file(path)}\n")
+    for i in 0..NOTIFY_PORTS {
+        let .Ok(fd) = (try std.sys.Net.connect(notify_addr(first + i), .Some(std.os.Timespec { sec: 1, nsec: 0 }))) else { continue }
+        let _ = try std.sys.Net.send(fd, message)
+        std.sys.Net.close_quiet(move fd)
+    }
+}
+
+/// Starts listening for writes to the database at `path`; None when no port is free. Another thread
+/// then waits for them with `notify_next`.
+pub fn notify_listen(env: config.Config, path: str) -> Option<std.os.Fd> needs { std.sys.Net } {
+    if path == ":memory:" { return .None }
+    let first = notify_first_port(env)
+    for i in 0..NOTIFY_PORTS {
+        if (try std.sys.Net.listen(notify_addr(first + i), std.sys.ListenOptions {})) is .Ok(fd) {
+            return .Some(move fd)
+        }
+    }
+    .None
+}
+
+/// Waits until some command writes, and says whether it was to `db_file`, as `notify_db_file` has it.
+pub fn notify_next(listener: std.os.Fd, db_file: str) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let conn = match (try std.sys.Net.accept(listener)) {
+        .Ok(fd) => move fd
+        .Err(_) => {
+            std.sys.Clock.sleep(std.time.millis(100))
+            return false
+        }
+    }
+    defer std.sys.Net.close_quiet(move conn)
+    let _ = try std.sys.Net.set_nonblocking(conn, true)
+    let poller = match (try std.sys.Poll.open()) {
+        .Ok(p) => move p
+        .Err(_) => return false
+    }
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+    if (try std.sys.Poll.register_fd(mut poller, conn.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))) is .Err(_) {
+        return false
+    }
+
+    let deadline = std.perf.now_ns() + NOTIFY_READ_TIMEOUT_NS
+    let buf = std.bytes.Bytes.new()
+    let events: Vec<std.sys.PollEvent> = []
+    while buf.len() < NOTIFY_BUFFER_SIZE {
+        let now = std.perf.now_ns()
+        if now >= deadline { break }
+        events.clear()
+        let ready = std.sys.Poll.wait(mut poller, mut events, .Some(deadline - now)) ?? { break }
+        if ready == 0 { break }
+        let want = NOTIFY_BUFFER_SIZE - buf.len()
+        let got = std.sys.Net.recv_upto(conn, mut buf, want) ?? { break }
+        if got == 0 { break }
+        let view = buf.view_of()
+        if view[view.len() - 1] == '\n' { break }
+    }
+    std.text.from_utf8_lossy(buf.view_of()).trim_view() == db_file
+}

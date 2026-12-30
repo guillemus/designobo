@@ -1,0 +1,414 @@
+namespace drive
+
+// What a step aims at, the way a person reads the screen rather than coordinates: the controls and texts of the
+// window, the page's frames, and the layers of the frames holding the selection, where nothing covers them.
+//
+// A control's label is, in this order: what `kit.role` or a plain `describe` gave it, the texts in it, its tooltip.
+
+@derive(Eq)
+pub struct Target {
+    pub id: u64
+    pub rect: ui.Rect
+    pub role: str
+    pub label: str
+}
+
+/// A target of the last snapshot, e1 first.
+@derive(Eq)
+struct Ref { id: u64, role: str, label: str }
+
+// The marks of kit/marks.blood that say how a control is called. What follows ROLE_MARK is a role, then a space and a
+// label if it has one of its own.
+const TIP_BELOW: str = "\u{200b}"
+const TIP_ABOVE: str = "\u{200c}"
+const NO_FOCUS: str = "\u{2061}"
+const ROLE_MARK: str = "\u{200d}"
+/// What starts the marks that say something else: U+2060 to U+206E.
+const MARK_START: str = "\u{2060}"
+
+/// Roles the tests ask for that only `kit.role` can give.
+const ROLES_TO_GIVE: [str; 9] = ["tab", "radio", "option", "card", "page", "project", "theme", "layer", "slider"]
+
+/// What a control says of itself.
+struct Named {
+    role: str = ""
+    label: str = ""
+    tip: str = ""
+}
+
+fn Named.read(mut n: Named, value: str) {
+    if value.starts_with(ROLE_MARK) {
+        let (role, label) = cut(value[3..value.len()].clone(), " ")
+        n.role = role
+        if label != "" { n.label = label }
+        return
+    }
+    let rest = if value.starts_with(NO_FOCUS) { value[3..value.len()].clone() } else { value.clone() }
+    if rest.starts_with(TIP_BELOW) || rest.starts_with(TIP_ABOVE) { n.tip = rest[3..rest.len()].clone() }
+    else if rest.len() > 0 && !(rest.len() >= 3 && rest.byte(0) == MARK_START.byte(0) && rest.byte(1) == MARK_START.byte(1)) { n.label = rest }
+}
+
+fn bytes_text(bytes: [u8], at: u32, len: u32) -> str {
+    let from = at.to_u64()
+    std.text.from_utf8_lossy(bytes[from..from + len.to_u64()])
+}
+
+fn overlap(a: ui.Rect, b: ui.Rect) -> ui.Rect {
+    let x = a.x.max(b.x)
+    let y = a.y.max(b.y)
+    ui.Rect.new(x, y, (a.x + a.w).min(b.x + b.w) - x, (a.y + a.h).min(b.y + b.h) - y)
+}
+
+/// The window's own targets, and whether a dialog hides the rest. canvas: the id of the canvas's image.
+fn window_targets<Msg>(w: ui.Scene<Msg>, k: kit.State, canvas: ui.Id, view: ui.Rect) -> (Vec<Target>, bool) {
+    let d = w.slab.v.decl
+    let shown = w.slab.shown
+    let count = std.num.min(d.id.len(), shown.presented.len())
+
+    let named: Map<u64, Named> = Map.new()
+    let modal: Option<u64> = .None
+    for mark in d.marks {
+        let node = mark.node.to_u64()
+        let one = named.get(node) ?? Named {}
+        if mark.value_len > 0 { one.read(bytes_text(d.bytes, mark.value_at, mark.value_len)) }
+        if mark.field_label is .Some(label) {
+            one.role = "field"
+            one.label = bytes_text(d.bytes, label.0, label.1)
+        }
+        if mark.is_switch && one.role == "" { one.role = "switch" }
+        if mark.is_heading && one.role == "" { one.role = "heading" }
+        if mark.is_dialog { one.role = "dialog" }
+        named.insert(node, move one)
+    }
+    let hits: Set<u64> = Set.new()
+    for hit in w.slab.out.hits { if !hit.id.is_none() && hit.id != canvas { let _ = hits.insert(hit.id.bits) } }
+    let items: Map<u64, str> = Map.new()
+    for level in k.menu.levels { for item in level { items.insert(item.id.bits, item.label.clone()) } }
+
+    // A dialog dims the whole window under it. What's inside a layer has the layer's style, so only the layers count.
+    let at: u64 = 0
+    while at < count {
+        let r = shown.presented[at]
+        if !shown.style[at].overlay {
+            at += 1
+            continue
+        }
+        if shown.style[at].blocks_input && r.w >= view.w && r.h >= view.h { modal = .Some(at) }
+        at = d.end[at].to_u64()
+    }
+
+    let out: Vec<Target> = []
+    let inside: u64 = 0
+    let hidden_until: u64 = 0
+    // The name `kit` gives a field is on the box around it.
+    let boxed: (u64, str) = (0, "")
+    for i in (modal ?? 0)..count {
+        if i >= hidden_until && hidden(w, i) { hidden_until = d.end[i].to_u64() }
+        if i < hidden_until { continue }
+        let id = shown.id[i]
+        let is_control = hits.contains(id.bits) && acts(d, i)
+        let is_text = d.kind[i] is .Text || (!is_control && broken_text(d, i))
+        let one = named.get(i) ?? Named {}
+        if !is_control && !is_text && one.role == "" { continue }
+        let end = d.end[i].to_u64()
+        // It only listens for the controls in it, as a segmented control does.
+        if is_control && one.role == "" && one.label == "" && holds_named(named, i, end) { continue }
+        if one.role == "field" && !named_field(d, i) {
+            boxed = (end, one.label.clone())
+            continue
+        }
+        if one.role == "field" && i < boxed.0 { one.label = boxed.1.clone() }
+        let covered = i < inside
+        if is_control || (is_text && !covered) { inside = std.num.max(inside, end) }
+        if is_text && !is_control && one.role == "" && covered { continue }
+
+        let r = overlap(shown.presented[i], view)
+        let clip = shown.clip[i]
+        if clip.w > 0.0 || clip.h > 0.0 { r = overlap(r, clip) }
+        if r.w <= 0.0 || r.h <= 0.0 { continue }
+
+        let label = one.label.clone()
+        if label == "" { label = texts_in(d, hits, i, end) }
+        // A tooltip ends with its shortcut.
+        if label == "" { label = cut(one.tip, "  ").0 }
+        let role = one.role.clone()
+        let item = items.get(id.bits) ?? ""
+        if item != "" {
+            if role == "" { role = "menuitem" }
+            label = move item
+        }
+        if role == "" { role = if is_control { "button" } else { "text" } }
+        if label == "" { continue }
+        out.push(Target { id: id.bits, rect: r, role, label })
+    }
+    (out, modal.is_some())
+}
+
+/// What `expect` looks in: a line for each control and each text of the window, also those scrolled away or covered.
+fn window_said<Msg>(w: ui.Scene<Msg>, k: kit.State, canvas: ui.Id) -> str {
+    let wide = 1.0e6f32
+    let out = ""
+    for t in window_targets(w, k, canvas, ui.Rect.new(-wide, -wide, wide * 2.0, wide * 2.0)).0 {
+        let value = if t.role == "field" { field_value(w, t.id) } else { "" }
+        out.push(if value == "" || value == t.label { "${t.role} \"${t.label}\"\n" } else { "${t.role} \"${t.label}\", $value\n" })
+    }
+    let d = w.slab.v.decl
+    for i in 0..d.id.len() {
+        if d.text_len[i] > 0 && d.kind[i] is .Text { out.push("text \"${bytes_text(d.bytes, d.text_at[i], d.text_len[i])}\"\n") }
+    }
+    out
+}
+
+/// What a field holds, as it's drawn.
+fn field_value<Msg>(w: ui.Scene<Msg>, id: u64) -> str {
+    let d = w.slab.v.decl
+    for i in 0..d.id.len() {
+        if d.id[i].bits != id { continue }
+        if d.text_len[i] > 0 { return bytes_text(d.bytes, d.text_at[i], d.text_len[i]) }
+        return texts_in(d, Set.new(), i, d.end[i].to_u64())
+    }
+    ""
+}
+
+/// Whether a node is what `kit.text` makes of a long text: a column of rows with a line of it in each.
+fn broken_text(d: ui.engine.Decl, i: u64) -> bool {
+    if !(d.kind[i] is .Col { .. }) { return false }
+    let end = d.end[i].to_u64()
+    let at = i + 1
+    while at < end {
+        if d.end[at].to_u64() != at + 2 || !(d.kind[at] is .Row { .. }) || !(d.kind[at + 1] is .Text) { return false }
+        at += 2
+    }
+    end > i + 1
+}
+
+/// Whether a node in `at..end` has a role of its own.
+fn holds_named(named: Map<u64, Named>, at: u64, end: u64) -> bool {
+    for i in at + 1..end { if (named.get(i) ?? Named {}).role != "" { return true } }
+    false
+}
+
+/// Whether a node only shows under the pointer, which is elsewhere.
+fn hidden<Msg>(w: ui.Scene<Msg>, i: u64) -> bool {
+    let d = w.slab.v.decl
+    let shown = w.slab.shown
+    let style = shown.style[i]
+    if style.opacity > 0.0 || style.hover_opacity is .None { return false }
+    let over = w.hovered()
+    if over.is_none() { return true }
+    let at = i
+    while !acts(d, at) {
+        if at == 0 { return true }
+        at = d.parent[at].to_u64()
+    }
+    for k in at..d.end[at].to_u64() { if d.id[k] == over { return false } }
+    true
+}
+
+/// Whether a node is a field itself.
+fn named_field(d: ui.engine.Decl, i: u64) -> bool { d.marks.any({ mark => mark.node.to_u64() == i && mark.field_label.is_some() }) }
+
+/// Whether a node is pressed, rather than only lit or scrolled.
+fn acts(d: ui.engine.Decl, i: u64) -> bool {
+    if d.msg[i].is_some() { return true }
+    d.marks.any({ mark => mark.node.to_u64() == i && (mark.input_mask != 0 || mark.draggable || mark.field_label.is_some()) })
+}
+
+/// The texts in a node, without those of the controls in it.
+fn texts_in(d: ui.engine.Decl, hits: Set<u64>, at: u64, end: u64) -> str {
+    let out = ""
+    let i = at
+    while i < end {
+        if i > at && hits.contains(d.id[i].bits) && acts(d, i) {
+            i = d.end[i].to_u64()
+            continue
+        }
+        if d.text_len[i] > 0 && d.kind[i] is .Text {
+            if out != "" { out.push(" ") }
+            out.push(bytes_text(d.bytes, d.text_at[i], d.text_len[i]))
+        }
+        i += 1
+    }
+    out
+}
+
+/// Whether a single-line text whose middle lies in `rect` is cut short with an ellipsis.
+fn target_cut_short<Msg>(handle: u64, w: ui.Scene<Msg>, rect: ui.Rect) -> bool needs { ui.WindowHost } {
+    let d = w.slab.v.decl
+    let shown = w.slab.shown
+    let count = std.num.min(d.id.len(), shown.presented.len())
+    let bytes = d.bytes.view_of()
+    let no_family = bytes[0..0]
+    for i in 0..count {
+        let kind = d.kind[i]
+        if !(kind is .Text) && !(kind is .Button) { continue }
+        if d.text_len[i] == 0 { continue }
+        let r = shown.presented[i]
+        let cx = r.x + r.w / 2.0
+        let cy = r.y + r.h / 2.0
+        if cx < rect.x || cx >= rect.x + rect.w || cy < rect.y || cy >= rect.y + rect.h { continue }
+        let font = d.font[i]
+        let size_pt = font.effective_pt()
+        if !(size_pt > 0.0) || r.h > size_pt * ui.engine.RUN_WRAP_HEIGHT_RATIO || r.w <= 20.0 { continue }
+        let at = d.text_at[i].to_u64()
+        let width = ui.WindowHost.measure_text(handle, bytes[at..at + d.text_len[i].to_u64()], size_pt, font.face.to_u64(), no_family)
+        if width > r.w + 1.0 { return true }
+    }
+    false
+}
+
+/// Whether something of the window lies over the middle of `rect`.
+fn window_covers<Msg>(w: ui.Scene<Msg>, canvas: ui.Id, rect: ui.Rect) -> bool {
+    let x = rect.x + rect.w / 2.0
+    let y = rect.y + rect.h / 2.0
+    for hit in w.slab.out.hits {
+        let r = hit.at
+        if hit.id != canvas && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h { return true }
+    }
+    false
+}
+
+/// An id of our own for what the canvas shows.
+fn target_id(key: str) -> u64 { std.hash.fnv1a(key) | 1 }
+
+/// Everything on screen to aim at now.
+pub fn screen_targets<Msg>(mut a: core.App, k: kit.State, w: ui.Scene<Msg>, canvas: ui.Id) -> Vec<Target> needs { core.Host } {
+    let (out, modal) = window_targets(w, k, canvas, ui.Rect.new(0.0, 0.0, a.window.w, a.window.h))
+    if modal || a.screen != .Editor { return out }
+
+    let area = core.canvas_rect(a)
+    let view = ui.Rect.new(area.x, area.y, area.w, area.h)
+    for id in a.frames.clone() {
+        let key = core.frame_key(id)
+        let rect = on_canvas(mut a, w, canvas, view, key) ?? { continue }
+        out.push(Target { id: target_id(key), rect, role: "frame", label: frame_name(a, id) })
+    }
+
+    let seen: Vec<i64> = []
+    for selected in a.selection.clone() {
+        let frame = core.frame_of_node(a, selected)
+        if frame == 0 || (seen.any({ id => id == frame })) { continue }
+        seen.push(frame)
+        let key = core.frame_key(frame)
+        for row in render.layer_rows(a.c, key) {
+            if row.id == key { continue }
+            let rect = on_canvas(mut a, w, canvas, view, row.id) ?? { continue }
+            out.push(Target { id: target_id(row.id), rect, role: "node", label: if row.name != "" { row.name.clone() } else { row.icon.clone() } })
+        }
+    }
+    out
+}
+
+fn frame_name(a: core.App, id: i64) -> str {
+    match core.design_at(a, id) { .Some(at) => a.designs.frames[at].name.clone(), .None => "" }
+}
+
+/// Node id's part of the canvas that shows, in window points.
+fn on_canvas<Msg>(mut a: core.App, w: ui.Scene<Msg>, canvas: ui.Id, view: ui.Rect, id: str) -> Option<ui.Rect> needs { core.Host } {
+    let world = render.node_world_rect(mut a.c, id)?
+    let top_left = core.screen_of(a, world[0], world[1])
+    let zoom = a.c.camera.zoom.to_f32()
+    let visible = overlap(ui.Rect.new(top_left[0], top_left[1], world[2].to_f32() * zoom, world[3].to_f32() * zoom), view)
+    if visible.w < 2.0 || visible.h < 2.0 || window_covers(w, canvas, visible) { return .None }
+    .Some(visible)
+}
+
+/// The target `spec` names: e12, its place in the last snapshot; a label, exact, then its start, then anywhere in it;
+/// role:label; and label#2 for the second.
+fn find_target(targets: [Target], refs: [Ref], spec: str) -> Option<Target> {
+    if spec.len() > 1 && spec.starts_with("e") {
+        let number = std.num.parse_i64(spec[1..spec.len()]) ?? -1
+        if number >= 0 {
+            if number == 0 || number.to_u64() > refs.len() { return .None }
+            let ref_at = refs[number.to_u64() - 1].clone()
+            for target in targets { if target.id == ref_at.id { return .Some(target.clone()) } }
+            for target in targets { if target.role == ref_at.role && target.label == ref_at.label { return .Some(target.clone()) } }
+            return .None
+        }
+    }
+
+    let want = spec.clone()
+    let nth: i64 = 1
+    if last_of(want, "#") is .Some(at) && at > 0 {
+        let number = std.num.parse_i64(want[at + 1..want.len()]) ?? 0
+        if number > 0 {
+            nth = number
+            want = want[0..at].clone()
+        }
+    }
+    let role = ""
+    let (before, after) = cut(want, ":")
+    if before.len() > 0 && before.len() < want.len() && ROLES_TO_GIVE.any({ role => role == before }) && !targets.any({ target => target.role == before }) {
+        // Until the kit gives them, such a control is a button by that name.
+        role = "button"
+        want = after
+    } else if before.len() > 0 && before.len() < want.len() && (targets.any({ target => target.role == before })) {
+        role = before
+        want = after
+    }
+    want = want.trim_view().to_owned().lower()
+
+    // Exact labels first, then labels starting with it, then labels holding it; a plain text only when no control has it, since
+    // it's often the caption of the control beside it.
+    for turn in 0..6u64 {
+        let rank = turn % 3
+        let count: i64 = 0
+        for target in targets {
+            if role != "" && target.role != role { continue }
+            if (target.role == "text") != (turn >= 3) { continue }
+            let label = target.label.lower()
+            let hit = match rank { 0 => label == want, 1 => label.starts_with(want), _ => label.contains(want) }
+            if !hit { continue }
+            count += 1
+            if count == nth { return .Some(target.clone()) }
+        }
+    }
+    .None
+}
+
+fn last_of(text: str, what: str) -> Option<u64> {
+    let i = text.len()
+    let b = what.byte(0)
+    while i > 0 {
+        i -= 1
+        if text.byte(i) == b { return .Some(i) }
+    }
+    .None
+}
+
+/// Where a step presses on a target: its middle, or 3 points in from its top left (`^`) or its bottom right (`~`), moved
+/// by dx+dy after it.
+struct Aim {
+    label: str
+    edge: u8 = 0
+    dx: f32 = 0.0
+    dy: f32 = 0.0
+}
+
+fn aim_read(spec: str) -> Aim {
+    let at = last_of(spec, "^") ?? last_of(spec, "~") ?? { return Aim { label: spec.clone() } }
+    if last_of(spec, "~") is .Some(other) && other > at { at = other }
+    let aim = Aim { label: spec[0..at].clone(), edge: spec.byte(at) }
+    let offset = spec[at + 1..spec.len()].clone()
+    let i: u64 = 1
+    while i < offset.len() {
+        if offset.byte(i) == '+' || offset.byte(i) == '-' {
+            // Only what comes after the sign is read, so a minus between them says nothing.
+            aim.dy = std.num.parse_f32(offset[i + 1..offset.len()]) ?? 0.0
+            offset = offset[0..i].clone()
+            break
+        }
+        i += 1
+    }
+    aim.dx = std.num.parse_f32(offset) ?? 0.0
+    aim
+}
+
+fn Aim.point(aim: Aim, r: ui.Rect) -> [f32; 2] {
+    let inset = (r.h / 2.0).min(9.0)
+    match aim.edge {
+        '^' => [r.x + 3.0 + aim.dx, r.y + inset + aim.dy]
+        '~' => [r.x + r.w - 3.0 + aim.dx, r.y + r.h - inset + aim.dy]
+        _ => [r.x + r.w / 2.0, r.y + r.h / 2.0]
+    }
+}

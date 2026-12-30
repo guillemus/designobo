@@ -1,0 +1,109 @@
+namespace db.dsql
+
+/// What a column holds.
+@derive(Eq, Show)
+pub enum Value {
+    Null
+    Int(i64)
+    Real(f64)
+    Text(str)
+    Bytes(Vec<u8>)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Int, Real, Bool, Text, Bytes }
+
+/// A field a column of its name is read into.
+@derive(Eq, Show)
+pub struct Field { pub name: str, pub kind: Kind, pub nullable: bool = false }
+
+/// A row's values, in the order of the fields they go to.
+pub struct Row { priv values: Vec<Value>, priv at: u64 = 0 }
+
+fn Row.next(mut row: Row) -> Value {
+    row.at += 1
+    std.Vec.replace(mut row.values, row.at - 1, .Null) ?? .Null
+}
+
+/// What a query's row can be read as: a single value, or a struct that derives it, whose fields take
+/// the columns of their name. A field that is itself such a struct adds its own fields to the
+/// list.
+@deriver(derive_read)
+pub trait Read {
+    /// Adds the fields of a value in the field called `name`, "" for one on its own.
+    fn fields(name: str, mut out: Vec<Field>)
+    /// Takes the value off `row`, whose values are of `fields`' kinds.
+    fn take(mut row: Row) -> Self from {}
+}
+
+pub fn fields_of<T: Read>() -> Vec<Field> {
+    let out: Vec<Field> = []
+    Read.fields<T>("", mut out)
+    move out
+}
+
+impl Read for i64 {
+    fn fields(name: str, mut out: Vec<Field>) { out.push(Field { name: name.clone(), kind: .Int }) }
+    fn take(mut row: Row) -> i64 { if row.next() is .Int(v) { v } else { 0 } }
+}
+
+impl Read for f64 {
+    fn fields(name: str, mut out: Vec<Field>) { out.push(Field { name: name.clone(), kind: .Real }) }
+    fn take(mut row: Row) -> f64 { if row.next() is .Real(v) { v } else { 0.0 } }
+}
+
+impl Read for bool {
+    fn fields(name: str, mut out: Vec<Field>) { out.push(Field { name: name.clone(), kind: .Bool }) }
+    fn take(mut row: Row) -> bool { if row.next() is .Int(v) { v != 0 } else { false } }
+}
+
+impl Read for str {
+    fn fields(name: str, mut out: Vec<Field>) { out.push(Field { name: name.clone(), kind: .Text }) }
+    fn take(mut row: Row) -> str { match move row.next() { .Text(v) => v, _ => "" } }
+}
+
+impl Read for Vec<u8> {
+    fn fields(name: str, mut out: Vec<Field>) { out.push(Field { name: name.clone(), kind: .Bytes }) }
+    fn take(mut row: Row) -> Vec<u8> { match move row.next() { .Bytes(v) => v, _ => [] } }
+}
+
+impl<T: Read> Read for Option<T> {
+    fn fields(name: str, mut out: Vec<Field>) {
+        let start = out.len()
+        Read.fields<T>(name, mut out)
+        for i in start..out.len() { out[i].nullable = true }
+    }
+    fn take(mut row: Row) -> Option<T> {
+        if row.values[row.at] is .Null { row.at += 1; return .None }
+        .Some(Read.take(mut row))
+    }
+}
+
+/// Writes `Read` for a struct, field by field.
+@budget(max_steps: 2000000)
+pub fn derive_read(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        std.meta.check_target_non_linear(s)?
+        let fields = s.fields()
+        if fields.len() == 0 { fail std.meta.Refused { field: "", reason: "a row is read into a struct with fields" } }
+        let b = std.meta.builder(s)
+
+        let adds: Vec<std.meta.Expr> = []
+        let inits: Vec<std.meta.FieldInit> = []
+        for f in fields {
+            let name = std.meta.str_lit(mut b, f.name)
+            let out = std.meta.param(mut b, 1)
+            adds.push(std.meta.trait_call_typed(mut b, s.trait_def, "fields", [f.ty], [std.meta.read_arg(name), std.meta.inout_arg(out)]))
+            let row = std.meta.param(mut b, 0)
+            inits.push(std.meta.FieldInit { name: f.name.clone(), value: quote { $(s.trait_def).take(mut $row) } })
+        }
+        let fields_body = std.meta.block_stmts(mut b, adds)
+        let take_body = quote { $(s.target) { ..$inits } }
+        std.meta.emit(b, [
+            std.meta.ImplFn { name: "fields", overflow: .Default, body: fields_body },
+            std.meta.ImplFn { name: "take", overflow: .Default, body: take_body },
+        ])
+    } catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason },
+    }
+}

@@ -8,10 +8,7 @@ let id = frame $page A 600 400
 
 def --wrapped piped [...args: string] {
     let bin = app
-    with-env {DESIGNOBO_DB: (db)} {
-        hide-env -i DESIGNOBO_CONTROL
-        ^$bin ...$args | ^true
-    }
+    ^$bin ...(base-flags) --db (db) ...$args | ^true
 }
 
 def landed [test: closure, what: string] {

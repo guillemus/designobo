@@ -1,0 +1,350 @@
+namespace core
+
+// Every shortcut of the app in one table. The ones of a `Command` can be changed in Settings and are kept in the
+// "shortcuts" pref, only those that differ from the default. Fixed ones are the system's or the canvas's own keys:
+// they're listed there too, and no command can take them.
+
+@derive(Copy, Eq, Show)
+pub struct Shortcut {
+    pub mods: Mods = Mods {}
+    /// `.None` for no shortcut.
+    pub key: Key = .None
+}
+
+/// The pref names them as `COMMANDS` does, so renaming one there forgets its shortcut.
+@derive(Copy, Eq, Show)
+pub enum Command {
+    None, Search, SearchFrames, Back, Forward, Settings, Shortcuts, MoveTool, HandTool, NoteTool, Focus, Sidebar
+    ZoomIn, ZoomOut, ZoomFit, ZoomSelection, Zoom100, Performance, Duplicate
+}
+
+@derive(Copy, Eq, Show)
+pub enum ShortcutSection { General, View, Edit }
+
+pub struct CommandInfo {
+    pub command: Command
+    /// In the pref.
+    saved: str
+    pub section: ShortcutSection
+    pub name: str
+    /// A second one only comes by default.
+    pub keys: [Shortcut; 2]
+    /// Only while the canvas has the keyboard, so a letter alone will do.
+    pub canvas: bool
+}
+
+priv const NO_KEY: Shortcut = Shortcut {}
+
+priv fn info(command: Command, saved: str, section: ShortcutSection, name: str, mods: Mods, key: Key, canvas: bool, second: Shortcut = Shortcut {}) -> CommandInfo {
+    CommandInfo { command, saved: saved.clone(), section, name: name.clone(), keys: [Shortcut { mods, key }, second], canvas }
+}
+
+/// The commands in the order Settings lists them.
+pub fn commands() -> Vec<CommandInfo> {
+    [
+        info(.Search, "Search", .General, "Search projects, pages and notes", CMD, .K, false),
+        info(.SearchFrames, "Search_Frames", .General, "Search frames", CMD, .F, false),
+        info(.Back, "Back", .General, "Back", CMD, .LeftBracket, false),
+        info(.Forward, "Forward", .General, "Forward", CMD, .RightBracket, false),
+        info(.Settings, "Settings", .General, "Settings", CMD, .Comma, false),
+        info(.Shortcuts, "Shortcuts", .General, "Keyboard shortcuts", CMD, .Slash, false),
+        info(.MoveTool, "Move_Tool", .View, "Move tool", NO_MODS, .V, true),
+        info(.HandTool, "Hand_Tool", .View, "Hand tool", NO_MODS, .H, true),
+        info(.NoteTool, "Note_Tool", .View, "Note tool", NO_MODS, .T, true),
+        info(.Focus, "Focus", .View, "Focus: hide the panels", NO_MODS, .F, true),
+        info(.Sidebar, "Sidebar", .View, "Show or hide the sidebar", CMD, .B, true),
+        info(.ZoomIn, "Zoom_In", .View, "Zoom in", CMD, .Equals, true),
+        info(.ZoomOut, "Zoom_Out", .View, "Zoom out", CMD, .Minus, true),
+        info(.ZoomFit, "Zoom_Fit", .View, "Zoom to fit", SHIFT, .N1, true, Shortcut { mods: CMD, key: .N0 }),
+        info(.ZoomSelection, "Zoom_Selection", .View, "Zoom to selection", SHIFT, .N2, true),
+        info(.Zoom100, "Zoom_100", .View, "Zoom to 100%", SHIFT, .N0, true),
+        info(.Performance, "Performance", .View, "Performance overlay", CTRL, .F, false),
+        info(.Duplicate, "Duplicate", .Edit, "Duplicate", CMD, .D, true),
+    ].to_vec()
+}
+
+pub struct FixedShortcut {
+    pub section: ShortcutSection
+    pub name: str
+    /// Written before the caps.
+    pub before: str
+    pub caps: Vec<str>
+    /// What no command can take.
+    pub keys: Vec<Shortcut>
+}
+
+priv fn fixed(section: ShortcutSection, name: str, before: str, caps: [str], keys: [(Mods, Key)]) -> FixedShortcut {
+    FixedShortcut { section, name: name.clone(), before: before.clone(), caps: caps.to_vec(), keys: [Shortcut { mods: key.0, key: key.1 } for key in keys] }
+}
+
+pub fn fixed_shortcuts() -> Vec<FixedShortcut> {
+    [
+        fixed(.General, "Close", "", ["⌘", "W"], [(CMD, .W)]),
+        fixed(.View, "Pan", "Hold", ["Space"], [(NO_MODS, .Space)]),
+        fixed(.View, "Measure distances", "Hold", ["⌥"], []),
+        fixed(.Edit, "Undo", "", ["⌘", "Z"], [(CMD, .Z)]),
+        fixed(.Edit, "Redo", "", ["⇧", "⌘", "Z"], [(CMD_SHIFT, .Z)]),
+        fixed(.Edit, "Cut", "", ["⌘", "X"], [(CMD, .X)]),
+        fixed(.Edit, "Copy", "", ["⌘", "C"], [(CMD, .C)]),
+        fixed(.Edit, "Paste", "", ["⌘", "V"], [(CMD, .V)]),
+        fixed(.Edit, "Select all frames", "", ["⌘", "A"], [(CMD, .A)]),
+        fixed(.Edit, "Delete", "", ["Delete"], [(NO_MODS, .Backspace), (NO_MODS, .Delete)]),
+        fixed(.Edit, "Edit the text, or select what's inside", "", ["Enter"], [(NO_MODS, .Enter)]),
+        fixed(.Edit, "Select the parent, or nothing", "", ["Esc"], [(NO_MODS, .Escape)]),
+        fixed(.Edit, "Select the next layer", "", ["Tab"], [(NO_MODS, .Tab)]),
+        fixed(.Edit, "Select the previous layer", "", ["⇧", "Tab"], [(SHIFT, .Tab)]),
+        fixed(.Edit, "Move by 1 px", "", ["←", "↑", "↓", "→"], [(NO_MODS, .Left), (NO_MODS, .Up), (NO_MODS, .Down), (NO_MODS, .Right)]),
+        fixed(.Edit, "Move by 10 px", "", ["⇧", "←", "↑", "↓", "→"], [(SHIFT, .Left), (SHIFT, .Up), (SHIFT, .Down), (SHIFT, .Right)]),
+    ].to_vec()
+}
+
+/// macOS takes these before the app, or people expect it to.
+priv const SYSTEM_SHORTCUTS: [Shortcut; 9] = [
+    Shortcut { mods: CMD, key: .Q },
+    Shortcut { mods: CMD, key: .H },
+    Shortcut { mods: CMD_ALT, key: .H },
+    Shortcut { mods: CMD, key: .M },
+    Shortcut { mods: CMD, key: .Tab },
+    Shortcut { mods: CMD, key: .Space },
+    Shortcut { mods: CMD_CTRL, key: .F },
+    Shortcut { mods: CMD_CTRL, key: .Space },
+    Shortcut { mods: CMD_CTRL, key: .Q },
+]
+
+priv const SHORTCUTS_PREF: str = "shortcuts"
+
+/// Keys by their name in the pref, which are dui's.
+priv const KEY_NAMES: [(Key, str); 63] = [
+    (.A, "a"), (.B, "b"), (.C, "c"), (.D, "d"), (.E, "e"), (.F, "f"), (.G, "g"), (.H, "h"), (.I, "i"), (.J, "j"), (.K, "k"), (.L, "l"), (.M, "m"),
+    (.N, "n"), (.O, "o"), (.P, "p"), (.Q, "q"), (.R, "r"), (.S, "s"), (.T, "t"), (.U, "u"), (.V, "v"), (.W, "w"), (.X, "x"), (.Y, "y"), (.Z, "z"),
+    (.N0, "n0"), (.N1, "n1"), (.N2, "n2"), (.N3, "n3"), (.N4, "n4"), (.N5, "n5"), (.N6, "n6"), (.N7, "n7"), (.N8, "n8"), (.N9, "n9"),
+    (.Enter, "enter"), (.Escape, "escape"), (.Tab, "tab"), (.Backspace, "backspace"), (.Delete, "delete"), (.Space, "space"), (.Left, "left"),
+    (.Right, "right"), (.Up, "up"), (.Down, "down"), (.Home, "home"), (.End, "end"), (.PageUp, "page_up"), (.PageDown, "page_down"), (.F2, "f2"),
+    (.F6, "f6"), (.F10, "f10"), (.Comma, "comma"), (.Period, "period"), (.Slash, "slash"), (.Minus, "minus"), (.Equals, "equals"),
+    (.LeftBracket, "left_bracket"), (.RightBracket, "right_bracket"), (.Menu, "menu"), (.Insert, "insert"), (.Alt, "alt"),
+]
+
+pub struct Shortcuts {
+    pub commands: Vec<CommandInfo> = []
+    /// By place in `commands`.
+    keys: Vec<[Shortcut; 2]> = []
+    loaded: bool = false
+    /// The pref's lines for commands of other versions.
+    unknown: str = ""
+}
+
+pub fn shortcuts_load(mut a: App) -> bool needs { Host } {
+    a.shortcuts = Shortcuts { commands: commands() }
+    a.shortcuts.keys = [info.keys for info in a.shortcuts.commands]
+    let saved: str = match try db.pref_get(mut a.db, SHORTCUTS_PREF) {
+        .Ok(text) => text.clone(),
+        .Err(e) => {
+            toast_failed(mut a, e, "Can't read the shortcuts")
+            return false
+        },
+    }
+    a.shortcuts.loaded = true
+
+    let changed: Vec<u64> = []
+    for line in saved.split("\n") {
+        if line == "" { continue }
+        let cut = line.find("=") ?? line.len()
+        let name = line[0..cut]
+        let at = a.shortcuts.commands.find_index({ info => info.saved == name }) ?? {
+            a.shortcuts.unknown.push("$line\n")
+            continue
+        }
+        let keys: [Shortcut; 2] = [NO_KEY, NO_KEY]
+        if cut < line.len() {
+            let i: u64 = 0
+            let written = line[cut + 1..line.len()].clone()
+            for text in written.split(" ") {
+                if i < 2 { keys[i] = shortcut_parse(text) }
+                i += 1
+            }
+        }
+        a.shortcuts.keys[at] = keys
+        changed.push(at)
+    }
+
+    // A default newer than the user's own shortcuts doesn't take a key from them.
+    for at in changed {
+        let own = a.shortcuts.keys[at]
+        for shortcut in own {
+            for other in 0..a.shortcuts.keys.len() { if !changed.contains(other) { a.shortcuts.keys[other] = without(a.shortcuts.keys[other], shortcut) } }
+        }
+    }
+    true
+}
+
+priv fn shortcuts_save(mut a: App) needs { Host } {
+    let saved = a.shortcuts.unknown.clone()
+    for at in 0..a.shortcuts.keys.len() {
+        if a.shortcuts.keys[at] == a.shortcuts.commands[at].keys { continue }
+        let texts = [shortcut_written(shortcut) for shortcut in a.shortcuts.keys[at] if shortcut.key != .None]
+        saved.push("${a.shortcuts.commands[at].saved}=${std.text.join(texts, " ")}\n")
+    }
+    if (try db.pref_set(mut a.db, SHORTCUTS_PREF, saved)) is .Err(e) { toast_failed(mut a, e, "Can't save the shortcuts") }
+}
+
+/// "ctrl+shift+left_bracket", as the pref keeps it.
+priv fn shortcut_written(shortcut: Shortcut) -> str {
+    let out = ""
+    if shortcut.mods.ctrl { out.push("ctrl+") }
+    if shortcut.mods.alt { out.push("alt+") }
+    if shortcut.mods.shift { out.push("shift+") }
+    if shortcut.mods.cmd { out.push("cmd+") }
+    for name in KEY_NAMES { if name.0 == shortcut.key { out.push(name.1) } }
+    out
+}
+
+priv fn shortcut_parse(text: str) -> Shortcut {
+    let mods = NO_MODS
+    let key: Key = .None
+    for part in text.split("+") {
+        match part {
+            "ctrl" => { mods.ctrl = true },
+            "alt" => { mods.alt = true },
+            "shift" => { mods.shift = true },
+            "cmd" => { mods.cmd = true },
+            _ => { for name in KEY_NAMES { if name.1 == part.lower() { key = name.0 } } },
+        }
+    }
+    if key == .None { NO_KEY } else { Shortcut { mods, key } }
+}
+
+priv fn command_at(a: App, command: Command) -> Option<u64> { a.shortcuts.commands.find_index({ info => info.command == command }) }
+
+pub fn shortcut_keys(a: App, command: Command) -> [Shortcut; 2] { if command_at(a, command) is .Some(at) { a.shortcuts.keys[at] } else { [NO_KEY, NO_KEY] } }
+
+pub fn shortcut_changed(a: App, command: Command) -> bool { if command_at(a, command) is .Some(at) { a.shortcuts.keys[at] != a.shortcuts.commands[at].keys } else { false } }
+
+pub fn shortcuts_any_changed(a: App) -> bool {
+    for at in 0..a.shortcuts.keys.len() { if a.shortcuts.keys[at] != a.shortcuts.commands[at].keys { return true } }
+    false
+}
+
+/// Whether a query finds something of that name and shortcuts: by its words, or by keys ("cmd d", "⌘D").
+pub fn shortcut_matches(query: str, name: str, shortcuts: [Shortcut]) -> bool {
+    let found_in = name.clone()
+    for shortcut in shortcuts { if shortcut.key != .None { found_in.push(" ${shortcut_written(shortcut)} ${std.text.join(shortcut_caps(shortcut), "")}") } }
+    let text = found_in.lower()
+    for word in query.lower().split_whitespace() { if !text.contains(word) { return false } }
+    true
+}
+
+/// Shortcuts without one of them, the one after it moving up.
+priv fn without(keys: [Shortcut; 2], shortcut: Shortcut) -> [Shortcut; 2] {
+    if shortcut.key == .None { return keys }
+    let second = if keys[1] == shortcut { NO_KEY } else { keys[1] }
+    if keys[0] == shortcut { [second, NO_KEY] } else { [keys[0], second] }
+}
+
+/// Gives a command its shortcuts, or none. Commands that had one of them lose it.
+pub fn shortcut_set(mut a: App, command: Command, keys: [Shortcut; 2]) needs { Host } {
+    if !a.shortcuts.loaded { if !shortcuts_load(mut a) { return } }
+    let at = command_at(a, command) ?? { return }
+    for shortcut in keys { for other in 0..a.shortcuts.keys.len() { if other != at { a.shortcuts.keys[other] = without(a.shortcuts.keys[other], shortcut) } } }
+    a.shortcuts.keys[at] = keys
+    shortcuts_save(mut a)
+}
+
+pub fn shortcut_reset(mut a: App, command: Command) needs { Host } { if command_at(a, command) is .Some(at) { shortcut_set(mut a, command, a.shortcuts.commands[at].keys) } }
+
+pub fn shortcuts_reset_all(mut a: App) needs { Host } {
+    if !a.shortcuts.loaded { if !shortcuts_load(mut a) { return } }
+    // An explicit "Reset all" also clears commands from other versions.
+    a.shortcuts.unknown = ""
+    a.shortcuts.keys = [info.keys for info in a.shortcuts.commands]
+    shortcuts_save(mut a)
+}
+
+/// What stands in the way of giving a command a shortcut.
+@derive(Eq, Show)
+pub enum ShortcutProblem {
+    None
+    NeedsModifier
+    /// macOS has it.
+    System
+    /// One of the fixed shortcuts has it, by its name.
+    Fixed(str)
+    /// Another command has it, by its name, and can lose it.
+    Taken(str)
+}
+
+pub fn shortcut_problem(a: App, command: Command, shortcut: Shortcut) -> ShortcutProblem {
+    for taken in SYSTEM_SHORTCUTS { if taken == shortcut { return .System } }
+    for taken in fixed_shortcuts() { if taken.keys.contains(shortcut) { return .Fixed(taken.name.clone()) } }
+    let at = command_at(a, command) ?? { return .None }
+    if !a.shortcuts.commands[at].canvas && !shortcut.mods.cmd && !shortcut.mods.ctrl { return .NeedsModifier }
+
+    let owner = shortcut_command(a, shortcut)
+    if owner == .None || owner == command { return .None }
+    .Taken(command_name(a, owner))
+}
+
+pub fn command_name(a: App, command: Command) -> str { if command_at(a, command) is .Some(at) { a.shortcuts.commands[at].name.clone() } else { "" } }
+
+/// The shortcut a key makes. Shift doesn't count with =, so ⌘+ works with and without it.
+pub fn shortcut_of(mods: Mods, key: Key) -> Shortcut {
+    let held = mods
+    if key == .Equals { held.shift = false }
+    Shortcut { mods: held, key }
+}
+
+/// The command a shortcut runs.
+pub fn shortcut_command(a: App, shortcut: Shortcut) -> Command {
+    if shortcut.key == .None { return .None }
+    for at in 0..a.shortcuts.keys.len() { if a.shortcuts.keys[at][0] == shortcut || a.shortcuts.keys[at][1] == shortcut { return a.shortcuts.commands[at].command } }
+    .None
+}
+
+/// "⇧⌘F", or "" when a command has no shortcut.
+pub fn shortcut_text(a: App, command: Command) -> str { std.text.join(shortcut_caps(shortcut_keys(a, command)[0]), "") }
+
+/// A tooltip with a command's shortcut after it, as the kit splits them.
+pub fn shortcut_tip(a: App, tip: str, command: Command) -> str {
+    let keys = shortcut_text(a, command)
+    if keys == "" { tip.clone() } else { "$tip  $keys" }
+}
+
+/// A key cap per key, in the order macOS writes them.
+pub fn shortcut_caps(shortcut: Shortcut) -> Vec<str> {
+    let caps = mods_caps(shortcut.mods)
+    if shortcut.key != .None { caps.push(key_cap(shortcut.key)) }
+    caps
+}
+
+pub fn mods_caps(mods: Mods) -> Vec<str> {
+    let caps: Vec<str> = []
+    if mods.ctrl { caps.push("⌃") }
+    if mods.alt { caps.push("⌥") }
+    if mods.shift { caps.push("⇧") }
+    if mods.cmd { caps.push("⌘") }
+    caps
+}
+
+priv fn key_cap(key: Key) -> str {
+    match key {
+        .Escape => "Esc",
+        .Left => "←",
+        .Right => "→",
+        .Up => "↑",
+        .Down => "↓",
+        .PageUp => "Page Up",
+        .PageDown => "Page Down",
+        .Comma => ",",
+        .Period => ".",
+        .Slash => "/",
+        .Minus => "-",
+        .Equals => "+",
+        .LeftBracket => "[",
+        .RightBracket => "]",
+        .N0 => "0", .N1 => "1", .N2 => "2", .N3 => "3", .N4 => "4", .N5 => "5", .N6 => "6", .N7 => "7", .N8 => "8", .N9 => "9",
+        _ => {
+            // It's printed with its type: Key.B.
+            let name = "$key"
+            name[(name.rfind(".") ?? { return name }) + 1..name.len()].clone()
+        },
+    }
+}

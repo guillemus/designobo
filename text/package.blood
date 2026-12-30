@@ -1,0 +1,12 @@
+/// The renderer's text engine: fonts, shaping, line breaking, text layout and glyph outlines.
+Package {
+    name: "text"
+    caps: []
+    test_caps: [.Fs, .Scheduler]
+    deps: [Dep { name: "design", source: .Path { path: "../design" } }]
+    ffi: Ffi {
+        symbols: ["dz_text_*"]
+        // native/lib holds a copy of libs/dui's library: tools/blood-native.nu puts it there.
+        macos: Link { c_sources: ["native/text.c"], lib_dirs: ["native/lib"], libs: ["dui_darwin_arm64"] }
+    }
+}

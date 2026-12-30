@@ -1,0 +1,32 @@
+/// Objective-C block handles for the native Blood layer. A block made by `@objc_block` is a
+/// Darwin heap block owned by the caller; release it with `block_release` or `once_block_release`.
+namespace objc
+
+/// Synchronous stack block (`_NSConcreteStackBlock`), valid only for the call it is made for.
+@repr(transparent) pub linear struct BlockView<Sig> { priv raw: u64 }
+/// Single-shot heap block (`_Block_copy`, atomic one-shot claim).
+@repr(transparent) pub linear struct OnceBlock<Sig> { priv raw: u64 }
+/// Repeatable heap block (`_Block_copy`, linear owner).
+@repr(transparent) pub linear struct ObjcBlock<Sig> { priv raw: u64 }
+
+pub extern service BlockSys {
+    fn release_raw(raw: u64) = "_Block_release";
+}
+
+pub fn block_release<Sig>(move b: ObjcBlock<Sig>) needs { BlockSys } {
+    let ObjcBlock { raw } = b
+    BlockSys.release_raw(raw)
+}
+
+pub fn once_block_release<Sig>(move b: OnceBlock<Sig>) needs { BlockSys } {
+    let OnceBlock { raw } = b
+    BlockSys.release_raw(raw)
+}
+
+pub fn BlockView.raw<Sig>(b: BlockView<Sig>) -> u64 { b.raw }
+pub fn OnceBlock.raw<Sig>(b: OnceBlock<Sig>) -> u64 { b.raw }
+pub fn ObjcBlock.raw<Sig>(b: ObjcBlock<Sig>) -> u64 { b.raw }
+
+/// Consumes a heap block, returning its raw pointer for the caller to release later with `block_release_raw`.
+pub fn block_into_raw<Sig>(move b: ObjcBlock<Sig>) -> u64 { let ObjcBlock { raw } = b; raw }
+pub fn block_release_raw(raw: u64) needs { BlockSys } { BlockSys.release_raw(raw) }

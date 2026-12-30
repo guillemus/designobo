@@ -1,0 +1,527 @@
+/// What movie.blood does with AVFoundation, which decodes what macOS plays: mp4 and mov. A handle
+/// owns a reference: a player's goes back with dz_movie_close, data's with dz_movie_data_take.
+namespace movie
+
+priv const OPENED: i32 = 0
+priv const UNPLAYABLE: i32 = 3
+priv const FRAMES_HELD: u64 = 4
+priv const TIME_SCALE: i32 = 60000
+
+@derive(Copy)
+@repr(C)
+priv struct MovieState {
+    player: u64 = 0
+    item: u64 = 0
+    output: u64 = 0
+    cache: u64 = 0
+    held: [u64; 4] = [0, 0, 0, 0]
+    held_at: u64 = 0
+}
+
+@derive(Copy)
+priv struct Opened {
+    code: i32 = 0
+    asset: u64 = 0
+    track: u64 = 0
+}
+
+extern service MovieFfi {
+    fn calloc(n: u64, size: u64) -> u64 = "calloc";
+    fn free(p: u64) = "free";
+    fn memcpy(dst: u64, src: u64, n: u64) -> u64 = "memcpy";
+    fn cf_release(x: u64) = "CFRelease";
+    fn cm_time_get_seconds(move t: mac.CMTime) -> f64 = "CMTimeGetSeconds";
+    fn cm_time_make_with_seconds(seconds: f64, scale: i32) -> mac.CMTime = "CMTimeMakeWithSeconds";
+    fn cm_time_make(value: i64, scale: i32) -> mac.CMTime = "CMTimeMake";
+    fn ca_current_media_time() -> f64 = "CACurrentMediaTime";
+    fn cf_run_loop_run_in_mode(mode: u64, seconds: f64, return_after: bool) -> i64 = "CFRunLoopRunInMode";
+    fn cv_texture_cache_create(alloc: u64, cache_attrs: u64, device: u64, attrs: u64, mut cache: u64) -> i32 = "CVMetalTextureCacheCreate";
+    fn cv_texture_cache_create_texture(alloc: u64, cache: u64, buffer: u64, attrs: u64, format: u64, w: u64, h: u64, plane: u64, mut texture: u64) -> i32 = "CVMetalTextureCacheCreateTextureFromImage";
+    fn cv_texture_cache_flush(cache: u64, flags: u64) = "CVMetalTextureCacheFlush";
+    fn cv_texture_get_texture(texture: u64) -> u64 = "CVMetalTextureGetTexture";
+    fn cv_pixel_buffer_width(buffer: u64) -> u64 = "CVPixelBufferGetWidth";
+    fn cv_pixel_buffer_height(buffer: u64) -> u64 = "CVPixelBufferGetHeight";
+    fn cg_image_create_copy_color_space(image: u64, space: u64) -> u64 = "CGImageCreateCopyWithColorSpace";
+    fn cg_image_release(image: u64) = "CGImageRelease";
+    fn cg_image_width(image: u64) -> u64 = "CGImageGetWidth";
+    fn cg_image_height(image: u64) -> u64 = "CGImageGetHeight";
+
+    @c_symbol("AVMediaTypeVideo") fn key_video_type() -> std.ffi.Ptr<u64>;
+    @c_symbol("AVMediaCharacteristicContainsHDRVideo") fn key_hdr() -> std.ffi.Ptr<u64>;
+    @c_symbol("AVVideoColorPrimaries_ITU_R_709_2") fn key_primaries() -> std.ffi.Ptr<u64>;
+    @c_symbol("AVVideoTransferFunction_ITU_R_709_2") fn key_transfer() -> std.ffi.Ptr<u64>;
+    @c_symbol("AVVideoYCbCrMatrix_ITU_R_709_2") fn key_matrix() -> std.ffi.Ptr<u64>;
+    @c_symbol("kCVPixelBufferPixelFormatTypeKey") fn key_pixel_format() -> std.ffi.Ptr<u64>;
+    @c_symbol("kCVPixelBufferMetalCompatibilityKey") fn key_metal() -> std.ffi.Ptr<u64>;
+    @c_symbol("NSImageCompressionFactor") fn key_jpeg_quality() -> std.ffi.Ptr<u64>;
+    @c_symbol("kCFRunLoopDefaultMode") fn key_default_mode() -> std.ffi.Ptr<u64>;
+    @c_symbol("kCMTimeZero") fn key_time_zero() -> std.ffi.Ptr<mac.CMTime>;
+
+    @objc_class("AVURLAsset")
+    fn avurlasset_cls() -> mac.Cls;
+    @objc("URLAssetWithURL:options:")
+    fn url_asset(cls: mac.Cls, url: mac.Obj, options: Option<mac.Obj>) -> Option<mac.Obj>;
+    @objc("tracksWithMediaType:")
+    fn tracks_with_type(asset: mac.Obj, kind: mac.Obj) -> Option<mac.Obj>;
+    @objc("isPlayable")
+    fn is_playable(asset: mac.Obj) -> bool;
+    @objc("duration")
+    fn asset_duration(asset: mac.Obj) -> mac.CMTime;
+    @objc("preferredTransform")
+    fn preferred_transform(track: mac.Obj) -> mac.CgAffineTransform;
+    @objc("hasMediaCharacteristic:")
+    fn has_characteristic(track: mac.Obj, kind: mac.Obj) -> bool;
+
+    @objc_class("AVMutableVideoComposition")
+    fn composition_cls() -> mac.Cls;
+    @objc("videoCompositionWithPropertiesOfAsset:")
+    fn composition_for(cls: mac.Cls, asset: mac.Obj) -> Option<mac.Obj>;
+    @objc("setColorPrimaries:")
+    fn set_color_primaries(comp: mac.Obj, value: mac.Obj);
+    @objc("setColorTransferFunction:")
+    fn set_color_transfer(comp: mac.Obj, value: mac.Obj);
+    @objc("setColorYCbCrMatrix:")
+    fn set_color_matrix(comp: mac.Obj, value: mac.Obj);
+
+    @objc_class("AVPlayerItem")
+    fn player_item_cls() -> mac.Cls;
+    @objc("playerItemWithAsset:")
+    fn player_item_for(cls: mac.Cls, asset: mac.Obj) -> Option<mac.Obj>;
+    @objc("addOutput:")
+    fn item_add_output(item: mac.Obj, output: mac.Obj);
+    @objc("removeOutput:")
+    fn item_remove_output(item: mac.Obj, output: mac.Obj);
+    @objc("setVideoComposition:")
+    fn item_set_composition(item: mac.Obj, comp: mac.Obj);
+    @objc("status")
+    fn item_status(item: mac.Obj) -> i64;
+    @objc("error")
+    fn item_error(item: mac.Obj) -> Option<mac.Obj>;
+
+    @objc_class("AVPlayerItemVideoOutput")
+    fn video_output_cls() -> mac.Cls;
+    @objc("initWithPixelBufferAttributes:")
+    fn output_init(output: mac.Obj, attrs: mac.Obj) -> Option<mac.Obj>;
+    @objc("itemTimeForHostTime:")
+    fn output_time_for_host(output: mac.Obj, host_time: f64) -> mac.CMTime;
+    @objc("hasNewPixelBufferForItemTime:")
+    fn output_has_new(output: mac.Obj, move time: mac.CMTime) -> bool;
+    @objc("copyPixelBufferForItemTime:itemTimeForDisplay:")
+    fn output_copy_buffer(output: mac.Obj, move time: mac.CMTime, display_time: u64) -> u64;
+
+    @objc_class("AVPlayer")
+    fn player_cls() -> mac.Cls;
+    @objc("initWithPlayerItem:")
+    fn player_init(player: mac.Obj, item: mac.Obj) -> Option<mac.Obj>;
+    @objc("setActionAtItemEnd:")
+    fn player_set_end_action(player: mac.Obj, action: i64);
+    @objc("play")
+    fn player_play(player: mac.Obj);
+    @objc("pause")
+    fn player_pause(player: mac.Obj);
+    @objc("currentTime")
+    fn player_current_time(player: mac.Obj) -> mac.CMTime;
+    @objc("seekToTime:toleranceBefore:toleranceAfter:")
+    fn player_seek(player: mac.Obj, move time: mac.CMTime, move before: mac.CMTime, move after: mac.CMTime);
+    @objc("setMuted:")
+    fn player_set_muted(player: mac.Obj, muted: bool);
+    @objc("rate")
+    fn player_rate(player: mac.Obj) -> f32;
+
+    @objc_class("AVAssetImageGenerator")
+    fn generator_cls() -> mac.Cls;
+    @objc("assetImageGeneratorWithAsset:")
+    fn generator_for(cls: mac.Cls, asset: mac.Obj) -> Option<mac.Obj>;
+    @objc("setAppliesPreferredTrackTransform:")
+    fn generator_set_upright(gen: mac.Obj, on: bool);
+    @objc("setVideoComposition:")
+    fn generator_set_composition(gen: mac.Obj, comp: mac.Obj);
+    @objc("copyCGImageAtTime:actualTime:error:")
+    fn generator_copy_image(gen: mac.Obj, move time: mac.CMTime, actual: u64, mut error: u64) -> u64;
+
+    @objc_class("NSColorSpace")
+    fn color_space_cls() -> mac.Cls;
+    @objc("sRGBColorSpace")
+    fn srgb_color_space(cls: mac.Cls) -> Option<mac.Obj>;
+    @objc("CGColorSpace")
+    fn color_space_cg(space: mac.Obj) -> u64;
+
+    @objc_class("NSBitmapImageRep")
+    fn bitmap_cls() -> mac.Cls;
+    @objc("initWithCGImage:")
+    fn bitmap_init(rep: mac.Obj, image: u64) -> Option<mac.Obj>;
+    @objc("representationUsingType:properties:")
+    fn bitmap_data(rep: mac.Obj, kind: u64, properties: mac.Obj) -> Option<mac.Obj>;
+
+    @objc("bookmarkDataWithOptions:includingResourceValuesForKeys:relativeToURL:error:")
+    fn bookmark_data(url: mac.Obj, options: u64, keys: Option<mac.Obj>, relative: Option<mac.Obj>, error: u64) -> Option<mac.Obj>;
+    @objc("URLByResolvingBookmarkData:options:relativeToURL:bookmarkDataIsStale:error:")
+    fn url_resolve_bookmark(cls: mac.Cls, data: mac.Obj, options: u64, relative: Option<mac.Obj>, stale: u64, error: u64) -> Option<mac.Obj>;
+    @objc("fileSystemRepresentation")
+    fn url_file_system(url: mac.Obj) -> Option<std.ffi.CStr>;
+}
+
+priv fn global_u64(p: std.ffi.Ptr<u64>) -> u64 needs { std.Unsafe } { p.read() }
+
+priv fn load_state(addr: u64) -> MovieState needs { std.Unsafe } {
+    std.ffi.Ptr.from_raw<MovieState>(addr).read()
+}
+priv fn store_state(addr: u64, move st: MovieState) needs { std.Unsafe } {
+    std.ffi.MutPtr.from_raw<MovieState>(addr).write(st)
+}
+priv fn read_byte(addr: u64) -> u8 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u8>(addr).read() }
+
+priv fn bytes_copy(ptr: u64, len: u64) -> Vec<u8> needs { std.Unsafe } {
+    let out = Vec.filled<u8>(len, 0u8)
+    let i: u64 = 0
+    while i < len { out[i] = read_byte(ptr + i); i += 1 }
+    out
+}
+
+priv fn string_of(ptr: u64, len: u64) -> mac.Obj needs { std.Unsafe, mac.Runtime, mac.Foundation } {
+    let bytes = bytes_copy(ptr, len)
+    mac.nsstring_bytes(bytes) ?? mac.nsstring_str("") ?? mac.obj_from(0)
+}
+
+priv fn file_url(ptr: u64, len: u64) -> Option<mac.Obj> needs { std.Unsafe, mac.Runtime, mac.Foundation } {
+    let text = string_of(ptr, len)
+    let url = mac.url_file(text)
+    mac.release_obj(text)
+    url
+}
+
+priv fn error_data(error: Option<mac.Obj>) -> mac.Obj needs { mac.Runtime, mac.Foundation } {
+    let text = match error {
+        .Some(e) => mac.error_description(e),
+        .None => mac.nsstring_str("no reason given") ?? mac.obj_from(0),
+    }
+    let bytes = mac.nsstring_utf8_bytes(text)
+    mac.nsdata_from_bytes(bytes)
+}
+
+priv fn asset_open(ptr: u64, len: u64) -> Opened needs { std.Unsafe, mac.Runtime, mac.Foundation, MovieFfi } {
+    let url = file_url(ptr, len) ?? { return Opened { code: UNPLAYABLE, asset: 0, track: 0 } }
+    let asset_opt = MovieFfi.url_asset(MovieFfi.avurlasset_cls(), url, .None)
+    let asset = match asset_opt {
+        .Some(a) => a,
+        .None => mac.obj_from(0),
+    }
+    let video_type = mac.obj_from(global_u64(MovieFfi.key_video_type()))
+    let track: u64 = 0
+    if !mac.obj_is_nil(asset) {
+        if MovieFfi.tracks_with_type(asset, video_type) is .Some(list) {
+            if mac.nsarray_first(list) is .Some(first) { track = mac.obj_raw(first) }
+        }
+    }
+    if track != 0u64 && !mac.obj_is_nil(asset) && MovieFfi.is_playable(asset) {
+        return Opened { code: OPENED, asset: mac.obj_raw(asset), track }
+    }
+    let ext = mac.string_lower(mac.string_extension(url))
+    let ext_str = mac.nsstring_to_str(ext)
+    let code = if ext_str == "mp4" || ext_str == "m4v" || ext_str == "mov" { UNPLAYABLE } else { WRONG_TYPE }
+    Opened { code, asset: mac.obj_raw(asset), track }
+}
+
+priv fn asset_composition(asset: mac.Obj, track: u64) -> u64 needs { std.Unsafe, mac.Runtime, mac.Foundation, MovieFfi } {
+    let tr = mac.obj_from(track)
+    let turned = MovieFfi.preferred_transform(tr)
+    let upright = turned.a == 1.0 && turned.b == 0.0 && turned.c == 0.0 && turned.d == 1.0
+    let hdr_kind = mac.obj_from(global_u64(MovieFfi.key_hdr()))
+    let hdr = MovieFfi.has_characteristic(tr, hdr_kind)
+    if upright && !hdr { return 0 }
+    let comp = MovieFfi.composition_for(MovieFfi.composition_cls(), asset) ?? { return 0 }
+    MovieFfi.set_color_primaries(comp, mac.obj_from(global_u64(MovieFfi.key_primaries())))
+    MovieFfi.set_color_transfer(comp, mac.obj_from(global_u64(MovieFfi.key_transfer())))
+    MovieFfi.set_color_matrix(comp, mac.obj_from(global_u64(MovieFfi.key_matrix())))
+    mac.obj_raw(comp)
+}
+
+@export("dz_movie_open")
+pub fn dz_movie_open(path: u64, path_len: u64, device: u64, movie: u64, seconds: u64) -> i32 {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, MovieFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let opened = asset_open(path, path_len)
+        if opened.code != OPENED { return opened.code }
+        let asset = mac.obj_from(opened.asset)
+        let state_addr = MovieFfi.calloc(1, std.mem.size_of<MovieState>())
+        let st = MovieState {}
+        let cache: u64 = 0
+        let dev = mac.obj_from(device)
+        if MovieFfi.cv_texture_cache_create(0, 0, mac.obj_raw(dev), 0, mut cache) != 0 {
+            MovieFfi.free(state_addr)
+            return UNPLAYABLE
+        }
+        st.cache = cache
+
+        let attrs = mac.nsdict_new()
+        defer mac.release_obj(attrs)
+        let format = mac.Foundation.number_uint(mac.Foundation.nsnumber_cls(), 1111970369u32)
+        let yes = mac.Foundation.number_bool(mac.Foundation.nsnumber_cls(), true)
+        mac.nsdict_set(attrs, format, mac.obj_from(global_u64(MovieFfi.key_pixel_format())))
+        mac.nsdict_set(attrs, yes, mac.obj_from(global_u64(MovieFfi.key_metal())))
+
+        let output_alloc = mac.Foundation.alloc(MovieFfi.video_output_cls())
+        let output = MovieFfi.output_init(output_alloc, attrs) ?? {
+            MovieFfi.free(state_addr)
+            return UNPLAYABLE
+        }
+        st.output = mac.obj_raw(output)
+
+        let item = MovieFfi.player_item_for(MovieFfi.player_item_cls(), asset) ?? {
+            mac.release_obj(output)
+            MovieFfi.free(state_addr)
+            return UNPLAYABLE
+        }
+        st.item = mac.obj_raw(mac.retain_obj(item))
+        MovieFfi.item_add_output(item, output)
+        let comp = asset_composition(asset, opened.track)
+        if comp != 0u64 { MovieFfi.item_set_composition(item, mac.obj_from(comp)) }
+
+        let player_alloc = mac.Foundation.alloc(MovieFfi.player_cls())
+        let player = MovieFfi.player_init(player_alloc, item) ?? {
+            MovieFfi.item_remove_output(item, output)
+            mac.release_obj(mac.obj_from(st.item))
+            mac.release_obj(output)
+            MovieFfi.free(state_addr)
+            return UNPLAYABLE
+        }
+        st.player = mac.obj_raw(player)
+        MovieFfi.player_set_end_action(player, 1)
+        store_state(state_addr, st)
+
+        let secs = MovieFfi.cm_time_get_seconds(MovieFfi.asset_duration(asset))
+        std.ffi.MutPtr.from_raw<f64>(seconds).write(secs)
+        std.ffi.MutPtr.from_raw<u64>(movie).write(state_addr)
+        OPENED
+    }
+}
+
+@export("dz_movie_close")
+pub fn dz_movie_close(movie: u64) {
+    provide { std.Unsafe, mac.Runtime, MovieFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let st = load_state(movie)
+        if st.player != 0u64 { MovieFfi.player_pause(mac.obj_from(st.player)) }
+        if st.output != 0u64 && st.item != 0u64 { MovieFfi.item_remove_output(mac.obj_from(st.item), mac.obj_from(st.output)) }
+        for i in 0..FRAMES_HELD {
+            if st.held[i] != 0u64 { MovieFfi.cf_release(st.held[i]) }
+        }
+        if st.cache != 0u64 { MovieFfi.cf_release(st.cache) }
+        if st.output != 0u64 { mac.release_obj(mac.obj_from(st.output)) }
+        if st.item != 0u64 { mac.release_obj(mac.obj_from(st.item)) }
+        if st.player != 0u64 { mac.release_obj(mac.obj_from(st.player)) }
+        MovieFfi.free(movie)
+    }
+}
+
+@export("dz_movie_play")
+pub fn dz_movie_play(movie: u64) {
+    provide { std.Unsafe, MovieFfi } {
+        let st = load_state(movie)
+        MovieFfi.player_play(mac.obj_from(st.player))
+    }
+}
+
+@export("dz_movie_pause")
+pub fn dz_movie_pause(movie: u64) {
+    provide { std.Unsafe, MovieFfi } {
+        let st = load_state(movie)
+        MovieFfi.player_pause(mac.obj_from(st.player))
+    }
+}
+
+@export("dz_movie_time")
+pub fn dz_movie_time(movie: u64) -> f64 {
+    provide { std.Unsafe, MovieFfi } {
+        let st = load_state(movie)
+        MovieFfi.cm_time_get_seconds(MovieFfi.player_current_time(mac.obj_from(st.player)))
+    }
+}
+
+@export("dz_movie_seek")
+pub fn dz_movie_seek(movie: u64, seconds: f64) {
+    provide { std.Unsafe, MovieFfi } {
+        let st = load_state(movie)
+        let zero = MovieFfi.key_time_zero().read()
+        MovieFfi.player_seek(
+            mac.obj_from(st.player),
+            MovieFfi.cm_time_make_with_seconds(seconds, TIME_SCALE),
+            zero, zero,
+        )
+    }
+}
+
+@export("dz_movie_mute")
+pub fn dz_movie_mute(movie: u64, muted: u32) {
+    provide { std.Unsafe, MovieFfi } {
+        let st = load_state(movie)
+        MovieFfi.player_set_muted(mac.obj_from(st.player), muted != 0u32)
+    }
+}
+
+@export("dz_movie_rate")
+pub fn dz_movie_rate(movie: u64) -> f32 {
+    provide { std.Unsafe, MovieFfi } {
+        let st = load_state(movie)
+        MovieFfi.player_rate(mac.obj_from(st.player))
+    }
+}
+
+@export("dz_movie_failure")
+pub fn dz_movie_failure(movie: u64, len: u64) -> u64 {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, MovieFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let st = load_state(movie)
+        let item = mac.obj_from(st.item)
+        if MovieFfi.item_status(item) != 2 { return 0 }
+        let data = error_data(MovieFfi.item_error(item))
+        std.ffi.MutPtr.from_raw<u64>(len).write(mac.nsdata_len(data))
+        mac.obj_raw(data)
+    }
+}
+
+@export("dz_movie_pump")
+pub fn dz_movie_pump(seconds: f64) {
+    provide { std.Unsafe, MovieFfi } {
+        let _ = MovieFfi.cf_run_loop_run_in_mode(global_u64(MovieFfi.key_default_mode()), seconds, false)
+    }
+}
+
+@export("dz_movie_frame")
+pub fn dz_movie_frame(movie: u64, size_ptr: u64) -> u64 {
+    provide { std.Unsafe, mac.Runtime, MovieFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let st = load_state(movie)
+        let output = mac.obj_from(st.output)
+        let time = MovieFfi.output_time_for_host(output, MovieFfi.ca_current_media_time())
+        if !MovieFfi.output_has_new(output, time) { return 0 }
+        let buffer = MovieFfi.output_copy_buffer(output, time, 0)
+        if buffer == 0u64 { return 0 }
+        let w = MovieFfi.cv_pixel_buffer_width(buffer)
+        let h = MovieFfi.cv_pixel_buffer_height(buffer)
+        let texture: u64 = 0
+        let status = MovieFfi.cv_texture_cache_create_texture(0, st.cache, buffer, 0, 80, w, h, 0, mut texture)
+        MovieFfi.cf_release(buffer)
+        let size = std.ffi.MutPtr.from_raw<FrameSize>(size_ptr)
+        if status != 0 {
+            size.write(FrameSize { w: 0, h: 0, unconvertible: 1 })
+            return 0
+        }
+        size.write(FrameSize { w, h, unconvertible: 0 })
+        if st.held[st.held_at] != 0u64 { MovieFfi.cf_release(st.held[st.held_at]) }
+        st.held[st.held_at] = texture
+        st.held_at = (st.held_at + 1u64) % FRAMES_HELD
+        store_state(movie, st)
+        MovieFfi.cv_texture_cache_flush(st.cache, 0)
+        MovieFfi.cv_texture_get_texture(texture)
+    }
+}
+
+@export("dz_movie_still")
+pub fn dz_movie_still(path: u64, path_len: u64, still_ptr: u64) -> i32 {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, MovieFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let opened = asset_open(path, path_len)
+        if opened.code != OPENED { return opened.code }
+        let asset = mac.obj_from(opened.asset)
+        let generator = MovieFfi.generator_for(MovieFfi.generator_cls(), asset) ?? { return UNPLAYABLE }
+        MovieFfi.generator_set_upright(generator, true)
+        let comp = asset_composition(asset, opened.track)
+        if comp != 0u64 { MovieFfi.generator_set_composition(generator, mac.obj_from(comp)) }
+
+        let error_raw = 0u64
+        let image = MovieFfi.generator_copy_image(generator, MovieFfi.cm_time_make_with_seconds(0.0, TIME_SCALE), 0u64, mut error_raw)
+        let error = mac.obj_from(error_raw)
+        if image == 0u64 {
+            let data = error_data(if mac.obj_is_nil(error) { .None } else { .Some(error) })
+            let out = std.ffi.MutPtr.from_raw<StillData>(still_ptr)
+            let cur = out.read()
+            cur.error_len = mac.nsdata_len(data)
+            cur.error = mac.obj_raw(data)
+            out.write(cur)
+            return UNPLAYABLE
+        }
+        let img = image
+        if MovieFfi.srgb_color_space(MovieFfi.color_space_cls()) is .Some(space) {
+            let plain = MovieFfi.cg_image_create_copy_color_space(img, MovieFfi.color_space_cg(space))
+            if plain != 0u64 {
+                MovieFfi.cg_image_release(img)
+                img = plain
+            }
+        }
+        let rep_alloc = mac.Foundation.alloc(MovieFfi.bitmap_cls())
+        let rep = MovieFfi.bitmap_init(rep_alloc, img) ?? {
+            MovieFfi.cg_image_release(img)
+            return UNPLAYABLE
+        }
+        let props = mac.nsdict_new()
+        let quality = mac.Foundation.number_double(mac.Foundation.nsnumber_cls(), 0.9)
+        mac.nsdict_set(props, quality, mac.obj_from(global_u64(MovieFfi.key_jpeg_quality())))
+        let data = MovieFfi.bitmap_data(rep, 3, props)
+        let w = MovieFfi.cg_image_width(img)
+        let h = MovieFfi.cg_image_height(img)
+        MovieFfi.cg_image_release(img)
+        mac.release_obj(rep)
+        mac.release_obj(props)
+        let jpeg = data ?? { return UNPLAYABLE }
+        let out = std.ffi.MutPtr.from_raw<StillData>(still_ptr)
+        let cur = out.read()
+        cur.w = w
+        cur.h = h
+        cur.jpeg_len = mac.nsdata_len(jpeg)
+        cur.jpeg = mac.obj_raw(mac.retain_obj(jpeg))
+        out.write(cur)
+        OPENED
+    }
+}
+
+@export("dz_movie_data_take")
+pub fn dz_movie_data_take(handle: u64, out: u64) {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, MovieFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let data = mac.obj_from(handle)
+        let len = mac.Foundation.data_length(data)
+        let bytes = mac.Foundation.data_bytes_ptr(data)
+        let _ = MovieFfi.memcpy(out, bytes, len)
+        mac.release_obj(data)
+    }
+}
+
+@export("dz_movie_bookmark_make")
+pub fn dz_movie_bookmark_make(path: u64, path_len: u64, data_len: u64) -> u64 {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, MovieFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let url = file_url(path, path_len) ?? { return 0 }
+        let data = MovieFfi.bookmark_data(url, 0, .None, .None, 0) ?? { return 0 }
+        std.ffi.MutPtr.from_raw<u64>(data_len).write(mac.nsdata_len(data))
+        mac.obj_raw(mac.retain_obj(data))
+    }
+}
+
+@export("dz_movie_bookmark_path")
+pub fn dz_movie_bookmark_path(bookmark: u64, bookmark_len: u64, data_len: u64) -> u64 {
+    provide { std.Unsafe, mac.Runtime, mac.Foundation, MovieFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let bytes = bytes_copy(bookmark, bookmark_len)
+        let data = mac.nsdata_from_bytes(bytes)
+        defer mac.release_obj(data)
+        let url = MovieFfi.url_resolve_bookmark(mac.Foundation.nsurl_cls(), data, 768, .None, 0, 0) ?? { return 0 }
+        let c = MovieFfi.url_file_system(url) ?? { return 0 }
+        let len = c.len()
+        let ptr = c.as_ptr()
+        let out = Vec.filled<u8>(len, 0u8)
+        let i: u64 = 0
+        while i < len { out[i] = read_byte(ptr + i); i += 1 }
+        let text = mac.nsdata_from_bytes(out)
+        std.ffi.MutPtr.from_raw<u64>(data_len).write(len)
+        mac.obj_raw(text)
+    }
+}

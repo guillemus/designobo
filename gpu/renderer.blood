@@ -1,0 +1,774 @@
+namespace gfx
+
+// A renderer on Metal, offscreen: its passes draw into textures of its own. Frames write instances
+// and upload data into shared memory the GPU reads in place, and textures get their pixels from a
+// draw instead of a blit: Apple's driver holds some 100 MB for seconds after any blit or copy.
+
+/// Frames the GPU may still be drawing while the next is recorded.
+pub const MAX_IN_FLIGHT: u64 = 2
+
+pub const LAYER_DEPTH: u64 = 16
+pub const LAYER_MAX: u64 = 8192
+
+@derive(Copy, Eq, Show)
+pub enum TextureFormat {
+    R8
+    Rgba8
+    /// What passes draw into: premultiplied RGBA.
+    Target
+}
+
+@derive(Copy)
+pub struct GpuTexture {
+    /// The id<MTLTexture>, 0 when the handle is free.
+    pub texture: u64 = 0
+    pub w: u32 = 0
+    pub h: u32 = 0
+    pub format: TextureFormat = .Rgba8
+    /// The CPU writes its pixels in place.
+    pub shared: bool = false
+    /// The last command buffer it was bound in.
+    pub bound_serial: u64 = 0
+}
+
+/// Pixels waiting in `Renderer.staging` for the next pass.
+@derive(Copy)
+pub struct Upload {
+    pub texture: u64 = 0
+    pub format: TextureFormat = .Rgba8
+    pub rect: [u32; 4] = [0; 4]
+    pub at: u64 = 0
+    pub level: u32 = 0
+}
+
+// Shared memory a command buffer writes into as it is recorded: instances or upload data. It
+// goes back to the pool when another command buffer starts, and is reused once its own is done.
+@derive(Copy)
+pub struct Lease {
+    pub buffer: u64 = 0
+    pub size: u64 = 0
+    pub used: u64 = 0
+    pub serial: u64 = 0
+}
+
+// An app's buffer kept across frames. A rewrite while frames in flight still draw from it goes to
+// another copy.
+@derive(Copy)
+pub struct KeptBuffer {
+    pub copies: [u64; 3] = [0; 3]
+    pub current: u64 = 0
+    pub size: u64 = 0
+}
+
+@derive(Copy)
+pub struct Doomed {
+    pub object: u64
+    pub serial: u64
+}
+
+@derive(Copy)
+pub struct InFlight {
+    pub commands: u64
+    pub serial: u64
+}
+
+// What native_impl.blood's pipelines_build makes, in its order.
+@derive(Copy)
+pub struct Pipelines {
+    pub draw: u64 = 0
+    /// The same shader without blending: what it draws replaces what it covers.
+    pub replace: u64 = 0
+    pub upload_r8: u64 = 0
+    pub upload_rgba8: u64 = 0
+    pub present: u64 = 0
+    /// Draws a texture 1:1 over what is there (`pass_copy`).
+    pub copy: u64 = 0
+    pub download: u64 = 0
+}
+
+/// Made by `offscreen_init`. It owns its GPU objects until `offscreen_destroy`.
+pub struct Renderer {
+    pub device: u64 = 0
+    pub queue: u64 = 0
+    /// Set to each command buffer's serial once the GPU is through with it.
+    pub event: u64 = 0
+    pub unified_memory: bool = false
+    pub pipelines: Pipelines = Pipelines {}
+    pub sampler: u64 = 0
+    pub empty: u64 = 0
+    pub empty_storage: u64 = 0
+
+    pub textures: Vec<GpuTexture> = []
+    pub texture_gens: Vec<u32> = []
+    pub free_handles: Vec<u32> = []
+    pub buffers: Vec<KeptBuffer> = []
+    pub free_buffers: Vec<u32> = []
+    pub doomed: Vec<Doomed> = []
+    /// The last command buffer each storage or kept buffer was bound in.
+    pub bound: Map<u64, u64> = Map.new<u64, u64>()
+
+    pub staging: std.bytes.Bytes = std.bytes.Bytes.new()
+    pub uploads: Vec<Upload> = []
+    pub leases: Vec<Lease> = []
+    pub instance_lease: Lease = Lease {}
+    pub upload_lease: Lease = Lease {}
+
+    pub commands: u64 = 0
+    pub pass: u64 = 0
+    pub pass_info: PassInfo = PassInfo {}
+    pub pass_stack: Vec<PassInfo> = []
+    /// pass_info's pass was closed under a layer and not reopened, as another pass follows.
+    pub parked: bool = false
+    pub layers: [u32; 16] = [0; 16]
+
+    /// The command buffer being recorded; those before it went to the GPU, and every one up to
+    /// `completed` is done.
+    pub serial: u64 = 1
+    pub completed: u64 = 0
+    pub in_flight: Vec<InFlight> = []
+    /// The next frame waits for this one.
+    pub fence: u64 = 0
+
+    pub readbacks: Vec<Readback> = []
+    pub next_read: u64 = 1
+    /// Of the reads that came, for the next ones, until `renderer_rest` or `renderer_trim`.
+    pub read_spares: Vec<u64> = []
+    /// Kept from one `texture_read` to the next.
+    pub read_buffer: u64 = 0
+
+    pub batch: Batch = Batch {}
+    pub recording: u64 = 0
+    pub sched: Scheduler = Scheduler.new()
+    pub frame: u64 = 0
+    /// The device stopped working: make another renderer.
+    pub lost: bool = false
+}
+
+/// A renderer with a GPU device of its own. None without one.
+pub fn offscreen_init() -> Option<Renderer> needs { Metal } {
+    let device = Metal.device_new()
+    if device == 0 { return .None }
+
+    let made: [u64; 7] = [0; 7]
+    if Metal.pipelines(device, FORMAT_RGBA8, mut made) == 0 {
+        Metal.release(device)
+        return .None
+    }
+    let r = Renderer {
+        device
+        queue: Metal.queue_new(device)
+        event: Metal.event_new(device)
+        unified_memory: Metal.device_unified(device) != 0
+        pipelines: Pipelines {
+            draw: made[0], replace: made[1], upload_r8: made[2], upload_rgba8: made[3], present: made[4]
+            copy: made[5], download: made[6]
+        }
+        sampler: Metal.sampler_new(device)
+        empty_storage: Metal.buffer_new(device, 16)
+        // Handle 0 is none.
+        textures: [GpuTexture {}]
+        texture_gens: [0]
+        buffers: [KeptBuffer {}]
+    }
+    let shared = r.unified_memory
+    r.empty = Metal.texture_new(device, FORMAT_RGBA8, 1, 1, 1, if shared { 1 } else { 0 })
+    let empty = r.empty
+    if shared {
+        Metal.texture_replace(empty, [0u32, 0, 1, 1], 0, [0u8, 0, 0, 0])
+    } else {
+        stage_texture(mut r, Upload { texture: empty, rect: [0, 0, 1, 1] }, [0u8, 0, 0, 0])
+    }
+    sched_set_rate(mut r.sched, 0.0)
+    .Some(move r)
+}
+
+/// Waits for the GPU and gives back everything the renderer made.
+pub fn offscreen_destroy(move r: Renderer) needs { Metal } {
+    pass_end(mut r)
+    if r.commands != 0 { commit(mut r) }
+    wait_idle(mut r)
+
+    for doomed in r.doomed { Metal.release(doomed.object) }
+    for texture in r.textures { Metal.release(texture.texture) }
+    for kept in r.buffers {
+        for copy in kept.copies { Metal.release(copy) }
+    }
+    for lease in r.leases { Metal.release(lease.buffer) }
+    for readback in r.readbacks { Metal.release(readback.buffer) }
+    read_spares_free(mut r)
+    let p = r.pipelines
+    for object in [
+        r.instance_lease.buffer, r.upload_lease.buffer, r.read_buffer, r.empty, r.empty_storage, r.sampler,
+        p.draw, p.replace, p.upload_r8, p.upload_rgba8, p.present, p.copy, p.download, r.event, r.queue, r.device,
+    ] { Metal.release(object) }
+}
+
+// Frames
+
+/// Starts a frame of the app's: the scheduler's budget, from `start` (of `real_ms`) or now.
+pub fn renderer_frame_begin(mut r: Renderer, busy: bool, start: Option<f64>) needs { Metal } {
+    sched_begin(mut r.sched, busy, start)
+    readbacks_send(mut r)
+    poll_completed(mut r)
+}
+
+/// Ends it. Returns whether another should follow: work found no room, or reads are on their way.
+pub fn renderer_frame_end(mut r: Renderer) -> bool {
+    sched_end(mut r.sched) || r.readbacks.len() > 0
+}
+
+/// Starts the drawing of a frame. End it with `texture_read`, `offscreen_submit` or
+/// `offscreen_present`.
+pub fn offscreen_frame(mut r: Renderer) { r.frame += 1 }
+
+/// Sends the frame to the GPU without reading anything back. The next frame waits for it.
+pub fn offscreen_submit(mut r: Renderer) needs { Metal } {
+    if !ensure_commands(mut r) { return }
+
+    flush_uploads(mut r)
+    r.fence = r.serial
+    commit(mut r)
+    release_doomed(mut r)
+}
+
+/// The frame's timing, in milliseconds of `real_ms`. For your own work in the frame, use the
+/// renderer's scheduler: `sched_kind` once, then `sched_room` before and `sched_unit_begin` and
+/// `sched_unit_end` around each unit.
+@derive(Copy)
+pub struct FrameTiming {
+    /// The frame budget: 1000 / hz.
+    pub period_ms: f64
+    pub start_ms: f64
+    /// Spent waiting on the GPU this frame.
+    pub waited_ms: f64
+    /// Left of the budget for more work now.
+    pub left_ms: f64
+}
+
+pub fn frame_timing(r: Renderer) -> FrameTiming {
+    FrameTiming { period_ms: r.sched.period, start_ms: r.sched.start, waited_ms: r.sched.waited, left_ms: sched_left(r.sched) }
+}
+
+/// Bytes of the buffers batches' instances and uploads go through (`renderer_trim` gives them back).
+@derive(Copy, Eq, Show)
+pub struct StreamBytes {
+    pub instances: u64 = 0
+    pub uploads: u64 = 0
+}
+
+pub fn stream_buffer_bytes(r: Renderer) -> StreamBytes {
+    let uploads = r.upload_lease.size
+    for lease in r.leases { uploads += lease.size }
+    StreamBytes { instances: r.instance_lease.size, uploads }
+}
+
+/// Gives back the buffers uploads and batches go through, which a heavy frame grew; they grow again
+/// as needed. Between frames.
+pub fn renderer_trim(mut r: Renderer) needs { Metal } {
+    if r.uploads.len() > 0 || r.pass != 0 { return }
+
+    poll_completed(mut r)
+    for lease in [r.instance_lease, r.upload_lease] {
+        if lease.buffer != 0 && lease.serial != r.serial { r.leases.push(lease) }
+    }
+    if r.instance_lease.serial != r.serial { r.instance_lease = Lease {} }
+    if r.upload_lease.serial != r.serial { r.upload_lease = Lease {} }
+
+    let busy: Vec<Lease> = []
+    for lease in r.leases {
+        if lease.serial > r.completed { busy.push(lease) } else { Metal.release(lease.buffer) }
+    }
+    r.leases = move busy
+    r.staging = std.bytes.Bytes.new()
+    read_spares_free(mut r)
+    Metal.release(r.read_buffer)
+    r.read_buffer = 0
+}
+
+priv fn read_spares_free(mut r: Renderer) needs { Metal } { for buffer in std.mem.take(mut r.read_spares) { Metal.release(buffer) } }
+
+/// Releases what was destroyed since the last frame, for when no other follows: until one does, nothing else would.
+/// Between frames. Leaves it for later while the GPU works or something is recorded.
+pub fn renderer_rest(mut r: Renderer) needs { Metal } {
+    if r.commands != 0 || r.pass != 0 || r.recording > 0 || r.uploads.len() > 0 { return }
+
+    poll_completed(mut r)
+    if r.in_flight.len() > 0 { return }
+    read_spares_free(mut r)
+    for doomed in std.mem.take(mut r.doomed) {
+        let _ = r.bound.remove(doomed.object)
+        Metal.release(doomed.object)
+    }
+}
+
+// Command buffers
+
+/// Notes the command buffers the GPU finished.
+priv fn poll_completed(mut r: Renderer) needs { Metal } {
+    while r.in_flight.len() > 0 {
+        let oldest = r.in_flight[0]
+        let took = Metal.took(oldest.commands)
+        if took < 0.0 { break }
+
+        r.sched.gpu_ms += took
+        r.completed = oldest.serial
+        Metal.release(oldest.commands)
+        let _ = r.in_flight.try_remove(0)
+    }
+}
+
+priv fn wait_oldest(mut r: Renderer) needs { Metal } {
+    if r.in_flight.len() == 0 { return }
+
+    let start = real_ms()
+    Metal.wait(r.in_flight[0].commands)
+    r.sched.waited += real_ms() - start
+    poll_completed(mut r)
+}
+
+priv fn wait_idle(mut r: Renderer) needs { Metal } {
+    while r.in_flight.len() > 0 { wait_oldest(mut r) }
+}
+
+/// Waits until the GPU is through with a command buffer sent before.
+priv fn wait_serial(mut r: Renderer, serial: u64) needs { Metal } {
+    while r.completed < serial && r.in_flight.len() > 0 { wait_oldest(mut r) }
+}
+
+/// Opens the frame's command buffer unless it's open. False when the device is lost.
+priv fn ensure_commands(mut r: Renderer) -> bool needs { Metal } {
+    if r.lost { return false }
+    if r.commands != 0 { return true }
+
+    let fence = r.fence
+    wait_serial(mut r, fence)
+    poll_completed(mut r)
+    while r.in_flight.len() >= MAX_IN_FLIGHT { wait_oldest(mut r) }
+
+    r.commands = Metal.commands_new(r.queue)
+    r.lost = r.commands == 0
+    !r.lost
+}
+
+/// Sends the frame's command buffer to the GPU.
+priv fn commit(mut r: Renderer) needs { Metal } {
+    let commands = r.commands
+    if commands == 0 { return }
+
+    r.commands = 0
+    if r.lost {
+        Metal.release(commands)
+        return
+    }
+    Metal.commit(commands, r.event, r.serial)
+    r.in_flight.push(InFlight { commands, serial: r.serial })
+    r.serial += 1
+}
+
+/// Releases object once the command buffers so far are done.
+priv fn doom(mut r: Renderer, object: u64) {
+    if object != 0 { r.doomed.push(Doomed { object, serial: r.serial }) }
+}
+
+priv fn release_doomed(mut r: Renderer) needs { Metal } {
+    poll_completed(mut r)
+    let kept: Vec<Doomed> = []
+    for doomed in std.mem.take(mut r.doomed) {
+        if doomed.serial > r.completed {
+            kept.push(doomed)
+            continue
+        }
+        let _ = r.bound.remove(doomed.object)
+        Metal.release(doomed.object)
+    }
+    r.doomed = move kept
+}
+
+priv fn in_use(r: Renderer, buffer: u64) -> bool { (r.bound.lookup(buffer) ?? 0) > r.completed }
+
+// Textures
+
+priv fn new_handle(mut r: Renderer, texture: GpuTexture) -> u32 {
+    if r.free_handles.len() > 0 {
+        let handle = r.free_handles.pop() ?? 0
+        r.textures[handle.to_u64()] = texture
+        r.texture_gens[handle.to_u64()] += 1
+        return handle
+    }
+    r.textures.push(texture)
+    r.texture_gens.push(1)
+    (r.textures.len() - 1).to_u32()
+}
+
+/// The texture behind a handle, or None when it's free.
+priv fn texture_at(r: Renderer, texture: u32) -> Option<GpuTexture> {
+    let at = texture.to_u64()
+    if at >= r.textures.len() || r.textures[at].texture == 0 { return .None }
+    .Some(r.textures[at])
+}
+
+priv fn format_code(format: TextureFormat) -> u32 {
+    match format { .R8 => FORMAT_R8, .Rgba8 | .Target => FORMAT_RGBA8 }
+}
+
+priv fn pixel_size(format: TextureFormat) -> u64 {
+    match format { .R8 => 1, .Rgba8 | .Target => 4 }
+}
+
+/// Shared where the GPU has the CPU's memory, so uploads go straight in, but for targets.
+priv fn new_texture(r: Renderer, w: u64, h: u64, levels: u64, format: TextureFormat) -> GpuTexture needs { Metal } {
+    if w == 0 || h == 0 || w > 16384 || h > 16384 { return GpuTexture {} }
+
+    let shared = r.unified_memory && format != .Target
+    let texture = Metal.texture_new(r.device, format_code(format), w.to_u32(), h.to_u32(), levels.to_u32(), if shared { 1 } else { 0 })
+    GpuTexture { texture, w: w.to_u32(), h: h.to_u32(), format, shared }
+}
+
+/// A texture for `texture_upload`, of `Rgba8` or `R8`. 0 when it can't be made.
+pub fn texture_create(mut r: Renderer, w: u64, h: u64, format: TextureFormat) -> u32 needs { Metal } {
+    let texture = new_texture(r, w, h, 1, format)
+    if texture.texture == 0 { 0 } else { new_handle(mut r, texture) }
+}
+
+/// A texture passes draw into and the batch then samples (`push_texture`), kept across frames. 0
+/// when it can't be made.
+pub fn target_create(mut r: Renderer, w: u64, h: u64) -> u32 needs { Metal } { texture_create(mut r, w, h, .Target) }
+
+/// A texture of an RGBA image with its mip levels, `pixels` holding one after the other from the
+/// biggest, each half the size of the one before. 0 when it can't be made.
+pub fn texture_create_image(mut r: Renderer, w: u64, h: u64, levels: u64, pixels: [u8]) -> u32 needs { Metal } {
+    let made = new_texture(r, w, h, levels, .Rgba8)
+    if made.texture == 0 { return 0 }
+
+    let start: u64 = 0
+    for level in 0..levels {
+        let level_w = std.num.max(w >> level, 1)
+        let level_h = std.num.max(h >> level, 1)
+        let end = start + level_w * level_h * 4
+        let upload = Upload { texture: made.texture, rect: [0, 0, level_w.to_u32(), level_h.to_u32()], level: level.to_u32() }
+        if made.shared {
+            Metal.texture_replace(upload.texture, upload.rect, upload.level, pixels[start..end])
+        } else {
+            stage_texture(mut r, upload, pixels[start..end])
+        }
+        start = end
+    }
+    new_handle(mut r, made)
+}
+
+/// Writes pixels at x, y, row after row, 1 byte (R8) or 4 (RGBA8) each. The passes after it see them.
+pub fn texture_upload(mut r: Renderer, texture: u32, x: u64, y: u64, w: u64, h: u64, pixels: [u8]) needs { Metal } {
+    let .Some(tex) = texture_at(r, texture) else { return }
+    let size = w * h * pixel_size(tex.format)
+    if size == 0 || pixels.len() < size || x + w > tex.w.to_u64() || y + h > tex.h.to_u64() { return }
+
+    let upload = Upload { texture: tex.texture, format: tex.format, rect: [x.to_u32(), y.to_u32(), w.to_u32(), h.to_u32()] }
+    if tex.shared {
+        if tex.bound_serial > r.completed { poll_completed(mut r) }
+        if tex.bound_serial <= r.completed {
+            Metal.texture_replace(upload.texture, upload.rect, 0, pixels[0..size])
+            return
+        }
+        // A frame the GPU hasn't finished reads the texture. Waiting for it would hold the app for
+        // as long as the GPU is behind, on each upload, so the pixels go with the next frame, after
+        // any staged before them.
+        r.textures[texture.to_u64()].bound_serial = r.serial
+    }
+    stage_texture(mut r, upload, pixels[0..size])
+}
+
+pub fn texture_destroy(mut r: Renderer, texture: u32) {
+    let .Some(tex) = texture_at(r, texture) else { return }
+
+    doom(mut r, tex.texture)
+    r.textures[texture.to_u64()] = GpuTexture {}
+    r.texture_gens[texture.to_u64()] += 1
+    r.free_handles.push(texture)
+}
+
+pub fn texture_size(r: Renderer, texture: u32) -> [u64; 2] {
+    let tex = texture_at(r, texture) ?? GpuTexture {}
+    [tex.w.to_u64(), tex.h.to_u64()]
+}
+
+/// Changes when the texture is replaced or its cells reused (atlas pages): what was recorded from
+/// it is stale.
+pub fn texture_gen(r: Renderer, texture: u32) -> u32 {
+    if texture.to_u64() < r.texture_gens.len() { r.texture_gens[texture.to_u64()] } else { 0 }
+}
+
+/// Says the texture's cells were reused, for an atlas of your own: `texture_gen` changes.
+pub fn texture_bump(mut r: Renderer, texture: u32) {
+    if texture.to_u64() < r.texture_gens.len() { r.texture_gens[texture.to_u64()] += 1 }
+}
+
+/// The texture's id<MTLTexture>, or 0. It lives as long as the handle and holds what the GPU has
+/// drawn by now, which may be part of a frame: to show frames in a window use a `Surface`.
+pub fn texture_native(r: Renderer, texture: u32) -> u64 { (texture_at(r, texture) ?? GpuTexture {}).texture }
+
+/// Puts an id<MTLTexture> of the app's, such as a video's frame, behind a handle, which counts as
+/// w x h. The renderer keeps a reference while it draws from it.
+pub fn texture_adopt(mut r: Renderer, texture: u32, native: u64, w: u64, h: u64) needs { Metal } {
+    let .Some(tex) = texture_at(r, texture) else { return }
+    if native == 0 { return }
+
+    doom(mut r, tex.texture)
+    r.textures[texture.to_u64()] = GpuTexture { texture: Metal.retain(native), w: w.to_u32(), h: h.to_u32() }
+}
+
+/// The texture of opacity layer `depth` (0 is the outermost), at least w x h: `batch_layer` opens
+/// it, and an instance of kind `Layer` composites it. 0 when it can't be made.
+pub fn layer_texture(mut r: Renderer, depth: u64, w: u64, h: u64) -> u32 needs { Metal } {
+    if depth >= LAYER_DEPTH || w > LAYER_MAX || h > LAYER_MAX { return 0 }
+
+    let handle = r.layers[depth]
+    let have = texture_size(r, handle)
+    if handle != 0 && have[0] >= w && have[1] >= h { return handle }
+
+    let made = new_texture(r, layer_grow(w, have[0]), layer_grow(h, have[1]), 1, .Target)
+    if made.texture == 0 { return 0 }
+    if handle == 0 {
+        r.layers[depth] = new_handle(mut r, made)
+        return r.layers[depth]
+    }
+
+    let old = r.textures[handle.to_u64()].texture
+    doom(mut r, old)
+    r.textures[handle.to_u64()] = made
+    r.texture_gens[handle.to_u64()] += 1
+    handle
+}
+
+priv fn layer_grow(size: u64, have: u64) -> u64 {
+    std.num.min(std.num.max((size + 255) / 256 * 256, have), LAYER_MAX)
+}
+
+// Uploads
+
+priv fn stage_texture(mut r: Renderer, upload: Upload, pixels: [u8]) {
+    if r.lost || upload.texture == 0 { return }
+
+    while r.staging.len() % 4 != 0 { r.staging.push_byte(0) }
+    let staged = upload
+    staged.at = r.staging.len()
+    r.uploads.push(staged)
+    r.staging.push_bytes(pixels)
+    r.sched.staged = r.staging.len()
+}
+
+/// Room for size bytes in the lease's buffer after what this command buffer wrote before, taking a
+/// bigger buffer from the pool when they don't fit. They go at `used - size`; buffer 0 is none.
+priv fn lease_room(mut r: Renderer, old: Lease, size: u64) -> Lease needs { Metal } {
+    let lease = old
+    if lease.buffer != 0 && lease.serial != r.serial {
+        r.leases.push(lease)
+        lease = Lease {}
+    }
+
+    let at = (lease.used + 15) / 16 * 16
+    if lease.buffer == 0 || at + size > lease.size {
+        let need = std.num.max(std.num.max(size, lease.size * 3 / 2), 64 << 10)
+        if lease.buffer != 0 { r.leases.push(lease) }
+        lease = lease_take(mut r, need)
+        at = 0
+        if lease.buffer == 0 { return lease }
+    }
+    lease.serial = r.serial
+    lease.used = at + size
+    lease
+}
+
+/// The smallest free buffer of the pool that holds size bytes, or a new one. Free ones too small
+/// go: the frame outgrew them.
+priv fn lease_take(mut r: Renderer, size: u64) -> Lease needs { Metal } {
+    poll_completed(mut r)
+    let best = Lease {}
+    let kept: Vec<Lease> = []
+    for lease in std.mem.take(mut r.leases) {
+        if lease.serial > r.completed {
+            kept.push(lease)
+        } else if lease.size < size {
+            Metal.release(lease.buffer)
+        } else if best.buffer == 0 || lease.size < best.size {
+            if best.buffer != 0 { kept.push(best) }
+            best = lease
+        } else {
+            kept.push(lease)
+        }
+    }
+    r.leases = move kept
+    if best.buffer != 0 { return Lease { buffer: best.buffer, size: best.size } }
+    Lease { buffer: Metal.buffer_new(r.device, size), size }
+}
+
+/// Draws the staged pixels into their textures.
+priv fn flush_uploads(mut r: Renderer) needs { Metal } {
+    // Pending uploads borrow their textures. After device loss only teardown may consume them.
+    if r.lost || r.uploads.len() == 0 || !ensure_commands(mut r) { return }
+
+    let size = r.staging.len()
+    sched_unit_begin(mut r.sched, UNIT_STAGE)
+    let old = r.upload_lease
+    r.upload_lease = lease_room(mut r, old, size)
+    let lease = r.upload_lease
+    if lease.buffer != 0 { Metal.buffer_write(lease.buffer, lease.used - size, r.staging.view_of()) }
+    sched_unit_end(mut r.sched, size >> 16)
+    if lease.buffer == 0 {
+        r.lost = true
+        return
+    }
+    draw_uploads(r, lease.buffer, lease.used - size)
+    r.uploads.clear()
+    r.staging.clear()
+    r.sched.staged = 0
+}
+
+/// Each region is a quad whose pixels read the upload data, one pass per texture and mip level.
+priv fn draw_uploads(r: Renderer, data: u64, base: u64) needs { Metal } {
+    let pass: u64 = 0
+    let open = Upload {}
+    for upload in r.uploads {
+        if pass == 0 || upload.texture != open.texture || upload.level != open.level {
+            if pass != 0 { Metal.pass_end(pass) }
+            pass = begin_pass(r, upload.texture, upload.level, LOAD_KEEP, [0.0; 4], [0, 0])
+            if pass == 0 { continue }
+            open = upload
+            Metal.pass_pipeline(pass, if upload.format == .R8 { r.pipelines.upload_r8 } else { r.pipelines.upload_rgba8 })
+            Metal.pass_fragment_buffer(pass, data, 1)
+        }
+        let rect = upload.rect
+        let x = rect[0].to_f32()
+        let y = rect[1].to_f32()
+        Metal.pass_upload_region(pass, (base + upload.at).to_u32(), rect[2], pixel_size(upload.format).to_u32(), x, y)
+        Metal.pass_viewport(pass, [x, y, rect[2].to_f32(), rect[3].to_f32()])
+        Metal.pass_scissor(pass, rect)
+        Metal.pass_draw(pass, 0, 1)
+    }
+    if pass != 0 { Metal.pass_end(pass) }
+}
+
+// Storage
+
+/// A buffer the shader reads glyph curves or bands from.
+@derive(Copy, Eq)
+pub struct Storage {
+    /// The id<MTLBuffer>, 0 for none.
+    pub buffer: u64 = 0
+    pub capacity: u64 = 0
+}
+
+/// Writes data at offset in a storage of `capacity` bytes, making or growing the buffer first: a
+/// new one starts empty. Writes append, or restart at 0.
+pub fn storage_upload(mut r: Renderer, mut storage: Storage, offset: u64, data: [u8], capacity: u64) needs { Metal } {
+    if storage_room(mut r, mut storage, offset, data.len(), capacity) { Metal.buffer_write(storage.buffer, offset, data) }
+}
+
+/// storage_upload for what `data` has from the word `first` on, to the same place in the storage.
+pub fn storage_upload_words(mut r: Renderer, mut storage: Storage, first: u64, data: [u32], capacity: u64) needs { Metal } {
+    let size = (data.len() - first) * 4
+    if storage_room(mut r, mut storage, first * 4, size, capacity) { Metal.buffer_write_words(storage.buffer, first, data) }
+}
+
+/// Likewise for elements of 4 floats.
+pub fn storage_upload_floats(mut r: Renderer, mut storage: Storage, first: u64, data: [[f32; 4]], capacity: u64) needs { Metal } {
+    let size = (data.len() - first) * 16
+    if storage_room(mut r, mut storage, first * 16, size, capacity) { Metal.buffer_write_floats(storage.buffer, first, data) }
+}
+
+priv fn storage_room(mut r: Renderer, mut storage: Storage, offset: u64, size: u64, capacity: u64) -> bool needs { Metal } {
+    if size == 0 { return false }
+
+    let grows = storage.buffer == 0 || storage.capacity < capacity
+    // Writing from the start replaces what frames in flight read: they keep the old buffer.
+    if grows || (offset == 0 && in_use(r, storage.buffer)) {
+        doom(mut r, storage.buffer)
+        if grows { storage.capacity = capacity }
+        storage.buffer = Metal.buffer_new(r.device, (storage.capacity + 3) / 4 * 4)
+    }
+    if storage.buffer == 0 { return false }
+    assert offset + size <= (storage.capacity + 3) / 4 * 4
+    true
+}
+
+pub fn storage_destroy(mut r: Renderer, mut storage: Storage) {
+    doom(mut r, storage.buffer)
+    storage = Storage {}
+}
+
+// Kept buffers
+
+/// Instances uploaded once and drawn every frame, with any camera. Zero is an empty one.
+@derive(Copy, Eq)
+pub struct GpuBuffer {
+    pub handle: u32 = 0
+    pub capacity: u64 = 0
+    pub count: u64 = 0
+}
+
+/// Uploads instances, for draw commands you keep yourself and hand to `draw_buffer`.
+pub fn buffer_write(mut r: Renderer, mut buffer: GpuBuffer, instances: [Instance]) needs { Metal } {
+    buffer.count = instances.len()
+    let size = instances.len() * INSTANCE_SIZE
+    if size == 0 { return }
+
+    if buffer.handle == 0 {
+        if r.free_buffers.len() > 0 {
+            buffer.handle = r.free_buffers.pop() ?? 0
+        } else {
+            buffer.handle = r.buffers.len().to_u32()
+            r.buffers.push(KeptBuffer {})
+        }
+        buffer.capacity = 0
+    }
+
+    let kept = r.buffers[buffer.handle.to_u64()]
+    if kept.size < size {
+        for copy in kept.copies { doom(mut r, copy) }
+        kept = KeptBuffer { size: std.num.max(std.num.max(size, buffer.capacity * 5 / 4), 16 << 10) }
+        buffer.capacity = kept.size
+    }
+
+    // Frames in flight keep what they drew: a buffer they read is left to them.
+    poll_completed(mut r)
+    if kept.copies[kept.current] == 0 || in_use(r, kept.copies[kept.current]) {
+        let pick: Option<u64> = .None
+        for i in 0..3u64 {
+            let copy = kept.copies[i]
+            if copy != 0 && in_use(r, copy) { continue }
+            pick = .Some(i)
+            if copy != 0 { break }
+        }
+        // Every copy is drawn from: the current one goes once its frames are done.
+        if pick is .None {
+            doom(mut r, kept.copies[kept.current])
+            kept.copies[kept.current] = 0
+        }
+        kept.current = pick ?? kept.current
+    }
+    if kept.copies[kept.current] == 0 { kept.copies[kept.current] = Metal.buffer_new(r.device, kept.size) }
+
+    let target = kept.copies[kept.current]
+    if target != 0 { Metal.buffer_write_instances(target, 0, instances) }
+    r.buffers[buffer.handle.to_u64()] = kept
+}
+
+/// Whether `buffer_write` of bytes now costs a copy through the staging memory `sched_stage_ms`
+/// prices, beside the write itself: never, as Metal's are written in place.
+pub fn buffer_write_staged(_r: Renderer, _bytes: u64) -> bool { false }
+
+pub fn buffer_destroy(mut r: Renderer, mut buffer: GpuBuffer) {
+    let handle = buffer.handle.to_u64()
+    buffer = GpuBuffer {}
+    if handle == 0 || handle >= r.buffers.len() { return }
+
+    let kept = r.buffers[handle]
+    for copy in kept.copies { doom(mut r, copy) }
+    r.buffers[handle] = KeptBuffer {}
+    r.free_buffers.push(handle.to_u32())
+}
+
+priv fn kept_buffer(r: Renderer, handle: u32) -> u64 {
+    if handle.to_u64() >= r.buffers.len() { return 0 }
+    let kept = r.buffers[handle.to_u64()]
+    kept.copies[kept.current]
+}

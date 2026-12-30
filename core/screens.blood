@@ -1,0 +1,152 @@
+namespace core
+
+// Going to the dashboard, a project or a page.
+
+/// The canvas's colour, unless the user chose another.
+pub const DEFAULT_CANVAS: u32 = 0x191a1d
+
+/// What the app remembers between runs besides the open project.
+pub fn prefs_load(mut a: App) needs { Host } {
+    a.sort = if (db.pref_get(mut a.db, "sort") ?? "") == "name" { .Name } else { .Edited }
+    canvas_color_load(mut a)
+    let _ = shortcuts_load(mut a)
+}
+
+pub fn canvas_color_load(mut a: App) needs { Host } {
+    let chosen = std.num.parse_u64_radix(db.pref_get(mut a.db, "canvas_color") ?? "", 16) ?? DEFAULT_CANVAS.to_u64()
+    a.c.p.background = design.Color { r: ((chosen >> 16) & 0xff).to_u8(), g: ((chosen >> 8) & 0xff).to_u8(), b: (chosen & 0xff).to_u8(), a: 255 }
+}
+
+pub fn open_dashboard(mut a: App) needs { Host } {
+    nav_leave(mut a)
+    save_camera_now(mut a)
+    end_text_edit(mut a)
+    a.screen = .Dashboard
+    clear_selection(mut a)
+
+    a.projects = db.project_list(mut a.db, a.sort) ?? []
+    clear_scene(mut a)
+    render.canvas_closed(mut a.c)
+
+    // Each project's card draws its first frame, live.
+    for i in 0..a.projects.len() {
+        let cover = a.projects[i].cover
+        if cover == 0 { continue }
+        load_project_designs(mut a, a.projects[i].row.id)
+        draw_frame_as(mut a, cover, "cover${a.projects[i].row.id}")
+    }
+    load_project_designs(mut a, 0)
+    a.page = 0
+    if (try db.pref_set(mut a.db, "project", "")) is .Err(e) { toast_failed(mut a, e, "Can't remember the project") }
+    a.nav.ready = true
+}
+
+pub fn open_project(mut a: App, id: i64, page: i64 = 0) needs { Host } {
+    nav_leave(mut a)
+    a.nav.inside += 1
+    defer a.nav.inside -= 1
+
+    match try db.project_get(mut a.db, id) {
+        .Ok(row) => { a.project = row.clone() },
+        .Err(e) => {
+            toast_failed(mut a, e, "Can't open the project")
+            return
+        },
+    }
+    a.pages = db.page_list(mut a.db, id) ?? []
+    if a.pages.len() == 0 {
+        if (try db.page_create(mut a.db, id, "Page 1")) is .Err(e) {
+            toast_failed(mut a, e, "Can't create the page")
+            return
+        }
+        a.pages = db.page_list(mut a.db, id) ?? []
+        if a.pages.len() == 0 { return }
+    }
+
+    a.project.page = page_listed(a, a.project)
+    let target = a.pages[page_wanted(a.pages, if page != 0 { page } else { a.project.page })].row.id
+
+    save_camera_now(mut a)
+    a.screen = .Editor
+    a.page = 0
+    a.focus = (db.pref_get(mut a.db, "focus") ?? "") != ""
+    a.sidebar_hidden = (db.pref_get(mut a.db, "sidebar_hidden") ?? "") != ""
+
+    clear_history(mut a)
+    if ahead_holds(mut a, id) { a.ahead = .None } else { load_project_designs(mut a, id) }
+    if (try db.pref_set(mut a.db, "project", "$id")) is .Err(e) { toast_failed(mut a, e, "Can't remember the project") }
+    open_page(mut a, target)
+}
+
+/// A project's open page as the dashboard listed it: when the page on screen is deleted, the one open before comes back.
+priv fn page_listed(a: App, project: db.ProjectRow) -> i64 {
+    for listed in a.projects { if listed.row.id == project.id { return listed.row.page } }
+    project.page
+}
+
+/// Where a page is among a project's, or the first when it's not there.
+priv fn page_wanted(pages: [db.Page], page: i64) -> u64 { pages.find_index({ shown => shown.row.id == page }) ?? 0 }
+
+pub fn open_page(mut a: App, page: i64) needs { Host } {
+    let noted = gfx.note_begin(a.c.p.gpu.sched)
+    nav_leave(mut a)
+    save_camera_now(mut a)
+    end_text_edit(mut a)
+    clear_selection(mut a)
+    a.jump_frames = []
+    cards_snapshot(mut a)
+
+    a.page = page
+    a.project.page = page
+    if (try db.project_set_page(mut a.db, a.project.id, page)) is .Err(e) { toast_failed(mut a, e, "Can't remember the page") }
+    if (try db.page_set_opened(mut a.db, page)) is .Err(e) { toast_failed(mut a, e, "Can't remember the page") }
+
+    clear_scene(mut a)
+    a.theme.stale = []
+    page_frames(mut a)
+
+    let camera = render.Camera { zoom: 0.0 }
+    for shown in a.pages { if shown.row.id == page { camera = render.Camera { x: shown.camera[0], y: shown.camera[1], zoom: shown.camera[2] } } }
+
+    let ready = cards_wait(mut a, if camera.zoom > 0.0 { CARDS_REVISIT_MS } else { CARDS_WAIT_MS })
+    for id in a.frames.clone() { place_frame(mut a, id) }
+
+    if camera.zoom > 0.0 {
+        render.camera_set_view(mut a.c, camera.x, camera.y, camera.zoom)
+    } else if a.frames.len() == 0 {
+        let canvas = canvas_rect(a)
+        render.camera_set_view(mut a.c, -(canvas.x + canvas.w / 2.0).to_f64(), -(canvas.y + canvas.h / 2.0).to_f64(), 1.0)
+    } else if ready {
+        fit_view(mut a, false)
+    } else {
+        fit_guess(mut a)
+    }
+
+    cam_stop(mut a)
+    a.saved_camera = a.c.camera
+    a.fit_pending = !ready && camera.zoom <= 0.0 && a.frames.len() > 0
+    a.camera_before_fit = a.c.camera
+    a.nav.ready = true
+    if !a.far_cards_requested { cards_request(mut a, false) }
+    gfx.note_end(mut a.c.p.gpu.sched, "open page", noted)
+}
+
+pub fn toggle_sidebar(mut a: App) needs { Host } {
+    if a.focus {
+        set_focus(mut a, false)
+        set_sidebar_hidden(mut a, false)
+        return
+    }
+    let hidden = !a.sidebar_hidden
+    set_sidebar_hidden(mut a, hidden)
+}
+
+pub fn set_sidebar_hidden(mut a: App, hidden: bool) needs { Host } {
+    a.sidebar_hidden = hidden
+    if (try db.pref_set(mut a.db, "sidebar_hidden", if hidden { "1" } else { "" })) is .Err(e) { toast_failed(mut a, e, "Can't save the sidebar") }
+}
+
+pub fn set_focus(mut a: App, on: bool) needs { Host } {
+    a.focus = on
+    if (try db.pref_set(mut a.db, "focus", if on { "1" } else { "" })) is .Err(e) { toast_failed(mut a, e, "Can't remember the panels") }
+}

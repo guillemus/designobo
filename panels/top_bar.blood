@@ -1,0 +1,117 @@
+namespace panels
+
+// The top bar: the logo, the sidebar's button and the project on the left, Focus/Full on the right.
+
+const LOGO_SIZE: f32 = 32.0
+const TOGGLE_W: f32 = 100.0
+const PROJECT_MAX_W: f32 = 360.0
+
+const PROJECT_TEXT: kit.Text = kit.Text { variant: .Compact, weight: .Semibold }
+
+fn top_bar<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    let logo_x = a.window.leading + 16.0
+    let bar = ui.Rect.new(logo_x, 0.0, (a.window.w - logo_x - TOGGLE_W - core.INSET * 2.0).max(1.0), core.TITLE_H)
+    kit.at(mut v, "top-bar", bar, ui.Box {}) { mut v =>
+        v.row("bar", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v =>
+            v.stack("home", ui.Box { w: .Fixed { pt: LOGO_SIZE }, h: .Fixed { pt: LOGO_SIZE } }) { mut v => kit.icon(mut v, .Logo, LOGO_SIZE, theme.WHITE) }
+            on_press(mut v, Host.from_panels<M>(.Home))
+            kit.tip(mut v, "All projects")
+            v.spacer("gap", .Fixed { pt: 8.0 }, .Fixed { pt: 1.0 })
+
+            let shown = core.sidebar_shown(a)
+            let tip = core.shortcut_tip(a, if shown { "Hide sidebar" } else { "Show sidebar" }, .Sidebar)
+            kit.icon_button(mut v, "sidebar", if shown { .PanelClose } else { .PanelOpen }, kit.IconButton { tip, size: core.ROW_H }, Host.from_panels<M>(.Sidebar))
+            v.spacer("gap2", .Fixed { pt: 4.0 }, .Fixed { pt: 1.0 })
+            project_name(s, a, k, mut v)
+        }
+    }
+}
+
+/// The project's name, a button that opens the project's menu, and turns into a field in place to rename it.
+fn project_name<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    if s.renaming {
+        let width = (kit.text_width(mut v, a.project.name, PROJECT_TEXT) + 40.0).max(160.0)
+        let field = kit.Field { style: .Filled, label: "Project name", text: PROJECT_TEXT, height: core.ROW_H, width: .Fixed { pt: width }, autofocus: true }
+        kit.field(mut v, k, "project-field", a.project.name, field) { move name => Host.from_panels<M>(.ProjectName(name)) }
+        return
+    }
+    let open = k.is_open(PROJECT_MENU)
+    let raised = kit.ink(theme.SURFACE_RAISED)
+    let style = v.style(ui.Style { radius: theme.RADIUS_MD, bg: if open { .Some(raised) } else { .None }, hover_bg: .Some(raised) })
+    let box = ui.Box { w: .Hug, max_w: PROJECT_MAX_W, h: .Fixed { pt: core.ROW_H }, pad: ui.Insets.xy(8.0, 0.0), gap: 4.0, align: .Center, style }
+    let name = if a.project.name == "" { "Untitled project" } else { a.project.name.clone() }
+    // As wide as its text, which is cut when there's no room.
+    let most = PROJECT_MAX_W - 16.0 - 4.0 - 14.0
+    let long = kit.text_width(mut v, name, PROJECT_TEXT) > most
+    v.row("project", box) { mut v =>
+        kit.label(mut v, name, kit.Text { width: if long { .Fixed { pt: most } } else { .Hug }, ..PROJECT_TEXT })
+        icon_lit(mut v, .ChevronDown, 14.0, if open { theme.INK } else { theme.MUTED }, theme.INK)
+    }
+    kit.opens(mut v, PROJECT_MENU)
+    kit.role(mut v, "button", "Project options")
+}
+
+fn project_menu<M: Host + kit.Host + std.Clone + std.Storable>(k: kit.State, mut v: ui.View<M>) {
+    kit.menu(mut v, k, PROJECT_MENU, kit.MenuBox { width: 240.0 }) { mut m =>
+        m.item("Rename project", kit.Item { icon: .Pencil }, Host.from_panels<M>(.RenameProject))
+        m.item("Duplicate project", kit.Item { icon: .Copy }, Host.from_panels<M>(.DuplicateProject))
+        m.separator()
+        m.item("Delete project", kit.Item { icon: .Trash, danger: true }, Host.from_panels<M>(.DeleteProject))
+    }
+}
+
+/// Focus/Full, at the top bar's right end.
+fn view_toggle<M: Host + kit.Host + std.Clone + std.Storable>(a: core.App, mut v: ui.View<M>) {
+    let at = ui.Rect.new(a.window.w - core.INSET - TOGGLE_W, (core.TITLE_H - core.ROW_H) / 2.0, TOGGLE_W, core.ROW_H)
+    let style = v.style(floating(a, theme.RADIUS_MD))
+    kit.at(mut v, "view", at, ui.Box { style }) { mut v =>
+        v.row("track", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(2.0), align: .Center }) { mut v =>
+            view_segment(a, mut v, "Focus", "Hide the panels", true)
+            view_segment(a, mut v, "Full", "Show the panels", false)
+        }
+    }
+}
+
+fn view_segment<M: Host + kit.Host + std.Clone + std.Storable>(a: core.App, mut v: ui.View<M>, name: str, tip: str, focus: bool) {
+    let active = a.focus == focus
+    let style = v.style(ui.Style { radius: theme.RADIUS_SM, bg: if active { .Some(kit.ink(theme.SELECTED)) } else { .None } })
+    v.row(name, ui.Box { w: .Fixed { pt: 48.0 }, h: .Fill, align: .Center, justify: .Center, style }) { mut v =>
+        if active { kit.label(mut v, name, kit.Text { variant: .Label, weight: .Semibold }) }
+        else { kit.label_hover(mut v, name, kit.Text { variant: .Label, weight: .Medium, tone: .Muted }, theme.INK_SECONDARY) }
+    }
+    on_press(mut v, Host.from_panels<M>(.Focus(focus)))
+    kit.tip(mut v, core.shortcut_tip(a, tip, .Focus))
+}
+
+fn rename_project(mut a: core.App, typed: str) needs { core.Host } {
+    let name = typed.trim()
+    if name == "" || name == a.project.name { return }
+    match try db.project_rename(mut a.db, a.project.id, name) {
+        .Ok(_) => a.project.name = name
+        .Err(e) => core.toast_failed(mut a, e, "Can't rename the project")
+    }
+}
+
+/// Copies a project with its pages and frames. The copy is on the dashboard.
+pub fn duplicate_project(mut a: core.App, id: i64) needs { core.Host } {
+    match copy_project(mut a, id) {
+        "" => core.toast(mut a, "Duplicated: it's on the projects page")
+        problem => core.toast(mut a, problem)
+    }
+}
+
+/// What went wrong, "" for nothing.
+fn copy_project(mut a: core.App, id: i64) -> str needs { core.Host } {
+    if (try db.begin(mut a.db)) is .Err(e) { return "Can't duplicate project: ${library.cli_db_error(a.db, e)}" }
+    let problem = try {
+        let (copy, pages) = db.project_copy(mut a.db, id)?
+        library.copy_designs(mut a.db, a.env, id, copy, pages)?
+        db.commit(mut a.db)?
+        ""
+    } catch {
+        design.Error { message } => "Can't duplicate: $message",
+        e => "Can't duplicate project: ${library.cli_db_error(a.db, e)}",
+    }
+    if problem != "" { let _ = try db.rollback(mut a.db) }
+    problem
+}

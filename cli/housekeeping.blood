@@ -1,0 +1,230 @@
+namespace cli
+
+// Commands about the app itself: its log, license, setup, database check and window.
+
+priv const LOG_LINES: i64 = 40
+
+priv fn cli_logs(raw: Vec<str>) -> u8 needs { App } {
+    let args = try { cli_parse(raw, [])? } catch { design.Error { message } => {
+        complain(message)
+        return 1
+    } }
+    let count = LOG_LINES
+    if args.flags.lookup("n") is .Some(text) {
+        count = library.parse_int(text) ?? 0
+        if count < 1 {
+            complain("-n takes a number of lines")
+            return 1
+        }
+    }
+
+    let path = applog.path()
+    let bytes = std.sys.Fs.read(path) ?? {
+        complain("nothing logged yet at $path")
+        return 0
+    }
+    let text = std.text.from_utf8_lossy(bytes)
+    while text.ends_with("\n") { text = text[0..text.len() - 1].clone() }
+    let lines = split_lines(text)
+    let shown = std.num.min(lines.len(), count.to_u64())
+    for line in lines[lines.len() - shown..lines.len()] { say(line) }
+    std.sys.Stdio.eprintln(path)
+    0
+}
+
+priv fn cli_doctor(cfg: config.Config) -> u8 needs { App } {
+    let s = try { cli_open(cfg)? } catch { design.Error { message } => {
+        complain(message)
+        return 1
+    } }
+    defer cli_close(move s)
+
+    let checkup = library.doctor(mut s.c, s.env)
+    for problem in checkup.problems { say(problem) }
+    if checkup.problems.len() > 0 { return 1 }
+    say("ok: ${checkup.frames} frames, ${checkup.arrows} arrows")
+    0
+}
+
+/// Fills an empty database for development.
+priv fn cli_seed(cfg: config.Config) -> u8 needs { App } {
+    let c = try { db.open_at(db.path_for(cfg.db), .{ sync_off: cfg.sync_off })? } catch {
+        db.SchemaError.TooNew => { return seed_refused("Too_New") }
+        db.SchemaError.BadVersion => { return seed_refused("Bad_Version") }
+        e => { return seed_refused(library.error_name(e)) }
+    }
+    defer db.close(move c) ?? ()
+    try {
+        say("designobo: ${library.seed(mut c)?}")
+        0
+    } catch { design.Error { message } => {
+        complain(message)
+        1
+    } }
+}
+
+priv fn seed_refused(why: str) -> u8 needs { App } {
+    std.Log.error("can't open the database to fill it: $why")
+    1
+}
+
+// Setup
+
+priv fn cli_setup(cfg: config.Config, raw: Vec<str>) -> u8 needs { App } {
+    try { cli_setup_run(cfg, raw)? } catch { design.Error { message } => {
+        complain(message)
+        1
+    } }
+}
+
+priv fn cli_setup_run(cfg: config.Config, raw: Vec<str>) -> u8 needs { App } fails { design.Error } {
+    let args = cli_parse(raw, [])?
+    for flag in args.flags.keys() { if flag != "agents" { fail bad("setup has no flag -$flag: it takes -agents") } }
+
+    // A list written with spaces after its commas arrives as several words.
+    let picked: Vec<str> = []
+    for id in id_list("${args.flag("agents")},${std.text.join(args.positional, ",")}") {
+        if !library.SETUP_AGENTS.any({ agent => agent.id == id }) { fail bad("unknown agent ${design.quoted(id)}") }
+        picked.push(id.clone())
+    }
+
+    let report = library.setup_run(cfg, picked, false)
+    let code: u8 = 0
+    if !say_setup_item("command", report.link) { code = 1 }
+    if !say_setup_item("skill", report.skill) { code = 1 }
+    for i in 0..report.agents.len() {
+        let state = report.agents[i]
+        if !state.err.is_empty() {
+            complain(state.err)
+            code = 1
+        } else if state.linked {
+            say("${library.SETUP_AGENTS[i].id}: linked")
+        }
+    }
+
+    if report.link.ok {
+        match library.setup_path(cfg) {
+            .Present => {}
+            .Added => say("added ~/.local/bin to your PATH: open a new terminal to run designobo"),
+            .Failed => say("couldn't add ~/.local/bin to your PATH"),
+        }
+    }
+    code
+}
+
+priv fn say_setup_item(name: str, item: library.SetupItem) -> bool needs { App } {
+    if item.ok { say("$name: ${item.detail}") } else { complain(item.err) }
+    item.ok
+}
+
+// The license
+
+priv fn cli_license(cfg: config.Config, raw: Vec<str>) -> u8 needs { App } {
+    let s = try { cli_open(cfg)? } catch { design.Error { message } => {
+        complain(message)
+        return 1
+    } }
+    defer cli_close(move s)
+    try {
+        cli_license_run(mut s, if raw.len() > 0 { raw[0].clone() } else { "" })?
+        0
+    } catch {
+        design.Error { message } => {
+            complain(message)
+            1
+        },
+        e => {
+            complain(library.cli_db_error(s.c, e))
+            1
+        },
+    }
+}
+
+priv fn cli_license_run(mut s: Session, arg: str) needs { App } fails { design.Error, db.Error } {
+    let license = library.license_load(mut s.c)?
+    if arg == "" {
+        cli_license_print(mut s, license)?
+        return
+    }
+    if (arg == "check" || arg == "remove") && license.key.is_empty() {
+        say("No license on this Mac.")
+        return
+    }
+
+    match arg {
+        "check" => {
+            let result = library.license_validate(s.config, mut license)
+            library.license_save(mut s.c, license)?
+            session_notify(s)
+            if result is .NoNetwork | .Busy | .Failed { fail bad(library.license_result_text(result)) }
+            cli_license_print(mut s, license)?
+        }
+        "remove" => {
+            let result = library.license_deactivate(s.config, license)
+            if result != .Ok { fail bad(library.license_result_text(result)) }
+            library.license_save(mut s.c, library.License {})?
+            session_notify(s)
+            say("Removed the license from this Mac.")
+        }
+        _ => {
+            let (activated, result) = library.license_activate(s.config, arg)
+            if result != .Ok { fail bad(library.license_result_text(result)) }
+            if !license.key.is_empty() && license.activation != activated.activation { let _ = library.license_deactivate(s.config, license) }
+            library.license_save(mut s.c, activated)?
+            session_notify(s)
+            cli_license_print(mut s, activated)?
+        }
+    }
+}
+
+priv fn cli_license_print(mut s: Session, license: library.License) needs { App } fails { db.Error } {
+    match library.license_status(license) {
+        .Personal => {
+            let days = library.trial_days_left(mut s.c)?
+            say(if days > 0 {
+                "Personal use. Commercial trial: $days days left. Buy a license at ${library.buy_url(s.config.sandbox)}"
+            } else {
+                "Personal use. Commercial trial ended. Using it for work? Buy a license at ${library.buy_url(s.config.sandbox)}"
+            })
+            return
+        }
+        .Active => say("Active"),
+        .Offline => say("Not checked for ${library.LICENSE_OFFLINE_DAYS} days: connect to the internet to check it again"),
+        .Ended => say("Ended: the subscription isn't active. Manage it at ${library.manage_url(s.config.sandbox)}"),
+    }
+
+    let who = if license.name.is_empty() { license.email.clone() } else { license.name.clone() }
+    if !who.is_empty() { say("Licensed to $who") }
+    say("This Mac: ${license.machine}")
+    say("Key: ${library.license_masked(license.key)}")
+}
+
+// The app's window
+
+priv fn cli_open_app(mut s: Session, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    let reference = library.Reference {}
+    if args.flags.lookup("frame") is .Some(frames) {
+        if args.positional.len() > 0 { fail bad("open takes a project and page, or -frame, not both") }
+        for item in design.split_on(frames, ',') {
+            if library.reference_item_frame(item).is_none() { fail bad("${design.quoted(item)} is not a frame's id") }
+            reference.items.push(item.to_owned())
+        }
+    } else {
+        cli_need(args, 1, "open")?
+        reference.project = cli_known_project(mut s, args.positional[0])?
+        if args.positional.len() > 1 { reference.page = cli_id(args, 1)? }
+    }
+    library.reference_resolve(mut reference, mut s.c)?
+
+    if reference.page != 0 { db.project_set_page(mut s.c, reference.project, reference.page)? }
+    db.pref_set(mut s.c, "project", "${reference.project}")?
+    if (db.pref_get(mut s.c, "onboarded") ?? "").is_empty() { db.pref_set(mut s.c, "onboarded", "1")? }
+
+    let path = db.file(s.c)
+    if library.open_ask(s.config, mut s.c, reference)? {
+        say("showed ${library.reference_text(reference)} in the open app on $path")
+        return
+    }
+    if !library.start_app(library.setup_exe(), path) { fail bad("the app failed to start") }
+    say("opened ${library.reference_text(reference)} in the app on $path")
+}

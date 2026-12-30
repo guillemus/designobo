@@ -1,0 +1,70 @@
+namespace core
+
+// A project's card on the dashboard opens it when it's let go of. From when it's pressed, its frames are listed and the ones
+// its page will show are read by the threads, so they're there by then.
+
+/// How many frames are read before the page opens.
+priv const AHEAD_MAX: u64 = 48
+/// How long the press may take here, for the frames' cards.
+priv const AHEAD_CARDS_MS: f64 = 4.0
+/// The size of a frame whose card isn't read yet.
+priv const AHEAD_FRAME: [f64; 2] = [1440.0, 900.0]
+
+@derive(Copy)
+struct Ahead {
+    project: i64
+    /// The database's, when the frames were listed.
+    version: i64
+}
+
+/// Starts reading the page that `open_project` would open.
+pub fn project_ahead(mut a: App, id: i64) needs { Host } {
+    if a.screen != .Dashboard || !a.load.running { return }
+    if a.ahead is .Some(ahead) { if ahead.project == id { return } }
+
+    let version = db.data_version(mut a.db) ?? { return }
+    let row = db.project_get(mut a.db, id) ?? { return }
+    let pages = db.page_list(mut a.db, id) ?? []
+    if pages.len() == 0 { return }
+    let page = pages[page_wanted(pages, page_listed(a, row))].clone()
+
+    load_project_designs(mut a, id)
+    a.ahead = .Some(Ahead { project: id, version })
+    loader_request(mut a, ahead_frames(mut a, page), false)
+}
+
+/// Forgets it: the card was let go of elsewhere.
+pub fn project_ahead_drop(mut a: App) needs { Host } { if a.ahead.is_some() { load_project_designs(mut a, 0) } }
+
+/// Whether `designs` is what reading the project now would give.
+fn ahead_holds(mut a: App, id: i64) -> bool needs { Host } {
+    let ahead = a.ahead ?? { return false }
+    ahead.project == id && a.loaded_fonts == font_hash(a) && (db.data_version(mut a.db) ?? -1) == ahead.version
+}
+
+/// The frames the page will show, nearest the middle first.
+priv fn ahead_frames(mut a: App, page: db.Page) -> Vec<i64> needs { Host } {
+    // A page never opened shows them all.
+    let zoom = page.camera[2]
+    let w = a.window.w.to_f64() / zoom
+    let h = a.window.h.to_f64() / zoom
+    let deadline = gfx.real_ms() + AHEAD_CARDS_MS
+    let found: Vec<(i64, i64)> = []
+    for i in 0..a.designs.frames.len() {
+        if a.designs.frames[i].page != page.row.id { continue }
+        let id = a.designs.frames[i].id
+        if gfx.real_ms() < deadline { card_read(mut a, id) }
+        let size = card_size(a, id) ?? AHEAD_FRAME
+        let x = a.designs.frames[i].x - page.camera[0]
+        let y = a.designs.frames[i].y - page.camera[1]
+        if zoom <= 0.0 {
+            found.push((found.len().to_i64(), id))
+            continue
+        }
+        if x >= w || y >= h || x + size[0] <= 0.0 || y + size[1] <= 0.0 { continue }
+        found.push((std.f64.hypot(x + (size[0] - w) / 2.0, y + (size[1] - h) / 2.0).to_i64(), id))
+    }
+    found.sort()
+    found.truncate(std.num.min(found.len(), AHEAD_MAX))
+    [frame.1 for frame in found]
+}

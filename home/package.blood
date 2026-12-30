@@ -1,0 +1,25 @@
+/// The dashboard, the onboarding, the rules editor and the dialogs.
+Package {
+    name: "home"
+    caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net]
+    test_caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Scheduler, .Net]
+    deps: [
+        Dep { name: "config", source: .Path { path: "../config" }, caps: [.Env, .Net] },
+        Dep { name: "core", source: .Path { path: "../core" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net] },
+        Dep { name: "db", source: .Path { path: "../db" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Net] },
+        Dep { name: "design", source: .Path { path: "../design" } },
+        Dep { name: "embed", source: .Path { path: "../embed" }, allow_ffi: true },
+        Dep { name: "gfx", source: .Path { path: "../gpu" }, allow_ffi: true },
+        Dep { name: "kit", source: .Path { path: "../kit" }, allow_ffi: true },
+        Dep { name: "library", source: .Path { path: "../library" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net] },
+        Dep { name: "look", source: .Path { path: "../look" }, allow_ffi: true },
+        Dep { name: "media", source: .Path { path: "../media" }, allow_ffi: true },
+        Dep { name: "movie", source: .Path { path: "../movie" }, allow_ffi: true, caps: [.Fs, .Net] },
+        Dep { name: "anim", source: .Path { path: "../motion" }, allow_ffi: true, caps: [.Env, .Fs, .Stdio, .Clock, .Net] },
+        Dep { name: "render", source: .Path { path: "../render" }, allow_ffi: true },
+        Dep { name: "text", source: .Path { path: "../text" }, allow_ffi: true },
+        Dep { name: "theme", source: .Path { path: "../theme" } },
+        Dep { name: "themes", source: .Path { path: "../themes" }, allow_ffi: true, caps: [.Fs, .Env, .Clock, .Process, .Stdio, .Net] },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+    ]
+}

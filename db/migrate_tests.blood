@@ -1,0 +1,218 @@
+namespace db
+
+test "the schema is schema.sql" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        assert schema() == std.sys.Fs.read_text("db/schema.sql")?
+    }
+}
+
+/// Every table with its columns, keys and indexes.
+priv fn describe(mut c: Conn) -> str needs { Sql } fails { Error } {
+    let columns = "
+        SELECT concat_ws(' ', name, type, \"notnull\", coalesce(dflt_value, ''), pk)
+        FROM pragma_table_info(?)
+        ORDER BY cid"
+    let keys = "
+        SELECT concat_ws(' ', \"table\", \"from\", coalesce(\"to\", ''), on_delete)
+        FROM pragma_foreign_key_list(?)
+        ORDER BY id, seq"
+    let indexes = "
+        SELECT concat_ws(' ', il.name, group_concat(ii.name))
+        FROM pragma_index_list(?) il
+        JOIN pragma_index_info(il.name) ii
+        WHERE il.origin = 'c'
+        GROUP BY il.name
+        ORDER BY il.name"
+    let out = ""
+    for table in c.sql.select<str>("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name", [])? {
+        out.push("${table}\n")
+        for query in [columns.clone(), keys.clone(), indexes.clone()] {
+            for line in c.sql.select<str>(query, [.Text(table)])? { out.push("  ${line}\n") }
+        }
+    }
+    move out
+}
+
+test "steps bring the oldest database to the schema" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let fresh = open_at(":memory:")?
+        defer close(move fresh)?
+        let want = describe(mut fresh)?
+
+        let c = open_v0([])?
+        defer close(move c)?
+        exec_script(mut c, "
+            INSERT INTO projects (id, name, created_at, updated_at) VALUES (1, 'kept', 0, 0);
+            INSERT INTO pages (id, project, name, position) VALUES (2, 1, 'Page 1', 0);
+            INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at, rev)
+            VALUES (3, 2, 'A', 0, 0, 0, '', 1, 0, 1);
+            INSERT INTO states (frame, name, position) VALUES (3, 'hover', 0);
+            INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (3, 'hover', '3-1', 'css', 'color', 'red');
+            INSERT INTO favorites (project, position) VALUES (1, 0);")?
+
+        migrate(mut c, 0)?
+        let kept = "
+            SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM pages) + (SELECT count(*) FROM frames)
+                + (SELECT count(*) FROM favorites)"
+        assert count(mut c, kept)? == 4
+        assert schema_version(mut c)? == MIGRATIONS.len().to_i64()
+        std.test.assert_eq("schema", describe(mut c)?, want)
+    }
+}
+
+priv fn has_column(mut c: Conn, table: str, column: str) -> bool needs { Sql } fails { Error } {
+    c.sql.get<i64>("SELECT count(*) FROM pragma_table_info(?) WHERE name = ?", [.Text(table), .Text(column)])? == 1
+}
+
+test "new database is the schema at the latest version" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_at(":memory:", .{}, ["ALTER TABLE projects ADD COLUMN later TEXT"])?
+        defer close(move c)?
+        assert schema_version(mut c)? == 1
+        assert has_column(mut c, "frames", "html")?
+        assert !has_column(mut c, "projects", "later")?
+    }
+}
+
+test "old database runs the steps it missed" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_at(":memory:")?
+        defer close(move c)?
+        exec_script(mut c, "
+            INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (7, 'kept', 0, 0, 0);
+            PRAGMA user_version = 0;")?
+        migrate(mut c, 0, ["ALTER TABLE projects ADD COLUMN later TEXT"])?
+        assert schema_version(mut c)? == 1
+        assert has_column(mut c, "projects", "later")?
+        assert count(mut c, "SELECT count(*) FROM projects WHERE id = 7")? == 1
+    }
+}
+
+test "newer database is refused" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_at(":memory:")?
+        defer close(move c)?
+        c.sql.exec("PRAGMA user_version = 99", [])?
+        assert try { migrate(mut c, 0)?; false } catch { SchemaError.TooNew => true, _ => ? }
+        assert schema_version(mut c)? == 99
+    }
+}
+
+test "a newer file is refused by open and left as it was" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let dir = std.r#test.TempDir.with_prefix("designobo-db-test-")?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("new.db")?
+        let newer = dsql.open(path)?
+        defer newer.close()?
+        newer.exec_script("CREATE TABLE later (id INTEGER); PRAGMA user_version = 99;")?
+
+        let refused = try {
+            let again = open_at(path)?
+            close(move again)?
+            false
+        } catch { SchemaError.TooNew => true, _ => ? }
+        assert refused
+        assert newer.get<i64>("PRAGMA user_version", [])? == 99
+        assert newer.select<str>("SELECT name FROM sqlite_schema", [])? == ["later"]
+    }
+}
+
+test "failed step changes nothing" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_at(":memory:")?
+        defer close(move c)?
+        c.sql.exec("PRAGMA user_version = 0", [])?
+        let steps = ["ALTER TABLE projects ADD COLUMN half TEXT; CREATE TABLE broken (;"]
+        assert try { migrate(mut c, 0, steps)?; false } catch { Error.Sql => true, _ => ? }
+        assert schema_version(mut c)? == 0
+        assert !has_column(mut c, "projects", "half")?
+        assert count(mut c, "PRAGMA foreign_keys")? == 1
+    }
+}
+
+/// FILL, its project a favorite and an arrow on its page.
+priv fn fill(mut c: Conn) needs { Sql } fails { Error } {
+    exec_script(mut c, FILL)?
+    exec_script(mut c, "INSERT INTO favorites (project, position) VALUES (1, 0)")?
+    let _ = arrow_insert(mut c, ArrowRow { page: 2, from_frame: 3, to_frame: 3, color: "ink", heads: "end" })?
+}
+
+priv fn rows_left(mut c: Conn) -> i64 needs { Sql } fails { Error } {
+    count(mut c, "SELECT (SELECT count(*) FROM pages) + (SELECT count(*) FROM frames) + (SELECT count(*) FROM arrows)")?
+}
+
+test "deletes take what they own" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_at(":memory:")?
+        defer close(move c)?
+        fill(mut c)?
+        frame_delete(mut c, 3)?
+        arrow_delete_by_frame(mut c, 3)?
+        assert rows_left(mut c)? == 1
+
+        exec_script(mut c, "DELETE FROM pages; DELETE FROM favorites; DELETE FROM projects;")?
+        fill(mut c)?
+        page_delete(mut c, 2)?
+        assert rows_left(mut c)? == 0
+
+        exec_script(mut c, "DELETE FROM favorites; DELETE FROM projects;")?
+        fill(mut c)?
+        project_delete(mut c, 1)?
+        assert rows_left(mut c)? == 0
+        assert count(mut c, "SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM favorites)")? == 0
+    }
+}
+
+test "images owned step" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_v0(MIGRATIONS[0..15])?
+        defer close(move c)?
+        let a = "a".repeat(SHA_LENGTH)
+        let b = "b".repeat(SHA_LENGTH)
+        let unused = "c".repeat(SHA_LENGTH)
+        for sha in [a.clone(), b.clone(), unused.clone()] { c.sql.exec("INSERT INTO images (sha, bytes) VALUES (?, x'00')", [.Text(sha)])? }
+        c.sql.exec("INSERT INTO image_urls (url, sha) VALUES ('https://x/i?w=1&h=2', ?)", [.Text(a)])?
+        c.sql.exec("INSERT INTO image_urls (url, sha) VALUES ('https://x/i', ?)", [.Text(b)])?
+        c.sql.exec("INSERT INTO image_urls (url, sha) VALUES ('https://x/unused', ?)", [.Text(unused)])?
+        exec_script(mut c, "
+            INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (1, 'p', 0, 0, 2);
+            INSERT INTO pages (id, project, name, position) VALUES (2, 1, 'Page 1', 0);")?
+        let insert = "
+            INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at, rev)
+            VALUES (?, 2, 'A', 0, 0, 0, ?, 1, 0, 1)"
+        let web = r#"<img src="https://x/i?w=1&amp;h=2"><p style="background: url(&quot;https://x/i&quot;)">https://x/i</p>"#
+        c.sql.exec(insert, [.Int(3), .Text(web)])?
+        c.sql.exec(insert, [.Int(4), .Text("<p>https://x/i</p>")])?
+
+        migrate(mut c, 0)?
+        let want = "<img src=\"image:${a}\"><p style=\"background: url(&quot;image:${b}&quot;)\">https://x/i</p>"
+        std.test.assert_eq("html", frame_html(mut c, 3)?, want)
+        assert count(mut c, "SELECT count(*) FROM frame_images WHERE frame = 3")? == 2
+        assert count(mut c, "SELECT count(*) FROM images")? == 2
+        assert count(mut c, "SELECT rev FROM frames WHERE id = 3")? > 1
+        assert count(mut c, "SELECT rev FROM frames WHERE id = 4")? == 1
+    }
+}
+
+// Frames that linked to others before there was a table get their rows.
+test "frame links step" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let step: u64 = 17
+        assert MIGRATIONS[step] == FRAME_LINKS
+        let c = open_v0(MIGRATIONS[0..step])?
+        defer close(move c)?
+        exec_script(mut c, "
+            INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (1, 'p', 0, 0, 2);
+            INSERT INTO pages (id, project, name, position) VALUES (2, 1, 'Page 1', 0);")?
+        let html = r#"<p style="color: red">designobo:1:2:9 <a href="designobo:1:2:12-5,13">a</a><a href='designobo:::14'>b</a><a href="designobo:1:2">page</a><i style="font:20:30px">x</i><a href="https://x.dev:1:2:3">c</a></p>"#
+        let insert = "
+            INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at, rev)
+            VALUES (3, 2, 'A', 0, 0, 0, ?, 1, 0, 1)"
+        c.sql.exec(insert, [.Text(html)])?
+
+        migrate(mut c, 0)?
+        assert c.sql.select<i64>("SELECT target FROM frame_links WHERE frame = 3 ORDER BY target", [])? == [12, 14]
+        assert link_targets(html) == [12, 14]
+    }
+}

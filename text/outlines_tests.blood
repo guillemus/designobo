@@ -1,0 +1,102 @@
+namespace text
+
+// Builds the glyphs and compares their curves, bands and color programs with the golden fixtures bit
+// for bit.
+
+priv fn put_u32_le(mut bytes: Vec<u8>, word: u32) {
+    for shift in [0u32, 8, 16, 24] { bytes.push((word >> shift & 255).to_u8()) }
+}
+
+/// A glyph as the golden fixtures write it: with all of its numbers when `all`, else their hashes.
+priv fn vector_say(kind: str, face: u16, glyph: u32, store: GlyphStore, vector: VectorGlyph, all: bool) -> str {
+    let said = std.text.Builder.from_str(kind)
+    say_int(mut said, face.to_u64())
+    say_int(mut said, glyph.to_u64())
+    say_int(mut said, vector.base.to_u64())
+    if vector.base == NO_VECTOR { return said.finish() }
+
+    for value in vector.bbox { say_f32(mut said, value) }
+    say_bool(mut said, vector.uses_text_color)
+    say_int(mut said, store.curves.len())
+    say_int(mut said, store.bands.len())
+    if all {
+        for curve in store.curves { for value in curve { say_f32(mut said, value) } }
+        for band in store.bands { say_int(mut said, band.to_u64()) }
+        return said.finish()
+    }
+
+    let bytes: Vec<u8> = []
+    for curve in store.curves { for value in curve { put_u32_le(mut bytes, std.f32.to_bits(value)) } }
+    say_int(mut said, std.hash.fnv1a(bytes))
+    bytes.clear()
+    for band in store.bands { put_u32_le(mut bytes, band) }
+    say_int(mut said, std.hash.fnv1a(bytes))
+    said.finish()
+}
+
+test "glyph curves, strokes and color programs match the golden fixtures" {
+    provide { std.sys.Host, TextLib } {
+        let host = test_host()?
+        let fonts = FontStore {}
+        let store = GlyphStore {}
+        let outline = Outline {}
+        let vector = VectorGlyph {}
+        let face: u16 = 0
+        let glyph: u32 = 0
+        let width: f32 = 0.2
+        let glyphs: u64 = 0
+
+        let written = std.sys.Fs.read_text("text/testdata/outlines.txt")?
+        for line in written.split("\n") {
+            let fields = line.split("\t")
+            if fields.len() == 5 {
+                std.test.assert_eq(line, "${font_intern(mut fonts, fields[1], std.num.parse_i32(fields[2])?, fields[3] == "1")}", fields[4])
+                let _ = host_poll(mut fonts, mut host)
+                continue
+            }
+            if fields[0] == "extra" {
+                host.extra = std.sys.Fs.read_regular_bounded(fields[1], 1 << 28)?
+                continue
+            }
+
+            let words = numbers_of(line)
+            let kind = words.parts[0].clone()
+            if kind == "glyph" || kind == "stroke" || kind == "color" {
+                if kind != "stroke" { glyphs += 1 }
+                face = next_u16(mut words)?
+                glyph = next_u64(mut words)?.to_u32()
+            }
+
+            if kind == "glyph" || kind == "color" {
+                glyph_store_clear(mut store)
+                let before = if kind == "glyph" { vector_glyph(store, fonts, face, glyph) } else { color_glyph(store, fonts, face, glyph) }
+                assert before == .Pending
+                vector = if kind == "glyph" { vector_glyph_build(mut store, fonts, face, glyph) } else { color_glyph_build(mut store, fonts, face, glyph) }
+                std.test.assert_eq_str(line, vector_say(kind, face, glyph, store, vector, words.parts.len() > 13), line)
+            } else if kind == "stroke" {
+                // Two widths of each in a row, into the same store.
+                width = if width == 0.2 { 0.01 } else { 0.2 }
+                if width == 0.01 { glyph_store_clear(mut store) }
+                let stroked = stroke_glyph_build(mut store, fonts, face, glyph, width)
+                std.test.assert_eq_str(line, vector_say(kind, face, glyph, store, stroked, false), line)
+                let after = stroke_glyph(store, fonts, face, glyph, width)
+                assert after == (if stroked.base == NO_VECTOR { GlyphDraw.Nothing } else { GlyphDraw.Ready(stroked) })
+            } else if kind == "gap" {
+                let said = std.text.Builder.from_str("gap")
+                if vector_span(store, vector, -0.2, -0.05) is .Some(gap) {
+                    say_f32(mut said, gap.0)
+                    say_f32(mut said, gap.1)
+                }
+                std.test.assert_eq_str(line, said.finish(), line)
+            } else if kind == "cell" {
+                assert glyph_outline(fonts, face, glyph, mut outline)
+                std.test.assert_eq(line, outline.tags.len(), next_u64(mut words)?)
+                std.test.assert_eq(line, outline.contours.len(), next_u64(mut words)?)
+                let cell = outline_box(outline, 0.0123, 0.25)
+                for edge in [cell.x0, cell.y0, cell.x1, cell.y1] { std.test.assert_eq(line, edge.to_i64(), next_i64(mut words)?) }
+            }
+        }
+        assert glyphs > 1000
+        fonts_free(mut fonts)
+    }
+}

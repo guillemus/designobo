@@ -1,0 +1,169 @@
+namespace gfx
+
+/// A frame filled with a color, sent to the surface.
+priv fn show(mut r: Renderer, mut surface: Surface, target: u32, color: [u8; 4]) -> bool needs { Metal } {
+    fill(mut r, target, color)
+    offscreen_present(mut r, mut surface, target)
+}
+
+/// The first pixel of a surface's view, as a texture of ours would hold it.
+priv fn shown_pixel(mut r: Renderer, view_of: u64) -> [u8; 4] needs { Metal } {
+    let copy = texture_create(mut r, 1, 1, .Rgba8)
+    texture_adopt(mut r, copy, view_of, 4, 4)
+    let seen = pixel(mut r, copy)
+    texture_destroy(mut r, copy)
+    seen
+}
+
+test "a surface shows the last frame the GPU finished" {
+    provide { Metal } {
+        let r = renderer()
+        let surface = Surface {}
+        let target = target_create(mut r, 4, 4)
+        assert surface_texture(r, mut surface, 0) == 0
+        assert !surface_pending(surface)
+
+        assert show(mut r, mut surface, target, [255, 0, 0, 255])
+        assert surface_pending(surface)
+        let view_of = surface_texture(r, mut surface, 1000)
+        assert view_of != 0 && surface.frame == 1 && !surface_pending(surface)
+        assert surface_texture(r, mut surface, 0) == view_of && surface.frame == 1
+        assert shown_pixel(mut r, view_of) == [255, 0, 0, 255]
+
+        assert show(mut r, mut surface, target, [0, 255, 0, 255])
+        assert show(mut r, mut surface, target, [0, 0, 255, 255])
+        view_of = surface_texture(r, mut surface, 1000)
+        assert surface.frame == 2
+        assert shown_pixel(mut r, view_of) == [0, 0, 255, 255]
+        surface_destroy(mut surface)
+        offscreen_destroy(move r)
+    }
+}
+
+test "a target gives its frame away unless it's kept" {
+    provide { Metal } {
+        let r = renderer()
+        let surface = Surface {}
+        let target = target_create(mut r, 4, 4)
+        fill(mut r, target, [0, 255, 0, 255])
+        assert offscreen_present_kept(mut r, mut surface, target)
+        assert shown_pixel(mut r, surface_texture(r, mut surface, 1000)) == [0, 255, 0, 255]
+        assert pixel(mut r, target) == [0, 255, 0, 255]
+
+        // Nothing is copied: the texture drawn into is the one shown, and the target goes on with another.
+        let drawn = texture_native(r, target)
+        assert show(mut r, mut surface, target, [255, 0, 0, 255])
+        assert texture_native(r, target) != drawn && surface.images.any({ image => image.texture == drawn })
+        assert shown_pixel(mut r, surface_texture(r, mut surface, 1000)) == [255, 0, 0, 255]
+        surface_destroy(mut surface)
+        offscreen_destroy(move r)
+    }
+}
+
+test "an image is left alone while another queue may read it" {
+    provide { Metal } {
+        let r = renderer()
+        let surface = Surface {}
+        let target = target_create(mut r, 4, 4)
+        assert show(mut r, mut surface, target, [255, 0, 0, 255])
+        let view_of = surface_texture(r, mut surface, 1000)
+        let held = surface.images[0]
+
+        // As ui does: a command buffer of its own queue that reads the view, sent later.
+        let queue = Metal.queue_new(r.device)
+        let event = Metal.event_new(r.device)
+        let commands = Metal.commands_new(queue)
+        let out = Metal.buffer_new(r.device, 4)
+        Metal.download(commands, r.pipelines.download, view_of, out, [0, 0, 1, 1])
+
+        for _ in 0..12 {
+            assert show(mut r, mut surface, target, [0, 255, 0, 255])
+            let _ = surface_texture(r, mut surface, 1000)
+        }
+        assert surface.images.len() <= 4
+        assert Metal.use_views(held.use_of) == 1
+        assert surface.images[0].serial == held.serial
+
+        Metal.commit(commands, event, 1)
+        Metal.wait(commands)
+        let read: Vec<u8> = [0, 0, 0, 0]
+        Metal.buffer_read(out, mut read)
+        assert [read[0], read[1], read[2], read[3]] == [255u8, 0, 0, 255]
+        Metal.release(commands)
+        for _ in 0..12 {
+            assert show(mut r, mut surface, target, [0, 255, 0, 255])
+            let _ = surface_texture(r, mut surface, 1000)
+        }
+        assert Metal.use_views(held.use_of) <= 1
+        assert surface.images[0].serial != held.serial
+
+        for object in [queue, event, out] { Metal.release(object) }
+        surface_destroy(mut surface)
+        offscreen_destroy(move r)
+    }
+}
+
+test "trimmed, a surface keeps only what it shows" {
+    provide { Metal } {
+        let r = renderer()
+        let surface = Surface {}
+        let target = target_create(mut r, 4, 4)
+        let held: Vec<u64> = []
+        for _ in 0..SURFACE_IMAGES {
+            assert show(mut r, mut surface, target, GREEN)
+            held.push(Metal.retain(surface_texture(r, mut surface, 1000)))
+        }
+        surface_trim(r, mut surface)
+        assert surface.images.len() == SURFACE_IMAGES
+
+        let shown = surface.view_of
+        for view_of in held { Metal.release(view_of) }
+        surface_trim(r, mut surface)
+        assert surface.images.len() == 1 && surface_texture(r, mut surface, 0) == shown
+        assert show(mut r, mut surface, target, RED)
+        assert surface.images.len() == 2
+        surface_destroy(mut surface)
+        offscreen_destroy(move r)
+    }
+}
+
+test "a surface whose images are all held keeps its frame" {
+    provide { Metal } {
+        let r = renderer()
+        let surface = Surface {}
+        let target = target_create(mut r, 4, 4)
+        let held: Vec<u64> = []
+        for _ in 0..SURFACE_IMAGES {
+            assert show(mut r, mut surface, target, GREEN)
+            held.push(Metal.retain(surface_texture(r, mut surface, 1000)))
+        }
+        let frame = surface.frame
+        assert !show(mut r, mut surface, target, RED)
+        assert surface_texture(r, mut surface, 1000) == held[held.len() - 1] && surface.frame == frame
+        Metal.release(held[0])
+        assert show(mut r, mut surface, target, RED)
+        for i in 1..held.len() { Metal.release(held[i]) }
+        surface_destroy(mut surface)
+        offscreen_destroy(move r)
+    }
+}
+
+test "a surface follows its target's size and lets the old images go" {
+    provide { Metal } {
+        let r = renderer()
+        let surface = Surface {}
+        let small = target_create(mut r, 4, 4)
+        let big = target_create(mut r, 40, 30)
+        for _ in 0..3 {
+            assert show(mut r, mut surface, small, GREEN)
+            let _ = surface_texture(r, mut surface, 1000)
+        }
+        for _ in 0..4 {
+            assert show(mut r, mut surface, big, RED)
+            let _ = surface_texture(r, mut surface, 1000)
+        }
+        for image in surface.images { assert image.w == 40 && image.h == 30 }
+        surface_destroy(mut surface)
+        offscreen_destroy(move r)
+    }
+}

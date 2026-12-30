@@ -1,0 +1,182 @@
+namespace themes
+
+// What the theme's screens work out, on a database of its own. How they look is checked against pictures.
+
+priv const ACME: str = ":root { --primary: #111111; --background: #ffffff; --radius: 10px; --shadow-md: 0 1px 2px #000; } .dark { --primary: #eeeeee; }"
+
+/// An app on a project that uses the theme "Acme".
+priv fn open_app() -> core.App needs { core.Host } fails { db.Error, db.SchemaError } {
+    let conn = db.open_at(":memory:")?
+    let env = design.Env.new()
+    let made = db.project_create(mut conn, "Shop")?
+    let theme = db.theme_create(mut conn, "Acme", theme_db_vars(css_vars(ACME)), "Be brief.")?
+    db.project_set_theme(mut conn, made.0, theme)?
+    let painter = render.painter_new(gfx.offscreen_init() ?? gfx.Renderer {}, 2.0)
+    let a = core.app_new(config.Config {}, move conn, render.canvas_new(move painter, 1440.0, 900.0), move env, library.FontFiles {})
+    core.clock_tick(mut a, 1.0)
+    core.prefs_load(mut a)
+    core.open_project(mut a, made.0)
+    a
+}
+
+/// A value as the database has it: light, then dark.
+priv fn saved(mut a: core.App, id: i64, name: str) -> str needs { core.Host } fails { db.Error } {
+    for value in db.theme_vars(mut a.db, id)? { if value.name == name { return "${value.light}|${value.dark}" } }
+    ""
+}
+
+priv fn theme_names(mut a: core.App) -> str needs { core.Host } fails { db.Error } {
+    std.text.join([row.row.name.clone() for row in db.theme_list(mut a.db)?], ",")
+}
+
+test "numbers lose the zeros at their end" {
+    assert trim_num(10.0) == "10"
+    assert trim_num(0.25) == "0.25"
+    assert trim_num(-0.05) == "-0.05"
+    assert trim_num(0.1 + 0.2) == "0.3"
+    assert trim_num(-0.0001) == "0"
+}
+
+test "a slider stops at its steps and its ends" {
+    assert value_at(-20.0, range_of(.Radius)) == 0.0
+    assert value_at(TRACK_W * 2.0, range_of(.Radius)) == 32.0
+    assert value_at(TRACK_W / 2.0, range_of(.Strength)) == 100.0
+    assert trim_num(value_at(TRACK_W / 2.0, range_of(.Spacing))) == "0.3"
+}
+
+test "shadows are written from softness, strength and colour" {
+    assert shadow_css(4, 50.0, 100.0, theme.BLACK) == "0 4px 6px -1px rgba(0, 0, 0, 0.10), 0 2px 4px -2px rgba(0, 0, 0, 0.10)"
+    assert shadow_css(0, 100.0, 200.0, design.Color { r: 255, g: 0, b: 10, a: 255 }) == "0 1px 2px rgba(255, 0, 10, 0.10)"
+    // No stronger than the colour itself.
+    assert shadow_css(7, 0.0, 1000.0, theme.BLACK) == "0 25px 0px -12px rgba(0, 0, 0, 1)"
+}
+
+test "a shadow fades from all of it to nothing" {
+    assert shadow_share(-1.0) == 1.0
+    assert shadow_share(0.0) == 0.5
+    assert shadow_share(1.0) == 0.0
+}
+
+test "a font goes in a list with what to use without it" {
+    assert font_stack("Inter", "font-sans") == "Inter, sans-serif"
+    assert font_stack("Source Serif 4", "font-serif") == "'Source Serif 4', serif"
+    assert font_stack("Menlo, monospace", "font-mono") == "Menlo, monospace"
+}
+
+test "the popover goes under its control, or over it without room" {
+    let window = ui.Size { w: 1440.0, h: 900.0 }
+    let under = pop_under(ui.Rect.new(600.0, 100.0, 200.0, 40.0), 120.0, window)
+    assert under.x == 550.0 && under.y == 148.0
+    let over = pop_under(ui.Rect.new(0.0, 800.0, 100.0, 40.0), 120.0, window)
+    assert over.x == POP_MARGIN && over.y == 672.0
+}
+
+test "lengths are read in px, and through other values" {
+    let vars: Option<design.Theme> = .Some(design.Theme { vars: css_vars(":root { --radius: 0.5rem; --radius-lg: var(--radius); --radius-sm: calc(var(--radius) - 4px); }") })
+    assert theme_px(vars, "radius", false) == 8.0
+    assert theme_px(vars, "radius-lg", false) == 8.0
+    assert theme_px(vars, "radius-sm", false) == 4.0
+    assert theme_px(vars, "radius-none", false, 6.0) == 6.0
+}
+
+test "the editor's changes are only what differs, by mode" {
+    let vars = css_vars(ACME)
+    let e = Editor { original: vars.clone(), draft: .Some(design.Theme { vars: vars.clone() }) }
+    assert editor_changes(e).len() == 0
+    vars.insert("primary", design.ThemeVar { light: "#7c3aed", dark: "#eeeeee" })
+    e.draft = .Some(design.Theme { vars })
+    let changes = editor_changes(e)
+    assert changes.len() == 1
+    let edit = changes.lookup("primary") ?? core.ThemeEdit {}
+    assert edit.light == .Some("#7c3aed") && edit.dark.is_none()
+}
+
+test "the editor saves over what another program wrote, and only its own changes" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app()?
+        let s = State {}
+        let id = a.designs.theme_id
+        editor_open(mut s, mut a, id)
+        value_set(mut s, mut a, "primary", "#7c3aed")
+        db.theme_set_var(mut a.db, id, db.ThemeVar { name: "primary", light: "#123abc", dark: "#ffcc88" })?
+        db.theme_set_var(mut a.db, id, db.ThemeVar { name: "background", light: "#112233", dark: "#000000" })?
+        editor_save(mut s, mut a)
+        assert !s.editor.open
+        assert saved(mut a, id, "primary")? == "#7c3aed|#ffcc88"
+        assert saved(mut a, id, "background")? == "#112233|#000000"
+    }
+}
+
+test "a new theme is only made when it's saved, and not with a name that's taken" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app()?
+        let s = State {}
+        editor_new(mut s, mut a, design.Theme { vars: css_vars(ACME) }, "Acme", "")
+        assert theme_names(mut a)? == "Acme"
+        editor_save(mut s, mut a)
+        assert s.editor.open && a.toast != ""
+        s.editor.name = "  "
+        editor_save(mut s, mut a)
+        assert s.editor.open && a.toast == "A theme needs a name"
+        s.editor.name = " Brand "
+        editor_save(mut s, mut a)
+        assert !s.editor.open
+        assert theme_names(mut a)? == "Acme,Brand"
+    }
+}
+
+test "another theme waits for the answer about the changes" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal, library.Native } {
+        let a = open_app()?
+        let s = State { tab: true }
+        let k = kit.State {}
+        let acme = a.designs.theme_id
+        value_set(mut s, mut a, "primary", "#112244")
+        action_start(mut s, mut a, .New)
+        a.over.dialog = true
+        tick(mut s, mut a, mut k)
+        // Cancelled: nothing happens and the change is still there.
+        a.over.dialog = false
+        tick(mut s, mut a, mut k)
+        assert a.designs.theme_id == acme && core.theme_change_count(a) == 1
+        action_start(mut s, mut a, .New)
+        a.over.dialog = true
+        tick(mut s, mut a, mut k)
+        assert core.theme_draft_save(mut a)
+        a.over.dialog = false
+        tick(mut s, mut a, mut k)
+        assert a.designs.theme_id != acme && s.naming != .No
+        assert saved(mut a, acme, "primary")? == "#112244|#eeeeee"
+        // Two themes can't have the same name.
+        theme_rename(mut a, "Acme")
+        assert theme_names(mut a)? == "Acme,New theme"
+        theme_rename(mut a, "Brand")
+        assert theme_names(mut a)? == "Acme,Brand"
+    }
+}
+
+test "a press outside closes the popover, and Escape one thing at a time" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal, library.Native } {
+        let a = open_app()?
+        let s = State {}
+        let k = kit.State {}
+        a.window = core.WindowSize { w: 1440.0, h: 900.0, density: 2.0, leading: 0.0 }
+        editor_open(mut s, mut a, a.designs.theme_id)
+        // The press that opens it is over its control, which is outside.
+        pop_toggle(mut s, mut a, .Corners, "radius", ui.Rect.new(600.0, 100.0, 200.0, 40.0))
+        press(mut s, 700.0, 120.0)
+        tick(mut s, mut a, mut k)
+        assert s.pop.is_some()
+        press(mut s, 700.0, 160.0)
+        tick(mut s, mut a, mut k)
+        assert s.pop.is_some()
+        press(mut s, 100.0, 700.0)
+        tick(mut s, mut a, mut k)
+        assert s.pop.is_none() && s.editor.open
+        pop_toggle(mut s, mut a, .Corners, "radius", ui.Rect.new(600.0, 100.0, 200.0, 40.0))
+        let escape = core.shortcut_of(core.NO_MODS, .Escape)
+        assert key(mut s, mut a, mut k, escape) && s.pop.is_none() && s.editor.open
+        assert key(mut s, mut a, mut k, escape) && !s.editor.open
+        assert !key(mut s, mut a, mut k, escape)
+    }
+}

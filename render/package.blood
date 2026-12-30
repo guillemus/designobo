@@ -1,0 +1,12 @@
+/// The renderer: a frame's document as a scene, its layout, and drawing it.
+Package {
+    name: "render"
+    caps: []
+    test_caps: [.Fs]
+    deps: [
+        Dep { name: "design", source: .Path { path: "../design" } },
+        Dep { name: "gfx", source: .Path { path: "../gpu" }, allow_ffi: true },
+        Dep { name: "media", source: .Path { path: "../media" }, allow_ffi: true },
+        Dep { name: "text", source: .Path { path: "../text" }, allow_ffi: true },
+    ]
+}

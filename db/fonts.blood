@@ -1,0 +1,59 @@
+namespace db
+
+pub fn font_bytes(mut c: Conn, key: str) -> Vec<u8> needs { Sql } fails { Error } {
+    let query = "
+        SELECT bytes
+        FROM fonts
+        WHERE key = ?"
+    c.sql.get<Vec<u8>>(query, [.Text(key)])?
+}
+
+pub fn font_exists(mut c: Conn, key: str) -> bool needs { Sql } fails { Error } {
+    let query = "
+        SELECT count(*)
+        FROM fonts
+        WHERE key = ?"
+    c.sql.get<i64>(query, [.Text(key)])? > 0
+}
+
+pub fn font_custom_keys(mut c: Conn) -> Vec<str> needs { Sql } fails { Error } {
+    let query = "
+        SELECT key
+        FROM fonts
+        WHERE key LIKE 'custom/%'
+        ORDER BY key"
+    c.sql.select<str>(query, [])?
+}
+
+pub fn font_put(mut c: Conn, key: str, bytes: [u8]) needs { Sql } fails { Error } {
+    let query = "
+        INSERT OR REPLACE INTO fonts (key, bytes)
+        VALUES (?, ?)"
+    c.sql.exec(query, [.Text(key), .Bytes(bytes)])?
+}
+
+pub fn font_delete(mut c: Conn, key: str) needs { Sql } fails { Error } {
+    let query = "
+        DELETE FROM fonts
+        WHERE key = ?"
+    c.sql.exec(query, [.Text(key)])?
+}
+
+pub fn font_list_starred(mut c: Conn) -> Vec<str> needs { Sql } fails { Error } {
+    let query = "
+        SELECT family
+        FROM starred_fonts
+        ORDER BY position"
+    c.sql.select<str>(query, [])?
+}
+
+pub fn font_set_starred(mut c: Conn, family: str, on: bool) needs { Sql } fails { Error } {
+    let add = "
+        INSERT OR IGNORE INTO starred_fonts (family, position)
+        SELECT ?, coalesce(max(position) + 1, 0)
+        FROM starred_fonts"
+    let remove = "
+        DELETE FROM starred_fonts
+        WHERE family = ?"
+    c.sql.exec(if on { add } else { remove }, [.Text(family)])?
+}

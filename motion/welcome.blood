@@ -1,0 +1,472 @@
+namespace anim
+
+// The welcome: the pieces of a page appear, spiral into the mark, and the mark settles beside the app's name.
+
+/// The page the pieces' places are of.
+priv const DESIGN: [f32; 2] = [960.0, 600.0]
+priv const HOME: [f32; 2] = [480.0, 300.0]
+priv const PAGE_ZOOM: f32 = 1.2
+priv const MIN_ZOOM: f32 = 0.1
+
+priv const SPIRAL_SQUASH: f32 = 1.4
+priv const SPIRAL_REACH: f32 = 660.0
+priv const SPIRAL_ARM_TURNS: f32 = 3.0
+priv const FLIGHT: [f32; 4] = [0.3, 0.06, 0.8, 0.8]
+
+priv const WORD: str = "Designobo"
+priv const WORD_BASELINE: f32 = 10.0
+priv const LOCK_MARK: f32 = 44.0
+priv const LOCK_GAP: f32 = 12.0
+priv const MARK_SIZE: f32 = 96.0
+priv const RING_SPREAD: f32 = 38.0
+
+/// When welcome_g is tapped.
+pub const TAP_AT: f32 = 1.8
+/// How long the orb takes to show it's hovered.
+pub const HOVER_S: f32 = 0.55
+pub const WELCOME_LENGTH: f32 = 8.1
+pub const ORB_REACH: f32 = 72.0
+
+/// How the mark takes the pieces in.
+@derive(Copy, Eq, Show)
+pub enum Absorb { Goo, Tuck, Light, Bead }
+
+/// The animation that waits for a tap: the time since it began, and how hovered the orb is, 0 to 1.
+@derive(Copy)
+pub struct Tap {
+    pub clock: f32
+    pub hover: f32
+}
+
+/// The page as the view lays it out.
+priv struct Page {
+    size: [f32; 2] = [0.0; 2]
+    home: [f32; 2] = [0.0; 2]
+    reach: f32 = 0.0
+    spots: [[f32; 2]; 64] = [[0.0; 2]; 64]
+    /// The spiral ends in a circle around the mark, not in its square.
+    round: bool = false
+    zoom: f32 = 0.0
+}
+
+/// A piece on its way.
+@derive(Copy)
+priv struct Flight {
+    position: [f32; 2] = [0.0; 2]
+    scale: f32 = 0.0
+    alpha: f32 = 0.0
+    /// How far the goo has taken it in, 0 to 1.
+    melt: f32 = 0.0
+    visible: bool = false
+}
+
+/// The animation's numbers, from its tunes.
+@derive(Copy)
+priv struct Plan {
+    pieces_in: f32
+    pieces_stagger: f32
+    fly_at: f32
+    fly_spread: f32
+    fly_duration: f32
+    fly_last: f32
+    turns: f32
+    grow_from: f32
+    grow_peak: f32
+    gulp_kick: f32
+    gulp_time: f32
+    mark_at: f32
+    mark_bounce: f32
+    ring_at: f32
+    lock_at: f32
+    lock_duration: f32
+    wave: f32
+}
+
+/// When each piece leaves and gets to the mark.
+@derive(Copy)
+priv struct Times {
+    starts: [f32; 64] = [0.0; 64]
+    arrivals: [f32; 64] = [0.0; 64]
+    first_arrival: f32 = std.f32.MAX
+    /// How much of the pieces' mass the mark has, 0 to 1 and a bit past.
+    eaten: f32 = 0.0
+}
+
+/// The mark this moment.
+@derive(Copy)
+priv struct Mark {
+    /// Where it rests, and where a hit pushes it.
+    x: f32
+    center: [f32; 2]
+    /// Its size at rest, and what it's drawn times.
+    size: f32
+    zoom: f32
+    shown: f32
+    half: [f32; 2]
+    grown: f32
+    /// How lit by what it just took in.
+    flash: f32
+}
+
+pub fn welcome_c(mut m: Motion, mut p: render.Painter, t: f32) needs { gfx.Metal, media.Svg, text.TextLib } { welcome(mut m, mut p, t, .Goo, .None) }
+pub fn welcome_d(mut m: Motion, mut p: render.Painter, t: f32) needs { gfx.Metal, media.Svg, text.TextLib } { welcome(mut m, mut p, t, .Tuck, .None) }
+pub fn welcome_e(mut m: Motion, mut p: render.Painter, t: f32) needs { gfx.Metal, media.Svg, text.TextLib } { welcome(mut m, mut p, t, .Light, .None) }
+pub fn welcome_f(mut m: Motion, mut p: render.Painter, t: f32) needs { gfx.Metal, media.Svg, text.TextLib } { welcome(mut m, mut p, t, .Bead, .None) }
+
+pub fn welcome_g(mut m: Motion, mut p: render.Painter, t: f32) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let hover_lead: f32 = 0.8
+    let since_tap = t - tune(mut m, "tap.at", TAP_AT)
+    welcome_tap(mut m, mut p, since_tap, t, clamp01((since_tap + hover_lead) / HOVER_S))
+}
+
+/// What the app draws, `since` the tap: negative before.
+pub fn welcome_tap(mut m: Motion, mut p: render.Painter, since: f32, clock: f32, hover: f32) needs { gfx.Metal, media.Svg, text.TextLib } {
+    welcome(mut m, mut p, since, .Bead, .Some(Tap { clock, hover }))
+}
+
+/// Whether a point of the view, as last drawn, is on the orb to tap.
+pub fn welcome_orb_hit(m: Motion, x: f32, y: f32) -> bool {
+    let page = m.page
+    if page.zoom <= 0.0 { return false }
+
+    let dx = x / page.zoom - page.home[0]
+    let dy = y / page.zoom - page.home[1]
+    dx * dx + dy * dy <= ORB_REACH * ORB_REACH
+}
+
+/// Where the animation leaves the mark and the word, in the view's units.
+@derive(Copy)
+pub struct Lockup {
+    pub mark: [f32; 2]
+    pub mark_size: f32
+    pub word: [f32; 2]
+    pub word_size: f32
+}
+
+pub fn welcome_lockup(mut m: Motion, mut p: render.Painter) -> Lockup needs { text.TextLib } {
+    let zoom_max = tune(mut m, "page.zoom", PAGE_ZOOM)
+    let zoom = page_layout(mut m, zoom_max)
+    let mark_x = m.page.size[0] / 2.0 - lockup_width(mut p) / 2.0 + LOCK_MARK / 2.0
+    let word_x = mark_x + LOCK_MARK / 2.0 + LOCK_GAP
+    Lockup {
+        mark: times([mark_x, m.page.home[1]], zoom)
+        mark_size: LOCK_MARK * zoom
+        word: times([word_x, m.page.home[1] + WORD_BASELINE], zoom)
+        word_size: TEXT_HEADING * zoom
+    }
+}
+
+priv fn lockup_width(mut p: render.Painter) -> f32 needs { text.TextLib } { LOCK_MARK + LOCK_GAP + measure(mut p, WORD, TEXT_HEADING, HEADING) }
+
+pub fn welcome(mut m: Motion, mut p: render.Painter, t: f32, style: Absorb, tap: Option<Tap>) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let plan = plan_tuned(mut m)
+    let zoom_max = tune(mut m, "page.zoom", PAGE_ZOOM)
+    let zoom = page_layout(mut m, zoom_max)
+    push_camera(mut m, 0.0, 0.0, zoom)
+    m.page.round = style == .Bead
+
+    let when = flight_times(m.page, plan, t)
+    let grown = spring(t, plan.mark_at, 0.7, plan.mark_bounce)
+    let tap_glow: f32 = 0.0
+    if tap.is_some() {
+        grown = spring(t, when.first_arrival - 0.02, 0.4, plan.mark_bounce)
+        plan.grow_from = tune(mut m, "tap.grow.from", 0.14)
+        tap_glow = 0.6 * pulse(t, 0.0, 1.2)
+    }
+    let size = m.page.size
+    backdrop(mut m, mut p, size[0], size[1], 0.4 + 0.8 * clamp01(grown) + tap_glow)
+
+    let wave_reach = page_reach(m.page)
+    if tap is .Some(tapped) { seed(mut m, mut p, t, tapped, plan.wave, wave_reach) }
+
+    let settle = spring(t, plan.ring_at, 0.6, 0.25)
+    let mark_scale = grown.max(0.0) * lerp(lerp(plan.grow_from, plan.grow_peak, when.eaten), 1.0, settle)
+    let mark_half = MARK_SIZE / 2.0 * mark_scale
+    let rim = if style == .Goo { 0.0 } else { mark_half }
+
+    let flights = [Flight {}; 64]
+    for i in 0..PIECES {
+        let appear_at = plan.pieces_in + i.to_f32() * plan.pieces_stagger
+        if tap.is_some() {
+            let distance = length(minus(m.page.spots[i], m.page.home))
+            appear_at = plan.wave * (1.0 - (1.0 - distance / wave_reach).sqrt())
+        }
+        flights[i] = flight_of(m.page, i, t, appear_at, when, plan.turns, rim, end_scale(i, style, mark_half))
+    }
+
+    let kick = pieces_absorbed(mut m, mut p, t, style, mut flights, when, mark_half, grown, plan.turns)
+    let flash: f32 = 0.0
+    for i in 0..PIECES {
+        let since = t - when.arrivals[i]
+        if since < 0.0 || since > plan.gulp_time { continue }
+
+        let bite = piece_bite(i) * smooth(since / 0.05) * (1.0 - smooth(since / plan.gulp_time))
+        kick += plan.gulp_kick * bite
+        flash += bite
+    }
+
+    let (stretch, shift) = if style == .Bead { mark_jelly(mut m, t, when.arrivals, plan.turns) } else { ([0.0f32; 2], [0.0f32; 2]) }
+
+    let center_x = size[0] / 2.0
+    let lock = ease(t, plan.lock_at, plan.lock_duration, EASE_IN_OUT)
+    let mark_x = lerp(center_x, center_x - lockup_width(mut p) / 2.0 + LOCK_MARK / 2.0, lock)
+    ring(mut m, mut p, t, plan.ring_at, mark_x)
+
+    let mark_size = lerp(MARK_SIZE, LOCK_MARK, lock)
+    let mark_zoom = mark_scale + kick.min(0.32)
+    let shown = mark_size / 2.0 * mark_zoom
+    draw_mark(mut m, mut p, t, style, flights, when.arrivals, plan, mark_half, Mark {
+        x: mark_x
+        center: plus([mark_x, m.page.home[1]], times(shift, shown))
+        size: mark_size
+        zoom: mark_zoom
+        shown
+        half: [shown * (1.0 + stretch[0]), shown * (1.0 + stretch[1])]
+        grown
+        flash: clamp01(flash)
+    })
+    reveal_word(mut m, mut p, ease(t, plan.lock_at + 0.18, 0.75, EASE_OUT), mark_x + mark_size / 2.0 + LOCK_GAP)
+    pop_camera(mut m)
+}
+
+/// Asked for in the order tune_missing lists them in.
+priv fn plan_tuned(mut m: Motion) -> Plan {
+    let beats = Beats {}
+    let pieces_in = beat(mut m, mut beats, "pieces.in", 0.15)
+    let pieces_stagger = tune(mut m, "pieces.stagger", 0.014)
+    let fly_at = beat(mut m, mut beats, "fly.after", 1.35)
+    let fly_spread = tune(mut m, "fly.spread", 2.4)
+    let fly_duration = tune(mut m, "fly.duration", 2.0)
+    let fly_last = tune(mut m, "fly.duration.last", 1.6)
+    let turns = tune(mut m, "fly.turns", 2.25)
+    let grow_from = tune(mut m, "absorb.grow.from", 0.3)
+    let grow_peak = tune(mut m, "absorb.grow.peak", 1.35)
+    let gulp_kick = tune(mut m, "absorb.gulp.kick", 0.2)
+    let gulp_time = tune(mut m, "absorb.gulp.time", 0.36)
+    let mark_at = fly_at + tune(mut m, "mark.after", 1.1)
+    let mark_bounce = tune(mut m, "mark.bounce", 0.35)
+    beats.time = fly_at + fly_spread + fly_last
+    let ring_at = beats.time
+    let lock_at = beat(mut m, mut beats, "lockup.after", 0.55)
+    let lock_duration = tune(mut m, "lockup.duration", 0.8)
+    let wave = tune(mut m, "tap.wave", 1.1)
+    Plan {
+        pieces_in, pieces_stagger, fly_at, fly_spread, fly_duration, fly_last, turns, grow_from, grow_peak,
+        gulp_kick, gulp_time, mark_at, mark_bounce, ring_at, lock_at, lock_duration, wave,
+    }
+}
+
+/// Fits the page into the view and gives its zoom.
+priv fn page_layout(mut m: Motion, zoom_max: f32) -> f32 {
+    let fit = (m.view.w / DESIGN[0]).min(m.view.h / DESIGN[1])
+    let zoom = std.f32.clamp(fit, MIN_ZOOM, zoom_max.max(MIN_ZOOM))
+    let size = [m.view.w / zoom, m.view.h / zoom]
+    let stretch = [size[0] / DESIGN[0], size[1] / DESIGN[1]]
+    let center = [size[0] / 2.0, size[1] / 2.0]
+
+    m.page.size = size
+    m.page.home = plus(center, [HOME[0] - DESIGN[0] / 2.0, HOME[1] - DESIGN[1] / 2.0])
+    m.page.reach = SPIRAL_REACH * (stretch[0] + stretch[1]) / 2.0
+    for i in 0..PIECES {
+        m.page.spots[i] = [
+            center[0] + (SPOTS[i][0] - DESIGN[0] / 2.0) * stretch[0],
+            center[1] + (SPOTS[i][1] - DESIGN[1] / 2.0) * stretch[1],
+        ]
+    }
+    m.page.zoom = zoom
+    zoom
+}
+
+/// Just past the piece farthest from home.
+priv fn page_reach(page: Page) -> f32 {
+    let reach: f32 = 0.0
+    for spot in page.spots { reach = reach.max(length(minus(spot, page.home))) }
+    reach * 1.05
+}
+
+priv fn flight_times(page: Page, plan: Plan, t: f32) -> Times {
+    let waves = spiral_waves(page)
+    let when = Times {}
+    let eaten: f32 = 0.0
+    let total: f32 = 0.0
+    for i in 0..PIECES {
+        when.starts[i] = plan.fly_at + waves[i] * plan.fly_spread
+        when.arrivals[i] = when.starts[i] + lerp(plan.fly_duration, plan.fly_last, waves[i])
+        when.first_arrival = when.first_arrival.min(when.arrivals[i])
+
+        let mass = piece_mass(i)
+        total += mass
+        eaten += mass * spring(t, when.arrivals[i], 0.42, 0.4)
+    }
+    when.eaten = eaten / total
+    when
+}
+
+/// When each piece leaves, 0 to 1: along the arms of a spiral, from home out.
+priv fn spiral_waves(page: Page) -> [f32; 64] {
+    let order = [0.0f32; 64]
+    for i in 0..PIECES {
+        let offset = squashed_offset(page, page.spots[i])
+        let distance = length(offset) / page.reach
+        let phase = -std.f32.atan2(offset[1], offset[0]) / std.f32.TAU - SPIRAL_ARM_TURNS * distance
+        order[i] = distance + (phase - phase.floor()) / SPIRAL_ARM_TURNS
+    }
+
+    let waves = [0.0f32; 64]
+    for i in 0..PIECES {
+        let rank: f32 = 0.0
+        for other in order { if other < order[i] { rank += 1.0 } }
+        waves[i] = (rank / (PIECES - 1).to_f32()).pow(0.75)
+    }
+    waves
+}
+
+@inline
+priv fn squashed_offset(page: Page, spot: [f32; 2]) -> [f32; 2] { [spot[0] - page.home[0], (spot[1] - page.home[1]) * SPIRAL_SQUASH] }
+
+priv fn flight_of(page: Page, i: u64, t: f32, appear_at: f32, when: Times, turns: f32, rim: f32, end: f32) -> Flight {
+    let appear = spring(t, appear_at, 0.6, 0.2)
+    let flown = ease(t, when.starts[i], when.arrivals[i] - when.starts[i], FLIGHT)
+    if appear <= 0.0 || flown >= 1.0 { return Flight {} }
+
+    Flight {
+        position: flight_at(page, i, t, flown, rim, turns)
+        scale: lerp(lerp(0.8, 1.0, appear), end, flown)
+        alpha: clamp01(appear * 1.5)
+        visible: true
+    }
+}
+
+/// Which way from home a piece is at that part of its flight, and how far it started.
+priv fn flight_dir(page: Page, i: u64, t: f32, flown: f32, turns: f32) -> ([f32; 2], f32) {
+    let wobble = i.to_f32()
+    let bob = [sin(t * 1.3 + wobble * 1.7) * 6.0, cos(t * 1.1 + wobble * 2.3) * 6.0]
+    let offset = squashed_offset(page, plus(page.spots[i], bob))
+    let angle = std.f32.atan2(offset[1], offset[0]) + turns * std.f32.TAU * flown.pow(1.55)
+    let squash = if page.round { lerp(SPIRAL_SQUASH, 1.0, smooth(flown)) } else { SPIRAL_SQUASH }
+    ([cos(angle), sin(angle) / squash], length(offset))
+}
+
+priv fn flight_at(page: Page, i: u64, t: f32, flown: f32, rim: f32, turns: f32) -> [f32; 2] {
+    let (dir, distance) = flight_dir(page, i, t, flown, turns)
+    let end = rim_at(page, dir, rim)
+    plus(page.home, times(dir, end + (distance - end) * (1.0 - flown).pow(0.85)))
+}
+
+/// Where a piece touches the mark, and which way is in.
+priv fn contact(page: Page, i: u64, t: f32, rim: f32, turns: f32) -> ([f32; 2], [f32; 2]) {
+    let (dir, _) = flight_dir(page, i, t, 1.0, turns)
+    let out = norm(dir)
+    (plus(page.home, times(dir, rim_at(page, dir, rim))), [-out[0], -out[1]])
+}
+
+/// How far the mark's edge is that way.
+priv fn rim_at(page: Page, dir: [f32; 2], rim: f32) -> f32 { if page.round { rim } else { rim / dir[0].abs().max(dir[1].abs()) } }
+
+/// The corners of a ring around the mark, which turns from its shape into a circle on a round page.
+priv fn corner(page: Page, radius: f32, roundness: f32) -> f32 {
+    let square = radius * 2.0 * MARK_ROUND
+    if page.round { lerp(square, radius, roundness) } else { square }
+}
+
+/// How small a piece is when it gets to the mark: small enough to tuck under it.
+priv fn end_scale(i: u64, style: Absorb, mark_half: f32) -> f32 {
+    let most: f32 = 0.2
+    if style != .Tuck { return most }
+
+    let half = piece_half(i)
+    most.min(0.8 * mark_half.max(8.0) / half[0].max(half[1]))
+}
+
+/// How the hits of the beads stretch and push the mark, of its size.
+priv fn mark_jelly(mut m: Motion, t: f32, arrivals: [f32; 64], turns: f32) -> ([f32; 2], [f32; 2]) {
+    let wobble = tune(mut m, "bead.wobble", 0.3)
+    let stretch = [0.0f32; 2]
+    let shift = [0.0f32; 2]
+    for i in 0..PIECES {
+        let since = t - arrivals[i]
+        if since < 0.0 || since > 0.6 { continue }
+
+        let weight = lerp(0.45, 1.0, piece_bite(i).sqrt())
+        let jiggle = -exp(-8.0 * since) * sin(28.0 * since) * wobble * weight
+        let (dir, _) = flight_dir(m.page, i, t, 1.0, turns)
+        let way = norm(dir)
+        let squash = [way[0] * way[0] - 0.5 * way[1] * way[1], way[1] * way[1] - 0.5 * way[0] * way[0]]
+        stretch = plus(stretch, times(squash, jiggle))
+        shift = plus(shift, times(times(way, jiggle), 0.4))
+    }
+    ([std.f32.clamp(stretch[0], -0.12, 0.2), std.f32.clamp(stretch[1], -0.12, 0.2)], shift)
+}
+
+/// The ring that leaves the mark once it has everything.
+priv fn ring(mut m: Motion, mut p: render.Painter, t: f32, ring_at: f32, x: f32) {
+    let done = progress(t, ring_at, 0.9)
+    if done <= 0.0 || done >= 1.0 { return }
+
+    let eased = bezier(EASE_OUT, done)
+    let radius = lerp(50.0, 210.0, eased)
+    let y = m.page.home[1]
+    let round = corner(m.page, radius, eased)
+    stroke(mut m, mut p, around([x, y], [radius, radius]), round, 1.5, fade(WHITE, 0.3 * (1.0 - done)))
+    glow(mut m, mut p, x, y, 160.0, 160.0, 120.0, fade(WHITE, 0.14 * pulse(t, ring_at, 0.5)))
+}
+
+priv fn draw_mark(mut m: Motion, mut p: render.Painter, t: f32, style: Absorb, flights: [Flight; 64], arrivals: [f32; 64], plan: Plan, mark_half: f32, mark: Mark) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let shows = mark.grown > 0.0
+    let alpha = clamp01(mark.grown * 2.0)
+    let home_y = m.page.home[1]
+    if shows {
+        push_alpha(mut m, alpha)
+        glow(mut m, mut p, mark.x, home_y, mark.shown * 3.0, mark.shown * 3.0, mark.shown * 1.5, fade(WHITE, 0.14 * mark.flash))
+        if style == .Goo {
+            push_camera(mut m, mark.x, home_y, mark.zoom)
+            mark_tile(mut m, mut p, mark.x, home_y, mark.size)
+            pop_camera(mut m)
+        } else {
+            tile(mut m, mut p, mark.center, mark.half, mark.zoom)
+        }
+        pop_alpha(mut m)
+    }
+
+    if style == .Goo {
+        for i in 0..PIECES { if flights[i].visible && flights[i].melt > 0.0 { draw_absorbing(mut m, mut p, i, flights[i], mark_half) } }
+    }
+    if !shows { return }
+
+    push_alpha(mut m, alpha)
+    if style == .Goo {
+        for i in 0..PIECES {
+            let since = t - arrivals[i]
+            if since >= 0.0 && since <= plan.gulp_time { draw_gulp(mut m, mut p, i, since / plan.gulp_time, mark.shown, plan.turns) }
+        }
+    } else {
+        let light = tune(mut m, "absorb.light", 1.0)
+        impacts(mut m, mut p, t, arrivals, mark.center, mark.half, plan, light)
+    }
+
+    push_camera(mut m, mark.center[0], mark.center[1], mark.zoom)
+    logo(mut m, mut p, mark.center[0], mark.center[1], mark.size * MARK_LOGO, 1.0)
+    pop_camera(mut m)
+    rrect(mut m, mut p, around(mark.center, mark.half), tile_radius(mark.half), fade(WHITE, 0.08 * mark.flash))
+    pop_alpha(mut m)
+}
+
+@inline
+priv fn tile_radius(half: [f32; 2]) -> f32 { half[0].min(half[1]) * 2.0 * MARK_ROUND }
+
+/// The mark's tile, stretched.
+priv fn tile(mut m: Motion, mut p: render.Painter, center: [f32; 2], half: [f32; 2], zoom: f32) {
+    tile_in(mut m, mut p, around(center, half), tile_radius(half), half[0] + half[1], zoom)
+}
+
+/// The app's name, coming out from behind the mark.
+priv fn reveal_word(mut m: Motion, mut p: render.Painter, reveal: f32, x: f32) needs { gfx.Metal, text.TextLib } {
+    if reveal <= 0.0 { return }
+
+    let width = measure(mut p, WORD, TEXT_HEADING, HEADING)
+    let baseline = m.page.home[1] + WORD_BASELINE
+    let height = m.page.size[1]
+    push_clip(mut m, render.Rect { x: x - 4.0, y: 0.0, w: (width + 12.0) * reveal, h: height }, 0.0)
+    let _ = text(mut m, mut p, x - 12.0 * (1.0 - reveal), baseline, WORD, TEXT_HEADING, INK, HEADING)
+    pop_clip(mut m)
+}

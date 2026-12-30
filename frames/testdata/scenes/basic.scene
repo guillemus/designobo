@@ -1,0 +1,50 @@
+put 1 tests/bench/designs/article.html 0 0
+put 2 tests/bench/designs/charts.html 1400 0
+put 3 tests/bench/designs/form.html 0 1200
+settle
+hover @1.3
+frame
+select @1.5,@2.4
+frame
+camera -100 -60 0.5
+settle
+pan 30 20
+frame
+pan 30 20
+frame
+pan 30 20
+frame
+frame
+zoom 1.3 400 300
+frame
+settle
+fit 40
+settle
+move f2 1500 100
+frame
+order f3,f1,f2
+frame
+select f1
+measure 1
+hover f2
+frame
+arrow de go_to_the_other_screen_now 200 200 1500 300
+arrow so - 0 0 300 -400 600 -400
+frame
+presence f1,f2 #ff0000
+frame
+saving @1.4
+frame
+time 100
+frame
+saving -
+solo f2
+settle
+solo -
+opts lh
+frame
+opts -
+remove f1
+settle
+clear
+frame

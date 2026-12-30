@@ -1,0 +1,272 @@
+namespace drive
+
+// The steps of the pointer, the keyboard and the clipboard. Each queues what the window hears of, at a person's pace.
+
+const DRAG_STEPS: u64 = 10
+const DRAG_GAP: f64 = 0.02
+const GLIDE_STEPS: u64 = 20
+const GLIDE_MS: f64 = 400.0
+const VIDEO_FPS: f64 = 30.0
+const DOUBLE_CLICK_S: f64 = 0.5
+const DOUBLE_CLICK_PT: f32 = 5.0
+const RESIZE_SETTLE_S: f64 = 0.1
+// While a video records, the pointer travels to where a step presses first, as a person's would.
+const TRAVEL_MIN_MS: f64 = 250.0
+const TRAVEL_MAX_MS: f64 = 800.0
+const TRAVEL_MS_PER_POINT: f64 = 0.45
+const TRAVEL_REST_S: f64 = 0.14
+const TRAVEL_MIN_DISTANCE: f32 = 3.0
+
+/// Gives the window an event.
+fn Script.act(mut s: Script, act: Act) needs { shell.Native } {
+    match act {
+        .Move { at } => {
+            s.pointer = at
+            if s.down is .Some(button) { shell.script_drag(at[0], at[1], button, s.held) } else { shell.script_move(at[0], at[1], s.held) }
+        }
+        .Press { at, button, mods } => {
+            // Clicks of two `ctl` calls aren't a double one. The fades that `idle` waits out keep them apart.
+            let near = (at[0] - s.pressed[0]).abs() <= DOUBLE_CLICK_PT && (at[1] - s.pressed[1]).abs() <= DOUBLE_CLICK_PT
+            s.clicks = if near && s.pressed_call == s.calls && s.clock - s.pressed_at < DOUBLE_CLICK_S { s.clicks + 1 } else { 1 }
+            s.pressed_call = s.calls
+            s.pressed_at = s.clock
+            s.pressed = at
+            s.pointer = at
+            s.down = .Some(button)
+            shell.script_down(at[0], at[1], button, mods, s.clicks)
+        }
+        .Release { at, button, mods } => {
+            s.down = .None
+            shell.script_up(at[0], at[1], button, mods, std.num.max(s.clicks, 1))
+        }
+        .Wheel { at, delta, mods } => shell.script_wheel(at[0], at[1], delta[0], delta[1], true, .None, false, mods)
+        .Pinch { at, scale } => shell.script_pinch(at[0], at[1], scale - 1.0, .Changed)
+        .Key { key, mods, down } => if down { shell.script_key_down(key, mods, false) } else { shell.script_key_up(key, mods) }
+        .Mods { mods } => shell.script_mods(mods)
+        .Text { text } => shell.script_type(text)
+        .DragOver { at, files } => { let _ = shell.script_drag_over(at[0], at[1], files, "") }
+        .Drop { at, files } => { let _ = shell.script_drop(at[0], at[1], files, "") }
+        .Focus { on } => shell.script_focus(on)
+    }
+}
+
+/// Where a step aims: x,y or @target, or @window for its middle. None once it's said what's wrong.
+fn Script.aim<Msg>(mut s: Script, mut a: core.App, k: kit.State, canvas: ui.Id, w: ui.Scene<Msg>, spec: str) -> Option<[f32; 2]> needs { Drive } {
+    if spec is "@window" | "window" { return .Some([a.window.w / 2.0, a.window.h / 2.0]) }
+    if spec.starts_with("@") {
+        let aim = aim_read(spec[1..spec.len()].clone())
+        let found = find_target(screen_targets(mut a, k, w, canvas), s.refs, aim.label)
+        if found is .Some(target) { return .Some(aim.point(target.rect)) }
+        s.fail("target $spec not found")
+        return .None
+    }
+    let (x, y) = cut(spec, ",")
+    if !spec.contains(",") {
+        s.report(false, "target $spec", "not a target")
+        return .None
+    }
+    .Some([std.num.parse_f32(x.trim_view()) ?? 0.0, std.num.parse_f32(y.trim_view()) ?? 0.0])
+}
+
+/// The two ends of A>B.
+fn Script.aim_ends<Msg>(mut s: Script, mut a: core.App, k: kit.State, canvas: ui.Id, w: ui.Scene<Msg>, step: str, arg: str) -> Option<([f32; 2], [f32; 2])> needs { Drive } {
+    let ends = arg.split(">")
+    if ends.len() != 2 {
+        s.report(false, step, "want a>b")
+        return .None
+    }
+    let from = s.aim(mut a, k, canvas, w, ends[0])?
+    let to = s.aim(mut a, k, canvas, w, ends[1])?
+    .Some((from, to))
+}
+
+/// Runs a step of the pointer, the keyboard or the clipboard; false if it isn't one.
+fn Script.run_input<Msg>(mut s: Script, mut a: core.App, k: kit.State, sh: shell.Shell, w: ui.Scene<Msg>, step: str, name: str, arg: str) -> bool needs { Drive } {
+    let canvas = sh.canvas
+    match name {
+        "click" | "dbl" | "rclick" | "bclick" | "hover" | "move" | "press" => {
+            let spec = arg.clone()
+            let button: shell.Button = if name == "rclick" { .Right } else { .Left }
+            if name == "bclick" {
+                let (number, target) = cut(arg, "|")
+                button = match number {
+                    "1" => .Left
+                    "2" => .Middle
+                    "3" => .Right
+                    "4" => .Back
+                    "5" => .Forward
+                    _ => {
+                        s.report(false, step, "want N|target with N 1..5")
+                        return true
+                    }
+                }
+                spec = move target
+            }
+            let at = s.aim(mut a, k, canvas, w, spec) ?? { return true }
+            if name is "click" | "dbl" | "rclick" { s.travel(at) }
+            s.push(.Move { at }, 0.0)
+            if name is "hover" | "move" { return true }
+
+            for _ in 0..(if name == "dbl" { 2u64 } else { 1u64 }) {
+                s.push(.Press { at, button, mods: s.held }, STEP_GAP)
+                if name != "press" { s.push(.Release { at, button, mods: s.held }, STEP_GAP) }
+            }
+        }
+        "release" => s.push(.Release { at: s.pointer, button: .Left, mods: s.held }, STEP_GAP)
+        "drag" => {
+            let (from, to) = s.aim_ends(mut a, k, canvas, w, step, arg) ?? { return true }
+            s.travel(from)
+            s.push(.Move { at: from }, 0.0)
+            s.push(.Press { at: from, button: .Left, mods: s.held }, STEP_GAP)
+            for i in 1..DRAG_STEPS + 1 { s.push(.Move { at: between(from, to, i.to_f32() / DRAG_STEPS.to_f32()) }, DRAG_GAP) }
+            s.push(.Release { at: to, button: .Left, mods: s.held }, STEP_GAP)
+        }
+        "glide" => {
+            if arg.contains(">") {
+                let (from, to) = s.aim_ends(mut a, k, canvas, w, step, arg) ?? { return true }
+                s.push(.Move { at: from }, 0.0)
+                for i in 1..GLIDE_STEPS + 1 { s.push(.Move { at: between(from, to, i.to_f32() / GLIDE_STEPS.to_f32()) }, DRAG_GAP) }
+                return true
+            }
+            let (spec, ms) = cut(arg, "|")
+            let to = s.aim(mut a, k, canvas, w, spec) ?? { return true }
+            s.glide(s.pointer, to, std.num.parse_f64(ms) ?? GLIDE_MS)
+        }
+        "wheel" | "hwheel" | "cmdwheel" | "zoom" => {
+            let parts = arg.split("|")
+            if parts.len() < 2 {
+                s.report(false, step, "want target|delta")
+                return true
+            }
+            let at = s.aim(mut a, k, canvas, w, parts[0]) ?? { return true }
+            let amount = std.num.parse_f32(parts[1]) ?? 0.0
+            s.push(.Move { at }, 0.0)
+            match name {
+                "wheel" => s.push(.Wheel { at, delta: [if parts.len() > 2 { std.num.parse_f32(parts[2]) ?? 0.0 } else { 0.0 }, amount], mods: s.held }, STEP_GAP)
+                "hwheel" => s.push(.Wheel { at, delta: [amount, 0.0], mods: s.held }, STEP_GAP)
+                "zoom" => s.push(.Pinch { at, scale: amount }, STEP_GAP)
+                _ => {
+                    let mods = mods_join(s.held, ui.Mods { cmd: true })
+                    s.push(.Mods { mods }, STEP_GAP)
+                    s.push(.Wheel { at, delta: [0.0, amount], mods }, STEP_GAP)
+                    s.push(.Mods { mods: s.held }, STEP_GAP)
+                }
+            }
+        }
+        "hold" => {
+            let mods = ui.Mods {}
+            if arg != "" {
+                if key_parse(arg) is .Some((.None, wanted)) { mods = wanted } else {
+                    s.report(false, step, "unknown modifiers")
+                    return true
+                }
+            }
+            s.held = mods
+            s.push(.Mods { mods }, TYPE_GAP)
+        }
+        "key" => {
+            if key_parse(arg) is .Some((.Some(key), mods)) {
+                s.push(.Key { key, mods, down: true }, TYPE_GAP)
+                s.push(.Key { key, mods, down: false }, TYPE_GAP)
+            } else { s.fail("unknown key $arg") }
+        }
+        "type" => for c in arg.chars() { s.push(.Text { text: char_text(c) }, TYPE_GAP) }
+        "clip" => { let _ = shell.clipboard_write_text(unescape(arg), "") }
+        "clip-image" => {
+            let bytes = std.sys.Fs.read(arg) ?? {
+                s.report(false, step, "no such image")
+                return true
+            }
+            let _ = shell.clipboard_write([shell.ClipItem { kind: shell.TYPE_PNG, bytes: move bytes }])
+        }
+        "expect-clip" => {
+            let want = unescape(arg)
+            let got = shell.clipboard_text()
+            s.report(clip_matches(got, want), "expect-clip ${design.quoted(want)}", got)
+        }
+        "expect" | "expect-not" => {
+            let said = window_said(w, k, canvas)
+            if said.contains(arg) == (name == "expect") {
+                s.print("ok   $step")
+                s.passes += 1
+            } else { s.fail("$step\n$said") }
+        }
+        "drop-file" => {
+            let cut_at = last_of(arg, "@") ?? {
+                s.report(false, step, "want data@target")
+                return true
+            }
+            let at = s.aim(mut a, k, canvas, w, arg[cut_at..arg.len()].clone()) ?? { return true }
+            let files = [full_path(path) for path in arg[0..cut_at].clone().split("|")]
+            s.push(.DragOver { at, files: files.clone() }, STEP_GAP)
+            s.push(.Drop { at, files }, STEP_GAP)
+        }
+        "dock" => {
+            let (action, paths) = cut(arg, "|")
+            if action != "drop" {
+                s.report(false, step, "unknown dock action")
+                return true
+            }
+            for path in paths.split("|") { shell.script_open(full_path(path)) }
+        }
+        "window" => match arg {
+            "blur" | "focus" => {
+                s.push(.Focus { on: arg == "focus" }, 0.0)
+                s.wait_until = s.clock + RESIZE_SETTLE_S
+            }
+            _ => s.report(false, step, "unknown window action")
+        }
+        _ => { return false }
+    }
+    true
+}
+
+fn between(from: [f32; 2], to: [f32; 2], part: f32) -> [f32; 2] { [from[0] + (to[0] - from[0]) * part, from[1] + (to[1] - from[1]) * part] }
+
+/// Moves the pointer over ms, a move per video frame, easing in and out.
+fn Script.glide(mut s: Script, from: [f32; 2], to: [f32; 2], ms: f64) {
+    let steps = std.num.max((ms.max(0.0) / 1000.0 * VIDEO_FPS).to_u64(), 1)
+    s.push(.Move { at: from }, 0.0)
+    for i in 1..steps + 1 {
+        let t = i.to_f32() / steps.to_f32()
+        s.push(.Move { at: between(from, to, t * t * (3.0 - 2.0 * t)) }, 1.0 / VIDEO_FPS)
+    }
+}
+
+fn Script.travel(mut s: Script, to: [f32; 2]) {
+    if !s.video.on { return }
+    let distance = (to[0] - s.pointer[0]).abs() + (to[1] - s.pointer[1]).abs()
+    if distance < TRAVEL_MIN_DISTANCE { return }
+    s.glide(s.pointer, to, (TRAVEL_MIN_MS + TRAVEL_MS_PER_POINT * distance.to_f64()).max(TRAVEL_MIN_MS).min(TRAVEL_MAX_MS))
+    s.push(.Move { at: to }, TRAVEL_REST_S)
+}
+
+fn full_path(path: str) -> str needs { std.sys.Fs } { if path.starts_with("/") { path.clone() } else { std.sys.Fs.resolve(path) ?? path.clone() } }
+
+/// \n, \t and \r, and any other character after a backslash as it is.
+fn unescape(text: str) -> str {
+    if !text.contains("\\") { return text.clone() }
+    let out = ""
+    let escaped = false
+    for c in text.chars() {
+        let one = char_text(c)
+        if escaped {
+            out.push(match one { "n" => "\n", "t" => "\t", "r" => "\r", _ => one })
+            escaped = false
+        } else if one == "\\" { escaped = true } else { out.push(one) }
+    }
+    if escaped { out.push("\\") }
+    out
+}
+
+fn char_text(c: std.text.Char) -> str {
+    let out = std.text.Builder.new()
+    out.push_char(c)
+    out.finish()
+}
+
+fn clip_matches(got: str, want: str) -> bool {
+    if want.starts_with("*") { return got.ends_with(want[1..want.len()]) }
+    if want.ends_with("*") { return got.starts_with(want[0..want.len() - 1]) }
+    got == want
+}

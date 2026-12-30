@@ -1,0 +1,310 @@
+namespace cli
+
+// Laying frames out: in rows, columns and grids, and as the flow their arrows make.
+
+priv const ARRANGE_GAP: f64 = 240.0
+
+priv fn cli_arrange(mut s: Session, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    let page = cli_need_id(args, 2, "arrange")?
+    let layout = args.positional[1].clone()
+    let board = board_open(mut s, page)?
+    let ids = arranged_ids(mut s, board, layout, args)?
+    board_items(board, ids)?
+    for id in ids {
+        if board.frame(id).kind == "title" { fail bad("title $id stays above everything on its page by itself: arrange the frames without it") }
+    }
+
+    let start = board.area(ids[0])
+    for note in board.inside(ids[0]) { if board.is_note(note) && board.frame(note).kind != "marker" { start = area_union(start, board.area(note)) } }
+    let (x, y) = cli_xy(args)?
+    arrange(mut s, mut board, ids, layout, args, x ?? start.x, y ?? start.y)?
+
+    let sections: Vec<i64> = []
+    for id in ids { if board.section(id) is .Some(section) { if !sections.contains(section) { sections.push(section) } } }
+    for section in sections { fit_section(mut s, mut board, section)? }
+    board_save(mut s, mut board)?
+    repin_title(mut s, page)?
+    for id in ids { say("${kind_word(board.frame(id))} $id ${placed_text(board, id)}") }
+}
+
+priv fn arranged_ids(mut s: Session, board: Board, layout: str, args: CliArgs) -> Vec<i64> needs { App } fails { design.Error } {
+    if args.positional.len() > 2 { return cli_ids(args.words(2))? }
+    if layout != "flow" { fail bad("arrange ${board.page} $layout needs the frames to lay out: arrange PAGE $layout ID,ID") }
+
+    let root = args.flag("root")
+    if root.is_empty() { fail bad("arrange PAGE flow needs -root FRAME, or the frames") }
+    flow_reach(mut s, board.page, library.parse_id(root) ?? { fail bad("-root ${design.quoted(root)} is not a frame id") })
+}
+
+/// The frames that arrows lead to or from, starting at `root`.
+priv fn flow_reach(mut s: Session, page: i64, root: i64) -> Vec<i64> needs { App } {
+    let arrows = db.arrow_list(mut s.c, page) ?? []
+    let reached = [root].to_vec()
+    let next: u64 = 0
+    while next < reached.len() {
+        let id = reached[next]
+        next += 1
+        for arrow in arrows {
+            if arrow.heads == "dot" { continue }
+            if arrow.from_frame == id && !reached.contains(arrow.to_frame) { reached.push(arrow.to_frame) }
+            if arrow.to_frame == id && !reached.contains(arrow.from_frame) { reached.push(arrow.from_frame) }
+        }
+    }
+    reached
+}
+
+priv fn arrange(mut s: Session, mut board: Board, ids: Vec<i64>, layout: str, args: CliArgs, x: f64, y: f64) needs { App } fails { design.Error, db.Error } {
+    match layout {
+        "row" => {
+            let left = x
+            for id in ids {
+                put_group(mut board, id, left, y)
+                left += board.group(id).w + ARRANGE_GAP
+            }
+        }
+        "column" => {
+            let top = y
+            for id in ids {
+                put_group(mut board, id, x, top)
+                top += board.group(id).h + ARRANGE_GAP
+            }
+        }
+        "grid" => arrange_grid(mut board, ids, grid_columns(ids.len(), args)?, x, y),
+        "flow" => arrange_flow(mut s, mut board, ids, x, y, args)?,
+        _ => { fail bad("can't arrange as ${design.quoted(layout)}: row, column, grid or flow") }
+    }
+}
+
+/// Moves a frame so that it and the notes on it start at a point.
+priv fn put_group(mut board: Board, id: i64, x: f64, y: f64) {
+    let group = board.group(id)
+    let frame_x = board.frame(id).x
+    let frame_y = board.frame(id).y
+    move_to(mut board, id, x + (frame_x - group.x), y + (frame_y - group.y))
+}
+
+priv fn grid_columns(count: u64, args: CliArgs) -> u64 fails { design.Error } {
+    let text = args.flag("per-row")
+    if text.is_empty() { return count.to_f64().sqrt().ceil().to_u64() }
+    let wanted = library.parse_int(text) ?? 0
+    if wanted < 1 { fail bad("-per-row ${design.quoted(text)} is not a count") }
+    std.num.min(wanted.to_u64(), count)
+}
+
+priv fn arrange_grid(mut board: Board, ids: Vec<i64>, per_row: u64, x: f64, y: f64) {
+    let widths: Vec<f64> = Vec.filled(per_row, 0.0)
+    let heights: Vec<f64> = Vec.filled((ids.len() + per_row - 1) / per_row, 0.0)
+    for i in 0..ids.len() {
+        let group = board.group(ids[i])
+        widths[i % per_row] = widths[i % per_row].max(group.w)
+        heights[i / per_row] = heights[i / per_row].max(group.h)
+    }
+    for i in 0..ids.len() {
+        let left = x
+        let top = y
+        for column in 0..i % per_row { left += widths[column] + ARRANGE_GAP }
+        for row in 0..i / per_row { top += heights[row] + ARRANGE_GAP * 1.5 }
+        put_group(mut board, ids[i], left, top)
+    }
+}
+
+// Flows
+
+priv const FLOW_COLUMN_GAP: f64 = 400.0
+priv const FLOW_LABEL_ROOM: f64 = 400.0
+priv const FLOW_LABEL_ROOM_PER_CHAR: f64 = 64.0
+priv const FLOW_LABEL_MAX_CHARS: u64 = 20
+priv const FLOW_ROW_GAP: f64 = 360.0
+priv const FLOW_ROW_LABEL_GAP: f64 = 640.0
+priv const FLOW_BRANCH_ROOM: f64 = 200.0
+
+/// Where a frame of a flow goes. `heading`: which way its branch leaves the main row, 0 on it.
+@derive(Copy, Eq, Show)
+priv struct FlowCell {
+    column: i64 = 0
+    row: i64 = 0
+    heading: i64 = 0
+}
+
+priv fn arrange_flow(mut s: Session, mut board: Board, ids: Vec<i64>, x: f64, y: f64, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    drop_markers(mut s, mut board, ids)?
+    let above: Vec<i64> = if args.flag("above").is_empty() { [] } else { cli_ids(args.flag("above"))? }
+    let arrows = [arrow.clone() for arrow in db.arrow_list(mut s.c, board.page) ?? [] if arrow.heads != "dot" && ids.contains(arrow.from_frame) && ids.contains(arrow.to_frame)]
+
+    let cells = flow_cells(ids, arrows, above)
+    flow_place(mut board, ids, arrows, cells, x, y, args.has("y"))
+    for arrow in arrows {
+        let from = cell_of(cells, arrow.from_frame)
+        let to = cell_of(cells, arrow.to_frame)
+        let goes_back = from.column == to.column && to.row.abs() < from.row.abs()
+        let side = if goes_back { "left" } else { "" }
+        db.arrow_update(mut s.c, db.ArrowRow { from_side: side.clone(), to_side: side, ..arrow.clone() })?
+    }
+}
+
+/// Flows used to have lanes, with markers at their start and end.
+priv fn drop_markers(mut s: Session, mut board: Board, ids: Vec<i64>) needs { App } fails { db.Error } {
+    let markers = [frame.id for frame in board.designs.frames if frame.kind == "marker" && ids.contains(frame.parent)]
+    for marker in markers {
+        say("removed marker $marker ${design.quoted(board.frame(marker).name)}: flows have no lanes or start and end markers")
+        drop_frame(mut s, mut board, marker)?
+    }
+}
+
+priv fn cell_of(cells: Map<i64, FlowCell>, id: i64) -> FlowCell { cells.lookup(id) ?? FlowCell {} }
+
+priv fn cell_taken(cells: Map<i64, FlowCell>, cell: FlowCell) -> bool { cells.values().any({ taken => taken.column == cell.column && taken.row == cell.row }) }
+
+/// Moves a cell on by `step` rows until nothing is in it.
+priv fn cell_free(cells: Map<i64, FlowCell>, cell: FlowCell, step: i64) -> FlowCell {
+    let free = cell
+    while cell_taken(cells, free) { free.row += step }
+    free
+}
+
+/// Puts the main row, the ink arrows from the first frame on, in a line. What branches off goes below
+/// it, or over it for those `above`.
+priv fn flow_cells(ids: Vec<i64>, arrows: Vec<db.ArrowRow>, above: Vec<i64>) -> Map<i64, FlowCell> {
+    let cells: Map<i64, FlowCell> = Map.new()
+    let order = [ids[0]].to_vec()
+    cells.insert(ids[0], FlowCell {})
+
+    let next: u64 = 0
+    while true {
+        while next < order.len() {
+            flow_follow(mut cells, mut order, order[next], arrows, above)
+            next += 1
+        }
+        // A frame nothing leads to goes before the one it leads to.
+        let (feeder, fed) = flow_feeder(ids, arrows, cells) ?? { break }
+        let cell = fed
+        if cell.heading == 0 || cell.column == 0 {
+            if cell.heading == 0 { cell.heading = if above.contains(feeder) { -1 } else { 1 } }
+            cell.row += cell.heading
+        } else {
+            cell.column -= 1
+        }
+        cells.insert(feeder, cell_free(cells, cell, cell.heading))
+        order.push(feeder)
+    }
+
+    let last: i64 = 0
+    for cell in cells.values() { last = std.num.max(last, cell.column) }
+    for id in ids {
+        if cells.contains(id) { continue }
+        last += 1
+        cells.insert(id, FlowCell { column: last })
+    }
+    cells
+}
+
+/// Puts the frames that the arrows from one lead to.
+priv fn flow_follow(mut cells: Map<i64, FlowCell>, mut order: Vec<i64>, id: i64, arrows: Vec<db.ArrowRow>, above: Vec<i64>) {
+    let from = cell_of(cells, id)
+    // The one the main row goes on with.
+    let leads_on: i64 = 0
+    if from.heading == 0 {
+        for arrow in arrows {
+            if arrow.from_frame == id && arrow.color == "ink" && !above.contains(arrow.to_frame) && !cells.contains(arrow.to_frame) {
+                leads_on = arrow.to_frame
+                break
+            }
+        }
+    }
+
+    for arrow in arrows {
+        if arrow.from_frame != id || cells.contains(arrow.to_frame) { continue }
+        let cell = from
+        if arrow.to_frame == leads_on {
+            cell.column += 1
+            cell = cell_free(cells, cell, 1)
+        } else {
+            if cell.heading == 0 { cell.heading = if above.contains(arrow.to_frame) { -1 } else { 1 } }
+            cell.row += cell.heading
+            cell = cell_free(cells, cell, cell.heading)
+        }
+        cells.insert(arrow.to_frame, cell)
+        order.push(arrow.to_frame)
+    }
+}
+
+/// A frame without a cell that leads to one with one, and that cell.
+priv fn flow_feeder(ids: Vec<i64>, arrows: Vec<db.ArrowRow>, cells: Map<i64, FlowCell>) -> Option<(i64, FlowCell)> {
+    for id in ids {
+        if cells.contains(id) { continue }
+        for arrow in arrows { if arrow.from_frame == id { if cells.lookup(arrow.to_frame) is .Some(fed) { return .Some((id, fed)) } } }
+    }
+    .None
+}
+
+/// Moves the frames to their cells, with room between them for the arrows' labels and turns.
+priv fn flow_place(mut board: Board, ids: Vec<i64>, arrows: Vec<db.ArrowRow>, cells: Map<i64, FlowCell>, x: f64, y: f64, y_given: bool) {
+    let last_column: i64 = 0
+    let first_row: i64 = 0
+    let last_row: i64 = 0
+    for cell in cells.values() {
+        last_column = std.num.max(last_column, cell.column)
+        first_row = std.num.min(first_row, cell.row)
+        last_row = std.num.max(last_row, cell.row)
+    }
+    let column_count = (last_column + 1).to_u64()
+    let row_count = (last_row - first_row + 1).to_u64()
+
+    let widths: Vec<f64> = Vec.filled(column_count, 0.0)
+    let heights: Vec<f64> = Vec.filled(row_count, 0.0)
+    for id in ids {
+        let group = board.group(id)
+        let column = cell_of(cells, id).column.to_u64()
+        let row = (cell_of(cells, id).row - first_row).to_u64()
+        widths[column] = widths[column].max(group.w)
+        heights[row] = heights[row].max(group.h)
+    }
+
+    let column_gaps = flow_column_gaps(ids, arrows, cells, column_count)
+    let row_gaps: Vec<f64> = Vec.filled(row_count, FLOW_ROW_GAP)
+    for arrow in arrows {
+        let from = cell_of(cells, arrow.from_frame)
+        let to = cell_of(cells, arrow.to_frame)
+        if from.column != to.column || arrow.label == "" { continue }
+        for row in std.num.min(from.row, to.row)..std.num.max(from.row, to.row) { row_gaps[(row - first_row).to_u64()] = FLOW_ROW_LABEL_GAP }
+    }
+
+    // With rows over the main one, the top one starts where the frames did.
+    let top = y
+    if first_row != 0 && !y_given { for id in ids { top = top.min(board.group(id).y) } }
+
+    for id in ids {
+        let left = x
+        for column in 0..cell_of(cells, id).column.to_u64() { left += widths[column] + column_gaps[column] }
+        let row_top: f64 = 0.0
+        for row in 0..(cell_of(cells, id).row - first_row).to_u64() { row_top += heights[row] + row_gaps[row] }
+        let group = board.group(id)
+        let frame_x = board.frame(id).x
+        let frame_y = board.frame(id).y
+        move_to(mut board, id, left + (frame_x - group.x), (row_top + top + (frame_y - group.y)).round())
+    }
+}
+
+priv fn flow_column_gaps(ids: Vec<i64>, arrows: Vec<db.ArrowRow>, cells: Map<i64, FlowCell>, count: u64) -> Vec<f64> {
+    let gaps: Vec<f64> = Vec.filled(count, FLOW_COLUMN_GAP)
+    for arrow in arrows {
+        let from = cell_of(cells, arrow.from_frame)
+        let to = cell_of(cells, arrow.to_frame)
+        if from.column == to.column || arrow.label == "" { continue }
+        let chars = std.num.min(arrow.label.len(), FLOW_LABEL_MAX_CHARS)
+        let left = std.num.min(from.column, to.column).to_u64()
+        gaps[left] = gaps[left].max(FLOW_LABEL_ROOM + FLOW_LABEL_ROOM_PER_CHAR * chars.to_f64())
+    }
+    // Each arrow more that leaves a frame for its own column turns beside it.
+    for id in ids {
+        let from = cell_of(cells, id)
+        let branches: u64 = 0
+        for arrow in arrows {
+            if arrow.from_frame != id { continue }
+            let to = cell_of(cells, arrow.to_frame)
+            if from.column == to.column && (to.row > from.row) == (from.heading >= 0) { branches += 1 }
+        }
+        if branches > 1 { gaps[from.column.to_u64()] += FLOW_BRANCH_ROOM * (branches - 1).to_f64() }
+    }
+    gaps
+}

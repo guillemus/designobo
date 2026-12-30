@@ -1,0 +1,193 @@
+namespace pickers
+
+// What the font picker's list has: the fonts of a category that match what's searched, in sections.
+
+@derive(Copy, Eq, Show)
+pub enum FontCategory { All, Starred, Yours, Installed, Sans, Serif, Display, Handwriting, Mono }
+
+fn category_name(c: FontCategory) -> str {
+    match c {
+        .All => "All"
+        .Starred => "Starred"
+        .Yours => "Yours"
+        .Installed => "Installed"
+        .Sans => "Sans serif"
+        .Serif => "Serif"
+        .Display => "Display"
+        .Handwriting => "Handwriting"
+        .Mono => "Mono"
+    }
+}
+
+/// What Google's list calls it, or "" for any.
+fn category_key(c: FontCategory) -> str {
+    match c { .Sans => "sans", .Serif => "serif", .Display => "display", .Handwriting => "handwriting", .Mono => "mono", _ => "" }
+}
+
+/// What's said under a font's name.
+fn font_label(font: design.Font) -> str {
+    if font.symbols { return "Symbols" }
+    match font.category {
+        "sans" => "Sans serif"
+        "serif" => "Serif"
+        "display" => "Display"
+        "handwriting" => "Handwriting"
+        "mono" => "Mono"
+        _ => ""
+    }
+}
+
+@derive(Copy, Eq, Show)
+enum FontItemKind { Section, Font, Confirm }
+
+@derive(Eq, Show)
+struct FontItem {
+    kind: FontItemKind
+    /// The family, or the section's title.
+    name: str
+    label: str = ""
+    yours: bool = false
+    symbols: bool = false
+}
+
+const SECTION_H: f32 = 28.0
+const FONT_ROW_H: f32 = 56.0
+const FONT_ROW_GAP: f32 = 4.0
+const CONFIRM_H: f32 = 116.0
+
+fn item_h(kind: FontItemKind) -> f32 { match kind { .Section => SECTION_H, .Font => FONT_ROW_H, .Confirm => CONFIRM_H } }
+
+/// Where each item starts, and the end.
+fn item_tops(items: [FontItem]) -> Vec<f32> {
+    let tops: Vec<f32> = [0.0]
+    let y: f32 = 0.0
+    for item in items {
+        y += item_h(item.kind)
+        tops.push(y)
+    }
+    tops
+}
+
+/// What `query`, in lower case, is of a family's name: 0 for its start, 1 for the start of a word, 2 for inside of one.
+fn font_rank(lower_family: str, query: str) -> Option<u64> {
+    if query == "" { return .Some(0) }
+    let at = lower_family.find(query) ?? { return .None }
+    .Some(if at == 0 { 0 } else if lower_family.byte(at - 1) == ' ' { 1 } else { 2 })
+}
+
+/// The fonts of a section, by how well they match.
+struct FontRanks { ranks: [Vec<FontItem>; 3] = [[], [], []] }
+
+fn FontRanks.add(mut r: FontRanks, font: design.Font, query: str, yours: bool) {
+    let rank = font_rank(font.lower_family, query) ?? { return }
+    r.ranks[rank].push(FontItem { kind: .Font, name: font.family.clone(), label: font_label(font), yours, symbols: font.symbols })
+}
+
+fn section_add(mut out: Vec<FontItem>, title: str, move r: FontRanks, removing: str) {
+    let first = true
+    for i in 0..3u64 {
+        for item in r.ranks[i] {
+            if first { out.push(FontItem { kind: .Section, name: title.clone() }) }
+            first = false
+            let asked = item.yours && removing != "" && design.equal_fold(removing, item.name)
+            out.push(if asked { FontItem { kind: .Confirm, ..item.clone() } } else { item.clone() })
+        }
+    }
+}
+
+/// The list. `removing` is the added font that's asked about.
+fn font_items(fonts: design.Fonts, starred: [str], category: FontCategory, query: str, removing: str) -> Vec<FontItem> {
+    let wanted = category_key(category)
+    let out: Vec<FontItem> = []
+
+    if category != .Yours && category != .Installed {
+        let r = FontRanks {}
+        for family in starred {
+            let font = design.lookup_font(fonts, family) ?? continue
+            if wanted == "" || font.category == wanted { r.add(font, query, false) }
+        }
+        section_add(mut out, "Starred", move r, "")
+    }
+    if category == .All || category == .Yours {
+        let r = FontRanks {}
+        for font in design.font_list(fonts.custom) { r.add(font, query, true) }
+        section_add(mut out, "Yours", move r, removing)
+    }
+    if category != .Starred && category != .Yours && category != .Installed {
+        let r = FontRanks {}
+        for i in 0..fonts.google.len() { if wanted == "" || fonts.google[i].category == wanted { r.add(fonts.google[i], query, false) } }
+        section_add(mut out, "Google Fonts", move r, "")
+    }
+    if category == .All || category == .Installed {
+        let r = FontRanks {}
+        for font in design.font_list(fonts.installed) { if design.lookup_google_font(fonts, font.family).is_none() { r.add(font, query, false) } }
+        section_add(mut out, "Installed on this Mac", move r, "")
+    }
+    out
+}
+
+/// How many fonts match in any category.
+fn font_matches(fonts: design.Fonts, query: str) -> u64 {
+    let items = font_items(fonts, [], .All, query, "")
+    let count: u64 = 0
+    for item in items { if item.kind == .Font { count += 1 } }
+    count
+}
+
+/// The first item that is the family.
+fn item_of(items: [FontItem], family: str) -> Option<u64> {
+    for i in 0..items.len() { if items[i].kind == .Font && design.equal_fold(items[i].name, family) { return .Some(i) } }
+    .None
+}
+
+/// The item at a height of the list.
+fn item_at(tops: [f32], y: f32) -> Option<u64> {
+    for i in 1..tops.len() { if y < tops[i] { return if y >= tops[i - 1] { .Some(i - 1) } else { .None } } }
+    .None
+}
+
+enum FontStep { Up, Down, First, Last }
+
+/// The font a step away from the item `from`. From nowhere, the first one.
+fn item_step(items: [FontItem], from: Option<u64>, step: FontStep) -> Option<u64> {
+    let fonts = [i for i in 0..items.len() if items[i].kind == .Font]
+    if fonts.len() == 0 { return .None }
+    let last = fonts.len() - 1
+    let at = from ?? { return .Some(fonts[if step is .Last { last } else { 0 }]) }
+    let place: u64 = 0
+    for i in 0..fonts.len() { if fonts[i] == at { place = i } }
+    .Some(fonts[match step { .Up => if place > 0 { place - 1 } else { 0 }, .Down => std.num.min(place + 1, last), .First => 0, .Last => last }])
+}
+
+/// The font whose name starts with what was typed. One letter, or the same one again, goes on past the item `from`.
+fn item_typed(items: [FontItem], from: Option<u64>, typed: str) -> Option<u64> {
+    let query = design.lower(typed)
+    let fonts = [i for i in 0..items.len() if items[i].kind == .Font]
+    if fonts.len() == 0 || query == "" { return .None }
+
+    let letters = [c for c in query.chars()]
+    let same = letters.all({ c => c == letters[0] })
+    let start: u64 = 0
+    if from is .Some(at) { for i in 0..fonts.len() { if fonts[i] == at { start = if same { i + 1 } else { i } } } }
+    let key = if same { query[0..query.len() / letters.len()].clone() } else { query.clone() }
+    for i in 0..fonts.len() {
+        let at = fonts[(start + i) % fonts.len()]
+        if design.lower(items[at].name).starts_with(key) { return .Some(at) }
+    }
+    .None
+}
+
+/// What removing a font does, by how many layers use it.
+fn uses_text(uses: u64) -> str {
+    match uses {
+        0 => "No layers in this project use it."
+        1 => "1 layer in this project uses it. It'll show a fallback until you add it again."
+        _ => "$uses layers in this project use it. They'll show a fallback until you add it again."
+    }
+}
+
+/// The weight's name on its tile.
+fn tile_name(weight: i64) -> str {
+    let names = ["Thin", "ExtraLight", "Light", "Regular", "Medium", "SemiBold", "Bold", "ExtraBold", "Black"]
+    names[(std.num.clamp(weight / 100, 1, 9) - 1).to_u64()].clone()
+}

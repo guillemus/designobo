@@ -1,0 +1,128 @@
+namespace cli
+
+priv const READS: [str; 11] = ["projects", "ls", "pages", "rules", "screenshot", "tree", "html", "arrows", "board", "open", "theme list"]
+priv const WRITES: [str; 41] = [
+    "new-project", "pages new", "pages rename", "pages move", "pages delete", "rules add", "rules set", "describe", "move",
+    "new-frame", "add-image", "write", "styles", "text", "rename", "delete", "detach", "note", "title", "edit-note", "caption",
+    "new-section", "section", "arrange", "arrow", "edit-arrow", "delete-arrow", "new-view", "point", "fit", "new-findings", "mode",
+    "theme new", "theme duplicate", "theme import", "theme set", "theme remove", "theme rename", "theme guidelines", "theme delete", "theme use",
+]
+priv const THEME_COMMANDS: [str; 11] = ["list", "show", "new", "duplicate", "import", "set", "remove", "rename", "guidelines", "delete", "use"]
+
+/// Runs one command as `cli_main` does, but gives its error instead of printing it.
+pub fn cli_run(cfg: config.Config, name: str, words: Vec<str>) needs { App } fails { design.Error } {
+    let (command, raw) = command_split(name, words)
+    let args = cli_parse(raw, ["force", "dashed", "solid"])?
+    if args.has("gap") { fail bad("spacing is automatic: drop -gap") }
+
+    let writes = is_among(WRITES, command)
+    // add-font keeps each font on its own, and theme show only reads.
+    if !writes && !is_among(READS, command) && command != "add-font" && command != "theme show" {
+        cli_named(cfg, command, raw)?
+        return
+    }
+
+    let s = cli_open(cfg)?
+    defer cli_close(move s)
+    cli_take_references(mut s, command, mut args)?
+    if writes { cli_write(mut s, command, args)? } else { cli_say_errors(mut s, command, args)? }
+}
+
+priv fn is_among(words: [str], word: str) -> bool { words.any({ one => one == word }) }
+
+/// A command and its words: `rules add 7 TEXT` is the command `rules add`.
+priv fn command_split(command: str, raw: Vec<str>) -> (str, Vec<str>) {
+    let second = if raw.len() > 0 { raw[0].clone() } else { "" }
+    let two = match command {
+        "theme" => is_among(THEME_COMMANDS, second),
+        "rules" => second is "add" | "set",
+        "pages" => second is "new" | "rename" | "move" | "delete",
+        _ => false,
+    }
+    if two { return ("$command $second", raw[1..raw.len()].to_vec()) }
+    (if command == "theme" { "theme list" } else { command.clone() }, raw.clone())
+}
+
+/// `designobo PROJECT`: its pages and rules. `designobo REFERENCE`: what it names.
+priv fn cli_named(cfg: config.Config, command: str, raw: Vec<str>) needs { App } fails { design.Error } {
+    let unknown = bad("unknown command ${design.quoted(command)} (designobo lists the projects; help design and help present list the commands)")
+    if raw.len() > 0 { fail unknown }
+
+    let s = try { cli_open(cfg)? } catch { design.Error { .. } => { fail unknown } }
+    defer cli_close(move s)
+    if library.reference_parse(command) is .Some(reference) {
+        cli_reference(mut s, reference)?
+        return
+    }
+
+    let project = try { cli_known_project(mut s, command)? } catch { design.Error { .. } => { fail unknown } }
+    cli_project_view(mut s, project)?
+}
+
+/// Runs a command in a transaction, and has the app look again once it's kept.
+priv fn cli_write(mut s: Session, command: str, args: CliArgs) needs { App } fails { design.Error } {
+    try { db.begin(mut s.c)? } catch { e => { fail bad(library.cli_db_error(s.c, e)) } }
+    try {
+        cli_say_errors(mut s, command, args)?
+        try { db.commit(mut s.c)? } catch { e => { fail bad(library.cli_db_error(s.c, e)) } }
+    } catch { e => {
+        db.rollback(mut s.c) ?? ()
+        fail e
+    } }
+    session_notify(s)
+}
+
+/// Runs a command, whose database errors come out as SQLite says them.
+priv fn cli_say_errors(mut s: Session, command: str, args: CliArgs) needs { App } fails { design.Error } {
+    try { cli_command(mut s, command, args)? } catch {
+        design.Error { message } => { fail bad(message) },
+        e => { fail bad(library.cli_db_error(s.c, e)) },
+    }
+}
+
+priv fn cli_command(mut s: Session, command: str, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    if command.starts_with("theme ") {
+        cli_theme(mut s, command, args)?
+        return
+    }
+    match command {
+        "projects" => cli_projects(mut s),
+        "new-project" => cli_new_project(mut s, args)?,
+        "ls" => cli_ls_command(mut s, args)?,
+        "pages" => {
+            cli_need(args, 1, "pages")?
+            let project = cli_project(mut s, args.positional[0])?
+            cli_pages(mut s, project)?
+        }
+        "pages new" => cli_new_page(mut s, args)?,
+        "pages rename" => cli_rename_page(mut s, args)?,
+        "pages move" => cli_move_page(mut s, args)?,
+        "pages delete" => cli_delete_page(mut s, args)?,
+        "rules" | "rules add" | "rules set" | "describe" => cli_rules(mut s, command, args)?,
+        "move" => cli_move(mut s, args)?,
+        "new-frame" => cli_new_frame(mut s, args)?,
+        "add-image" => cli_add_image(mut s, args)?,
+        "add-font" => cli_add_font(mut s, args)?,
+        "screenshot" => cli_screenshot(mut s, args)?,
+        "note" => cli_note(mut s, args)?,
+        "title" => cli_title(mut s, args)?,
+        "edit-note" => cli_edit_note(mut s, args)?,
+        "caption" => cli_caption(mut s, args)?,
+        "new-section" => cli_new_section(mut s, args)?,
+        "section" => cli_section(mut s, args)?,
+        "arrange" => cli_arrange(mut s, args)?,
+        "arrow" => cli_arrow(mut s, args)?,
+        "arrows" => cli_arrows(mut s, args)?,
+        "edit-arrow" => cli_edit_arrow(mut s, args)?,
+        "delete-arrow" => cli_delete_arrow(mut s, args)?,
+        "new-view" => cli_new_view(mut s, args)?,
+        "new-findings" => cli_new_findings(mut s, args)?,
+        "fit" => cli_fit(mut s, args)?,
+        "point" => cli_point(mut s, args)?,
+        "board" => cli_board(mut s, args)?,
+        "open" => cli_open_app(mut s, args)?,
+        "delete" => cli_delete(mut s, args)?,
+        "detach" => cli_detach(mut s, args)?,
+        _ => cli_edit_command(mut s, command, args)?,
+    }
+}

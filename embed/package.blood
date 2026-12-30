@@ -1,0 +1,11 @@
+/// Files of the repo carried in the binary; Blood has no #embed yet.
+Package {
+    name: "embed"
+    ffi: Ffi {
+        symbols: ["dz_embed_*"]
+        common: Link {
+            c_sources: ["native/embed.c"]
+            c_flags: ["-O2", "-Wno-c23-extensions"]
+        }
+    }
+}

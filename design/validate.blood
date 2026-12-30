@@ -1,0 +1,51 @@
+namespace design
+
+// The checks every document passes before it is stored.
+
+pub fn validate(doc: Document) fails { Error } {
+    let root = try { parse_node_id(doc.root.base.id)? } catch { Error { .. } => NodeId { file: 0, number: 1 } }
+    if root.number != 0 { fail Error { message: "$ERR_INVALID: the root id ${quoted(doc.root.base.id)} must be <file id>-0" } }
+    if doc.root.base.w.mode != .Fixed || doc.root.base.h.mode != .Fixed {
+        fail Error { message: "$ERR_INVALID: the frame needs a fixed width and height" }
+    }
+    let seen: Set<str> = Set.new()
+    validate_node(doc.root, 0, root.file, doc.next_id, mut seen)?
+    if seen.len() > MAX_NODES {
+        fail limit_error("the frame would have ${seen.len()} nodes, over the limit of $MAX_NODES; split it into more frames")
+    }
+}
+
+priv fn validate_node(node: Node, depth: u64, file: i64, next_id: i64, mut seen: Set<str>) fails { Error } {
+    let id = node.base.id.clone()
+    let own = try { parse_node_id(id)? } catch { Error { message } => fail Error { message: "$ERR_INVALID: $message" } }
+    if own.file != file || own.number >= next_id {
+        fail Error { message: "$ERR_INVALID: node id $id does not belong to frame $file with nextId $next_id" }
+    }
+    if seen.contains(id) { fail Error { message: "$ERR_INVALID: node id $id is used twice" } }
+    seen.insert(id.clone())
+    if depth > MAX_DEPTH {
+        fail limit_error("nodes would nest $depth levels deep, over the limit of $MAX_DEPTH; flatten the structure")
+    }
+
+    match node.kind {
+        .Text(text) => {
+            let size: u64 = if text.spans.len() == 0 { text.text.len() } else { plain_text(text).len() }
+            if size > MAX_TEXT_BYTES { fail limit_error("text node $id would hold $size bytes of text, over the limit of $MAX_TEXT_BYTES") }
+            if text.spans.len() > MAX_SPANS {
+                fail limit_error("text node $id would have ${text.spans.len()} spans, over the limit of $MAX_SPANS")
+            }
+        },
+        .Svg(svg) => {
+            if svg.markup.len() > MAX_SVG_BYTES {
+                fail limit_error("svg $id is ${svg.markup.len() >> 10} KiB, over the limit of ${MAX_SVG_BYTES >> 10} KiB; simplify its paths")
+            }
+        },
+        .Instance(instance) => validate_instance(node, instance, file)?,
+        _ => {},
+    }
+
+    if !node.base.prop.is_empty() && !valid_name(node.base.prop) {
+        fail Error { message: "$ERR_INVALID: node $id has prop ${quoted(node.base.prop)}; props are names like label or showIcon" }
+    }
+    for child in node.children { validate_node(child, depth + 1, file, next_id, mut seen)? }
+}

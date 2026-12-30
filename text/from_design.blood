@@ -1,0 +1,233 @@
+namespace text
+
+// Texts of the document as they are laid out. They name their fonts by a place in FontRefs, so a frame
+// can be made anywhere; font_refs_intern and text_fonts_set then put in the store's ids.
+
+pub struct FontRef {
+    pub family: str = ""
+    pub weight: i32 = 400
+    pub italic: bool = false
+}
+
+/// The styles and feature sets the texts of a frame use, in the order they came. Features are 1 + their
+/// place, 0 for none.
+pub struct FontRefs {
+    pub fonts: Vec<FontRef> = []
+    pub features: Vec<str> = []
+}
+
+pub fn font_ref(mut refs: FontRefs, family: str, weight: i32, italic: bool) -> u16 {
+    for i in 0..refs.fonts.len() {
+        let known = refs.fonts[i]
+        if known.weight == weight && known.italic == italic && known.family == family { return i.to_u16() }
+    }
+    refs.fonts.push(FontRef { family: family.clone(), weight, italic })
+    (refs.fonts.len() - 1).to_u16()
+}
+
+pub fn feature_ref(mut refs: FontRefs, text: str) -> u16 {
+    if text.len() == 0 { return 0 }
+
+    for i in 0..refs.features.len() { if refs.features[i] == text { return (i + 1).to_u16() } }
+    refs.features.push(text.clone())
+    refs.features.len().to_u16()
+}
+
+/// The store's ids of a FontRefs' styles and feature sets.
+pub struct FontIds {
+    pub fonts: Vec<u16> = []
+    pub features: Vec<u16> = []
+}
+
+/// Asks for the fonts of a frame. A maker's store sets needs_main when it doesn't know them all.
+pub fn font_refs_intern(mut fonts: FontStore, refs: FontRefs) -> FontIds needs { TextLib } {
+    let ids = FontIds { features: [0] }
+    for font in refs.fonts { ids.fonts.push(font_intern(mut fonts, font.family, font.weight, font.italic).to_u16()) }
+    for features in refs.features { ids.features.push(feature_intern(mut fonts, features)) }
+    ids
+}
+
+/// Puts a text's fonts and features in the store's ids, once.
+pub fn text_fonts_set(mut info: TextInfo, ids: FontIds) {
+    info.font = ids.fonts[info.font.to_u64()]
+    info.features = ids.features[info.features.to_u64()]
+    for span in mut info.spans {
+        span.font = ids.fonts[span.font.to_u64()]
+        span.features = ids.features[span.features.to_u64()]
+    }
+    for box in mut info.boxes { box.font = ids.fonts[box.font.to_u64()] }
+}
+
+@inline
+priv fn round2(value: f64) -> f32 { design.round2(value).to_f32() }
+
+priv const FAMILY: str = "Inter"
+
+pub fn text_decoration_of(decoration: design.Decoration) -> TextDecoration {
+    TextDecoration {
+        lines: decoration.lines,
+        style: decoration.style,
+        color: decoration.color,
+        thickness: decoration.thickness.to_f32(),
+        underline_offset: decoration.underline_offset.map { move offset => round2(offset) },
+        no_skip: decoration.skip_ink == .Some(false),
+    }
+}
+
+/// How a run of a text styled as typography draws, without its range.
+pub fn span_from_design(mut refs: FontRefs, typography: design.Typography, run: design.Span) -> Span {
+    let weight = run.font_weight ?? (if typography.font_weight != 0 { typography.font_weight } else { 400 })
+    let axis = run.weight_axis ?? typography.weight_axis
+    if axis > 0 { weight = axis }
+    let italic = run.italic ?? typography.italic
+    let font = if run.font_family is .Some(family) {
+        font_ref(mut refs, family, weight.to_i32(), italic)
+    } else {
+        font_ref(mut refs, family_of(typography), weight.to_i32(), italic)
+    }
+    let features = if run.font_features is .Some(own) { feature_ref(mut refs, own) } else { feature_ref(mut refs, typography.font_features) }
+
+    let color = run.color ?? typography.color
+    let stroke = run.stroke ?? typography.stroke
+    let size = round2(run.font_size ?? typography.font_size)
+    if size <= 0.0 { size = round2(typography.font_size) }
+    if size <= 0.0 { size = 16.0 }
+
+    // CSS decorations propagate to descendants and cannot be removed by them.
+    let text_lines = text_decoration_of(typography.decoration)
+    let decoration = text_lines
+    if run.decoration is .Some(own) && own.lines.bits != 0 { decoration = text_decoration_of(own) }
+    decoration.lines.bits |= text_lines.lines.bits
+
+    let span = Span {
+        font,
+        color,
+        features,
+        size,
+        letter: round2(run.letter_spacing ?? typography.letter_spacing),
+        word: round2(run.word_spacing ?? typography.word_spacing),
+        shift: round2(run.shift ?? 0.0),
+        align: run.align,
+        box: run.box.to_u16(),
+        stroke_width: round2(stroke.width),
+        stroke: stroke.color ?? color,
+        decoration,
+    }
+    if run.line_height is .Some(line_height) {
+        span.line_height = line_height.value.to_f32()
+        span.line_height_px = line_height.px
+        span.line_height_own = true
+    }
+    span
+}
+
+priv fn family_of(typography: design.Typography) -> str {
+    if typography.font_family.len() > 0 { typography.font_family.clone() } else { FAMILY.clone() }
+}
+
+/// A text of the document. Its trim and direction are its boxes' to set.
+pub fn text_from_design(mut refs: FontRefs, text: design.TextNode) -> TextInfo {
+    let typography = text.typography
+    let family = family_of(typography)
+    let weight = if typography.font_weight != 0 { typography.font_weight } else { 400 }
+    if typography.weight_axis > 0 { weight = typography.weight_axis }
+
+    let info = TextInfo {
+        font: font_ref(mut refs, family, weight.to_i32(), typography.italic),
+        family,
+        color: typography.color,
+        line_height: design.round4(typography.line_height).to_f32(),
+        line_height_px: typography.line_height_px,
+        letter_spacing: round2(typography.letter_spacing),
+        word_spacing: round2(typography.word_spacing),
+        align: typography.text_align,
+        align_last: typography.text_align_last,
+        indent_px: round2(typography.text_indent.px),
+        indent_pct: typography.text_indent.pct.to_f32(),
+        decoration: text_decoration_of(typography.decoration),
+        features: feature_ref(mut refs, typography.font_features),
+        stroke_width: round2(typography.stroke.width),
+        stroke: typography.stroke.color ?? typography.color,
+        wrap: typography.wrap,
+        lists: text.lists,
+        max_lines: std.num.clamp(text.max_lines, 0, 0xFFFF).to_u16(),
+        nowrap: text.no_wrap,
+        size_probe: text.size_probe,
+        round_up: text.round_up,
+    }
+    let size = round2(typography.font_size)
+    if size != 0.0 { info.font_size = size }
+
+    text_shadows_set(mut info, text)
+    text_runs_set(mut refs, mut info, text)
+    if text.spans.len() > 0 { for box in text.boxes { info.boxes.push(inline_box_from_design(mut refs, typography, box)) } }
+    info
+}
+
+/// The shadows of a text, or of each of its spans when they have their own.
+priv fn text_shadows_set(mut info: TextInfo, text: design.TextNode) {
+    let spans_differ = false
+    for span in text.spans { if span.shadows is .Some(_) { spans_differ = true } }
+    if !spans_differ {
+        shadows_add(mut info, text.typography.shadows, 0)
+        return
+    }
+
+    let at = text.spans.len()
+    while at > 0 {
+        at -= 1
+        shadows_add(mut info, text.spans[at].shadows ?? text.typography.shadows, (at + 1).to_u16())
+    }
+}
+
+priv fn shadows_add(mut info: TextInfo, shadows: design.TextShadows, span: u16) {
+    for i in 0..shadows.count.to_u64() {
+        let shadow = shadows.shadows[i]
+        info.shadows.push(TextShadow {
+            x: round2(shadow.x),
+            y: round2(shadow.y),
+            blur: round2(shadow.blur),
+            color: shadow.color,
+            span,
+        })
+    }
+}
+
+/// The text and its spans, whose texts go back to back, so what measures and breaks a plain text works
+/// for them too.
+priv fn text_runs_set(mut refs: FontRefs, mut info: TextInfo, text: design.TextNode) {
+    if text.spans.len() == 0 {
+        info.text = design.apply_transform(text.text, text.transform)
+        if info.text != text.text { info.source = text.text.clone() }
+        return
+    }
+
+    let source = std.text.Builder.new()
+    let shown = std.text.Builder.new()
+    for run in text.spans {
+        let span = span_from_design(mut refs, text.typography, run)
+        span.start = shown.len().to_u32()
+        shown.push_str(design.apply_transform(run.text, text.transform))
+        span.end = shown.len().to_u32()
+        source.push_str(run.text)
+        info.spans.push(span)
+    }
+    info.text = shown.finish()
+    let written = source.finish()
+    if info.text != written { info.source = move written }
+}
+
+/// How an inline box of a text is laid out; its paint is the renderer's.
+priv fn inline_box_from_design(mut refs: FontRefs, typography: design.Typography, box: design.SpanBox) -> InlineBox {
+    let format = span_from_design(mut refs, typography, box.format)
+    InlineBox {
+        parent: box.parent.to_u16(),
+        padding: [round2(box.padding[0]), round2(box.padding[1]), round2(box.padding[2]), round2(box.padding[3])],
+        margin_left: round2(box.margin_left),
+        margin_right: round2(box.margin_right),
+        font: format.font,
+        size: format.size,
+        align: format.align,
+        shift: format.shift,
+    }
+}

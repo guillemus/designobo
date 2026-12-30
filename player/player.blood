@@ -1,0 +1,163 @@
+namespace player
+
+// The controls of the videos on screen: a button in the middle to play, the loaded one's bar, and for a video whose
+// file is gone a button to find it.
+
+pub enum Msg {
+    Toggle { node: str, path: str }
+    Locate(str)
+    Mute
+    Seek(f32)
+}
+
+/// The app's message, which holds this screen's.
+pub trait Host { fn from_player(move m: Msg) -> Self }
+
+@derive(Copy, Eq)
+enum Shows { Play, Pause, Bar, Locate }
+
+/// A video's controls, as worked out before drawing.
+struct Controls {
+    id: str
+    path: str
+    rect: render.Rect
+    shows: Shows
+    /// Where the control is.
+    at: ui.Rect
+}
+
+pub struct State {
+    controls: Vec<Controls> = []
+}
+
+const BUTTON: f32 = 48.0
+const BAR_H: f32 = 36.0
+const BAR_INSET: f32 = 8.0
+const BAR_MIN_W: f32 = 200.0
+/// Smaller on screen than this, a video shows no controls.
+const CONTROLS_MIN: [f32; 2] = [48.0, 36.0]
+
+/// Works out which controls to show. Call it once a turn, before the canvas is snapped for drawing.
+pub fn tick(mut s: State, mut a: core.App, k: kit.State) needs { core.Host } {
+    core.player_scrub(mut a, a.player.node != "" && k.any_sliding() && (a.player.scrubbing || over_controls(s, a.pointer[0], a.pointer[1])))
+    s.controls.clear()
+    if a.screen != .Editor || (a.gesture.kind != .None && !a.player.scrubbing) { return }
+    for video in render.videos_on_page(mut a.c) {
+        if !core.video_on_screen(a, video) { continue }
+        let found = core.video_file(mut a, video.path)
+        let rect = core.video_screen_rect(a, video)
+        if rect.w < CONTROLS_MIN[0] || rect.h < CONTROLS_MIN[1] { continue }
+        let shows: Shows = .Play
+        if a.player.node == video.id { shows = loaded_shows(a, rect) ?? { continue } } else if found == "" { shows = .Locate }
+        let at = place(a, rect, shows) ?? { continue }
+        s.controls.push(Controls { id: video.id.clone(), path: video.path.clone(), rect, shows, at })
+    }
+}
+
+priv fn loaded_shows(a: core.App, rect: render.Rect) -> Option<Shows> {
+    let over = a.pointer[0] >= rect.x && a.pointer[0] < rect.x + rect.w && a.pointer[1] >= rect.y && a.pointer[1] < rect.y + rect.h
+    if a.player.playing && !over && !a.player.scrubbing { return .None }
+    if rect.w >= BAR_MIN_W + 2.0 * BAR_INSET && rect.h >= 2.0 * BAR_H { return .Some(.Bar) }
+    .Some(if a.player.playing { .Pause } else { .Play })
+}
+
+/// Where a control goes over its video. A bar is kept in view when the video reaches past the canvas.
+priv fn place(a: core.App, rect: render.Rect, shows: Shows) -> Option<ui.Rect> {
+    match shows {
+        .Play | .Pause => {
+            let size = std.f32.clamp(rect.w.min(rect.h) * 0.4, 20.0, BUTTON)
+            .Some(ui.Rect.new(rect.x + (rect.w - size) / 2.0, rect.y + (rect.h - size) / 2.0, size, size))
+        }
+        .Bar => {
+            let shown = core.canvas_rect(a)
+            let left = rect.x.max(shown.x) + BAR_INSET
+            let right = (rect.x + rect.w).min(shown.x + shown.w) - BAR_INSET
+            let bottom = (rect.y + rect.h).min(shown.y + shown.h) - BAR_INSET
+            if right - left < BAR_MIN_W { .None } else { .Some(ui.Rect.new(left, bottom - BAR_H, right - left, BAR_H)) }
+        }
+        .Locate => {
+            let h: f32 = if roomy(rect) { 60.0 } else { 32.0 }
+            .Some(ui.Rect.new(rect.x, rect.y + (rect.h - h) / 2.0, rect.w, h))
+        }
+    }
+}
+
+priv fn roomy(rect: render.Rect) -> bool { rect.w >= 200.0 && rect.h >= 110.0 }
+
+/// Whether a point is on a control, whose wheel and pinches are the canvas's.
+pub fn over_controls(s: State, x: f32, y: f32) -> bool {
+    s.controls.any({ c => x >= c.at.x && x < c.at.x + c.at.w && y >= c.at.y && y < c.at.y + c.at.h })
+}
+
+pub fn draw<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    for c in s.controls {
+        match c.shows {
+            .Play => play_button(mut v, c, .Play, "Play video")
+            .Pause => play_button(mut v, c, .Pause, "Pause video")
+            .Bar => bar(mut v, a, k, c)
+            .Locate => locate(mut v, c)
+        }
+    }
+}
+
+priv fn play_button<M: Host + std.Clone + std.Storable>(mut v: ui.View<M>, c: Controls, icon: look.Icon, label: str) {
+    let size = c.at.w
+    let style = v.style(ui.Style { radius: size / 2.0, bg: .Some(kit.ink(look.shade(theme.BLACK, 150))), hover_bg: .Some(kit.ink(look.shade(theme.BLACK, 200))) })
+    kit.at(mut v, "video:${c.id}", c.at, ui.Box { align: .Center, justify: .Center, style }) { mut v =>
+        // Of this box: the last one after `kit.at` is as large as the window.
+        v.on_click(Host.from_player<M>(.Toggle { node: c.id.clone(), path: c.path.clone() }))
+        kit.role(mut v, "button", label)
+        kit.icon(mut v, icon, (size * 0.42).round(), theme.WHITE)
+    }
+}
+
+priv fn bar<M: Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, a: core.App, k: kit.State, c: Controls) {
+    let style = v.style(ui.Style { radius: theme.RADIUS_MD, bg: .Some(kit.ink(theme.SURFACE)), pad: ui.Insets.xy(4.0, 0.0) })
+    kit.at(mut v, "video:${c.id}", c.at, ui.Box { style }) { mut v =>
+        v.row("bar", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            let playing = a.player.playing || (a.player.scrubbing && a.player.resume)
+            let tip = if playing { "Pause" } else { "Play" }
+            kit.icon_button(mut v, "play", if playing { .Pause } else { .Play }, kit.IconButton { tip, tip_above: true, size: 28.0 }, Host.from_player<M>(.Toggle { node: c.id.clone(), path: c.path.clone() }))
+            let seconds = a.player.seek ?? a.player.time
+            time_label(mut v, seconds, a.player.seconds)
+            let position = kit.Slider { max: a.player.seconds.to_f32(), step: 0.01, track: 4.0, thumb: 12.0, label: "Position" }
+            kit.slider(mut v, k, "position", seconds.to_f32(), position) { to => Host.from_player<M>(.Seek(to)) }
+            time_label(mut v, a.player.seconds, a.player.seconds)
+            let sound: look.Icon = if a.player.muted { .VolumeOff } else { .Volume }
+            kit.icon_button(mut v, "sound", sound, kit.IconButton { tip: if a.player.muted { "Unmute" } else { "Mute" }, tip_above: true, size: 28.0 }, Host.from_player<M>(.Mute))
+        }
+    }
+}
+
+priv fn locate<M: Host + std.Clone + std.Storable>(mut v: ui.View<M>, c: Controls) {
+    kit.at(mut v, "video:${c.id}", c.at, ui.Box {}) { mut v =>
+        v.col("find", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            if roomy(c.rect) {
+                let chip = v.style(ui.Style { radius: theme.RADIUS_SM, bg: .Some(kit.ink(look.shade(theme.BLACK, 180))), pad: ui.Insets.xy(8.0, 0.0) })
+                v.row("gone", ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, max_w: c.rect.w - 16.0, align: .Center, style: chip }) { mut v =>
+                    kit.label(mut v, library.video_problem(c.path, .Missing), kit.Text { variant: .Label, color: theme.WHITE })
+                }
+            }
+            kit.button(mut v, "locate", "Locate…", kit.Button { height: 32.0, pad: 12.0 }, Host.from_player<M>(.Locate(c.path.clone())))
+        }
+    }
+}
+
+priv fn time_label<M: std.Clone>(mut v: ui.View<M>, seconds: f64, total: f64) { kit.label(mut v, time_text(seconds, total), kit.Text { variant: .Label, tone: .Secondary }) }
+
+fn time_text(seconds: f64, total: f64) -> str {
+    let whole = seconds.max(0.0).to_u64()
+    let secs = two_digits(whole % 60)
+    if total >= 3600.0 { "${whole / 3600}:${two_digits(whole / 60 % 60)}:$secs" } else { "${whole / 60}:$secs" }
+}
+
+priv fn two_digits(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+pub fn on(mut s: State, mut a: core.App, move m: Msg) needs { core.Host } {
+    match move m {
+        .Toggle { node, path } => core.player_toggle(mut a, node, path)
+        .Locate(path) => core.ask(mut a, .PickFiles(core.PickFiles { to: .Video(path), filters: ["mp4", "m4v", "mov"] }))
+        .Mute => a.player.muted = !a.player.muted
+        .Seek(seconds) => a.player.seek = .Some(seconds.to_f64())
+    }
+}

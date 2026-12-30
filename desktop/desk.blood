@@ -1,0 +1,147 @@
+namespace desktop
+
+// The state of the window, what it draws and what its widgets say.
+
+pub enum Msg {
+    Kit(kit.Event)
+    Player(player.Msg)
+    Panels(panels.Msg)
+    Inspector(inspector.Msg)
+    Themes(themes.Msg)
+    Pickers(pickers.Msg)
+    Home(home.Msg)
+    Settings(settings.Msg)
+}
+
+impl kit.Host for Msg { fn from_kit(move e: kit.Event) -> Msg { .Kit(e) } }
+
+impl player.Host for Msg { fn from_player(move m: player.Msg) -> Msg { .Player(m) } }
+
+impl panels.Host for Msg { fn from_panels(move m: panels.Msg) -> Msg { .Panels(m) } }
+
+impl inspector.Host for Msg { fn from_inspector(move m: inspector.Msg) -> Msg { .Inspector(m) } }
+
+impl themes.Host for Msg { fn from_themes(move m: themes.Msg) -> Msg { .Themes(m) } }
+
+impl pickers.Host for Msg { fn from_pickers(move m: pickers.Msg) -> Msg { .Pickers(m) } }
+
+impl home.Host for Msg { fn from_home(move m: home.Msg) -> Msg { .Home(m) } }
+
+impl settings.Host for Msg { fn from_settings(move m: settings.Msg) -> Msg { .Settings(m) } }
+
+pub struct Desk {
+    pub a: core.App
+    pub kit: kit.State = kit.State {}
+    player: player.State = player.State {}
+    panels: panels.State = panels.State {}
+    inspector: inspector.State = inspector.State {}
+    themes: themes.State = themes.State {}
+    pickers: pickers.State = pickers.State {}
+    home: home.State = home.State {}
+    settings: settings.State = settings.State {}
+    perf: perf.State = perf.State {}
+    /// The canvas's texture, as ui calls it.
+    canvas: ui.ImageId = ui.ImageId.none()
+    info: shell.Info = shell.Info {}
+    input: InputState = InputState {}
+    /// Who the open file panel is for.
+    picking: Option<core.PicksFor> = .None
+    /// How many messages of the widgets came: see `ui_changed`.
+    heard: u64 = 0
+    quit: bool = false
+    /// Quits to be rebuilt.
+    restart: bool = false
+}
+
+const ROOT: str = "desk"
+const CANVAS: str = "canvas"
+const TITLE: str = "title"
+
+/// The id of what draws the canvas, for the shell.
+fn canvas_id() -> ui.Id { ui.Id.root().child("kit").child(ROOT).child(CANVAS) }
+
+fn title_id() -> ui.Id { ui.Id.root().child("kit").child(ROOT).child(TITLE) }
+
+fn draw(d: Desk, mut v: ui.View<Msg>) {
+    kit.root(mut v, d.kit) { mut v =>
+        v.stack(ROOT, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // The dashboard's covers are on the canvas's texture, for the cards to show their parts.
+            if d.a.screen != .Dashboard { v.image(CANVAS, ui.Size { w: d.info.w, h: d.info.h }, d.canvas) }
+            v.row(TITLE, ui.Box { w: .Fill, h: .Fixed { pt: core.TITLE_H } }) { mut _ => }
+            if d.a.screen == .Editor {
+                player.draw(d.player, d.a, d.kit, mut v)
+                panels.draw(d.panels, d.a, d.kit, mut v)
+                if core.inspector_shown(d.a) { inspector.draw(d.inspector, d.a, d.themes, d.pickers, d.kit, mut v) }
+            } else {
+                home.draw_with(d.home, d.a, d.kit, mut v, { mut v =>
+                    settings.update_button(d.settings, d.kit, mut v)
+                    panels.license_pill(d.panels, mut v, home.top_room(d.home, d.a))
+                }, { mut v => settings.work_banner(d.settings, d.a, mut v) })
+            }
+        }
+        panels.draw_over(d.panels, d.a, d.kit, mut v)
+        inspector.draw_over(d.inspector, d.a, d.kit, mut v)
+        themes.draw_over(d.themes, d.a, d.pickers, d.kit, mut v)
+        pickers.draw_over(d.pickers, d.a, d.kit, mut v)
+        home.draw_over(d.home, d.a, d.kit, mut v)
+        settings.draw_over(d.settings, d.a, d.kit, mut v)
+        toast(d.a, mut v)
+        copied(d.a, mut v)
+        perf.draw_over(d.perf, d.a, mut v)
+    }
+}
+
+const TOAST_S: f64 = 2.5
+
+/// What the app last said, at the bottom of the window.
+fn toast(a: core.App, mut v: ui.View<Msg>) {
+    if a.toast == "" || a.clock.time - a.toast_shown_at > TOAST_S { return }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let style = v.style(ui.Style { overlay: true, blocks_input: false, ..kit.surface(.Toast) })
+    v.col("toast", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 84.0 }, style: over }) { mut v =>
+        v.row("box", ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, align: .Center, pad: ui.Insets.xy(16.0, 0.0), style }) { mut v => kit.label(mut v, a.toast, kit.Text {}) }
+    }
+}
+
+/// The badge that says something was copied, next to where it was. It fades out.
+fn copied(a: core.App, mut v: ui.View<Msg>) {
+    let left = core.COPIED_BADGE_SECONDS - (a.clock.time - a.copied.shown_at)
+    if a.copied.shown_at < 0.0 || left < 0.0 { return }
+    let opacity = std.f64.clamp(left / core.COPIED_FADE_SECONDS, 0.01, 1.0).to_f32()
+    let place = v.style(ui.Style { overlay: true, blocks_input: false, opacity })
+    let style = v.style(ui.Style {
+        overlay: true
+        blocks_input: false
+        radius: 7.0
+        bg: .Some(kit.ink(theme.SURFACE_RAISED))
+        border: .Some(kit.ink(theme.LINE))
+        border_w: 1.0
+        shadow_dy: 6.0
+        shadow_blur: 16.0
+        shadow_alpha: 0.35
+    })
+    v.col("copied", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: a.copied.at[0] + 12.0, top: a.copied.at[1] + 12.0 }, style: place }) { mut v =>
+        v.row("badge", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center, pad: ui.Insets { left: 8.0, right: 10.0 }, style }) { mut v =>
+            kit.icon(mut v, .Check, 14.0, theme.INK)
+            kit.label(mut v, "Copied", kit.Text { variant: .Label })
+        }
+    }
+}
+
+fn on(mut d: Desk, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { core.Host } {
+    d.heard += 1
+    match move msg {
+        .Kit(e) => d.kit.on(move e)
+        .Player(m) => player.on(mut d.player, mut d.a, move m)
+        .Panels(m) => panels.on(mut d.panels, mut d.a, mut d.kit, move m)
+        .Inspector(m) => inspector.on(mut d.inspector, mut d.a, mut d.kit, move m)
+        .Themes(m) => themes.on(mut d.themes, mut d.a, mut d.kit, move m)
+        .Pickers(m) => {
+            themes.picker_asked(mut d.themes, m)
+            pickers.on(mut d.pickers, mut d.a, mut d.kit, move m)
+        }
+        .Home(m) => home.on(mut d.home, mut d.a, mut d.kit, move m)
+        .Settings(m) => settings.on(mut d.settings, mut d.a, mut d.kit, move m)
+    }
+    cmds
+}

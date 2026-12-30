@@ -1,0 +1,47 @@
+namespace panels
+
+// What the panels have in common.
+
+/// A line one pixel thick.
+fn hairline(a: core.App) -> f32 { 1.0 / a.window.density.max(1.0) }
+
+fn rect_of(r: render.Rect) -> ui.Rect { ui.Rect.new(r.x, r.y, r.w, r.h) }
+
+/// The look of a panel over the canvas.
+fn floating(a: core.App, radius: f32) -> ui.Style {
+    ui.Style { bg: .Some(kit.ink(theme.SURFACE)), border: .Some(kit.ink(theme.LINE)), border_w: hairline(a), radius, clip_children: true }
+}
+
+/// Makes the box just closed act as soon as it's pressed, instead of when it's let go.
+fn on_press<M: std.Clone + std.Storable>(mut v: ui.View<M>, move msg: M) {
+    v.on_input { move e => match e.kind {
+        .Down { button, .. } => if button is .Left { .Send(msg.clone()) } else { .Pass }
+        .Key { key, repeat } => if !repeat && (key is .Enter || key is .Space) { .Send(msg.clone()) } else { .Pass }
+        _ => .Pass
+    } }
+}
+
+/// Makes the box just closed open or close a menu that goes next to `at`, not to the box.
+fn opens_at<M: kit.Host>(mut v: ui.View<M>, name: str, at: ui.Rect) {
+    v.on_input { move e => match e.kind {
+        .Down { button, .. } => if button is .Left { .Send(kit.Host.from_kit<M>(.Toggle { name: name.clone(), at, how: .Pointer })) } else { .Pass }
+        .Key { key, repeat } => {
+            if !repeat && (key is .Enter || key is .Space || key is .Down) { .Send(kit.Host.from_kit<M>(.Toggle { name: name.clone(), at, how: .Key })) } else { .Pass }
+        }
+        _ => .Pass
+    } }
+}
+
+/// An icon in another colour while the pointer is on the control it's in.
+fn icon_lit<M: std.Clone>(mut v: ui.View<M>, icon: look.Icon, size: f32, color: design.Color, hover: design.Color) {
+    let box = ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }
+    let plain = v.style(ui.Style { hover_opacity: .Some(0.0), pressed_opacity: .Some(0.0), inherit_hover: true })
+    let lit = v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), pressed_opacity: .Some(1.0), inherit_hover: true })
+    v.stack("lit-icon", box) { mut v =>
+        v.stack("plain", ui.Box { style: plain, ..box }) { mut v => kit.icon(mut v, icon, size, color) }
+        v.stack("lit", ui.Box { style: lit, ..box }) { mut v => kit.icon(mut v, icon, size, hover) }
+    }
+}
+
+/// Shows the "Copied" badge next to where something was copied.
+fn show_copied_at(mut a: core.App, at: [f32; 2]) { a.copied = core.Copied { at, shown_at: a.clock.time } }

@@ -1,0 +1,39 @@
+namespace config
+
+test "a size needs both sides" {
+    assert size_parse("1200x800") == (1200, 800)
+    assert size_parse("1200") == (0, 0)
+    assert size_parse("1200x") == (1200, 0)
+}
+
+test "parse_args reads global flags and stops at the subcommand" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home/me")
+        std.sys.Env.Test.set("DESIGNOBO_DB", "/env/db.sqlite")
+        let (cfg, rest) = parse_args(["--offline-fonts", "--notify=50100", "--null-gpu", "--size", "1440x900", "app", "extra"], true)?
+        assert cfg.dev && cfg.fonts_offline && cfg.null_gpu
+        assert cfg.notify == 50100 && cfg.width == 1440 && cfg.height == 900
+        assert cfg.db == "/env/db.sqlite" && cfg.home == "/home/me"
+        assert rest == ["app", "extra"]
+
+        let (overridden, rest2) = parse_args(["--db", "/cli/db.sqlite", "projects"], false)?
+        assert !overridden.dev && overridden.db == "/cli/db.sqlite"
+        assert rest2 == ["projects"]
+    }
+}
+
+test "shipped mode rejects dev-only flags and preserves --version" {
+    provide { std.sys.Env.Test } {
+        let (_, vrest) = parse_args(["--version"], false)?
+        assert vrest == ["--version"]
+        assert (try parse_args(["--fake-polar=active", "app"], false)) is .Err(_)
+        assert (try parse_args(["--do", "idle;quit", "app"], false)) is .Err(_)
+    }
+}
+
+test "BuildInfo formats stamped and unstamped text" {
+    let unstamped = BuildInfo {}
+    assert unstamped.text() == "unstamped build"
+    let stamped = BuildInfo { version: "0.0.12", build: 420, commit: "abc1234", channel: "stable", released: true }
+    assert stamped.text() == "build 420 · abc1234 · stable"
+}

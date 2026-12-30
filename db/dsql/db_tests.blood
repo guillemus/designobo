@@ -1,0 +1,109 @@
+namespace db.dsql
+
+test "failed opens say why" {
+    provide { std.sys.Host, Sqlite, std.Log.Null } {
+        assert try { let d = open("/nope/x.db")?; d.close()?; false } catch { e => e == .Io }
+
+        let dir = std.r#test.TempDir.with_prefix("designobo-db-test-")?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("text.db")?
+        std.sys.write_text(path, "not a database, but long enough to have a header to look at".repeat(4))?
+        let d = open(path)?
+        defer d.close()?
+        assert try { let _ = d.get<i64>("SELECT count(*) FROM sqlite_schema", [])?; false } catch { e => e == .Corrupt }
+    }
+}
+
+test "values come back as they went" {
+    provide { Sqlite, std.Log.Null } {
+        let d = open(":memory:")?
+        defer d.close()?
+        assert d.get<i64>("SELECT ?", [.Int(std.i64.MIN)])? == std.i64.MIN
+        assert d.get<f64>("SELECT ?", [.Real(0.1)])? == 0.1
+        assert d.get<f64>("SELECT 3", [])? == 3.0
+        assert d.get<bool>("SELECT ?", [.Bool(true)])?
+        assert d.get<str>("SELECT ?", [.Text("é\0x")])? == "é\0x"
+        assert d.get<str>("SELECT ?", [.Text("")])? == ""
+        assert d.get<Vec<u8>>("SELECT ?", [.Bytes([0, 255])])? == [0, 255]
+        assert d.get<str>("SELECT typeof(?)", [.Bytes([])])? == "blob"
+        assert d.get<Option<i64>>("SELECT ?", [.Null])? is .None
+        assert d.get<str>("SELECT CAST(x'61ff62' AS TEXT)", [])? == "a\u{fffd}b"
+    }
+}
+
+@derive(Read)
+priv struct Pair { a: i64, b: Option<str> }
+
+test "a row fits its struct or is scan" {
+    provide { Sqlite, std.Log.Null } {
+        let d = open(":memory:")?
+        defer d.close()?
+        let pair = d.get<Pair>("SELECT 'x' AS b, 1 AS a", [])?
+        assert pair.a == 1 && pair.b == .Some("x")
+        assert d.get<Pair>("SELECT NULL AS b, 1 AS a", [])?.b is .None
+        for query in [
+            "SELECT 1 AS a", "SELECT 1 AS a, 'x' AS b, 2 AS c", "SELECT 1 AS a, 2 AS a, 'x' AS b", "SELECT NULL AS a, 'x' AS b",
+            "SELECT 1.5 AS a, 'x' AS b", "SELECT 1 AS a, 2 AS b",
+        ] {
+            assert try { let _ = d.get<Pair>(query, [])?; false } catch { e => e == .Scan }
+        }
+    }
+}
+
+test "more statements than the cache holds" {
+    provide { Sqlite, std.Log.Null } {
+        let d = open(":memory:")?
+        defer d.close()?
+        for i in 0..CACHE_SIZE.to_i64() + 10 { assert d.get<i64>("SELECT ${i}", [])? == i }
+        assert d.statements.len() == CACHE_SIZE
+        assert d.get<i64>("SELECT 0", [])? == 0
+    }
+}
+
+@derive(Read)
+priv struct Named { b: str }
+
+test "a kept statement reads into any type, and follows the schema" {
+    provide { Sqlite, std.Log.Null } {
+        let d = open(":memory:")?
+        defer d.close()?
+        d.exec_script("CREATE TABLE t (a INTEGER, b TEXT); INSERT INTO t VALUES (1, 'x'), (2, NULL), (3, 'z')")?
+        let query = "SELECT * FROM t"
+        for _ in 0..3 {
+            let rows = d.select<Pair>(query, [])?
+            assert [row.a for row in rows] == [1, 2, 3]
+            assert rows[0].b == .Some("x") && rows[1].b is .None && rows[2].b == .Some("z")
+        }
+        assert d.kept.len() == 1 && d.kept[0].plans.len() == 1
+
+        // The same SQL for other fields, which don't fit it, then the first ones again.
+        assert try { let _ = d.select<Named>(query, [])?; false } catch { e => e == .Scan }
+        assert d.get<Pair>(query, [])?.a == 1
+        assert d.get<i64>("SELECT count(*) FROM t", [])? == 3
+        assert d.get<f64>("SELECT count(*) FROM t", [])? == 3.0
+        assert d.get<i64>("SELECT count(*) FROM t", [])? == 3
+
+        // As many columns as before, but in another order: the plan made before would mix them up.
+        d.exec_script("DROP TABLE t; CREATE TABLE t (b TEXT, a INTEGER); INSERT INTO t VALUES ('y', 7)")?
+        let moved = d.get<Pair>(query, [])?
+        assert moved.a == 7 && moved.b == .Some("y")
+        d.exec_script("ALTER TABLE t RENAME COLUMN a TO c")?
+        assert try { let _ = d.get<Pair>(query, [])?; false } catch { e => e == .Scan }
+        d.exec_script("ALTER TABLE t DROP COLUMN c")?
+        assert d.get<Named>(query, [])?.b == "y"
+        assert d.kept[0].plans.len() == 1
+    }
+}
+
+test "the statement used longest ago makes room" {
+    provide { Sqlite, std.Log.Null } {
+        let d = open(":memory:")?
+        defer d.close()?
+        for i in 0..CACHE_SIZE.to_i64() { assert d.get<i64>("SELECT ${i}", [])? == i }
+        assert d.get<i64>("SELECT 0", [])? == 0
+        assert d.get<i64>("SELECT -1", [])? == -1
+        assert d.statements.contains("SELECT 0") && !d.statements.contains("SELECT 1") && d.statements.contains("SELECT -1")
+        assert d.kept.len() == CACHE_SIZE && d.statements.len() == CACHE_SIZE
+        for i in 0..CACHE_SIZE.to_i64() { assert d.get<i64>("SELECT ${i}", [])? == i }
+    }
+}

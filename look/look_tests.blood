@@ -1,0 +1,148 @@
+namespace look
+
+// Writes the look's lines and compares them with the golden fixtures.
+
+priv const TEXTS: [str; 12] = [
+    "",
+    "a",
+    "Settings",
+    "Move to another project…",
+    "  spaces   between and after   ",
+    "nbsp\u{a0}\u{a0}and wide\u{3000}\u{3000}spaces",
+    "Añadir página nueva, señor",
+    "日本語のテキスト",
+    "مرحبا بالعالم",
+    "Tab\tand\nline",
+    "Emoji 👩‍👩‍👧 and 🇪🇸 flags",
+    "A longer line of the app's own text that never fits in a narrow panel",
+]
+
+priv const FILES: [str; 4] = ["InterVariable", "InterVariable-Italic", "NotoColorEmoji-COLRv1", "FunnelDisplay-Variable"]
+
+priv fn say_hex(mut said: std.text.Builder, value: u64) {
+    said.push_str(" ")
+    said.push_hex(value, 0, .Lower)
+}
+
+priv fn say_f32(mut said: std.text.Builder, value: f32) { say_hex(mut said, std.f32.to_bits(value).to_u64()) }
+
+priv fn say_color(mut said: std.text.Builder, color: design.Color) { said.push_str(" ${color.r}.${color.g}.${color.b}.${color.a}") }
+
+/// Answers what the fonts asked for with the bundled ones; whether they had.
+priv fn host_poll(mut fonts: text.FontStore) -> bool needs { std.sys.Fs, text.TextLib } fails { std.sys.IoError } {
+    let arrived = false
+    while fonts.style_requests.len() > 0 || fonts.file_requests.len() > 0 {
+        arrived = true
+        let styles = std.mem.take(mut fonts.style_requests)
+        for request in styles {
+            match text.families_resolve(request, .None) {
+                .Some(words) => text.on_font_style(mut fonts, request.style, words),
+                .None => text.font_loading(mut fonts, request.style),
+            }
+        }
+        let files = std.mem.take(mut fonts.file_requests)
+        for file in files {
+            let bytes = std.sys.Fs.read_regular_bounded("assets/fonts/${FILES[file]}.ttf", 1 << 26)?
+            let _ = text.on_font_file(mut fonts, file, bytes.view_of())
+        }
+    }
+    arrived
+}
+
+priv fn say_data(mut said: std.text.Builder) {
+    let number: u64 = 0
+    for icon in ICONS {
+        let svg = icon_svg(icon)
+        said.push_str("icon $number ${svg.len()}")
+        say_hex(mut said, std.hash.fnv1a(svg))
+        said.push_str("\n")
+        number += 1
+    }
+
+    number = 0
+    for surface in [Surface.None, .Card, .Popover, .Dialog, .Well, .Panel, .Toast, .Tip, .Input] {
+        let style = surface_style(surface)
+        said.push_str("surface $number")
+        say_color(mut said, style.fill)
+        say_color(mut said, style.line)
+        for value in [style.radius, style.shadow.offset[0], style.shadow.offset[1], style.shadow.blur] { say_f32(mut said, value) }
+        say_color(mut said, style.shadow.color)
+        said.push_str("\n")
+        number += 1
+    }
+
+    let hexes: [u32; 4] = [0, 0xffffff, 0x123456, 0xff8001]
+    let amounts: [f32; 7] = [-1.0, 0.0, 0.1, 0.5, 0.999, 1.0, 3.0]
+    for hex in hexes {
+        for amount in amounts {
+            let color = rgb(hex, (hex >> 4 & 255).to_u8())
+            said.push_str("color")
+            say_color(mut said, color)
+            say_color(mut said, shade(color, 77))
+            say_color(mut said, fade(color, amount))
+            said.push_str("\n")
+        }
+    }
+    said.push_str("inset")
+    for value in inset([3.0, 4.5, 100.0, 20.25], 1.3) { say_f32(mut said, value) }
+    say_f32(mut said, BASELINE_OFFSET)
+    said.push_str("\n")
+
+    let sizes: [f32; 3] = [0.0, 9.5, 21.0]
+    for variant in [Variant.Body, .Meta, .Label, .Compact, .Emphasis, .Title, .Heading, .Display] {
+        for size in sizes {
+            let style = resolve(Text { variant, size })
+            said.push_str("type")
+            say_f32(mut said, style.size)
+            say_f32(mut said, style.line)
+            said.push_str("\n")
+        }
+    }
+    for tone in [Tone.Ink, .Secondary, .Muted, .Faint, .Accent, .Danger, .Warning, .OnAccent, .Inverse] {
+        said.push_str("tone")
+        say_color(mut said, resolve(Text { tone }).color)
+        say_color(mut said, resolve(Text { tone, color: rgb(0x010203, 0) }).color)
+        say_color(mut said, resolve(Text { tone, color: rgb(0x010203, 4) }).color)
+        said.push_str("\n")
+    }
+}
+
+test "icons, surfaces and type match the golden fixtures" {
+    provide { std.sys.Host, text.TextLib } {
+        let wanted = std.sys.Fs.read_text("look/testdata/look.txt")?
+        let said = std.text.Builder.new()
+        say_data(mut said)
+
+        let t = text.Text {}
+        let widths: [f32; 6] = [0.0, 7.5, 24.0, 61.25, 120.0, 400.0]
+        for weight in [Weight.Regular, .Medium, .Semibold, .Heading, .Bold] {
+            said.push_str("weight ${weight_of(weight)}\n")
+            while true {
+                for content in TEXTS { let _ = measure(mut t, content, Text { weight }) }
+                if !host_poll(mut t.fonts)? { break }
+            }
+
+            let number: u64 = 0
+            for content in TEXTS {
+                for variant in [Variant.Body, .Meta, .Display] {
+                    let text_style = Text { variant, weight }
+                    said.push_str("text $number")
+                    say_f32(mut said, measure(mut t, content, text_style))
+                    for width in widths { said.push_str("|${fit_text(mut t, content, width, text_style)}") }
+                    said.push_str("\n")
+                }
+                number += 1
+            }
+        }
+        text.text_free(mut t)
+
+        let got = said.finish()
+        let wanted_lines = wanted.split("\n")
+        let at: u64 = 0
+        for line in got.split("\n") {
+            std.test.assert_eq("line ${at + 1}", line, wanted_lines[at])
+            at += 1
+        }
+        std.test.assert_eq("lines", at, wanted_lines.len())
+    }
+}

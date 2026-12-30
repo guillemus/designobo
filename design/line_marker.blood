@@ -1,0 +1,77 @@
+namespace design
+
+// In a note's text a list item is a line that starts with a marker: a bullet, or a number and a
+// dot, then spaces. The text keeps the marker's characters, so it reads as a list anywhere.
+
+pub const BULLET: str = "•"
+pub const MAX_LINE_NUMBER_DIGITS: u64 = 6
+
+@derive(Copy, Eq, Show)
+pub struct LineMarker {
+    /// The marker's bytes, the spaces around it included; 0 for a line without one.
+    pub length: u64 = 0
+    /// The bytes of white space before it.
+    pub indent: u64 = 0
+    /// The bytes of white space after it.
+    pub tail: u64 = 0
+    pub ordered: bool = false
+    pub number: u64 = 0
+}
+
+pub fn line_marker(line: str) -> LineMarker {
+    let b: [u8] = line
+    let at: u64 = 0
+    while at < b.len() && (b[at] == ' ' || b[at] == '\t') { at += 1 }
+    let marker = LineMarker { indent: at }
+
+    if line.matches_at(at, BULLET) {
+        at += BULLET.len()
+    } else if at < b.len() && (b[at] == '-' || b[at] == '*') {
+        at += 1
+    } else {
+        let digits: u64 = 0
+        while at + digits < b.len() && std.text.is_ascii_digit(b[at + digits]) {
+            marker.number = marker.number * 10 + (b[at + digits] - '0').to_u64()
+            digits += 1
+            if digits > MAX_LINE_NUMBER_DIGITS { return LineMarker {} }
+        }
+        if digits == 0 || at + digits == b.len() || b[at + digits] != '.' { return LineMarker {} }
+        marker.ordered = true
+        at += digits + 1
+    }
+
+    let tail_start = at
+    while at < b.len() && b[at] == ' ' { at += 1 }
+    marker.tail = at - tail_start
+    if marker.tail == 0 { return LineMarker {} }
+    marker.length = at
+    marker
+}
+
+/// The marker of an item numbered `number` that looks like the one of `line`.
+pub fn line_marker_text(line: str, marker: LineMarker, number: u64) -> str {
+    if !marker.ordered { return line[0..marker.length].clone() }
+    let indent = line[0..marker.indent]
+    let tail = line[marker.length - marker.tail..marker.length]
+    "${indent}${number}.${tail}"
+}
+
+// Headings in a note's text are lines of a size that is a multiple of the text's own.
+pub const HEADING_LEVELS: u64 = 3
+pub const HEADING_WEIGHT: u64 = 650
+pub const BOLD_WEIGHT: u64 = 700
+priv const HEADING_SCALES: [f64; 3] = [2.4, 1.7, 1.25]
+
+/// A heading's font size in a text of `base_size`; `level` counts from 1.
+pub fn heading_size(level: u64, base_size: f64) -> f64 {
+    let at = std.num.clamp(level, 1, HEADING_LEVELS) - 1
+    std.f64.trunc(HEADING_SCALES[at] * base_size + 0.5)
+}
+
+/// The level of a heading of `size` in a text of `base_size`, 0 for body text.
+pub fn heading_level(size: f64, base_size: f64) -> u64 {
+    for level in 1..=HEADING_LEVELS {
+        if size == heading_size(level, base_size) { return level }
+    }
+    0
+}

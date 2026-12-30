@@ -1,0 +1,63 @@
+namespace anim
+
+// The orb the animation starts from, and the wave a tap sends out of it.
+
+priv const ORB_PERIOD: f32 = 3.0
+priv const ORB_RADIUS: f32 = 10.0
+
+priv fn seed(mut m: Motion, mut p: render.Painter, t: f32, tap: Tap, wave: f32, reach: f32) {
+    let home = m.page.home
+    let hover = smooth(tap.hover)
+    if t < 0.3 { idle_pulses(mut m, mut p, tap.clock, (1.0 - smooth(t / 0.15)) * (1.0 + 0.4 * hover)) }
+    if t >= 0.0 && t < wave { tap_wave(mut m, mut p, t, t / wave, reach) }
+    if t >= 0.2 { return }
+
+    let breathe = 0.5 + 0.5 * sin(tap.clock * std.f32.TAU / ORB_PERIOD)
+    let press = if t < 0.0 { 1.0 + 0.05 * breathe } else { 1.0 + 0.5 * pulse(t, 0.0, 0.12) - smooth(t / 0.2) }
+    if press > 0.0 { orb(mut m, mut p, home, ORB_RADIUS * press * lerp(1.0, 1.4, hover), tap.clock, clamp01(breathe + 0.6 * hover)) }
+}
+
+/// Two soft rings that keep leaving the orb while it waits.
+priv fn idle_pulses(mut m: Motion, mut p: render.Painter, clock: f32, idle: f32) {
+    let first_at: f32 = 0.5
+    let home = m.page.home
+    for i in 0..2u64 {
+        let phase = (clock - first_at) / ORB_PERIOD - i.to_f32() * 0.5
+        if phase < 0.0 { continue }
+
+        let cycle = phase - phase.floor()
+        let diameter = lerp(ORB_RADIUS * 2.0, ORB_RADIUS * 24.0, bezier(EASE_OUT, cycle))
+        let alpha = 0.26 * (1.0 - cycle) * (1.0 - cycle) * smooth(cycle / 0.1) * idle
+        glow(mut m, mut p, home[0], home[1], diameter, diameter, diameter * 0.4, fade(BLUE, alpha))
+    }
+}
+
+priv fn tap_wave(mut m: Motion, mut p: render.Painter, t: f32, done: f32, reach: f32) {
+    let home = m.page.home
+    let radius = reach * (1.0 - (1.0 - done) * (1.0 - done))
+    stroke(mut m, mut p, around(home, [radius, radius]), radius, 1.5, fade(BLUE, 0.4 * (1.0 - done)))
+
+    let size = lerp(40.0, 260.0, bezier(EASE_OUT, done))
+    glow(mut m, mut p, home[0], home[1], size, size, size * 0.6, fade(BLUE, 0.22 * pulse(t, 0.0, 0.7)))
+}
+
+priv fn orb(mut m: Motion, mut p: render.Painter, center: [f32; 2], r: f32, t: f32, breathe: f32) {
+    let light = color_mix(BLUE, WHITE, 0.55)
+    let x = center[0]
+    let y = center[1]
+    glow(mut m, mut p, x, y, r * 7.0, r * 7.0, r * 3.2, fade(BLUE, lerp(0.3, 0.45, breathe)))
+    glow(mut m, mut p, x, y, r * 3.0, r * 3.0, r * 1.2, fade(light, lerp(0.2, 0.32, breathe)))
+    circle(mut m, mut p, x, y, r, color_mix(BLUE, BLACK, 0.18))
+
+    push_clip(mut m, around(center, [r, r]), r)
+    let spin = t * 0.8
+    let hi_x = x + (-0.3 + 0.08 * cos(spin)) * r
+    let hi_y = y + (-0.36 + 0.08 * sin(spin)) * r
+    glow(mut m, mut p, x + r * 0.1, y + r * 0.15, r * 2.4, r * 2.4, r * 0.9, fade(BLUE, 0.9))
+    glow(mut m, mut p, hi_x, hi_y, r * 1.5, r * 1.5, r * 0.9, fade(light, 0.85))
+    glow(mut m, mut p, x + r * 0.45, y + r * 0.55, r * 1.2, r * 1.2, r * 0.7, fade(color_mix(BLUE, WHITE, 0.3), 0.35))
+    glow(mut m, mut p, hi_x, hi_y, r * 0.6, r * 0.6, r * 0.35, fade(WHITE, 0.75))
+    pop_clip(mut m)
+
+    stroke(mut m, mut p, around(center, [r, r]), r, 0.75, fade(light, 0.35))
+}

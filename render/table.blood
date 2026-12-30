@@ -1,0 +1,884 @@
+namespace render
+
+// Tables inside layout.blood's passes. A table node's children are its caption and rows, and a row's are
+// its cells (Node.table says which). Its GridInfo holds the table's column and row counts, the gap
+// between columns is the table's gap and between rows its row_gap, and each cell's GridInfo holds its
+// placement: column, row, column span and row span (the span is cut to the rows left, in
+// table_row_span). Frame.grid holds, from grid_first: each column's min and max content widths, its final
+// width, the part of the table's width it asks for, whether it has a px width, and each row's height.
+//   measure_w: place the cells, then size the columns from their min and max content widths
+//   resolve_w: give the columns their widths, from the table's width, and resolve each cell
+//   measure_h: size the rows from the cells' heights, spanning cells over their rows
+//   place:     give the rows the height the table is given, then place each cell in its rows
+// A column never goes below its min content, and what is left goes first to the columns with a
+// percentage, then to those with a px width and then to the others, as CSS's auto table layout does.
+
+/// Where a table's sizes are in Frame.grid.
+@derive(Copy)
+priv struct TableSizes {
+    cols: u64 = 0
+    rows: u64 = 0
+    min: u64 = 0
+    max: u64 = 0
+    width: u64 = 0
+    percent: u64 = 0
+    /// 1 for a column with a px width.
+    fixed: u64 = 0
+    height: u64 = 0
+}
+
+priv fn table_sizes(f: Frame, idx: u64) -> TableSizes {
+    let .Some(at) = f.nodes[idx].grid else { return TableSizes {} }
+
+    let first = f.grids[at].grid_first
+    let cols = f.grids[at].grid_columns
+    TableSizes {
+        cols,
+        rows: f.grids[at].grid_rows,
+        min: first,
+        max: first + cols,
+        width: first + 2 * cols,
+        percent: first + 3 * cols,
+        fixed: first + 4 * cols,
+        height: first + 5 * cols,
+    }
+}
+
+/// A table's caption, its first child.
+priv fn table_caption(f: Frame, idx: u64) -> Option<u64> {
+    let first = idx + 1
+    if first < f.nodes[idx].end && f.nodes[first].table == .Caption { .Some(first) } else { .None }
+}
+
+/// The nodes of a table's rows.
+priv fn table_rows(f: Frame, idx: u64) -> Vec<u64> {
+    let rows: Vec<u64> = []
+    let next = idx + 1
+    while next < f.nodes[idx].end {
+        if f.nodes[next].table != .Caption { rows.push(next) }
+        next = f.nodes[next].end
+    }
+    rows
+}
+
+/// The nodes of a table's cells, row by row.
+priv fn table_cells(f: Frame, idx: u64) -> Vec<u64> {
+    let cells: Vec<u64> = []
+    for row in table_rows(f, idx) {
+        let next = row + 1
+        while next < f.nodes[row].end {
+            cells.push(next)
+            next = f.nodes[next].end
+        }
+    }
+    cells
+}
+
+/// Column c's width from its column elements in px, or as a part of the table's; 0 without one.
+priv fn table_col_size(f: Frame, idx: u64, c: u64, unit: design.TrackUnit) -> f32 {
+    let .Some(at) = f.nodes[idx].grid else { return 0.0 }
+    let columns = f.grids[at].columns
+    if c >= columns.count { return 0.0 }
+
+    let size = f.tracks[columns.first + c].min
+    if size.unit == unit { size.value } else { 0.0 }
+}
+
+/// The table's space between columns and between rows, its cells' edges included.
+priv fn table_spacing(f: Frame, idx: u64) -> (f32, f32) { (track_gap(f, idx, true), track_gap(f, idx, false)) }
+
+/// A cell's place in its table, whose row span stops at its last row.
+@derive(Copy)
+priv struct CellSpan {
+    col: u64 = 0
+    row: u64 = 0
+    cols: u64 = 1
+    rows: u64 = 1
+}
+
+priv fn cell_span(f: Frame, idx: u64, rows: u64) -> CellSpan {
+    let cell = cell_of(f, idx)
+    CellSpan {
+        col: cell[0],
+        row: cell[1],
+        cols: std.num.max(cell[2], 1),
+        rows: std.num.max(std.num.min(cell[3], rows - cell[1]), 1),
+    }
+}
+
+/// Puts each cell in its column and row, as CSS's auto placement does: row by row, each in the first
+/// columns its row has free, and the table's column and row counts.
+priv fn table_place_cells(mut f: Frame, idx: u64) {
+    let row_nodes = table_rows(f, idx)
+    let rows = row_nodes.len()
+    // The rows' taken columns.
+    let taken: Vec<Vec<bool>> = []
+    for _ in 0..rows { taken.push([]) }
+
+    let cols: u64 = 0
+    for row in 0..rows {
+        let col: u64 = 0
+        let next = row_nodes[row] + 1
+        while next < f.nodes[row_nodes[row]].end {
+            let at = next
+            next = f.nodes[at].end
+            let info = grid_add(mut f, at)
+            f.grids[info].cell[1] = row
+            let span = cell_span(f, at, rows)
+            while col < taken[row].len() && taken[row][col] { col += 1 }
+            for r in row..row + span.rows {
+                while taken[r].len() < col + span.cols { taken[r].push(false) }
+                for c in col..col + span.cols { taken[r][c] = true }
+            }
+
+            f.grids[info].cell[0] = col
+            col += span.cols
+            cols = std.num.max(cols, col)
+        }
+    }
+
+    let info = grid_add(mut f, idx)
+    f.grids[info].grid_columns = cols
+    f.grids[info].grid_rows = rows
+}
+
+/// A cell's min and max width.
+priv fn cell_min_max(cell: Node) -> (f32, f32) {
+    let least = clamp_w(cell, cell.min_content)
+    let most = clamp_w(cell, if cell.w_mode == .Fixed { cell.w.max(least) } else { cell.content_w })
+    (least, most.max(least))
+}
+
+/// Gives a spanning cell's extra `need` to the `count` sizes it spans, in proportion to their weights,
+/// equally when the weights are all 0. Both are places in Frame.grid.
+priv fn spread(mut grid: Vec<f32>, sizes: u64, weights: u64, count: u64, need: f32) {
+    if need <= 0.0 || count == 0 { return }
+
+    let total = 0.0f32
+    for i in 0..count { total += grid[weights + i] }
+    for i in 0..count { grid[sizes + i] += if total > 0.0 { need * grid[weights + i] / total } else { need / count.to_f32() } }
+}
+
+/// Gives the percentage of a spanning cell to the columns it spans without one of their own, in
+/// proportion to their max content.
+priv fn spread_percent(mut grid: Vec<f32>, sizes: TableSizes, col: u64, span: u64, percent: f32) {
+    if percent <= 0.0 { return }
+
+    let left = percent
+    let autos: u64 = 0
+    let total = 0.0f32
+    for c in col..col + span {
+        left -= grid[sizes.percent + c]
+        if grid[sizes.percent + c] > 0.0 { continue }
+        autos += 1
+        total += grid[sizes.max + c]
+    }
+    if left <= 0.0 || autos == 0 { return }
+
+    for c in col..col + span {
+        if grid[sizes.percent + c] > 0.0 { continue }
+        grid[sizes.percent + c] = if total > 0.0 { left * grid[sizes.max + c] / total } else { left / autos.to_f32() }
+    }
+}
+
+/// Sizes the columns from the cells that span `span` columns: a single one widens its column, a spanning
+/// one spreads what it needs past the columns' own sizes.
+priv fn spread_cells(mut f: Frame, idx: u64, cells: [u64], span: u64, spacing: f32) {
+    let sizes = table_sizes(f, idx)
+    for cell_idx in cells {
+        let place = cell_span(f, cell_idx, sizes.rows)
+        let col = place.col
+        if place.cols != span || col + span > sizes.cols { continue }
+
+        let widths = cell_min_max(f.nodes[cell_idx])
+        let percent_w = f.nodes[cell_idx].percent_w
+        if span == 1 {
+            let least = f.grid[sizes.min + col].max(widths.0)
+            f.grid[sizes.min + col] = least
+            f.grid[sizes.percent + col] = f.grid[sizes.percent + col].max(percent_w)
+            // A cell with a px width says how wide the column is at most, whatever is in the others.
+            let cell_fixed = if f.nodes[cell_idx].w_mode == .Fixed { 1.0f32 } else { 0.0f32 }
+            let most = f.grid[sizes.max + col]
+            if cell_fixed > f.grid[sizes.fixed + col] { most = 0.0 }
+            if cell_fixed >= f.grid[sizes.fixed + col] { most = most.max(widths.1) }
+            f.grid[sizes.fixed + col] = f.grid[sizes.fixed + col].max(cell_fixed)
+            f.grid[sizes.max + col] = most.max(least)
+            continue
+        }
+
+        let gaps = (span - 1).to_f32() * spacing
+        let sum_min = 0.0f32
+        let sum_max = 0.0f32
+        for c in col..col + span {
+            sum_min += f.grid[sizes.min + c]
+            sum_max += f.grid[sizes.max + c]
+        }
+        spread(mut f.grid, sizes.min + col, sizes.max + col, span, widths.0 - gaps - sum_min)
+        spread(mut f.grid, sizes.max + col, sizes.max + col, span, widths.1 - gaps - sum_max)
+        spread_percent(mut f.grid, sizes, col, span, percent_w)
+    }
+}
+
+/// As wide as a table gets for its columns to have the part they ask for.
+priv const MAX_TABLE: f32 = 1e6
+
+/// Sizes the columns from the cells' min and max content widths and returns the table's max and min
+/// content widths, padding included.
+priv fn table_measure_w(mut f: Frame, mut t: text.Text, idx: u64) -> (f32, f32) needs { text.TextLib } {
+    table_place_cells(mut f, idx)
+    let caption_max = 0.0f32
+    let caption_min = 0.0f32
+    if table_caption(f, idx) is .Some(caption) {
+        measure_w(mut f, mut t, caption)
+        caption_max = f.nodes[caption].content_w
+        caption_min = f.nodes[caption].min_content
+    }
+    let cells = table_cells(f, idx)
+    for cell in cells { measure_w(mut f, mut t, cell) }
+
+    let info = grid_add(mut f, idx)
+    f.grids[info].grid_first = f.grid.len()
+    let sizes = table_sizes(f, idx)
+    let cols = sizes.cols
+    for _ in 0..5 * cols + sizes.rows { f.grid.push(0.0) }
+    let spacing = table_spacing(f, idx).0
+    for span in 1..std.num.max(cols, 1) + 1 { spread_cells(mut f, idx, cells, span, spacing) }
+
+    for c in 0..cols {
+        let width = table_col_size(f, idx, c, .Px)
+        f.grid[sizes.min + c] = f.grid[sizes.min + c].max(width)
+        f.grid[sizes.max + c] = f.grid[sizes.max + c].max(width)
+        if width > 0.0 { f.grid[sizes.fixed + c] = 1.0 }
+        f.grid[sizes.percent + c] = f.grid[sizes.percent + c].max(table_col_size(f, idx, c, .Percent))
+    }
+
+    let gaps = (cols + 1).to_f32() * spacing
+    let percents_left = 1.0f32
+    let rest = 0.0f32
+    let most = 0.0f32
+    let least = 0.0f32
+    for c in 0..cols {
+        most += f.grid[sizes.max + c]
+        least += f.grid[sizes.min + c]
+        // The columns can't ask for more than the whole table.
+        let percent = f.grid[sizes.percent + c].min(percents_left)
+        f.grid[sizes.percent + c] = percent
+        percents_left -= percent
+        if percent == 0.0 { rest += f.grid[sizes.max + c] }
+    }
+
+    let percents_max = 0.0f32
+    for c in 0..cols {
+        let percent = f.grid[sizes.percent + c]
+        if percent > 0.0 { percents_max = percents_max.max(f.grid[sizes.max + c] / percent) }
+    }
+    if percents_left < 1.0 && rest > 0.0 { percents_max = percents_max.max(rest / percents_left.max(1e-6)) }
+    most = most.max(percents_max.min(MAX_TABLE))
+
+    let pad_x = padding_main(f.nodes[idx], true)
+    ((most + gaps).max(caption_max) + pad_x, (least + gaps).max(caption_min) + pad_x)
+}
+
+/// Gives the table w wide (its border box): its columns take the width the cells need, and each cell
+/// takes the width of the columns it spans. A column with a width of its own keeps it and the rest goes
+/// to the auto columns; table-layout: fixed sizes the columns from the first row alone.
+priv fn table_resolve_w(mut f: Frame, mut t: text.Text, idx: u64, w: f32) needs { text.TextLib } {
+    let spacing = table_spacing(f, idx).0
+    let sizes = table_sizes(f, idx)
+    let inner = (w - f.nodes[idx].padding[1] - f.nodes[idx].padding[3]).max(0.0)
+    if table_caption(f, idx) is .Some(caption) { resolve_w(mut f, mut t, caption, inner) }
+
+    let avail = (inner - (sizes.cols + 1).to_f32() * spacing).max(0.0)
+    let cells = table_cells(f, idx)
+    let columns = own_columns(mut f, idx, cells, sizes)
+    if f.nodes[idx].fixed_layout {
+        fixed_columns(mut f.grid, sizes.width, columns, avail)
+    } else {
+        auto_columns(mut f.grid, sizes, avail)
+    }
+
+    for cell in cells {
+        let span = cell_span(f, cell, sizes.rows)
+        let span_w = (span.cols - 1).to_f32() * spacing
+        for c in span.col..span.col + span.cols { span_w += f.grid[sizes.width + c] }
+
+        // Percentages are of the table's width. The columns are sized without them, so they don't widen
+        // the cell.
+        let min_w = f.nodes[cell].min_w
+        percents_resolve_w(mut f, cell, inner)
+        f.nodes[cell].min_w = min_w
+        // Its max width kept its column from growing with its content; the cell fills the column.
+        let max_w = f.nodes[cell].max_w
+        f.nodes[cell].max_w = std.f32.MAX
+        resolve_w(mut f, mut t, cell, span_w)
+        f.nodes[cell].max_w = max_w
+    }
+}
+
+/// What a column of table-layout: fixed is given.
+@derive(Copy, Eq)
+priv enum ColumnWidth {
+    Auto
+    Px(f32)
+    Percent(f32)
+}
+
+/// The widths of a fixed table's columns: its column elements', else its first row's cells'.
+priv fn own_columns(mut f: Frame, idx: u64, cells: [u64], sizes: TableSizes) -> Vec<ColumnWidth> {
+    let columns: Vec<ColumnWidth> = []
+    for _ in 0..sizes.cols { columns.push(.Auto) }
+
+    let is_fixed = f.nodes[idx].fixed_layout
+    for cell in cells {
+        // The row after the table, which a caption isn't.
+        if is_fixed && f.nodes[cell].parent != idx + 1 { break }
+
+        let span = cell_span(f, cell, sizes.rows)
+        if span.cols != 1 { continue }
+        let percent = f.nodes[cell].percent_w
+        if percent > 0.0 { columns[span.col] = .Percent(percent) }
+        if f.nodes[cell].w_mode != .Fixed { continue }
+
+        // An earlier pass may have resolved the cell's percentages, which its column leaves out.
+        percents_resolve_w(mut f, cell, 0.0)
+        columns[span.col] = .Px(f.nodes[cell].w.max(cell_min_max(f.nodes[cell]).0))
+    }
+    if !is_fixed { return columns }
+
+    for c in 0..sizes.cols {
+        let width = table_col_size(f, idx, c, .Px)
+        let percent = table_col_size(f, idx, c, .Percent)
+        if width > 0.0 {
+            columns[c] = .Px(width.max(f.grid[sizes.min + c]))
+        } else if percent > 0.0 && !(columns[c] is .Px(_)) {
+            columns[c] = .Percent(percent)
+        }
+    }
+    columns
+}
+
+/// Sizes the columns of table-layout: fixed. The auto ones share what the others leave; without any, the
+/// others grow to fill the table.
+priv fn fixed_columns(mut grid: Vec<f32>, widths: u64, columns: [ColumnWidth], avail: f32) {
+    let used = 0.0f32
+    let fixed_sum = 0.0f32
+    let percent_sum = 0.0f32
+    let autos: u64 = 0
+    for c in 0..columns.len() {
+        let width = 0.0f32
+        match columns[c] {
+            .Px(px) => {
+                width = px
+                fixed_sum += width
+            },
+            .Percent(percent) => {
+                width = percent * avail
+                percent_sum += width
+            },
+            .Auto => autos += 1,
+        }
+        grid[widths + c] = width
+        used += width
+    }
+
+    let left = avail - used
+    if left <= 0.0 { return }
+    for c in 0..columns.len() {
+        let width = grid[widths + c]
+        if autos > 0 {
+            if columns[c] == .Auto { width = left / autos.to_f32() }
+        } else if fixed_sum > 0.0 {
+            if columns[c] is .Px(_) { width += left * width / fixed_sum }
+        } else if percent_sum > 0.0 {
+            width += left * width / percent_sum
+        }
+        grid[widths + c] = width
+    }
+}
+
+/// What a column of an auto table wants at each step.
+priv fn column_wanted(grid: [f32], sizes: TableSizes, c: u64, step: u64, avail: f32) -> f32 {
+    let least = grid[sizes.min + c]
+    if step == 0 { return least }
+    if grid[sizes.percent + c] > 0.0 { return (grid[sizes.percent + c] * avail).max(least) }
+    if step == 3 || (step == 2 && grid[sizes.fixed + c] > 0.0) { grid[sizes.max + c] } else { least }
+}
+
+/// Sizes the columns of an auto table. They go from their min content to their percentage, then to their
+/// px width and last to their max content, as far as the width reaches.
+priv fn auto_columns(mut grid: Vec<f32>, sizes: TableSizes, avail: f32) {
+    let below = 0.0f32
+    for step in 0..4 {
+        let sum = 0.0f32
+        for c in 0..sizes.cols { sum += column_wanted(grid, sizes, c, step, avail) }
+        if step > 0 && avail < sum {
+            let part = (avail - below).max(0.0) / (sum - below)
+            for c in 0..sizes.cols {
+                let from = column_wanted(grid, sizes, c, step - 1, avail)
+                grid[sizes.width + c] = from + part * (column_wanted(grid, sizes, c, step, avail) - from)
+            }
+            return
+        }
+
+        for c in 0..sizes.cols { grid[sizes.width + c] = column_wanted(grid, sizes, c, step, avail) }
+        if avail <= sum { return }
+        below = sum
+    }
+    spread_extra(mut grid, sizes, avail - below)
+}
+
+/// Gives the columns the width past their max content: to the auto ones in proportion to it, else to
+/// those with a px width, else to those with a percentage.
+priv fn spread_extra(mut grid: Vec<f32>, sizes: TableSizes, extra: f32) {
+    for taker in 0..3 {
+        let weights = if taker == 2 { sizes.percent } else { sizes.max }
+        let count: u64 = 0
+        let total = 0.0f32
+        for c in 0..sizes.cols {
+            if column_kind(grid, sizes, c) != taker { continue }
+            count += 1
+            total += grid[weights + c]
+        }
+        if count == 0 { continue }
+
+        for c in 0..sizes.cols {
+            if column_kind(grid, sizes, c) != taker { continue }
+            grid[sizes.width + c] += if total > 0.0 { extra * grid[weights + c] / total } else { extra / count.to_f32() }
+        }
+        return
+    }
+}
+
+/// 0 for an auto column, 1 with a px width, 2 with a percentage.
+priv fn column_kind(grid: [f32], sizes: TableSizes, c: u64) -> u64 {
+    if grid[sizes.percent + c] > 0.0 { return 2 }
+    if grid[sizes.fixed + c] > 0.0 { 1 } else { 0 }
+}
+
+/// Sizes the rows from the cells' heights, and returns the table's content height, padding included. A
+/// cell spanning rows that are short of its height adds the rest to them.
+priv fn table_measure_h(mut f: Frame, mut t: text.Text, idx: u64) -> f32 needs { text.TextLib } {
+    let caption_h = 0.0f32
+    if table_caption(f, idx) is .Some(caption) {
+        measure_h(mut f, mut t, caption)
+        caption_h = preferred_h(f.nodes[caption])
+    }
+    let cells = table_cells(f, idx)
+    for cell in cells { measure_h(mut f, mut t, cell) }
+
+    let sizes = table_sizes(f, idx)
+    let spacing = table_spacing(f, idx).1
+    let row_nodes = table_rows(f, idx)
+    let needs_h = baseline_heights(mut f, mut t, row_nodes)
+    for row in 0..sizes.rows {
+        let own = if f.nodes[row_nodes[row]].h_mode == .Fixed { f.nodes[row_nodes[row]].h.max(0.0) } else { 0.0 }
+        f.grid[sizes.height + row] = own.max(needs_h[row])
+    }
+
+    for span in 1..std.num.max(sizes.rows, 1) + 1 {
+        for cell in cells {
+            let place = cell_span(f, cell, sizes.rows)
+            if place.rows != span { continue }
+
+            let first = sizes.height + place.row
+            let h = preferred_h(f.nodes[cell])
+            if span == 1 {
+                f.grid[first] = f.grid[first].max(h)
+                continue
+            }
+
+            let sum = 0.0f32
+            for r in first..first + span { sum += f.grid[r] }
+            spread(mut f.grid, first, first, span, h - (span - 1).to_f32() * spacing - sum)
+        }
+    }
+
+    let content = 0.0f32
+    for r in sizes.height..sizes.height + sizes.rows { content += f.grid[r] }
+    content + (sizes.rows + 1).to_f32() * spacing + padding_main(f.nodes[idx], false) + caption_h
+}
+
+/// Places the rows and cells in the table's content box. Extra height the table is given goes to the rows
+/// in proportion to their heights.
+priv fn table_place(mut f: Frame, mut t: text.Text, idx: u64, content: Rect) needs { text.TextLib } {
+    let caption_h = 0.0f32
+    if table_caption(f, idx) is .Some(caption) {
+        caption_h = preferred_h(f.nodes[caption])
+        place(mut f, mut t, caption, content.x, content.y, caption_h)
+    }
+
+    let inner_h = (content.h - caption_h).max(0.0)
+    let spacing = table_spacing(f, idx)
+    let sizes = table_sizes(f, idx)
+    let used = 0.0f32
+    for r in sizes.height..sizes.height + sizes.rows { used += f.grid[r] }
+    let extra = inner_h - used - (sizes.rows + 1).to_f32() * spacing.1
+    spread(mut f.grid, sizes.height, sizes.height, sizes.rows, extra)
+
+    let y = content.y + caption_h + spacing.1
+    let row: u64 = 0
+    for row_idx in table_rows(f, idx) {
+        let row_h = f.grid[sizes.height + row]
+        f.nodes[row_idx].box = Rect { x: content.x + spacing.0, y, w: (content.w - 2.0 * spacing.0).max(0.0), h: row_h }
+
+        let next = row_idx + 1
+        while next < f.nodes[row_idx].end {
+            let cell = next
+            next = f.nodes[cell].end
+            let span = cell_span(f, cell, sizes.rows)
+            let x = content.x + spacing.0
+            for c in 0..span.col { x += f.grid[sizes.width + c] + spacing.0 }
+            let h = (span.rows - 1).to_f32() * spacing.1
+            for r in span.row..span.row + span.rows { h += f.grid[sizes.height + r] }
+
+            f.nodes[cell].justify = valign_justify(f.nodes[cell].valign)
+            place(mut f, mut t, cell, x, y, h)
+        }
+        row_align_baselines(mut f, row_idx)
+        y += row_h + spacing.1
+        row += 1
+    }
+}
+
+priv fn valign_justify(valign: design.Valign) -> design.Justify {
+    match valign {
+        .Top | .Baseline => .Start,
+        .Middle => .Center,
+        .Bottom => .End,
+    }
+}
+
+/// A border on an edge of the grid: the candidates for an edge are the cells and rows on either side and
+/// the table's outer border. The widest wins, a cell over a row over the table on a tie, and then the
+/// first, which is the cell left or above.
+@derive(Copy)
+priv struct Border {
+    width: f32 = 0.0
+    color: design.Color = design.Color {}
+    style: design.StrokeStyle = .Solid
+    rank: u64 = 0
+    /// The cell that draws the edge, the later one of its two so that no background covers it.
+    painter: Option<u64> = .None
+    /// The earlier one.
+    other: Option<u64> = .None
+}
+
+priv const RANK_TABLE: u64 = 1
+priv const RANK_ROW: u64 = 2
+priv const RANK_CELL: u64 = 3
+
+/// A collapsed table's edges: across[y * cols + x] is the one above row y, over column x, and
+/// down[y * (cols + 1) + x] the one left of column x, in row y.
+priv struct EdgeGrid {
+    cols: u64 = 0
+    rows: u64 = 0
+    across: Vec<Border> = []
+    down: Vec<Border> = []
+}
+
+/// The grid's edges along one side of a cell.
+@derive(Copy)
+priv struct CellEdges {
+    across: bool = false
+    first: u64 = 0
+    step: u64 = 1
+    count: u64 = 0
+}
+
+@inline
+priv fn edge_at(grid: EdgeGrid, side: CellEdges, i: u64) -> Border {
+    let at = side.first + i * side.step
+    if side.across { grid.across[at] } else { grid.down[at] }
+}
+
+priv fn side_border(node: Node, side: u64, rank: u64) -> Border {
+    Border { width: node.stroke_widths[side], color: node.stroke_colors[side], style: node.stroke_styles[side], rank }
+}
+
+@inline
+priv fn stronger(a: Border, b: Border) -> bool { a.width > b.width || (a.width == b.width && a.width > 0.0 && a.rank > b.rank) }
+
+/// Lets a side of a box bid for an edge.
+priv fn border_bid(mut best: Border, border: Border) { if stronger(border, best) { best = border } }
+
+/// Names who draws an edge between two cells, either of which may be missing.
+priv fn border_owned(mut border: Border, before: Option<u64>, after: Option<u64>) {
+    border.painter = before
+    border.other = .None
+    if after is .Some(b) {
+        border.painter = after
+        if before is .Some(a) {
+            border.painter = .Some(std.num.max(a, b))
+            border.other = .Some(std.num.min(a, b))
+        }
+    }
+}
+
+priv fn cell_edges(f: Frame, grid: EdgeGrid, cell: u64, side: u64) -> CellEdges {
+    let span = cell_span(f, cell, grid.rows)
+    let line = grid.cols + 1
+    match side {
+        0 => CellEdges { across: true, first: span.row * grid.cols + span.col, count: span.cols },
+        1 => CellEdges { first: span.row * line + span.col + span.cols, step: line, count: span.rows },
+        2 => CellEdges { across: true, first: (span.row + span.rows) * grid.cols + span.col, count: span.cols },
+        _ => CellEdges { first: span.row * line + span.col, step: line, count: span.rows },
+    }
+}
+
+/// Leaves a side whose edges don't all look the same to the cells across it, as a cell draws each of its
+/// sides as one line.
+priv fn edges_hand_over(mut grid: EdgeGrid, side: CellEdges, cell: u64) {
+    let first = edge_at(grid, side, 0)
+    let alike = true
+    for i in 1..side.count {
+        let edge = edge_at(grid, side, i)
+        if edge.width != first.width || edge.color != first.color || edge.style != first.style { alike = false }
+    }
+    if alike { return }
+
+    for i in 0..side.count {
+        let edge = edge_at(grid, side, i)
+        if edge.painter != .Some(cell) || edge.other.is_none() { continue }
+
+        edge.painter = edge.other
+        let at = side.first + i * side.step
+        if side.across { grid.across[at] = edge } else { grid.down[at] = edge }
+    }
+}
+
+/// How a line ends at the grid point (x, y): the width of the lines crossing it there, negative when a
+/// stronger one takes the joint and the line stops at it.
+priv fn edge_joint(grid: EdgeGrid, x: u64, y: u64, line: Border, horizontal: bool) -> f32 {
+    let left = if x > 0 { grid.across[y * grid.cols + x - 1] } else { Border {} }
+    let right = if x < grid.cols { grid.across[y * grid.cols + x] } else { Border {} }
+    let above = if y > 0 { grid.down[(y - 1) * (grid.cols + 1) + x] } else { Border {} }
+    let below = if y < grid.rows { grid.down[y * (grid.cols + 1) + x] } else { Border {} }
+
+    let width = if horizontal { above.width.max(below.width) } else { left.width.max(right.width) }
+    let stops = stronger(left, line) || stronger(right, line) || stronger(above, line) || stronger(below, line)
+    if stops { -width } else { width }
+}
+
+/// Swaps a box's CSS border, which the design already pads it by, for the inset it has when collapsed,
+/// and moves its min sizes with it.
+priv fn collapse_node(mut f: Frame, idx: u64, inset: [f32; 4]) {
+    let border = f.nodes[idx].stroke_widths
+    let padding = f.nodes[idx].padding
+    let old_w = padding[1] + padding[3] + border[1] + border[3]
+    let old_h = padding[0] + padding[2] + border[0] + border[2]
+    for i in 0..4 { padding[i] += inset[i] - border[i] }
+    let new_w = padding[1] + padding[3] + inset[1] + inset[3]
+    let new_h = padding[0] + padding[2] + inset[0] + inset[2]
+    f.nodes[idx].padding = padding
+    if f.nodes[idx].min_w <= old_w { f.nodes[idx].min_w = new_w }
+    if f.nodes[idx].min_h <= old_h { f.nodes[idx].min_h = new_h }
+    if f.nodes[idx].percents is .Some(at) {
+        f.percents[at].padding_px = padding
+        f.percents[at].min_w_px = f.nodes[idx].min_w
+        f.percents[at].min_h_px = f.nodes[idx].min_h
+    }
+    f.nodes[idx].collapse = true
+    f.nodes[idx].edge_inset = inset
+}
+
+/// Resolves border-collapse: collapse once the table's subtree is built. Each grid edge is drawn once, as
+/// its winning border, by a cell beside it (push_collapsed), whether the border is a cell's, a row's or
+/// the table's. A cell's inset is half of each side's winner, so cells meet on the edge's centre line. The
+/// table's is half of the widest on its top and bottom and of the first row's on its left and right. The
+/// table itself only draws the outer sides it wins where a row is short of cells, inside its box. A side
+/// that spans several edges takes the winner of its first edge.
+priv fn table_collapse(mut f: Frame, idx: u64) {
+    table_place_cells(mut f, idx)
+    let sizes = table_sizes(f, idx)
+    let cols = sizes.cols
+    let rows = sizes.rows
+    let row_nodes = table_rows(f, idx)
+    let cells = table_cells(f, idx)
+    let owner: Vec<Option<u64>> = []
+    for _ in 0..rows * cols { owner.push(.None) }
+    for cell in cells {
+        let span = cell_span(f, cell, rows)
+        for r in span.row..span.row + span.rows {
+            for c in span.col..span.col + span.cols { owner[r * cols + c] = .Some(cell) }
+        }
+    }
+
+    let grid = EdgeGrid { cols, rows }
+    let table_sides = [Border {}; 4]
+    for y in 0..rows + 1 {
+        for x in 0..cols {
+            let above: Option<u64> = if y == 0 { .None } else { owner[(y - 1) * cols + x] }
+            let below: Option<u64> = if y == rows { .None } else { owner[y * cols + x] }
+            // Inside a cell that spans rows.
+            let inside = if above is .Some(cell) {
+                let span = cell_span(f, cell, rows)
+                span.row + span.rows > y
+            } else {
+                false
+            }
+            if inside {
+                grid.across.push(Border {})
+                continue
+            }
+
+            let best = Border {}
+            if above is .Some(cell) { border_bid(mut best, side_border(f.nodes[cell], 2, RANK_CELL)) }
+            if below is .Some(cell) { border_bid(mut best, side_border(f.nodes[cell], 0, RANK_CELL)) }
+            if y > 0 { border_bid(mut best, side_border(f.nodes[row_nodes[y - 1]], 2, RANK_ROW)) }
+            if y < rows { border_bid(mut best, side_border(f.nodes[row_nodes[y]], 0, RANK_ROW)) }
+            let side: u64 = if y == 0 { 0 } else { 2 }
+            if y == 0 || y == rows { border_bid(mut best, side_border(f.nodes[idx], side, RANK_TABLE)) }
+            border_owned(mut best, above, below)
+            if best.painter.is_none() && best.rank == RANK_TABLE {
+                best.painter = .Some(idx)
+                table_sides[side] = best
+            }
+            grid.across.push(best)
+        }
+    }
+
+    for y in 0..rows {
+        for x in 0..cols + 1 {
+            let left: Option<u64> = if x == 0 { .None } else { owner[y * cols + x - 1] }
+            let right: Option<u64> = if x == cols { .None } else { owner[y * cols + x] }
+            let inside = if left is .Some(cell) {
+                let span = cell_span(f, cell, rows)
+                span.col + span.cols > x
+            } else {
+                false
+            }
+            if inside {
+                grid.down.push(Border {})
+                continue
+            }
+
+            let best = Border {}
+            if left is .Some(cell) { border_bid(mut best, side_border(f.nodes[cell], 1, RANK_CELL)) }
+            if right is .Some(cell) { border_bid(mut best, side_border(f.nodes[cell], 3, RANK_CELL)) }
+            let side: u64 = if x == 0 { 3 } else { 1 }
+            if x == 0 || x == cols { border_bid(mut best, side_border(f.nodes[idx], side, RANK_TABLE)) }
+            border_owned(mut best, left, right)
+            if best.painter.is_none() && best.rank == RANK_TABLE {
+                best.painter = .Some(idx)
+                table_sides[side] = best
+            }
+            grid.down.push(best)
+        }
+    }
+
+    for row in row_nodes {
+        collapse_node(mut f, row, [0.0; 4])
+        f.nodes[row].stroke_widths = [0.0; 4]
+        f.nodes[row].stroke_width = 0.0
+        f.nodes[row].stroke_sides = false
+        f.nodes[row].stroke_multi = false
+    }
+
+    for cell in cells {
+        for side in 0..4 {
+            let edges = cell_edges(f, grid, cell, side)
+            edges_hand_over(mut grid, edges, cell)
+        }
+    }
+
+    for cell in cells {
+        let span = cell_span(f, cell, rows)
+        let right = span.col + span.cols
+        let bottom = span.row + span.rows
+        let sides = [Border {}; 4]
+        let inset = [0.0f32; 4]
+        for side in 0..4 {
+            sides[side] = edge_at(grid, cell_edges(f, grid, cell, side), 0)
+            inset[side] = sides[side].width / 2.0
+        }
+        f.nodes[cell].joints = [
+            [edge_joint(grid, span.col, span.row, sides[0], true), edge_joint(grid, right, span.row, sides[0], true)],
+            [edge_joint(grid, right, span.row, sides[1], false), edge_joint(grid, right, bottom, sides[1], false)],
+            [edge_joint(grid, span.col, bottom, sides[2], true), edge_joint(grid, right, bottom, sides[2], true)],
+            [edge_joint(grid, span.col, span.row, sides[3], false), edge_joint(grid, span.col, bottom, sides[3], false)],
+        ]
+        apply_winners(mut f, cell, sides, inset)
+    }
+
+    let inset = [0.0f32; 4]
+    if rows > 0 && cols > 0 {
+        for x in 0..cols {
+            inset[0] = inset[0].max(grid.across[x].width / 2.0)
+            inset[2] = inset[2].max(grid.across[rows * cols + x].width / 2.0)
+        }
+        inset[1] = grid.down[cols].width / 2.0
+        inset[3] = grid.down[0].width / 2.0
+    }
+    apply_winners(mut f, idx, table_sides, inset)
+}
+
+/// Gives a collapsed box its inset, and the sides it paints as its stroke.
+priv fn apply_winners(mut f: Frame, idx: u64, sides: [Border; 4], inset: [f32; 4]) {
+    collapse_node(mut f, idx, inset)
+    for i in 0..4 {
+        f.nodes[idx].stroke_widths[i] = if sides[i].painter == .Some(idx) { sides[i].width } else { 0.0 }
+        f.nodes[idx].stroke_colors[i] = sides[i].color
+        f.nodes[idx].stroke_styles[i] = sides[i].style
+    }
+    f.nodes[idx].stroke_width = widest(f.nodes[idx].stroke_widths)
+    f.nodes[idx].stroke_sides = true
+    f.nodes[idx].stroke_multi = true
+    f.nodes[idx].stroke_align = .Inside
+}
+
+/// Moves the content of a row's baseline cells down so their first lines share a baseline: the one with
+/// the most above it stays at the top of the row.
+priv fn row_align_baselines(mut f: Frame, row_idx: u64) {
+    let end = f.nodes[row_idx].end
+    let top = 0.0f32
+    let next = row_idx + 1
+    while next < end {
+        let cell = next
+        next = f.nodes[cell].end
+        if f.nodes[cell].valign != .Baseline { continue }
+        if first_baseline(f, cell) is .Some(ascent) { top = top.max(ascent) }
+    }
+
+    next = row_idx + 1
+    while next < end {
+        let cell = next
+        next = f.nodes[cell].end
+        if f.nodes[cell].valign != .Baseline { continue }
+        let .Some(ascent) = first_baseline(f, cell) else { continue }
+
+        let child = cell + 1
+        while child < next {
+            shift_subtree(mut f, child, text.Point { x: 0.0, y: top - ascent })
+            child = f.nodes[child].end
+        }
+    }
+}
+
+/// The height each row's baseline cells need: a cell whose first line sits lower than the row's highest
+/// one moves down by the difference, so its content plus that difference. The cells are placed on a trial
+/// basis here, since their first lines are where their children are placed.
+priv fn baseline_heights(mut f: Frame, mut t: text.Text, row_nodes: [u64]) -> Vec<f32> needs { text.TextLib } {
+    let heights: Vec<f32> = []
+    for row_idx in row_nodes {
+        let cells: Vec<(u64, f32)> = []
+        let top = 0.0f32
+        let next = row_idx + 1
+        while next < f.nodes[row_idx].end {
+            let cell = next
+            next = f.nodes[cell].end
+            if f.nodes[cell].valign != .Baseline || cell_span(f, cell, row_nodes.len()).rows != 1 { continue }
+
+            f.nodes[cell].justify = valign_justify(f.nodes[cell].valign)
+            let h = preferred_h(f.nodes[cell])
+            place(mut f, mut t, cell, 0.0, 0.0, h)
+            let .Some(ascent) = first_baseline(f, cell) else { continue }
+            cells.push((cell, ascent))
+            top = top.max(ascent)
+        }
+
+        let need = 0.0f32
+        for cell in cells { need = need.max(top - cell.1 + preferred_h(f.nodes[cell.0])) }
+        heights.push(need)
+    }
+    heights
+}

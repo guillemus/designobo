@@ -1,0 +1,33 @@
+namespace design
+
+test "a later px row-gap wins over an earlier percentage one" {
+    let lib = no_lib()
+    let doc = written(lib, r#"<div data-name="col" style="display: flex; flex-direction: column; width: 400px; height: 400px; row-gap: 5%; row-gap: 10px"><p>a</p><p>b</p></div>"#)?.doc
+    assert box_named(doc, "col")?.gap == 10.0
+}
+
+test "the width an item starts from is written back as it was given" {
+    let lib = no_lib()
+    let doc = written(lib, r#"<div data-name="row" style="display: flex; width: 400px"><p style="flex-basis: min-content">a</p><p style="flex: 1 1 min-content">b</p><p style="flex-basis: content">c</p></div>"#)?.doc
+    let row = node_named(doc, "row")?
+    let want = ["flex-basis: min-content; ", "flex: 1 1 min-content; ", "flex-basis: content; "]
+    for i in 0..want.len() {
+        let css = style_attr(css_of(row.children[i], box_context(row.base, as_box(row)?, ParentContext {})))
+        if !css.starts_with(want[i]) { std.test.fail_msg("${want[i]} became $css") }
+    }
+}
+
+/// A control is set in the family its place passes down, like the component's text, but in its own weight, which browsers
+/// reset in controls.
+test "a control in a component inherits from its place" {
+    let lib = new_lib()
+    let _ = plain_frame(mut lib, 90, "Field", r#"<div><select data-name="pick"><option>One</option></select><span>Label</span></div>"#)?
+    let placed = plain_frame(mut lib, 91, "Placed", r#"<div style="font-family: Lora, serif; font-weight: 700"><Field/></div>"#)?
+    let expanded = expand_lib(lib, placed)
+
+    let label = as_text(text_with(expanded, "Label")?)?
+    assert label.typography.font_family == "Lora" && label.typography.font_weight == 700
+
+    let .Some(control) = box_named(expanded, "pick")?.control else { return std.test.fail_msg("pick is not a control") }
+    assert control.view().typography.font_family == "Lora" && control.view().typography.font_weight == 400
+}

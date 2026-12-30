@@ -1,0 +1,51 @@
+namespace db
+
+test "frame links follow writes and deletes" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_at(":memory:")?
+        defer close(move c)?
+        let (project, page) = project_create(mut c, "p")?
+        let target = frame_insert(mut c, page, "Target", 0.0, 0.0)?
+        let _ = frame_write(mut c, target, "<p>Target</p>")?
+        let note = frame_insert(mut c, page, "Note", 0.0, 0.0, "note")?
+        let html = "<a href=\"designobo:${project}:${page}:${target.id}\">x</a>"
+        let _ = frame_write(mut c, note, html)?
+
+        let linking = frame_list_linking(mut c, target.id)?
+        assert linking.len() == 1
+        assert linking[0].frame == note.id
+        assert linking[0].name == "Note"
+        assert link_list_broken(mut c, page)?.len() == 0
+
+        // Deleted, the link to it is broken; written back, as undo does, it works again.
+        frame_delete(mut c, target.id)?
+        assert link_list_broken(mut c, page)? == [BrokenLink { frame: note.id, target: target.id }]
+        let _ = frame_write(mut c, target, "<p>Target</p>")?
+        assert link_list_broken(mut c, page)?.len() == 0
+
+        let _ = frame_write(mut c, note, "<p>No link</p>")?
+        assert frame_list_linking(mut c, target.id)?.len() == 0
+
+        let _ = frame_write(mut c, note, html)?
+        frame_delete(mut c, note.id)?
+        assert frame_list_linking(mut c, target.id)?.len() == 0
+    }
+}
+
+test "note list text" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_at(":memory:")?
+        defer close(move c)?
+        let (_, page) = project_create(mut c, "p")?
+        let note = frame_insert(mut c, page, "Note", 0.0, 0.0, "note")?
+        let design = frame_insert(mut c, page, "Screen", 0.0, 0.0)?
+        let _ = frame_write(mut c, design, "<p>Hidden</p>")?
+        let html = r#"<div data-name="a > b"><p>Éste  <span style="x">Bol</span>d &amp; <a href="designobo:::9">Plan</a></p>
+<p>Two<br>lines</p></div>"#
+        let _ = frame_write(mut c, note, html)?
+
+        let texts = note_list_text(mut c)?
+        assert texts.len() == 1
+        assert texts.lookup(note.id) == .Some("éste bold & plan two lines")
+    }
+}

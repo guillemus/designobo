@@ -1,0 +1,186 @@
+namespace inspector
+
+// What the panel's fields and buttons do.
+
+/// A field, with the value it shows.
+pub enum Field {
+    X(f64)
+    Y(f64)
+    Width(f64)
+    Height(f64)
+    Gap(f64)
+    Padding(f64)
+    Opacity
+    Radius(f64)
+    FontSize(f64)
+    LineHeight(f64)
+    LetterSpacing(f64)
+    StrokeWidth(f64)
+    Hex { prop: str, color: design.Color }
+    Alpha { prop: str, color: design.Color }
+}
+
+pub fn on(mut s: State, mut a: core.App, mut k: kit.State, move m: Msg) needs { core.Host } {
+    // It may come after the turn's drawing, from the keyboard: the canvas has to follow.
+    core.wake_in(mut a, 0.0)
+    match move m {
+        .Rename { id, was, typed } => if pickers.new_name(typed, was) is .Some(name) { core.rename_node(mut a, id, name) }
+        .PageColor(typed) => if pickers.hex_parse(typed, a.c.p.background) is .Some(color) { page_color_set(mut a, color) }
+        .Typed { id, field, typed } => typed_in(mut a, id, field, typed)
+        .Style { id, prop, value } => core.set_styles(mut a, id, [(prop, value)])
+        .RemoveFill { id, set } => {
+            let _ = s.hidden.shift_remove(id)
+            if set { core.set_styles(mut a, id, [("background", "")]) }
+        }
+        .HideFill(id) => fill_hide(mut s, mut a, id)
+        .ShowFill(id) => fill_show(mut s, mut a, id)
+        .AddStroke(id) => core.set_styles(mut a, id, stroke_styles("1px solid #000000"))
+        .RemoveStroke(id) => core.set_styles(mut a, id, stroke_styles(""))
+        .GoToComponent { component, node } => core.go_to_component(mut a, component, node)
+        .Detach(id) => core.detach_instance(mut a, id)
+        .OpenFrame { project, page, frame } => core.open_frames(mut a, project, page, [frame])
+        .Nothing => {}
+    }
+}
+
+/// Hides a fill with the eye: what the layer's style declared of its background is kept, to put
+/// back, and the row shows what kind of fill it was meanwhile.
+fn fill_hide(mut s: State, mut a: core.App, id: str) needs { core.Host } {
+    let at = core.design_at(a, core.frame_of_node(a, id)) ?? { return }
+    if !library.read_design(mut a.designs, mut a.db, at) { return }
+    let parts: Vec<str> = []
+    {
+        let doc = a.designs.doc(at)
+        for decl in design.style_decls(doc, id, "background") {
+            parts.push("${decl.prop}: ${decl.value}")
+        }
+    }
+
+    let node = core.node_of(a, at, id) ?? { return }
+    let fill = match node.kind {
+        .Box(box) => box.paint.fill.clone(),
+        .Rect(rect) => rect.paint.fill.clone(),
+        .Image(image) => image.paint.fill.clone(),
+        _ => design.Fill.None,
+    }
+    // The row shows what kind of fill it was; a gradient's or image's parts go with the document.
+    let shown = match fill {
+        .Solid(color) => {
+            if parts.len() == 0 { parts.push("background: ${pickers.css_color(color)}") }
+            design.Fill.Solid(color)
+        },
+        .Gradient(_) => design.Fill.Gradient(design.Gradient {}),
+        .Image(_) => design.Fill.Image(design.ImageFill {}),
+        .None => { return },
+    }
+    if parts.len() == 0 { return }
+
+    let declared = std.text.join(parts, "; ")
+    s.hidden.insert(id.clone(), HiddenFill { declared, shown })
+    core.set_styles(mut a, id, [("background", "")])
+}
+
+/// Shows a fill the eye hid again, as its style declared it.
+fn fill_show(mut s: State, mut a: core.App, id: str) needs { core.Host } {
+    let stored = s.hidden.lookup(id) ?? { return }
+    let declared = stored.declared.clone()
+    let _ = s.hidden.shift_remove(id)
+    let styles: Vec<(str, str)> = []
+    for decl in design.parse_style_attr(declared) {
+        styles.push((decl.prop.clone(), decl.value.clone()))
+    }
+    core.set_styles(mut a, id, styles)
+}
+
+/// What the pickers set on their own goes too, or it would colour the next stroke.
+priv fn stroke_styles(border: str) -> Vec<(str, str)> { [("border-color", ""), ("border-width", ""), ("border", border.clone())] }
+
+/// Does what was typed in a field, unless it isn't a value or it's the one there was.
+fn typed_in(mut a: core.App, id: str, field: Field, typed: str) needs { core.Host } {
+    match field {
+        .Width(was) => if pickers.number_of(typed, was) is .Some(w) { if w >= 1.0 { width_set(mut a, id, w) } }
+        .Height(was) => if pickers.number_of(typed, was) is .Some(h) { if h >= 1.0 { height_set(mut a, id, h) } }
+        .FontSize(was) => if pickers.number_of(typed, was) is .Some(size) { if size > 0.0 { font_size_set(mut a, id, size) } }
+        _ => if style_typed(field, typed) is .Some(style) { core.set_styles(mut a, id, [style]) }
+    }
+}
+
+/// The style that what was typed in a field sets, for those that set one.
+fn style_typed(field: Field, typed: str) -> Option<(str, str)> {
+    match field {
+        .X(was) => px_typed("left", typed, was, NO_LEAST)
+        .Y(was) => px_typed("top", typed, was, NO_LEAST)
+        .Gap(was) => px_typed("gap", typed, was, 0.0)
+        .Padding(was) => px_typed("padding", typed, was, 0.0)
+        .Radius(was) => px_typed("border-radius", typed, was, 0.0)
+        .StrokeWidth(was) => px_typed("border-width", typed, was, 0.0)
+        .LetterSpacing(was) => px_typed("letter-spacing", typed, was, NO_LEAST)
+        .LineHeight(was) => line_height_typed(typed, was)
+        .Opacity => {
+            let part = std.f64.clamp(pickers.percent_of(typed)?, 0.0, 100.0) / 100.0
+            .Some(("opacity", if part < 1.0 { design.css_format_number(part) } else { "" }))
+        }
+        .Hex { prop, color } => .Some((prop.clone(), pickers.css_color(pickers.hex_parse(typed, color)?)))
+        .Alpha { prop, color } => .Some((prop.clone(), pickers.css_color(design.Color { a: pickers.alpha_parse(typed, color.a)?, ..color })))
+        .Width(_) | .Height(_) | .FontSize(_) => .None
+    }
+}
+
+priv fn px_typed(prop: str, typed: str, was: f64, least: f64) -> Option<(str, str)> { .Some((prop.clone(), design.css_px(pickers.number_of(typed, was)?.max(least)))) }
+
+priv const NO_LEAST: f64 = -1000000.0
+
+priv fn line_height_typed(typed: str, was: f64) -> Option<(str, str)> {
+    if design.lower(typed.trim()) == "auto" { return .Some(("line-height", "")) }
+    let number = design.css_number(typed.trim())?
+    if number > 0.0 && number != was { .Some(("line-height", design.css_format_number(number))) } else { .None }
+}
+
+/// A note is as tall as its words, and its texts are as wide as it is.
+priv fn width_set(mut a: core.App, id: str, w: f64) needs { core.Host } {
+    let file = core.frame_of_node(a, id)
+    let at = core.design_at(a, file) ?? { return }
+    let root = core.is_root(a, id)
+    if library.note_has_shape(a.designs.frames[at]) && (root || is_top_text(a.designs.frames[at], id)) {
+        let size = library.note_size(a.designs.doc(at))
+        let place = [a.designs.frames[at].x, a.designs.frames[at].y]
+        core.note_shape_set(mut a, file, place[0], place[1], size, w)
+    } else if root {
+        let world = render.node_world_rect(mut a.c, id) ?? { return }
+        core.commit_frame_box(mut a, file, world[0], world[1], w, world[3])
+    } else { core.set_styles(mut a, id, [("width", design.css_px(w))]) }
+}
+
+priv fn is_top_text(frame: library.Design, id: str) -> bool { if frame.doc_view() is .Some(doc) { doc.root.children.any({ child => child.base.id == id && child.kind is .Text(_) }) } else { false } }
+
+priv fn height_set(mut a: core.App, id: str, h: f64) needs { core.Host } {
+    if !core.is_root(a, id) {
+        core.set_styles(mut a, id, [("height", design.css_px(h))])
+        return
+    }
+    let world = render.node_world_rect(mut a.c, id) ?? { return }
+    core.commit_frame_box(mut a, core.frame_of_node(a, id), world[0], world[1], world[2], h)
+}
+
+/// The size of a text. A note's headings follow it.
+priv fn font_size_set(mut a: core.App, id: str, size: f64) needs { core.Host } {
+    let file = core.frame_of_node(a, id)
+    let at = core.design_at(a, file) ?? { return }
+    if library.note_has_shape(a.designs.frames[at]) && only_text(a.designs.frames[at]).is_some() {
+        let place = [a.designs.frames[at].x, a.designs.frames[at].y]
+        let width = core.frame_width(mut a, core.frame_key(file))
+        core.note_shape_set(mut a, file, place[0], place[1], size, width)
+    } else { core.set_styles(mut a, id, [("font-size", design.css_px(size))]) }
+}
+
+/// Paints the canvas behind the frames, and remembers it.
+fn page_color_set(mut a: core.App, color: design.Color) needs { core.Host } {
+    a.c.p.background = design.Color { a: 255, ..color }
+    a.c.dirty = true
+    let text = design.lower(pickers.hex_text(color))
+    let value = if text == DEFAULT_CANVAS_HEX { "" } else { text }
+    if (try db.pref_set(mut a.db, "canvas_color", value)) is .Err(e) { core.toast_failed(mut a, e, "Can't save the canvas color") }
+}
+
+/// `core.DEFAULT_CANVAS`.
+priv const DEFAULT_CANVAS_HEX: str = "191a1d"

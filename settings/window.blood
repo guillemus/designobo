@@ -1,0 +1,244 @@
+namespace settings
+
+// The settings window: the license, the shortcuts and what the app is.
+
+/// The dialog, in the ids of what's in it: see kit.dialog.
+const WINDOW: str = "dialog:settings"
+priv const WINDOW_W: f32 = 960.0
+priv const WINDOW_H: f32 = 640.0
+priv const NAV_W: f32 = 220.0
+priv const PANE_W: f32 = WINDOW_W - NAV_W - 0.5 - 64.0
+
+fn key_field_id() -> ui.Id { field_id([WINDOW, "panel", "window", "content", "view", "key_row"], "key") }
+
+/// The first control of the window, which has the focus when it opens.
+priv fn first_id() -> ui.Id { ui.Id.root().child("kit").child(WINDOW).child("panel").child("window").child("nav").child("License") }
+
+/// The box the license card's texture shows in.
+priv const CARD: str = "license_card"
+
+fn window_tick(mut s: State, mut a: core.App, mut k: kit.State) needs { core.Host } {
+    if !s.window.open { return }
+    // One Escape leaves a field and the window.
+    if std.mem.replace(mut k.escaped, false) { return window_close(mut s, mut a, mut k) }
+    if s.window.section == .License { if live_text(k, key_field_id(), s.window.key_revision) is .Some(text) { s.window.key_text = text.clone() } }
+    if s.window.section == .Shortcuts { if live_text(k, query_field_id(), s.window.query_revision) is .Some(text) { s.window.query = text.clone() } }
+    shortcuts_tick(mut s, mut a, mut k)
+    let shows_card = s.window.section == .License && (s.license.status == .Personal || s.license.status == .Offline) && !s.card.failed
+    let rect: Option<ui.Rect> = if shows_card { k.host_rect(CARD) } else { .None }
+    if shows_card && rect is .None { a.clock.animating = true }
+    card_read(mut s.card, rect, a.pointer)
+    if s.window.focus { k.queue.push(.Focus { id: first_id() }) }
+    s.window.focus = false
+    a.cursor = if s.card.hovered { .Pointer } else { .Default }
+}
+
+/// An empty row or column this long.
+fn gap<M: std.Storable>(mut v: ui.View<M>, key: str, size: f32) { v.spacer("gap:$key", .Fixed { pt: size }, .Fixed { pt: size }) }
+
+fn settings_window<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    let view = v.vp()
+    let h = WINDOW_H.min(view.h - 32.0)
+    kit.dialog(mut v, "settings", kit.Dialog { width: WINDOW_W, pad: ui.Insets.zero() }, Host.from_settings<M>(.WindowClose)) { mut v =>
+        v.row("window", ui.Box { w: .Fill, h: .Fixed { pt: h }, pad: ui.Insets.all(1.0) }) { mut v =>
+            settings_nav(s.window.section, mut v)
+            let width = PANE_W - (WINDOW_W - WINDOW_W.min(view.w - 32.0))
+            let pad = ui.Insets { left: 32.0, right: 31.0, top: 21.0, bottom: 31.0 }
+            if s.window.section == .Shortcuts {
+                // Only its list scrolls, under the search field.
+                v.col("content", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { bottom: 0.0, ..pad } }) { mut v =>
+                    settings_header("Shortcuts", mut v)
+                    shortcuts_pane(s, a, k, mut v)
+                }
+            } else {
+                kit.scroll(mut v, k, "content", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+                    if s.window.section == .About {
+                        settings_header("About", mut v)
+                        about_pane(s, a, k, width, mut v)
+                    } else {
+                        settings_header("License", mut v)
+                        if s.license.status == .Active { license_active_pane(s, a, width, mut v) } else { license_personal_pane(s, a, k, width, mut v) }
+                    }
+                }
+            }
+        }
+    }
+    recorder_draw(s, a, k, mut v)
+    channel_menu(s.update, k, mut v)
+}
+
+priv fn settings_header<M: Host + std.Clone + std.Storable>(title: str, mut v: ui.View<M>) {
+    v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center }) { mut v =>
+        kit.label(mut v, title, kit.Text { weight: .Semibold, width: .Fill })
+        kit.icon_button(mut v, "close", .Close, kit.IconButton { tip: "Close" }, Host.from_settings<M>(.WindowClose))
+    }
+    gap(mut v, "header", 16.0)
+}
+
+priv fn settings_nav<M: Host + std.Clone + std.Storable>(on: core.SettingsSection, mut v: ui.View<M>) {
+    // Inside the dialog's line, which is drawn under what's in it.
+    let r = theme.RADIUS_LG - 1.0
+    let style = v.style(ui.Style { bg: .Some(kit.ink(theme.CANVAS)), radii: .Some(ui.CornerRadii { tl: r, tr: 0.0, br: 0.0, bl: r }) })
+    v.col("nav", ui.Box { w: .Fixed { pt: NAV_W - 1.0 }, h: .Fill, gap: 4.0, pad: ui.Insets { left: 11.0, right: 12.0, top: 23.0 }, style }) { mut v =>
+        v.col("title", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, pad: ui.Insets { left: 10.0 }, justify: .Center }) { mut v =>
+            kit.label(mut v, "Settings", kit.Text { variant: .Label, tone: .Muted })
+        }
+        gap(mut v, "title", 4.0)
+        nav_item(.License, .Key, "License", on == .License, mut v)
+        nav_item(.Shortcuts, .Keyboard, "Shortcuts", on == .Shortcuts, mut v)
+        nav_item(.About, .Info, "About", on == .About, mut v)
+    }
+    v.rect("nav_line", ui.Box { w: .Fixed { pt: 0.5 }, h: .Fill, style: v.style(ui.Style { bg: .Some(kit.ink(theme.LINE)) }) })
+}
+
+priv fn nav_item<M: Host + std.Clone + std.Storable>(section: core.SettingsSection, icon: look.Icon, text: str, on: bool, mut v: ui.View<M>) {
+    let style = v.style(ui.Style { radius: 6.0, bg: if on { .Some(kit.ink(theme.SELECTED)) } else { .None }, hover_bg: .Some(kit.ink(if on { theme.SELECTED } else { theme.SURFACE })) })
+    v.row(text, ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 10.0, pad: ui.Insets { left: 10.0 }, align: .Center, style }) { mut v =>
+        kit.icon(mut v, icon, 16.0, if on { theme.INK } else { theme.MUTED })
+        kit.label(mut v, text, kit.Text { weight: .Medium, tone: if on { .Ink } else { .Secondary } })
+    }
+    v.on_click(Host.from_settings<M>(.Section(section)))
+}
+
+priv const TITLE: kit.Text = kit.Text { variant: .Title, weight: .Heading }
+priv const MUTED: kit.Text = kit.Text { tone: .Muted, width: .Fill }
+priv const SMALL: kit.Text = kit.Text { variant: .Label, tone: .Muted, width: .Fill }
+
+priv fn license_personal_pane<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, width: f32, mut v: ui.View<M>) {
+    let ended = s.license.status == .Ended
+    if ended { status_line(theme.WARNING, "Your subscription isn't active", mut v) }
+    if s.license.status == .Offline { status_line(theme.WARNING, "Not checked for ${library.LICENSE_OFFLINE_DAYS} days · connect to the internet to check it", mut v) }
+
+    kit.label(mut v, if ended { "Renew to keep using it for work" } else { "Free for personal use" }, TITLE)
+    gap(mut v, "title", 6.0)
+    let body = if ended { "Your license ended. Designobo keeps working; renew in Manage subscription when you use it for work." }
+        else { "Using Designobo at work or for clients needs a license. Nothing is locked either way." }
+    kit.text(mut v, body, width, MUTED)
+    if s.license.status == .Personal {
+        gap(mut v, "body", 4.0)
+        let trial = match s.license.trial_days {
+            .None => "Couldn't read the commercial trial status."
+            .Some(days) => if days > 0 { "$days days left to evaluate Designobo for commercial use." } else { "Your commercial trial has ended." }
+        }
+        kit.text(mut v, trial, width, MUTED)
+    }
+    if ended {
+        gap(mut v, "ended", 24.0)
+        v.row("ended", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+            kit.button(mut v, "manage", "Manage subscription", kit.Button {}, Host.from_settings<M>(.OpenUrl(library.manage_url(a.config.sandbox))))
+            kit.button(mut v, "other", "Use a different key", kit.Button { kind: .Ghost }, Host.from_settings<M>(.RemoveLicense))
+        }
+        return
+    }
+
+    gap(mut v, "card", 4.0)
+    license_card(s, a, mut v)
+    gap(mut v, "key", 4.0)
+    kit.label(mut v, "Have a license key?", kit.Text { variant: .Label, weight: .Medium, tone: .Secondary })
+    gap(mut v, "key_label", 8.0)
+    v.row("key_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        kit.field(mut v, k, "key", s.window.key_text, kit.Field {
+            label: "License key"
+            style: .Boxed
+            height: 36.0
+            pad: 12.0
+            placeholder: "DESIGNOBO-XXXXXXXX-XXXX-…"
+            revision: s.window.key_revision
+        }) { move text => Host.from_settings<M>(.KeyText(text)) }
+        kit.button(mut v, "activate", if s.license.busy { "Activating…" } else { "Activate" }, kit.Button {}, Host.from_settings<M>(.Activate))
+    }
+    gap(mut v, "key_row", 8.0)
+    if s.license.error != "" { kit.text(mut v, s.license.error, width, kit.Text { variant: .Label, tone: .Danger, width: .Fill }) } else {
+        kit.text(mut v, "From your agent: designobo license KEY", width, SMALL)
+    }
+}
+
+/// The card, whose texture `card_draw` makes. Nothing but its button does anything.
+priv fn license_card<M: Host + std.Clone + std.Storable>(s: State, a: core.App, mut v: ui.View<M>) {
+    if s.card.failed {
+        kit.button(mut v, "buy", "Buy license", kit.Button { kind: .Inverse, width: .Fill }, Host.from_settings<M>(.OpenUrl(library.buy_url(a.config.sandbox))))
+        return
+    }
+    v.row("card", ui.Box { w: .Fill, h: .Fixed { pt: CARD_REGION_H } }) { mut v =>
+        kit.host(mut v, CARD, ui.Box { w: .Fill, h: .Fill }, s.card_picture)
+        kit.role(mut v, "button", "Buy license")
+    }
+    v.on_input { move e =>
+        let m: Option<Msg> = match e.kind {
+            .Down { button: .Left, .. } => .Some(.CardDown)
+            .Up { button: .Left } => .Some(.CardUp)
+            .Key { key, repeat } => if !repeat && (key is .Enter || key is .Space) { .Some(.CardKey) } else { .None }
+            _ => .None
+        }
+        if m is .Some(what) { .Send(Host.from_settings<M>(what.clone())) } else { .Pass }
+    }
+}
+
+priv fn license_active_pane<M: Host + std.Clone + std.Storable>(s: State, a: core.App, width: f32, mut v: ui.View<M>) {
+    let license = s.license.license
+    let who = if license.name != "" { license.name.clone() } else { license.email.clone() }
+    status_line(theme.SUCCESS, if who != "" { "Active · licensed to $who" } else { "Active" }, mut v)
+    kit.label(mut v, "Designobo license", TITLE)
+    gap(mut v, "title", 6.0)
+    kit.text(mut v, "Commercial use on up to 3 Macs. Thanks for supporting Designobo.", width, MUTED)
+
+    gap(mut v, "mac", 24.0)
+    let style = v.style(ui.Style { radius: 8.0, bg: .Some(kit.ink(theme.SURFACE)), border_w: 1.0, border: .Some(kit.ink(theme.LINE)) })
+    v.col("mac", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets.xy(16.0, 14.0), style }) { mut v =>
+        kit.label(mut v, "This Mac", kit.Text { variant: .Label, weight: .Medium, tone: .Secondary })
+        v.row("machine", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            dot(theme.SUCCESS, mut v)
+            kit.label(mut v, license.machine, kit.Text { width: .Fill })
+            kit.button(mut v, "remove", if s.license.busy { "Removing…" } else { "Remove from this Mac" }, kit.Button { height: 32.0 }, Host.from_settings<M>(.RemoveLicense))
+        }
+        kit.text(mut v, "Works on up to 3 Macs. See all of them in Manage subscription.", width - 32.0, SMALL)
+    }
+    if s.license.error != "" {
+        gap(mut v, "error", 8.0)
+        kit.text(mut v, s.license.error, width, kit.Text { variant: .Label, tone: .Danger, width: .Fill })
+    }
+    gap(mut v, "buttons", 16.0)
+    v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 12.0, justify: .End }) { mut v =>
+        kit.button(mut v, "manage", "Manage subscription", kit.Button {}, Host.from_settings<M>(.OpenUrl(library.manage_url(a.config.sandbox))))
+        kit.button(mut v, "done", "Done", kit.Button { kind: .Inverse }, Host.from_settings<M>(.WindowClose))
+    }
+}
+
+priv fn about_pane<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, width: f32, mut v: ui.View<M>) {
+    v.row("about", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .Center }) { mut v =>
+        kit.icon(mut v, .Logo, 40.0, theme.WHITE)
+        v.col("lines", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+            kit.label(mut v, "Designobo ${a.config.build.version}", TITLE)
+            kit.label(mut v, "A design canvas for your coding agent.", kit.Text { tone: .Muted })
+            kit.label(mut v, a.config.build.text(), kit.Text { variant: .Label, tone: .Muted })
+        }
+    }
+    gap(mut v, "update", 20.0)
+    update_card(s.update, k, width, mut v)
+    gap(mut v, "credits", 28.0)
+    kit.label(mut v, "Open-source software", kit.Text { variant: .Label, weight: .Medium, tone: .Secondary })
+    gap(mut v, "credits_label", 8.0)
+    let style = v.style(ui.Style { radius: 8.0, border_w: 1.0, border: .Some(kit.ink(theme.LINE)) })
+    v.col("credits", ui.Box { w: .Fill, h: .Hug, style }) { mut v =>
+        for i in 0..CREDITS.len() {
+            if i > 0 { kit.rule(mut v, theme.LINE_SUBTLE) }
+            v.row_at("credit", i, ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, pad: ui.Insets.xy(14.0, 0.0), align: .Center }) { mut v =>
+                kit.label(mut v, CREDITS[i].0, kit.Text { width: .Fill })
+                kit.label(mut v, CREDITS[i].1, kit.Text { tone: .Muted })
+            }
+        }
+    }
+}
+
+priv fn status_line<M: std.Storable + std.Clone>(color: design.Color, text: str, mut v: ui.View<M>) {
+    v.row("status", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, gap: 8.0, align: .Center }) { mut v =>
+        dot(color, mut v)
+        kit.label(mut v, text, kit.Text { variant: .Label, weight: .Semibold, color })
+        kit.role(mut v, "status", text)
+    }
+    gap(mut v, "status", 8.0)
+}
+
+priv fn dot<M: std.Storable>(color: design.Color, mut v: ui.View<M>) {
+    v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: v.style(ui.Style { radius: 4.0, bg: .Some(kit.ink(color)) }) })
+}

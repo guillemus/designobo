@@ -1,0 +1,116 @@
+namespace frames
+
+priv const W: u64 = 1000
+priv const H: u64 = 700
+
+/// How a page is looked at: whole at 100%, zoomed in off the pixel grid, and far away.
+priv const VIEWS: [render.Xform; 3] = [
+    render.Xform {},
+    render.Xform { offset_x: -150.3, offset_y: -90.7, scale: 2.37, scale_y: 2.37 },
+    render.Xform { offset_x: 20.5, offset_y: 11.25, scale: 0.22, scale_y: 0.22 },
+]
+
+priv fn draw_pages(mut out: std.text.Builder, host: Host, env: design.Env, list: Vec<str>, keep: Option<str>) needs { gfx.Metal, media.ImageIo, media.Svg, text.TextLib, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let p = render.painter_new(gfx.offscreen_init() ?? gfx.Renderer {}, 2.0)
+    let target = gfx.target_create(mut p.gpu, W, H)
+    for path in list {
+        if path.is_empty() { continue }
+        out.push_str("#### $path\n")
+        let html = std.sys.Fs.read_text(path)?
+        if path.ends_with(".scene") {
+            put_scene(mut out, host, env, "", html, keep)?
+            continue
+        }
+        let drawn: Option<render.Frame> = try { .Some(painted_page(mut p, host, env, html)?) } catch { design.Error { message } => {
+            out.push_str("error: $message\n")
+            .None
+        } }
+        if drawn is .Some(frame) { say_draws(mut out, mut p, frame, target, keep)? }
+    }
+}
+
+/// A page as the painter draws it, laid out.
+pub fn painted_page(mut p: render.Painter, host: Host, env: design.Env, html: str) -> render.Frame needs { text.TextLib } fails { design.Error } {
+    let refs = render.FrameRefs {}
+    let frame = render.frame_from_document(mut refs, pages.page_drawn(env, html)?)
+    let images: Vec<u32> = []
+    for url in refs.images { images.push(render.image_intern(mut p.images, url).to_u32()) }
+    let svgs: Vec<u32> = []
+    for svg in refs.svgs { svgs.push(render.svg_intern(mut p.svgs, svg.markup, svg.color).to_u32()) }
+    render.frame_refs_set(mut frame, render.RefIds { fonts: text.font_refs_intern(mut p.text.fonts, refs.fonts), images: move images, svgs: move svgs })
+    render.layout_frame(mut frame, mut p.text)
+    while host_poll(mut p.text.fonts, host) { render.layout_frame(mut frame, mut p.text) }
+    frame
+}
+
+/// Draws a page and says each instance, each command and what the pixels hash to. The pixels go to a folder,
+/// if any.
+priv fn say_draws(mut out: std.text.Builder, mut p: render.Painter, frame: render.Frame, target: u32, keep: Option<str>) needs { gfx.Metal, media.Svg, text.TextLib, std.sys.Fs } fails { std.sys.IoError } {
+    for i in 0..3 {
+        paint(mut p, frame, VIEWS[i])
+        out.push_str("view $i")
+        say_i(mut out, "visited", p.stats.nodes_visited)
+        say_i(mut out, "bands", p.glyphs.bands.len())
+        out.push_str("\n")
+        say_batch(mut out, p.batch)
+
+        let pixels = flushed_pixels(mut p, target)
+        out.push_str("pixels ${std.hash.fnv1a(pixels)}\n")
+        if keep is .Some(folder) { std.sys.Fs.write_atomic("$folder/b${i}.rgba", pixels)? }
+    }
+}
+
+/// Draws a page into the painter's batch.
+priv fn paint(mut p: render.Painter, frame: render.Frame, view: render.Xform) needs { gfx.Metal, media.Svg, text.TextLib } {
+    render.painter_begin(mut p)
+    gfx.offscreen_frame(mut p.gpu)
+    render.draw_frame(mut p, frame, view, render.Rect { x: 0.0, y: 0.0, w: W.to_f32(), h: H.to_f32() }, render.FrameDraw {})
+    gfx.batch_close(mut p.batch)
+}
+
+priv fn flushed_pixels(mut p: render.Painter, target: u32) -> Vec<u8> needs { gfx.Metal } {
+    let back = p.background
+    render.painter_flush(mut p, target, gfx.PassOptions { clear: .Some([back.r, back.g, back.b, back.a]) })
+    let pixels: Vec<u8> = []
+    let _ = gfx.texture_read(mut p.gpu, target, mut pixels)
+    pixels
+}
+
+priv fn say_batch(mut out: std.text.Builder, batch: gfx.Batch) {
+    for b in batch.instances {
+        out.push_str("i${b.meta[0]} meta=${b.meta[0]},${b.meta[1]},${b.meta[2]},${b.meta[3]}")
+        say_floats(mut out, "rect", b.rect)
+        say_set(mut out, "radii", b.radii, [0.0; 4])
+        say_set(mut out, "radii_y", b.radii_y, [0.0; 4])
+        say_set(mut out, "clip", b.clip, gfx.NO_CLIP)
+        say_set(mut out, "clip_radii", b.clip_radii, [0.0; 4])
+        say_set(mut out, "clip_radii_y", b.clip_radii_y, [0.0; 4])
+        say_set(mut out, "outer", b.outer, gfx.NO_CLIP)
+        for value in b.uv { say_f(mut out, "uv", value * 1000.0) }
+        out.push_str(" color0=${b.color0[0]},${b.color0[1]},${b.color0[2]},${b.color0[3]}")
+        out.push_str(" color1=${b.color1[0]},${b.color1[1]},${b.color1[2]},${b.color1[3]}")
+        say_floats(mut out, "params", b.params)
+        if b.extra != [0, 0] { out.push_str(" extra=${b.extra[0]},${b.extra[1]}") }
+        if b.xform != render.MAT2_IDENTITY { for value in b.xform { say_f(mut out, "xform", value * 1000.0) } }
+        if b.clip_xform != render.MAT2_IDENTITY { for value in b.clip_xform { say_f(mut out, "clip_xform", value * 1000.0) } }
+        out.push_str("\n")
+    }
+    for c in batch.commands {
+        out.push_str("draw first=${c.first} count=${c.count}")
+        for slot in 0..c.used { say_i(mut out, "texture", c.textures[slot].to_u64()) }
+        say_int(mut out, "layer", c.layer.to_i64())
+        if c.layer > 0 || c.backdrop > 0 { say_floats(mut out, "rect", c.layer_rect) }
+        if c.layer > 0 {
+            say_f(mut out, "scale", c.layer_scale * 1000.0)
+            say_i(mut out, "target", c.target.to_u64())
+            say_f(mut out, "reach", c.reach)
+        }
+        say_int(mut out, "backdrop", c.backdrop.to_i64())
+        say_i(mut out, "copy", c.copy.to_u64())
+        out.push_str("\n")
+    }
+}
+
+priv fn say_set(mut out: std.text.Builder, name: str, values: [f32; 4], unset: [f32; 4]) {
+    if values != unset { say_floats(mut out, name, values) }
+}

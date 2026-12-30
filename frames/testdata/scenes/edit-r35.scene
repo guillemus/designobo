@@ -1,0 +1,110 @@
+put 1 frames/testdata/scenes-pages/edit.html 0 0
+settle
+camera 21 58 2.5
+edit @1.t17 rich
+type a
+lines
+type two_words_here
+lines
+go 1 0
+lines
+undo
+press 1.153 0.555 2 1
+press 0.406 0.107 0 1
+press 0.813 -0.166 0 1
+spans
+list 1
+list 1
+undo
+bold
+go 11 0
+undo
+go 0 0
+spans
+level 0
+range 12 25
+go 2 0
+frame
+markat 214 4 a\nb 2 2
+frame
+delete 4
+type ffi
+spans
+type _
+type 12
+frame
+press 0.794 0.349 2 0
+press 0.231 0.075 0 1
+go 1 1
+linked
+frame
+delete 0
+lines
+markat 50 8 ... 3 2
+linkin 18 108 - https://a.b
+frame
+go 5 0
+lines
+go 9 0
+undo
+press 1.103 0.141 1 0
+undo
+lines
+type two_words_here
+enter 1
+press 0.556 0.531 1 0
+all
+redo
+type 👩‍👩‍👧‍👦
+range 42 12
+frame
+spans
+edit @1.t2 rich
+frame
+range 218 285
+type \t
+go 3 0
+frame
+endedit
+edit @1.t0 note
+all
+frame
+range 337 3
+type •__x
+press 0.723 0.835 2 0
+press 0.017 0.564 0 1
+press 0.401 0.986 0 1
+press 0.903 0.58 0 1
+delete 1
+all
+spans
+italic
+frame
+paste a
+frame
+undo
+lines
+go 3 0
+lines
+type مرحبا
+lines
+press 0.43 0.386 1 0
+press 0.127 0.412 0 1
+press 1.093 0.001 0 1
+press 0.006 0.09 0 1
+lines
+go 8 1
+link 248 50 https://a.b
+frame
+paste https://a.b
+bold
+spans
+type _
+frame
+frame
+lines
+spans
+save
+frame
+endedit
+settle

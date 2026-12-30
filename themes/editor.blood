@@ -1,0 +1,655 @@
+namespace themes
+
+// The theme editor: a sheet over the window with a theme drawn as it looks. Everything in it can be pressed to change it,
+// in a draft that only "Save" writes.
+
+struct Editor {
+    open: bool = false
+    /// 0 for a theme that isn't in the database yet.
+    id: i64 = 0
+    name: str = ""
+    draft: Option<design.Theme> = .None
+    /// The theme as it was opened, to write only what changed.
+    original: Map<str, design.ThemeVar> = Map.new()
+    original_guidelines: str = ""
+    guidelines: str = ""
+    /// What's typed in the preview's field.
+    email: str = ""
+    dark: bool = false
+    /// It opened in this turn.
+    fresh: bool = false
+}
+
+const EDITOR_SCROLL: str = "theme-editor"
+
+const EDITOR_MAX_W: f32 = 1240.0
+const EDITOR_MARGIN_X: f32 = 64.0
+const EDITOR_MARGIN_Y: f32 = 96.0
+const EDITOR_MIN_BODY_H: f32 = 320.0
+const HEADER_H: f32 = 56.0
+const PAD_X: f32 = 56.0
+const GAP: f32 = 12.0
+const CARD_RADIUS: f32 = 14.0
+const CHART_BAR_MAX_H: f32 = 112.0
+
+const COLOUR_CARDS: [str; 11] = ["background", "card", "primary", "secondary", "muted", "accent", "destructive", "popover", "border", "input", "ring"]
+const CHART_CARDS: [str; 5] = ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5"]
+const SIDEBAR_CARDS: [str; 5] = ["sidebar", "sidebar-primary", "sidebar-accent", "sidebar-border", "sidebar-ring"]
+const FONT_ROWS: [(str, str, str); 3] = [
+    ("font-sans", "Main font", "Ship the prototype before lunch"),
+    ("font-serif", "Headline font", "A quieter way to plan your week"),
+    ("font-mono", "Numbers and code font", "INV-2048 · $$1,284.00 · 12:04"),
+]
+const CORNER_ROWS: [(str, str); 4] = [("radius-sm", "Small"), ("radius-md", "Medium"), ("radius-lg", "Large"), ("radius-xl", "Extra large")]
+const SHADOW_NAMES: [str; 8] = ["Tiny", "Extra small", "Small", "Default", "Medium", "Large", "Extra large", "Huge"]
+const CHART_BARS: [[f32; 5]; 6] = [
+    [0.52, 0.38, 0.27, 0.18, 0.3],
+    [0.62, 0.45, 0.33, 0.22, 0.3],
+    [0.72, 0.5, 0.36, 0.25, 0.28],
+    [0.8, 0.58, 0.42, 0.28, 0.28],
+    [0.88, 0.62, 0.5, 0.3, 0.32],
+    [0.98, 0.72, 0.56, 0.36, 0.36],
+]
+
+/// Opens the editor on a theme of the database.
+pub fn editor_open(mut s: State, mut a: core.App, id: i64) needs { core.Host } {
+    let read = try {
+        let row = db.theme_get(mut a.db, id)?
+        let values: Map<str, design.ThemeVar> = Map.new()
+        for value in db.theme_vars(mut a.db, id)? { values.insert(value.name.clone(), design.ThemeVar { light: value.light.clone(), dark: value.dark.clone() }) }
+        Option.Some((row.name.clone(), row.guidelines.clone(), values))
+    } catch {
+        e => {
+            core.toast_failed(mut a, e, "Can't read theme")
+            .None
+        }
+    }
+    let (name, guidelines, vars) = read ?? { return }
+    editor_show(mut s, Editor { id, original: vars.clone(), original_guidelines: guidelines.clone(), guidelines, draft: .Some(design.Theme { name: name.clone(), vars }), name })
+}
+
+/// Opens it on a theme that's only made when it's saved.
+pub fn editor_new(mut s: State, mut a: core.App, from: design.Theme, name: str, guidelines: str) needs { core.Host } {
+    editor_show(mut s, Editor { name: name.clone(), guidelines: guidelines.clone(), draft: .Some(design.Theme { name: name.clone(), vars: from.vars.clone() }) })
+}
+
+priv fn editor_show(mut s: State, move editor: Editor) {
+    editor.guidelines = core.guideline_lines(editor.guidelines)
+    s.editor = Editor { open: true, fresh: true, dark: s.dark, ..editor }
+    s.pop = .None
+    s.sliding = .None
+}
+
+/// Closes it without saving.
+fn editor_close(mut s: State, mut a: core.App) {
+    core.ask(mut a, .ClosePickers)
+    s.pop = .None
+    s.sliding = .None
+    s.editor = Editor {}
+    a.over.theme_editor = false
+}
+
+/// What the draft changes, by value: only the modes that differ from what was opened.
+fn editor_changes(e: Editor) -> Map<str, core.ThemeEdit> {
+    let changes: Map<str, core.ThemeEdit> = Map.new()
+    let .Some(draft) = e.draft else { return changes }
+    for value in draft.vars.entries() {
+        let known = e.original.lookup(value.0)
+        if known is .Some(was) && was == value.1 { continue }
+        let was = known ?? design.ThemeVar {}
+        let light: Option<str> = if value.1.light != was.light { .Some(value.1.light.clone()) } else { .None }
+        let dark: Option<str> = if value.1.dark != was.dark { .Some(value.1.dark.clone()) } else { .None }
+        changes.insert(value.0.clone(), core.ThemeEdit { light, dark })
+    }
+    changes
+}
+
+fn editor_save(mut s: State, mut a: core.App) needs { core.Host } {
+    let name = s.editor.name.trim().clone()
+    if name == "" {
+        core.toast(mut a, "A theme needs a name")
+        return
+    }
+    let guidelines = core.guideline_lines(s.editor.guidelines)
+    let id = s.editor.id
+    let was = if s.editor.draft is .Some(draft) { draft.name.trim().clone() } else { return }
+    if (id == 0 || name != was) && name_taken(mut a, name, id) { return }
+
+    if id == 0 {
+        let vars = if s.editor.draft is .Some(draft) { theme_db_vars(draft.vars) } else { return }
+        if (try db.theme_create(mut a.db, name, vars, guidelines)) is .Err(e) {
+            core.toast_failed(mut a, e, "Can't save theme")
+            return
+        }
+    } else {
+        let base = s.editor.original_guidelines.clone()
+        if !core.theme_save(mut a, id, editor_changes(s.editor), guidelines != core.guideline_lines(base), base, guidelines, 0) { return }
+        if name != was { if (try db.theme_rename(mut a.db, id, name)) is .Err(e) {
+            core.toast_failed(mut a, e, "Can't save theme")
+            return
+        } }
+    }
+    editor_close(mut s, mut a)
+    core.open_dashboard(mut a)
+}
+
+// Drawing.
+
+/// What the parts of the sheet are drawn with.
+@derive(Copy)
+struct Tones {
+    background: design.Color
+    ink: design.Color
+    muted: design.Color
+    border: design.Color
+    card: design.Color
+    card_ink: design.Color
+    sans: [u8; 4]
+    mono: u8
+}
+
+/// A colour of the draft as it looks over `under`: what's translucent is blended here.
+priv fn tone(s: State, name: str, under: design.Color) -> design.Color { color_over(theme_tone(s.editor.draft, name, s.editor.dark), under) }
+
+priv fn tones_of(s: State, p: pickers.State) -> Tones {
+    let background = design.Color { a: 255, ..tone(s, "background", theme.SURFACE) }
+    let card = tone(s, "card", background)
+    let sans = family_of(s.editor.draft, "font-sans", s.editor.dark)
+    Tones {
+        background
+        ink: tone(s, "foreground", background)
+        muted: tone(s, "muted-foreground", background)
+        border: tone(s, "border", background)
+        card
+        card_ink: tone(s, "card-foreground", card)
+        sans: [pickers.face(p, sans, 400), pickers.face(p, sans, 500), pickers.face(p, sans, 600), pickers.face(p, sans, 700)]
+        mono: pickers.face(p, mono_of(s.editor.draft, s.editor.dark), 400)
+    }
+}
+
+priv fn has(s: State, name: str) -> bool { design.theme_value(s.editor.draft, name, false).is_some() }
+
+priv fn sans(t: Tones, size: f32, weight: look.Weight, color: design.Color) -> kit.Text {
+    let at: u64 = match weight { .Regular => 0, .Medium => 1, .Semibold | .Heading => 2, .Bold => 3 }
+    kit.Text { size, weight, color, face: t.sans[at] }
+}
+
+priv fn mono_text(t: Tones, size: f32, color: design.Color) -> kit.Text { kit.Text { size, color, face: t.mono } }
+
+fn title_case(name: str) -> str {
+    let spaced = std.text.join([part.to_owned() for part in design.split_on(name, '-')], " ")
+    if spaced == "" { spaced } else { "${std.text.upper(spaced[0..1])}${spaced[1..spaced.len()]}" }
+}
+
+fn editor_size(window: ui.Size) -> ui.Size {
+    ui.Size { w: (window.w - EDITOR_MARGIN_X).min(EDITOR_MAX_W), h: (window.h - EDITOR_MARGIN_Y - HEADER_H).max(EDITOR_MIN_BODY_H) + HEADER_H }
+}
+
+fn editor_draw<M: Host + pickers.Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, p: pickers.State, k: kit.State, mut v: ui.View<M>) {
+    let window = v.vp()
+    let size = editor_size(window)
+    let at = ui.Rect.new((window.w - size.w) / 2.0, (window.h - size.h) / 2.0, size.w, size.h)
+    let t = tones_of(s, p)
+    let radius = look.surface_style(.Dialog).radius
+    kit.dialog(mut v, "theme-editor", kit.Dialog { width: size.w, pad: ui.Insets.all(0.0) }, Host.from_themes<M>(.EditorBack)) { mut v =>
+        v.stack("sheet", ui.Box { w: .Fill, h: .Fixed { pt: size.h } }) { mut v =>
+            v.col("in", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                header(mut v, s, k, radius)
+                let body = v.style(ui.Style { bg: .Some(kit.ink(t.background)), radii: .Some(ui.CornerRadii.new(0.0, 0.0, radius, radius)), clip_children: true })
+                let h: ui.Sizing = .Fixed { pt: size.h - HEADER_H }
+                v.stack("body", ui.Box { w: .Fill, h, style: body }) { mut v =>
+                    kit.scroll(mut v, k, EDITOR_SCROLL, ui.Box { w: .Fill, h }) { mut v =>
+                        v.col("in", ui.Box { w: .Fill, h: .Hug, gap: 44.0, pad: ui.Insets { left: PAD_X, top: 40.0, right: PAD_X, bottom: 56.0 } }) { mut v => sections(mut v, s, p, k, t, size.w - PAD_X * 2.0) }
+                    }
+                }
+            }
+            // The dialog's line goes over what's in it.
+            let line = v.style(ui.Style { radius, border_w: 1.0, border: .Some(kit.ink(look.surface_style(.Dialog).line)) })
+            v.rect("outline", ui.Box { w: .Fill, h: .Fill, style: line })
+            v.decorative()
+        }
+    }
+    v.on_input { move e =>
+        if e.kind is .Down { .. } && !at.contains(e.x + e.rect.x, e.y + e.rect.y) { .Send(Host.from_themes<M>(.EditorClose)) } else { .Pass }
+    }
+}
+
+priv fn header<M: Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, s: State, k: kit.State, radius: f32) {
+    let style = v.style(ui.Style { bg: .Some(kit.ink(theme.SURFACE)), radii: .Some(ui.CornerRadii.new(radius, radius, 0.0, 0.0)) })
+    v.stack("header", ui.Box { w: .Fill, h: .Fixed { pt: HEADER_H }, style }) { mut v =>
+        v.row("in", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.xy(16.0, 0.0), align: .Center }) { mut v =>
+            let f = kit.Field { style: .Input, label: "Theme name", text: kit.Text { variant: .Compact, weight: .Semibold }, width: .Fixed { pt: 240.0 }, autofocus: true, revision: pickers.revision_of(s.editor.name) }
+            own_hover(mut v, "name-box", .Hug) { mut v =>
+                kit.field(mut v, k, "name", s.editor.name, f) { move name => Host.from_themes<M>(.EditorName(move name)) }
+            }
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            v.row("mode", ui.Box { w: .Fixed { pt: 140.0 }, h: .Hug }) { mut v =>
+                kit.segmented(mut v, "modes", ["Light", "Dark"], if s.editor.dark { 1 } else { 0 }) { i => Host.from_themes<M>(.Dark(i == 1)) }
+            }
+            kit.button(mut v, "cancel", "Cancel", kit.Button { height: 32.0 }, Host.from_themes<M>(.EditorClose))
+            kit.button(mut v, "save", if s.editor.id == 0 { "Create theme" } else { "Save" }, kit.Button { kind: .Inverse, height: 32.0 }, Host.from_themes<M>(.EditorSave))
+        }
+        v.col("line", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v => kit.rule(mut v, theme.LINE) }
+        v.decorative()
+    }
+}
+
+priv fn sections<M: Host + pickers.Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, s: State, p: pickers.State, k: kit.State, t: Tones, w: f32) {
+    let colours = [name.clone() for name in COLOUR_CARDS if has(s, name)]
+    if colours.len() > 0 { section(mut v, t, "Colours") { mut v => card_grid(mut v, s, p, t, colours, 4, w, 72.0, true) } }
+    let charts = [name.clone() for name in CHART_CARDS if has(s, name)]
+    if charts.len() > 0 {
+        section(mut v, t, "Charts") { mut v =>
+            card_grid(mut v, s, p, t, charts, charts.len(), w, 40.0, false)
+            chart_card(mut v, s, t, charts)
+        }
+    }
+    let sidebar = [name.clone() for name in SIDEBAR_CARDS if has(s, name)]
+    if sidebar.len() > 0 {
+        section(mut v, t, "Sidebar") { mut v =>
+            v.row("side", ui.Box { w: .Fill, h: .Hug, gap: GAP }) { mut v =>
+                sidebar_preview(mut v, s, t)
+                card_grid(mut v, s, p, t, sidebar, 3, w - SIDEBAR_W - GAP, 60.0, true)
+            }
+        }
+    }
+    fonts_section(mut v, s, p, t)
+    section(mut v, t, "In context") { mut v => context_cards(mut v, s, k, t, (w - 32.0) / 3.0) }
+    if has(s, "radius") { section(mut v, t, "Corners") { mut v => corners(mut v, s, t) } }
+    if has(s, "shadow-sm") { section(mut v, t, "Shadows") { mut v => shadows(mut v, s, t, w) } }
+    if has(s, "spacing") || has(s, "tracking-normal") { section(mut v, t, "Spacing and letters") { mut v => spacing(mut v, s, t, (w - 16.0) / 2.0) } }
+    section(mut v, t, "Guidelines for agents") { mut v =>
+        kit.label(mut v, "One guideline per line. Agents follow them when they design with this theme.", sans(t, 13.0, .Regular, t.muted))
+        let line = color_over(kit.alpha(t.muted, 110), t.background)
+        let f = kit.Field {
+            rows: 5
+            max_rows: 16
+            pad: 14.0
+            pad_y: 10.0
+            label: "Guidelines for agents"
+            placeholder: "One primary button per screen."
+            text: sans(t, 15.0, .Regular, t.ink)
+            look: .Some(kit.FieldLook { fill: t.background, line, hover_line: t.muted, focus_line: theme.ACCENT, radius: 8.0, glow: true })
+        }
+        own_hover(mut v, "guidelines-box", .Fill) { mut v =>
+            kit.text_area(mut v, k, "guidelines", s.editor.guidelines, f) { move text => Host.from_themes<M>(.EditorGuidelines(move text)) }
+        }
+    }
+}
+
+/// Fields light up with the closest box that takes input, which in a dialog is all of it: this gives a field its own.
+@inline
+priv fn own_hover<M>(mut v: ui.View<M>, key: str, w: ui.Sizing, body: |mut ui.View<M>| -> ()) {
+    v.stack(key, ui.Box { w, h: .Hug }) { mut v => body(mut v) }
+    v.on_input { move _ => .Pass }
+}
+
+@inline
+priv fn section<M: std.Clone>(mut v: ui.View<M>, t: Tones, title: str, body: |mut ui.View<M>| -> ()) {
+    v.col(title, ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
+        kit.label(mut v, std.text.upper(title), mono_text(t, 12.0, t.muted))
+        body(mut v)
+    }
+}
+
+priv fn card_grid<M: pickers.Host + std.Clone>(mut v: ui.View<M>, s: State, p: pickers.State, t: Tones, names: Vec<str>, per_row: u64, w: f32, top_h: f32, letters: bool) {
+    let card_w = (w - GAP * (per_row - 1).to_f32()) / per_row.to_f32()
+    v.col("cards", ui.Box { w: .Fill, h: .Hug, gap: GAP }) { mut v =>
+        let from: u64 = 0
+        while from < names.len() {
+            let to = std.num.min(from + per_row, names.len())
+            v.row_ix(from, ui.Box { w: .Fill, h: .Hug, gap: GAP }) { mut v => for i in from..to { colour_card(mut v, s, p, t, names[i], card_w, top_h, letters) } }
+            from = to
+        }
+    }
+}
+
+const CARD_FOOT_H: f32 = 45.0
+
+/// A colour, and the letters over it in the one that goes with it. Each part opens the picker of its colour.
+priv fn colour_card<M: pickers.Host + std.Clone>(mut v: ui.View<M>, s: State, p: pickers.State, t: Tones, name: str, w: f32, top_h: f32, letters: bool) {
+    let fill = theme_tone(s.editor.draft, name, s.editor.dark)
+    let pair = "$name-foreground"
+    let paired = has(s, pair)
+    let on_fill = if paired { theme_tone(s.editor.draft, pair, s.editor.dark) } else { pickers.readable_on(fill, t.background, t.ink, t.background) }
+    let shown = color_over(fill, t.card)
+    let picking = pickers.color_open(p, .ThemeVar(name.clone())) || pickers.color_open(p, .ThemeVar(pair.clone()))
+    let size: ui.Box = ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: top_h + CARD_FOOT_H } }
+    let back = v.style(ui.Style { radius: CARD_RADIUS, bg: .Some(kit.ink(t.card)) })
+    let around = v.style(ui.Style { radius: CARD_RADIUS, border_w: if picking { 2.0 } else { 1.0 }, border: .Some(kit.ink(if picking { theme.ACCENT } else { t.border })) })
+    let top = v.style(ui.Style { bg: .Some(kit.ink(shown)), radii: .Some(ui.CornerRadii.new(CARD_RADIUS, CARD_RADIUS, 0.0, 0.0)) })
+    v.stack(name, ui.Box { style: back, ..size }) { mut v =>
+        v.col("in", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: top_h }, pad: ui.Insets { left: 16.0, right: 16.0, bottom: 10.0 }, align: .End, style: top }) { mut v =>
+                if letters {
+                    v.row("letters", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(2.0, 0.0) }) { mut v => kit.label(mut v, "Aa", sans(t, 15.0, .Semibold, color_over(on_fill, shown))) }
+                    if paired {
+                        v.describe(0, "Change $pair")
+                        opens_colour(mut v, pair, on_fill) { r => ui.Rect.new(r.x - 16.0, r.y + r.h + 10.0 - top_h, w, top_h + CARD_FOOT_H) }
+                    }
+                }
+            }
+            v.describe(0, "Change $name")
+            opens_colour(mut v, name, fill) { r => ui.Rect.new(r.x, r.y, w, top_h + CARD_FOOT_H) }
+            line(mut v, "line", t.border)
+            v.row("foot", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0), align: .Center }) { mut v =>
+                kit.label(mut v, title_case(name), kit.Text { width: .Fill, ..sans(t, 14.0, .Medium, t.card_ink) })
+                kit.label(mut v, pickers.color_text(fill), mono_text(t, 12.0, t.muted))
+            }
+        }
+        v.rect("around", ui.Box { w: .Fill, h: .Fill, style: around })
+        v.decorative()
+    }
+}
+
+/// Opens the colour picker beside the whole card.
+@inline
+priv fn opens_colour<M: pickers.Host>(mut v: ui.View<M>, name: str, color: design.Color, card: |ui.Rect| -> ui.Rect) {
+    pickers.on_press(mut v) { at => pickers.Host.from_pickers<M>(.OpenColor(pickers.ColorAsk { target: .ThemeVar(name.clone()), title: title_case(name), color, anchor: card(at) })) }
+}
+
+priv fn line<M>(mut v: ui.View<M>, key: str, color: design.Color) {
+    let style = v.style(ui.Style { bg: .Some(kit.ink(color)) })
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style })
+}
+
+priv fn card_style(t: Tones) -> ui.Style { ui.Style { radius: CARD_RADIUS, bg: .Some(kit.ink(t.card)), border_w: 1.0, border: .Some(kit.ink(t.border)) } }
+
+priv fn chart_card<M>(mut v: ui.View<M>, s: State, t: Tones, names: Vec<str>) {
+    let style = v.style(card_style(t))
+    v.row("chart", ui.Box { w: .Fill, h: .Fixed { pt: 132.0 }, pad: ui.Insets { left: 24.0, top: 20.0, right: 24.0 }, align: .End, justify: .SpaceBetween, style }) { mut v =>
+        for i in 0..CHART_BARS.len() {
+            v.row_ix(i, ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .End }) { mut v =>
+                for n in 0..names.len() {
+                    let bar = v.style(ui.Style { radius: 3.0, bg: .Some(kit.ink(tone(s, names[n], t.card))) })
+                    v.rect("bar$n", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: CHART_BARS[i][n] * CHART_BAR_MAX_H }, style: bar })
+                }
+            }
+        }
+    }
+}
+
+const SIDEBAR_W: f32 = 196.0
+
+priv fn sidebar_preview<M: std.Clone>(mut v: ui.View<M>, s: State, t: Tones) {
+    let fill = tone(s, "sidebar", t.background)
+    let edge = tone(s, "sidebar-border", fill)
+    let ink = tone(s, "sidebar-foreground", fill)
+    let style = v.style(ui.Style { radius: CARD_RADIUS, bg: .Some(kit.ink(fill)), border_w: 1.0, border: .Some(kit.ink(edge)) })
+    v.col("preview", ui.Box { w: .Fixed { pt: SIDEBAR_W }, h: .Hug, gap: 4.0, pad: ui.Insets.all(12.0), style }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets { left: 4.0, right: 4.0, bottom: 10.0 } }) { mut v =>
+            let primary = tone(s, "sidebar-primary", fill)
+            let logo = v.style(ui.Style { radius: 5.0, bg: .Some(kit.ink(primary)) })
+            v.col("logo", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: logo }) { mut v => kit.label(mut v, "A", sans(t, 11.0, .Bold, tone(s, "sidebar-primary-foreground", primary))) }
+            kit.label(mut v, "Acme", sans(t, 14.0, .Semibold, ink))
+        }
+        line(mut v, "line", edge)
+        for item in ["Overview", "Invoices", "Customers", "Settings"] {
+            let on = item == "Overview"
+            let back = if on { tone(s, "sidebar-accent", fill) } else { fill }
+            let ring = theme_tone(s.editor.draft, "sidebar-ring", s.editor.dark)
+            let ringed = item == "Invoices" && ring.a > 0
+            let look = v.style(ui.Style { radius: 6.0, bg: if on { .Some(kit.ink(back)) } else { .None }, border_w: if ringed { 1.5 } else { 0.0 }, border: .Some(kit.ink(color_over(ring, fill))) })
+            v.col(item, ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, pad: ui.Insets.xy(10.0, 0.0), justify: .Center, style: look }) { mut v =>
+                kit.label(mut v, item, sans(t, 13.0, .Regular, if on { tone(s, "sidebar-accent-foreground", back) } else { ink }))
+            }
+        }
+    }
+}
+
+/// The line of something that's pressed as a whole, over what it has: blue while what it opens is open.
+priv fn target_line<M>(mut v: ui.View<M>, t: Tones, on: bool, radius: f32, width: f32, plain: design.Color) {
+    let style = v.style(ui.Style {
+        radius
+        border_w: if on { 2.0 } else { width }
+        border: .Some(kit.ink(if on { theme.ACCENT } else { plain }))
+        hover_border: .Some(kit.ink(if on { theme.ACCENT } else { t.muted }))
+        inherit_hover: true
+    })
+    v.rect("line", ui.Box { w: .Fill, h: .Fill, style })
+    v.decorative()
+}
+
+priv fn fonts_section<M: pickers.Host + std.Clone>(mut v: ui.View<M>, s: State, p: pickers.State, t: Tones) {
+    let rows = [row.clone() for row in FONT_ROWS if has(s, row.0)]
+    if rows.len() == 0 { return }
+    section(mut v, t, "Fonts") { mut v =>
+        v.col("rows", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            for row in rows {
+                line(mut v, "over:${row.0}", t.border)
+                let slot = row.0
+                let family = family_of(s.editor.draft, slot, s.editor.dark)
+                v.stack(slot, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                    v.row("in", ui.Box { w: .Fill, h: .Hug, gap: 16.0, align: .Center, pad: ui.Insets.all(12.0) }) { mut v =>
+                        v.col("name", ui.Box { w: .Fixed { pt: 180.0 }, h: .Hug, gap: 2.0 }) { mut v =>
+                            kit.label(mut v, row.1, sans(t, 13.0, .Medium, t.ink))
+                            v.row("family", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                kit.label(mut v, family, sans(t, 12.0, .Regular, t.muted))
+                                kit.icon(mut v, .ChevronDown, 12.0, t.muted)
+                            }
+                        }
+                        let weight: look.Weight = if slot == "font-sans" { .Semibold } else { .Regular }
+                        kit.label(mut v, row.2, kit.Text {
+                            size: if slot == "font-mono" { 16.0 } else { 22.0 }
+                            weight
+                            color: t.ink
+                            face: pickers.face(p, family, look.weight_of(weight).to_i64())
+                            width: .Fill
+                        })
+                    }
+                    target_line(mut v, t, pickers.font_open(p, .ThemeVar(slot.clone())), 10.0, 1.0, kit.CLEAR)
+                }
+                v.describe(0, row.1)
+                pickers.opens_font(mut v, .ThemeVar(slot.clone()), family, 400)
+            }
+        }
+    }
+}
+
+priv fn context_cards<M: Host + kit.Host + std.Clone>(mut v: ui.View<M>, s: State, k: kit.State, t: Tones, w: f32) {
+    v.row("cards", ui.Box { w: .Fill, h: .Hug, gap: 16.0 }) { mut v =>
+        context_card(mut v, s, t, "Create your account", w, 241.0) { mut v =>
+            kit.text(mut v, "Start a 14-day trial. No card needed.", w - 40.0, sans(t, 13.0, .Regular, t.muted))
+            v.spacer("a", .Fill, .Fixed { pt: 4.0 })
+            kit.label(mut v, "Email", sans(t, 13.0, .Medium, t.ink))
+            let ring = tone(s, "ring", t.background)
+            let f = kit.Field {
+                placeholder: "you@company.com"
+                height: 34.0
+                pad: 12.0
+                text: sans(t, 13.0, .Regular, t.ink)
+                look: .Some(kit.FieldLook { fill: t.background, line: tone(s, "input", t.background), focus_line: ring, radius: corner(s, "radius-md", 8.0) })
+            }
+            own_hover(mut v, "email-box", .Fill) { mut v =>
+                kit.field(mut v, k, "email", s.editor.email, f) { move typed => Host.from_themes<M>(.EditorEmail(move typed)) }
+            }
+            v.spacer("b", .Fill, .Fixed { pt: 6.0 })
+            v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                sample_button(mut v, s, t, "Get started", "primary")
+                sample_button(mut v, s, t, "Sign in", "")
+            }
+        }
+        context_card(mut v, s, t, "Actions and labels", w, 184.0) { mut v =>
+            v.row("a", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                sample_button(mut v, s, t, "Primary", "primary")
+                sample_button(mut v, s, t, "Secondary", "secondary")
+                sample_button(mut v, s, t, "Ghost", "ghost")
+            }
+            v.row("b", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                sample_button(mut v, s, t, "Outline", "")
+                sample_button(mut v, s, t, "Delete", "destructive")
+            }
+            v.row("c", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                sample_badge(mut v, s, t, "New", "primary")
+                sample_badge(mut v, s, t, "Draft", "secondary")
+                sample_badge(mut v, s, t, "For you", "accent")
+                sample_badge(mut v, s, t, "Archived", "")
+            }
+        }
+        context_card(mut v, s, t, "Recent invoices", w, 200.5) { mut v =>
+            for row in [("Northwind", "$$4,200.00"), ("Acme Studio", "$$1,284.00"), ("Lumen Labs", "$$960.50")] {
+                v.col(row.0, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                    v.row("in", ui.Box { w: .Fill, h: .Hug, align: .Center, pad: ui.Insets { top: 8.0, bottom: 7.0 } }) { mut v =>
+                        kit.label(mut v, row.0, kit.Text { width: .Fill, ..sans(t, 13.0, .Regular, t.card_ink) })
+                        kit.label(mut v, row.1, mono_text(t, 13.0, t.card_ink))
+                    }
+                    line(mut v, "line", t.border)
+                }
+            }
+        }
+    }
+}
+
+priv fn corner(s: State, name: str, fallback: f64) -> f32 { theme_px(s.editor.draft, name, s.editor.dark, fallback).to_f32().max(0.0) }
+
+@inline
+priv fn context_card<M: std.Clone>(mut v: ui.View<M>, s: State, t: Tones, title: str, w: f32, h: f32, body: |mut ui.View<M>| -> ()) {
+    let look = ShadowLook { shadows: theme_shadow(s.editor.draft, "shadow-sm", s.editor.dark), fill: t.card, line: t.border, radius: corner(s, "radius-xl", 14.0), under: t.background }
+    shadow_box(mut v, title, ui.Size { w, h }, look) { mut v =>
+        v.col("in", ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets.all(20.0) }) { mut v =>
+            kit.label(mut v, title, sans(t, 16.0, .Semibold, t.card_ink))
+            body(mut v)
+        }
+    }
+}
+
+priv fn sample_button<M: std.Clone>(mut v: ui.View<M>, s: State, t: Tones, text: str, kind: str) {
+    let accent = tone(s, "accent", t.card)
+    let fill = t.card
+    let color = t.ink
+    let lit = accent
+    let lit_color = tone(s, "accent-foreground", accent)
+    let ghost = kind == "ghost"
+    let outline = kind == ""
+    if outline { fill = t.background } else if !ghost {
+        let own = theme_tone(s.editor.draft, kind, s.editor.dark)
+        fill = color_over(own, t.card)
+        color = tone(s, "$kind-foreground", fill)
+        let kept: f32 = if kind == "secondary" { 0.8 } else { 0.9 }
+        lit = color_over(design.Color { a: (own.a.to_f32() * kept).to_u8(), ..own }, t.card)
+        lit_color = color
+    }
+    let style = v.style(ui.Style {
+        radius: corner(s, "radius-md", 8.0).min(17.0)
+        bg: if ghost { .None } else { .Some(kit.ink(fill)) }
+        hover_bg: .Some(kit.ink(lit))
+        border_w: if outline { 1.0 } else { 0.0 }
+        border: .Some(kit.ink(t.border))
+    })
+    v.col(text, ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, pad: ui.Insets.xy(14.0, 0.0), justify: .Center, style }) { mut v => kit.label_hover(mut v, text, sans(t, 13.0, .Medium, color), lit_color) }
+    // Only what takes the pointer lights up under it.
+    v.on_input { move _ => .Pass }
+}
+
+priv fn sample_badge<M: std.Clone>(mut v: ui.View<M>, s: State, t: Tones, text: str, kind: str) {
+    let fill = if kind == "" { t.card } else { tone(s, kind, t.card) }
+    let color = if kind == "" { t.ink } else { tone(s, "$kind-foreground", fill) }
+    let style = v.style(ui.Style { radius: 11.0, bg: .Some(kit.ink(fill)), border_w: if kind == "" { 1.0 } else { 0.0 }, border: .Some(kit.ink(t.border)) })
+    v.col(text, ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, pad: ui.Insets.xy(9.0, 0.0), justify: .Center, style }) { mut v => kit.label(mut v, text, sans(t, 11.0, .Semibold, color)) }
+}
+
+/// Samples pressed as one, which open a popover.
+@inline
+priv fn pressed_group<M: Host>(mut v: ui.View<M>, s: State, t: Tones, name: str, kind: PopKind, body: |mut ui.View<M>| -> ()) {
+    v.stack("group", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        v.row("in", ui.Box { w: .Fill, h: .Hug, gap: GAP, pad: ui.Insets.all(10.0) }) { mut v => body(mut v) }
+        target_line(mut v, t, pop_is(s, kind), CARD_RADIUS + 4.0, 2.0, kit.CLEAR)
+    }
+    v.describe(0, name)
+    opens_pop(mut v, kind)
+}
+
+priv fn opens_pop<M: Host>(mut v: ui.View<M>, kind: PopKind) {
+    pickers.on_press(mut v) { at => Host.from_themes<M>(.Pop { kind, name: "radius", anchor: at }) }
+}
+
+priv fn corners<M: Host + std.Clone>(mut v: ui.View<M>, s: State, t: Tones) {
+    pressed_group(mut v, s, t, "Corners", .Corners) { mut v =>
+        let fill = tone(s, "muted", t.background)
+        for row in CORNER_ROWS {
+            let px = theme_px(s.editor.draft, row.0, s.editor.dark, 8.0)
+            let style = v.style(ui.Style { radius: px.to_f32().max(0.0).min(44.0), bg: .Some(kit.ink(fill)), border_w: 1.5, border: .Some(kit.ink(t.ink)) })
+            v.col(row.0, ui.Box { w: .Fixed { pt: 150.0 }, h: .Fixed { pt: 88.0 }, gap: 2.0, align: .Center, justify: .Center, style }) { mut v =>
+                kit.label(mut v, row.1, sans(t, 12.0, .Regular, t.muted))
+                kit.label(mut v, "${pickers.format_num(px.round())}px", sans(t, 14.0, .Medium, t.ink))
+            }
+        }
+    }
+}
+
+priv fn shadows<M: Host + std.Clone>(mut v: ui.View<M>, s: State, t: Tones, w: f32) {
+    let cell = ((w - 20.0 - GAP * 7.0) / 8.0).min(140.0)
+    pressed_group(mut v, s, t, "Shadows", .Shadows) { mut v =>
+        let border = theme_tone(s.editor.draft, "border", s.editor.dark)
+        let line = color_over(design.Color { a: border.a / 2, ..border }, t.card)
+        for i in 0..SHADOW_LEVELS.len() {
+            let look = ShadowLook { shadows: theme_shadow(s.editor.draft, SHADOW_LEVELS[i].0, s.editor.dark), fill: t.card, line, radius: 10.0, under: t.background }
+            shadow_box(mut v, SHADOW_LEVELS[i].0, ui.Size { w: cell, h: 88.0 }, look) { mut v =>
+                v.col("in", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => kit.label(mut v, SHADOW_NAMES[i], sans(t, 12.0, .Regular, t.muted)) }
+            }
+        }
+    }
+}
+
+priv fn spacing<M: Host + std.Clone + std.Storable>(mut v: ui.View<M>, s: State, t: Tones, w: f32) {
+    v.row("cards", ui.Box { w: .Fill, h: .Hug, gap: 16.0 }) { mut v =>
+        if has(s, "spacing") {
+            value_card(mut v, s, t, "Spacing", .Spacing, "spacing", w) { mut v =>
+                let unit = theme_px(s.editor.draft, "spacing", s.editor.dark, 4.0).to_f32()
+                let primary = tone(s, "primary", t.card)
+                let square = v.style(ui.Style { radius: 2.0, bg: .Some(kit.ink(color_over(kit.alpha(primary, 40), t.card))), border_w: 1.0, border: .Some(kit.ink(primary)) })
+                v.row("steps", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .End }) { mut v =>
+                    for step in [1u64, 2, 3, 4, 6, 8, 12] {
+                        v.col_ix(step, ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            let side: ui.Sizing = .Fixed { pt: (step.to_f32() * unit).max(2.0) }
+                            v.rect("square", ui.Box { w: side, h: side, style: square })
+                            kit.label(mut v, "$step", mono_text(t, 11.0, t.muted))
+                        }
+                    }
+                }
+            }
+        }
+        if has(s, "tracking-normal") {
+            value_card(mut v, s, t, "Letter spacing", .Tracking, "tracking-normal", w) { mut v => tracking_sample(mut v, s, t, "Ship the prototype before lunch", 22.0) }
+        }
+    }
+}
+
+@inline
+priv fn value_card<M: Host + std.Clone + std.Storable>(mut v: ui.View<M>, s: State, t: Tones, title: str, kind: PopKind, name: str, w: f32, body: |mut ui.View<M>| -> ()) {
+    let back = v.style(ui.Style { radius: CARD_RADIUS, bg: .Some(kit.ink(t.card)) })
+    v.stack(title, ui.Box { w: .Fixed { pt: w }, h: .Hug, style: back }) { mut v =>
+        v.col("in", ui.Box { w: .Fill, h: .Hug, gap: 16.0, pad: ui.Insets.all(20.0) }) { mut v =>
+            v.row("head", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+                kit.label(mut v, title, kit.Text { width: .Fill, ..sans(t, 14.0, .Medium, t.ink) })
+                let chip = v.style(ui.Style { radius: 6.0, bg: .Some(kit.ink(tone(s, "muted", t.card))) })
+                v.row("chip", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0), align: .Center, style: chip }) { mut v =>
+                    kit.label(mut v, design.theme_value(s.editor.draft, name, s.editor.dark) ?? "", mono_text(t, 12.0, t.ink))
+                    kit.icon(mut v, .ChevronDown, 12.0, t.muted)
+                }
+            }
+            body(mut v)
+        }
+        target_line(mut v, t, pop_is(s, kind), CARD_RADIUS, 1.0, t.border)
+    }
+    v.describe(0, title)
+    opens_pop(mut v, kind)
+}
+
+/// Text with room between its letters, which `ui` doesn't do: each letter goes where the text before it ends.
+priv fn tracking_sample<M: std.Clone>(mut v: ui.View<M>, s: State, t: Tones, text: str, size: f32) {
+    let em = std.f64.clamp(theme_px(s.editor.draft, "tracking-normal", s.editor.dark) / ROOT_FONT_SIZE, TRACKING_LOW, TRACKING_HIGH).to_f32()
+    let look = kit.Text { line: size * 1.4, ..sans(t, size, .Semibold, t.ink) }
+    let h: ui.Sizing = .Fixed { pt: size * 1.4 }
+    if em == 0.0 {
+        v.row("sample", ui.Box { w: .Fill, h }) { mut v => kit.label(mut v, text, look) }
+        return
+    }
+    v.stack("sample", ui.Box { w: .Fill, h }) { mut v =>
+        for i in 0..text.len() {
+            let x = kit.text_width(mut v, text[0..i], look) + em * size * i.to_f32()
+            v.row_ix(i, ui.Box { w: .Fill, h, pad: ui.Insets { left: x } }) { mut v => kit.label(mut v, text[i..i + 1], look) }
+        }
+    }
+    v.describe(0, text)
+}

@@ -1,0 +1,170 @@
+namespace core
+
+// A frame's card is its size, colour and main tint, which stands for it before it's read and when it's far.
+
+priv const FRAME_HEAD: u64 = 4096
+priv const CARDS_WAIT_MS: f64 = 3.0
+priv const CARDS_REVISIT_MS: f64 = 0.5
+
+/// The version of the picture a frame's card goes with, 0 for a card of its HTML's first tag, or none when it
+/// has no card or the frame changed since.
+priv fn card_version(mut a: App, id: i64) -> Option<u64> {
+    let at = design_at(a, id) ?? { return .None }
+    let view = a.views.get_view(id) ?? { return .None }
+    let .Some(card) = view.card else { return .None }
+    if a.designs.frames[at].edited { return .None }
+    let .Some(source) = card.source else { return if card.rev == a.designs.frames[at].rev { .Some(0) } else { .None } }
+
+    let fonts = source.fonts
+    let names = source.names
+    let deps = source.deps.clone()
+    if fonts != font_hash(a) || (names != 0 && names != names_hash(mut a)) { return .None }
+    if !library.deps_current(a.designs, deps) || deps_edited(a, deps) { return .None }
+    .Some(drawn_version(deps, fonts, names))
+}
+
+/// Puts a frame's card on the canvas, if it has one of what the frame is now.
+fn card_place(mut a: App, id: i64) -> bool {
+    let version = card_version(mut a, id) ?? { return false }
+    let at = design_at(a, id) ?? { return false }
+    let card = card_of(a, id) ?? { return false }
+    let root = frame_root(a, at, frame_key(id))
+    root.version = version
+    if !render.put_card_geometry(mut a.c, card.geometry, root) { return false }
+    if card.source is .Some(source) {
+        let deps = [dep.0 for dep in source.deps]
+        let names = source.names
+        view_edit(mut a, id) { mut view =>
+            view.deps = deps.clone()
+            view.names = names
+        }
+    }
+    true
+}
+
+fn card_of(a: App, id: i64) -> Option<Card> { if a.views.get_view(id) is .Some(view) { view.card.clone() } else { .None } }
+
+/// Keeps cards of the page's frames as they were drawn, for when the page opens again.
+fn cards_snapshot(mut a: App) {
+    for id in a.frames.clone() {
+        let at = design_at(a, id) ?? { continue }
+        if a.designs.frames[at].edited { continue }
+        let view = a.views.lookup(id) ?? { continue }
+        let source = view.card_source.clone() ?? { continue }
+        if view.card is .Some(card) { if card.source is .Some(known) { if known == source { continue } } }
+
+        let slot = a.c.frame_slot(frame_key(id)) ?? { continue }
+        let drawn = render.card_of_frame(a.c, slot) ?? { continue }
+        if drawn.1 != drawn_version(source.deps, source.fonts, source.names) { continue }
+        view_edit(mut a, id) { mut known => known.card = .Some(Card { geometry: drawn.0, source: .Some(source.clone()) }) }
+    }
+}
+
+/// Whether a frame needs the card of its HTML's first tag.
+priv fn card_missing(mut a: App, id: i64) -> bool {
+    let at = design_at(a, id) ?? { return false }
+    if a.designs.frames[at].edited { return false }
+    if a.views.get_view(id) is .Some(view) { if view.load_in_place { return false } }
+    card_version(mut a, id).is_none()
+}
+
+/// Asks for the cards missing on the open page and, once, on the others too unless `near_only`. They're read by
+/// `cards_install`, the nearest to the middle first.
+fn cards_request(mut a: App, near_only: bool) {
+    let far = !near_only && !a.far_cards_requested
+    let centre = view_centre(a)
+    let near: Vec<(f64, i64)> = []
+    let rest: Vec<i64> = []
+    for i in 0..a.designs.frames.len() {
+        let id = a.designs.frames[i].id
+        let on_open_page = a.designs.frames[i].page == a.page
+        if (!on_open_page && !far) || a.cards_wanted.contains(id) { continue }
+        if on_open_page && a.c.frame_slot(frame_key(id)).is_some() { continue }
+        if !card_missing(mut a, id) { continue }
+        if on_open_page { near.push((std.f64.hypot(a.designs.frames[i].x - centre[0], a.designs.frames[i].y - centre[1]), id)) } else { rest.push(id) }
+    }
+    if !near_only { a.far_cards_requested = true }
+
+    near.sort_by_key({ item => (item.0 * 1000.0).to_i64() })
+    let wanted = [item.1 for item in near]
+    for id in a.cards_wanted { wanted.push(id) }
+    for id in rest { wanted.push(id) }
+    for id in wanted { view_edit(mut a, id) { mut view => view.card_wait = true } }
+    a.cards_wanted = move wanted
+}
+
+/// Reads the cards of the page's frames for up to some milliseconds, and asks for the rest. Says whether all
+/// are there.
+fn cards_wait(mut a: App, timeout_ms: f64) -> bool needs { Host } {
+    let deadline = gfx.real_ms() + timeout_ms
+    let ready = true
+    for id in a.frames.clone() {
+        if !card_missing(mut a, id) { continue }
+        if gfx.real_ms() < deadline { card_read(mut a, id) } else {
+            ready = false
+            view_edit(mut a, id) { mut view => view.card_wait = true }
+            a.cards_wanted.push(id)
+        }
+    }
+    ready
+}
+
+priv fn view_centre(a: App) -> [f64; 2] {
+    let canvas = canvas_rect(a)
+    let camera = a.c.camera
+    let zoom = if camera.zoom > 0.0 { camera.zoom } else { 1.0 }
+    [camera.x + (canvas.x + canvas.w / 2.0).to_f64() / zoom, camera.y + (canvas.y + canvas.h / 2.0).to_f64() / zoom]
+}
+
+/// Whether frames of the page have no place on the canvas yet, as their cards are still to be read.
+pub fn cards_pending(a: App) -> bool { a.cards_wanted.len() > 0 }
+
+/// Reads the cards asked for while the app's frame has room, and shows them.
+fn cards_install(mut a: App) needs { Host } {
+    if a.cards_wanted.len() == 0 { return }
+    let done: u64 = 0
+    while done < a.cards_wanted.len() && gfx.sched_room(mut a.c.p.gpu.sched, a.unit_card, 1) {
+        let id = a.cards_wanted[done]
+        gfx.sched_unit_begin(mut a.c.p.gpu.sched, a.unit_card)
+        card_read(mut a, id)
+        card_show(mut a, id)
+        gfx.sched_unit_end(mut a.c.p.gpu.sched, 1)
+        done += 1
+    }
+    a.cards_wanted.drop_front(done)
+    if a.cards_wanted.len() > 0 { a.clock.busy = true }
+    order_scene(mut a)
+}
+
+priv fn card_show(mut a: App, id: i64) needs { Host } {
+    if !on_page(a, id) || a.c.frame_slot(frame_key(id)).is_some() { return }
+    if !card_place(mut a, id) { draw_frame(mut a, id) }
+}
+
+/// Makes a frame's card from the start of its HTML.
+fn card_read(mut a: App, id: i64) needs { Host } {
+    view_edit(mut a, id) { mut view => view.card_wait = false }
+    let at = design_at(a, id) ?? { return }
+    let head = db.frame_head(a.db, id, FRAME_HEAD) ?? { return }
+    if head == "" { return }
+    let card = design.frame_card(head)
+    let fill = design.parse_color(card.background) ?? design.Color { r: 255, g: 255, b: 255, a: 255 }
+    let geometry = render.card_from_html(card.size.w.to_f32(), card.size.h.to_f32(), fill)
+    if !render.card_geometry_ok(geometry) { return }
+    let rev = a.designs.frames[at].rev
+    view_edit(mut a, id) { mut view => view.card = .Some(Card { geometry, rev }) }
+}
+
+/// Gives the cards the main colours the renderer found for them.
+pub fn tints_apply(mut a: App) {
+    for tint in render.take_tints(mut a.c) {
+        let id = key_frame(tint.key)
+        let card = card_of(a, id) ?? { continue }
+        if card.source.is_none() || (card_version(mut a, id) ?? 0) != tint.version { continue }
+        view_edit(mut a, id) { mut view =>
+            let known = card.clone()
+            known.geometry.tint = tint.color
+            view.card = .Some(move known)
+        }
+    }
+}

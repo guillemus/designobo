@@ -1,0 +1,134 @@
+namespace design
+
+// Font features are OpenType features as HarfBuzz writes them, sorted by tag and space
+// separated: "cv11=2 liga=0 tnum". Empty is the font's defaults.
+
+@derive(Eq)
+pub struct FontFeature { pub tag: str, pub value: i64 = 1 }
+
+/// font-variant-numeric's values. Stored features from them are the tag with value 1; every other
+/// feature came from font-feature-settings.
+pub const NUMERIC_KEYWORDS: [(str, str); 8] = [
+    ("lining-nums", "lnum"),
+    ("oldstyle-nums", "onum"),
+    ("proportional-nums", "pnum"),
+    ("tabular-nums", "tnum"),
+    ("diagonal-fractions", "frac"),
+    ("stacked-fractions", "afrc"),
+    ("ordinal", "ordn"),
+    ("slashed-zero", "zero"),
+]
+
+pub const MAX_FONT_FEATURES: u64 = 32
+
+pub const MAX_FEATURE_VALUE: i64 = 99
+
+pub fn numeric_tag(word: str) -> Option<str> {
+    for known in NUMERIC_KEYWORDS { if known.0 == word { return .Some(known.1.clone()) } }
+    .None
+}
+
+pub fn feature_numeric(feature: FontFeature) -> bool {
+    if feature.value != 1 { return false }
+    for known in NUMERIC_KEYWORDS { if known.1 == feature.tag { return true } }
+    false
+}
+
+pub fn features_list(features: str) -> Vec<FontFeature> {
+    let out: Vec<FontFeature> = []
+    for part in fields(features) {
+        let eq = index_byte(part, '=') ?? part.len()
+        let value = if eq < part.len() { css_int(part[eq + 1..part.len()]) ?? 0 } else { 1 }
+        out.push(FontFeature { tag: part[0..eq].clone(), value })
+    }
+    move out
+}
+
+/// Writes features sorted by tag; the first of a tag wins.
+pub fn features_of(move list: Vec<FontFeature>) -> str {
+    list.sort_by { a, b => a.tag.cmp(b.tag) }
+    let out = ""
+    for i in 0..list.len() {
+        if i > 0 && list[i - 1].tag == list[i].tag { continue }
+        if out != "" { out.push(" ") }
+        out.push(list[i].tag)
+        if list[i].value != 1 { out.push("=${list[i].value}") }
+    }
+    move out
+}
+
+/// Separates what font-variant-numeric and font-feature-settings each set.
+pub fn features_split(features: str) -> (Vec<FontFeature>, Vec<FontFeature>) {
+    let numeric: Vec<FontFeature> = []
+    let settings: Vec<FontFeature> = []
+    for feature in move features_list(features) {
+        if feature_numeric(feature) { numeric.push(move feature) } else { settings.push(move feature) }
+    }
+    (move numeric, move settings)
+}
+
+pub fn valid_tag(tag: str) -> bool {
+    let b: [u8] = tag
+    if b.len() != 4 { return false }
+    for c in b { if c <= ' ' || c > '~' || c == '=' || c == '"' || c == '\'' { return false } }
+    true
+}
+
+/// Applies font-variant-numeric over inherited features: it replaces what font-variant-numeric
+/// set before and keeps font-feature-settings.
+pub fn features_with_numeric(features: str, value: str) -> Option<str> {
+    let all = features_split(features).1
+    if value != "normal" {
+        // Settings win over the variant, as in CSS.
+        for word in fields(value) { all.push(FontFeature { tag: numeric_tag(word) ?? { return .None } }) }
+    }
+    .Some(features_of(move all))
+}
+
+/// Applies font-feature-settings over inherited features, such as "tnum", "ss01" on, "cv11" 2 or
+/// "liga" 0.
+pub fn features_with_settings(features: str, value: str) -> Option<str> {
+    let numeric = features_split(features).0
+    if equal_fold(value, "normal") { return .Some(features_of(move numeric)) }
+
+    let all: Vec<FontFeature> = []
+    for part in split_top(value, ',') {
+        let words = fields(part)
+        if words.len() == 0 || words.len() > 2 { return .None }
+        let tag = trim_quotes(words[0]).to_owned()
+        if !valid_tag(tag) { return .None }
+        let value: i64 = if words.len() == 1 || words[1] == "on" {
+            1
+        } else if words[1] == "off" {
+            0
+        } else {
+            css_int(words[1]) ?? -1
+        }
+        if value < 0 || value > MAX_FEATURE_VALUE { return .None }
+        all.push(FontFeature { tag: move tag, value })
+    }
+    if all.len() > MAX_FONT_FEATURES { return .None }
+
+    // The last of a tag wins; settings win over the variant.
+    all.reverse()
+    all.append_move(move numeric)
+    .Some(features_of(move all))
+}
+
+/// Writes features as the declarations that turn `parent` into it.
+pub fn features_css(features: str, parent: str) -> Vec<Decl> {
+    let own = features_split(features)
+    let above = features_split(parent)
+    let decls: Vec<Decl> = []
+    if own.0 != above.0 {
+        let words: Vec<str> = []
+        for feature in own.0 { for known in NUMERIC_KEYWORDS { if known.1 == feature.tag { words.push(known.0.clone()) } } }
+        decls.push(Decl { prop: "font-variant-numeric", value: if words.len() == 0 { "normal" } else { std.text.join(words, " ") } })
+    }
+    if own.1 != above.1 {
+        let parts: Vec<str> = []
+        for feature in own.1 { parts.push(if feature.value == 1 { "\"${feature.tag}\"" } else { "\"${feature.tag}\" ${feature.value}" }) }
+        decls.push(Decl { prop: "font-feature-settings", value: if parts.len() == 0 { "normal" } else { std.text.join(parts, ", ") } })
+    }
+    move decls
+}

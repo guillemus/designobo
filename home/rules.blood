@@ -1,0 +1,159 @@
+namespace home
+
+// What agents follow in this project and on this page, and what each is for. It's saved as it's typed.
+
+@derive(Copy, Eq, Show)
+pub enum Scope { Project, Page }
+
+const RULES_W: f32 = 720.0
+const RULES_ROWS: u64 = 14
+const TAB_H: f32 = 28.0
+const ABOUT_H: f32 = 40.0
+const HELP_TEXT: kit.Text = kit.Text { size: 13.0, tone: .Secondary }
+const RULES_TEXT: kit.Text = kit.Text { size: 14.0 }
+/// The longest description, in bytes, as for the command line.
+const DESCRIPTION_MAX: u64 = 100
+
+/// A text, and how many times it changed from outside.
+struct Kept { text: str = "", rev: u64 = 0 }
+
+struct Rules {
+    open: bool = false
+    /// It just opened, so its first field takes the focus.
+    fresh: bool = false
+    tab: Scope = .Project
+    project: i64 = 0
+    page: i64 = 0
+    version: i64 = 0
+    rules: [Kept; 2] = [Kept {}, Kept {}]
+    about: [Kept; 2] = [Kept {}, Kept {}]
+}
+
+priv fn at(scope: Scope) -> u64 { if scope == .Page { 1 } else { 0 } }
+
+/// On the tab it was left on.
+pub fn rules_open(mut s: State, mut a: core.App) needs { core.Host } {
+    let _ = rules_read(mut s.rules, mut a)
+    s.rules.open = true
+    s.rules.fresh = true
+}
+
+/// Reads the rules again when the project or the page is another, or something outside wrote to the database.
+fn rules_read(mut r: Rules, mut a: core.App) -> bool needs { core.Host } {
+    let version = db.data_version(mut a.db) ?? { return false }
+    if r.project == a.project.id && r.page == a.page && r.version == version { return false }
+    r.project = a.project.id
+    r.page = a.page
+    r.version = version
+    if (try db.project_get(mut a.db, a.project.id)) is .Ok(row) {
+        keep(mut r.rules[0], row.rules)
+        keep(mut r.about[0], row.description)
+    }
+    if (try db.page_get(mut a.db, a.page)) is .Ok(row) {
+        keep(mut r.rules[1], row.rules)
+        keep(mut r.about[1], row.description)
+    }
+    true
+}
+
+priv fn keep(mut kept: Kept, text: str) { if kept.text != text { kept = Kept { text: text.clone(), rev: kept.rev + 1 } } }
+
+/// pressed: a button of the mouse went down since the last turn.
+fn rules_tick(mut s: State, mut a: core.App, pressed: bool) needs { core.Host } {
+    if !s.rules.open { return }
+    if a.screen != .Editor {
+        s.rules.open = false
+        return
+    }
+    let _ = rules_read(mut s.rules, mut a)
+    let panel = rules_rect(a)
+    let x = a.pointer[0] - panel.x
+    let y = a.pointer[1] - panel.y
+    if pressed && (x < 0.0 || y < 0.0 || x > panel.w || y > panel.h) { s.rules.open = false }
+}
+
+priv fn rules_rect(a: core.App) -> ui.Rect {
+    let w = RULES_W.min(a.window.w - 32.0)
+    let area = RULES_ROWS.to_f32() * kit.text_line(RULES_TEXT) + 24.0
+    let h = (20.0 + TAB_H + 16.0 + ABOUT_H + 20.0 + kit.text_line(HELP_TEXT) + 12.0 + area + 24.0).min(a.window.h - 32.0)
+    ui.Rect.new((a.window.w - w) / 2.0, (a.window.h - h) / 2.0, w, h)
+}
+
+/// Saving over a text that another process just changed would lose it, so that isn't done.
+fn rules_save(mut s: State, mut a: core.App, scope: Scope, typed: str) needs { core.Host } {
+    let i = at(scope)
+    let text = typed.trim()
+    if text == s.rules.rules[i].text { return }
+    let rev = s.rules.rules[i].rev
+    if rules_read(mut s.rules, mut a) && s.rules.rules[i].rev != rev {
+        core.toast(mut a, "The agent changed these rules while you typed. Your last change wasn't saved.")
+        a.clock.busy = true
+        return
+    }
+    let result = if scope == .Page { try db.page_set_rules(mut a.db, s.rules.page, text) } else { try db.project_set_rules(mut a.db, s.rules.project, text) }
+    if !saved(mut a, result, "Can't save the rules") { return }
+    let _ = saved(mut a, try db.project_touch(mut a.db, s.rules.project), "Can't save the rules")
+    s.rules.rules[i].text = text
+}
+
+fn about_save(mut s: State, mut a: core.App, scope: Scope, typed: str) needs { core.Host } {
+    let i = at(scope)
+    let text = one_line(typed)
+    if text == s.rules.about[i].text { return }
+    let result = if scope == .Page { try db.page_set_description(mut a.db, s.rules.page, text) } else { try db.project_set_description(mut a.db, s.rules.project, text) }
+    if !saved(mut a, result, "Can't save the description") { return }
+    let _ = saved(mut a, try db.project_touch(mut a.db, s.rules.project), "Can't save the description")
+    // The field shows it as it was saved: on one line, and cut.
+    s.rules.about[i] = Kept { rev: s.rules.about[i].rev + if text == typed { 0 } else { 1 }, text }
+}
+
+/// The words of a text with a space between, cut at DESCRIPTION_MAX.
+fn one_line(typed: str) -> str {
+    let words = [word.clone() for word in typed.split_whitespace()]
+    let text = std.text.join(words, " ")
+    if text.len() <= DESCRIPTION_MAX { return text }
+    let end = DESCRIPTION_MAX
+    while end > 0 && text.byte(end) & 0xc0 == 0x80 { end -= 1 }
+    text[0..end].clone()
+}
+
+priv fn scope_title(scope: Scope) -> str { if scope == .Page { "This page" } else { "Project" } }
+
+fn rules_draw<M: Host + kit.Host + std.Clone + std.Storable>(s: State, k: kit.State, mut v: ui.View<M>) {
+    if !s.rules.open { return }
+    let scope = s.rules.tab
+    let page = scope == .Page
+    let title = scope_title(scope)
+    let look = Option.Some(kit.FieldLook { fill: theme.CANVAS, line: theme.LINE, focus_line: theme.ACCENT })
+    let pad = ui.Insets { left: 14.0, right: 24.0, top: 20.0, bottom: 24.0 }
+    kit.dialog(mut v, "rules", kit.Dialog { width: RULES_W, pad }, Host.from_home<M>(.RulesClose)) { mut v =>
+        v.row("tabs", ui.Box { w: .Fill, h: pt(TAB_H), gap: 2.0, align: .Center }) { mut v =>
+            for tab in [Scope.Project, Scope.Page] { rules_tab(mut v, tab, tab == scope) }
+        }
+        v.col("body", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 10.0, top: 16.0 } }) { mut v =>
+            let about = s.rules.about[at(scope)]
+            let hint = if page { "What goes on this page, in one line" } else { "What goes in this project, in one line" }
+            // The kit shows a line's label in place of its hint, so it has none.
+            let line = kit.Field { look, height: ABOUT_H, pad: 14.0, text: RULES_TEXT, placeholder: hint, autofocus: s.rules.fresh, revision: about.rev }
+            kit.field(mut v, k, if page { "about-page" } else { "about-project" }, about.text, line) { move text => Host.from_home<M>(.RulesAbout { scope, text }) }
+            gap(mut v, "gap", 20.0)
+            kit.label(mut v, if page { "Rules the agent follows on this page." } else { "Rules the agent follows in this project." }, HELP_TEXT)
+            gap(mut v, "gap2", 12.0)
+            let rules = s.rules.rules[at(scope)]
+            let hint = if page { "How this page is laid out, where new frames go…" } else { "Where components live, how screens are named…" }
+            let area = kit.Field { rows: RULES_ROWS, max_rows: RULES_ROWS, pad_y: 12.0, autofocus: false, label: "$title rules", placeholder: hint, revision: rules.rev, ..line }
+            kit.text_area(mut v, k, if page { "rules-page" } else { "rules-project" }, rules.text, area) { move text => Host.from_home<M>(.RulesText { scope, text }) }
+        }
+    }
+}
+
+priv fn rules_tab<M: Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, scope: Scope, on: bool) {
+    let title = scope_title(scope)
+    let style = v.style(ui.Style { radius: theme.RADIUS_MD, bg: if on { .Some(kit.ink(theme.SELECTED)) } else { .None } })
+    v.row(title, ui.Box { w: .Hug, h: pt(TAB_H), pad: ui.Insets.xy(10.0, 0.0), align: .Center, justify: .Center, style }) { mut v =>
+        let text = kit.Text { variant: .Compact, weight: .Semibold, color: if on { theme.INK } else { theme.MUTED } }
+        kit.label_hover(mut v, title, text, if on { theme.INK } else { theme.INK_SECONDARY })
+    }
+    on_press(mut v, Host.from_home<M>(.RulesTab(scope)))
+    v.describe(if on { ui.SELECTED } else { 0 }, "")
+}

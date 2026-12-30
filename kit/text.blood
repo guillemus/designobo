@@ -1,0 +1,57 @@
+namespace kit
+
+/// One line of text, cut with "…" where its room ends.
+pub fn label<Msg: std.Clone>(mut v: ui.View<Msg>, text: str, t: Text) {
+    let style = v.style(ui.Style { font: text_font(t), text_align: .Some(t.align), color: .Some(ink(text_color(t))) })
+    line_of(mut v, text, t, style)
+}
+
+/// A line of text in another colour while the pointer is on the control it's in.
+pub fn label_hover<Msg: std.Clone>(mut v: ui.View<Msg>, text: str, t: Text, hover: design.Color) {
+    let style = v.style(ui.Style {
+        font: text_font(t)
+        text_align: .Some(t.align)
+        color: .Some(ink(text_color(t)))
+        hover_color: .Some(ink(hover))
+        inherit_hover: true
+    })
+    line_of(mut v, text, t, style)
+}
+
+priv fn line_of<Msg: std.Clone>(mut v: ui.View<Msg>, text: str, t: Text, style: ui.StyleId) {
+    let h: ui.Sizing = .Fixed { pt: text_line(t) }
+    let g = v.open_row_ix(auto_ix(v), ui.Box { w: t.width, h })
+    v.text_box("text", text, t.width, h, style)
+    v.end(move g)
+}
+
+/// Text broken into lines `width` points long at most.
+pub fn text<Msg: std.Clone>(mut v: ui.View<Msg>, text: str, width: f32, t: Text) {
+    let font = text_font(t)
+    let h = text_line(t)
+    let style = v.style(ui.Style { font, text_align: .Some(t.align), color: .Some(ink(text_color(t))) })
+    let lines = break_lines(mut v, text, width, font)
+    let w: ui.Sizing = if t.width is .Hug { .Hug } else { .Fixed { pt: width } }
+    let g = v.open_col_ix(auto_ix(v), ui.Box { w, h: .Hug })
+    let ix: u64 = 0
+    for line in lines {
+        v.row_ix(ix, ui.Box { w, h: .Fixed { pt: h } }) { mut v => v.text_box("text", line, w, .Fixed { pt: h }, style) }
+        ix = ix + 1
+    }
+    v.end(move g)
+}
+
+/// How wide `text` is on one line.
+pub fn text_width<Msg: std.Clone>(mut v: ui.View<Msg>, text: str, t: Text) -> f32 { v.measure_text(text, text_font(t)) }
+
+/// How tall `text` gets when broken into lines of `width`.
+pub fn text_height<Msg: std.Clone>(mut v: ui.View<Msg>, text: str, width: f32, t: Text) -> f32 {
+    let lines = break_lines(mut v, text, width, text_font(t))
+    lines.len().to_f32() * text_line(t)
+}
+
+fn break_lines<Msg: std.Clone>(mut v: ui.View<Msg>, text: str, width: f32, font: ui.Font) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in break_ranges(mut v, text, width, font) { out.push(text[line.from..line.to].clone()) }
+    out
+}

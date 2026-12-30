@@ -1,0 +1,78 @@
+/// The license card's pipeline and its draw, in a pass of gpu's.
+namespace settings
+
+extern service CardFfi {
+    @objc_class("MTLRenderPipelineDescriptor")
+    fn pipeline_descriptor_cls() -> mac.Cls;
+    @objc("new")
+    fn new_obj(cls: mac.Cls) -> mac.Obj;
+    @objc("newLibraryWithSource:options:error:")
+    fn new_library(device: mac.Obj, source: mac.Obj, options: u64, mut error: u64) -> Option<mac.Obj>;
+    @objc("newFunctionWithName:")
+    fn new_function(library: mac.Obj, name: mac.Obj) -> Option<mac.Obj>;
+    @objc("setVertexFunction:")
+    fn set_vertex_function(desc: mac.Obj, function: mac.Obj);
+    @objc("setFragmentFunction:")
+    fn set_fragment_function(desc: mac.Obj, function: mac.Obj);
+    @objc("colorAttachments")
+    fn color_attachments(desc: mac.Obj) -> mac.Obj;
+    @objc("objectAtIndexedSubscript:")
+    fn attachment_at(attachments: mac.Obj, index: u64) -> mac.Obj;
+    @objc("setPixelFormat:")
+    fn set_pixel_format(attachment: mac.Obj, format: u64);
+    @objc("newRenderPipelineStateWithDescriptor:error:")
+    fn new_pipeline(device: mac.Obj, desc: mac.Obj, mut error: u64) -> Option<mac.Obj>;
+    @objc("setRenderPipelineState:")
+    fn set_pipeline(encoder: mac.Obj, pipeline: mac.Obj);
+    @objc("setFragmentBytes:length:atIndex:")
+    fn set_fragment_bytes(encoder: mac.Obj, @ptr bytes: [f32], length: u64, index: u64);
+    @objc("setFragmentTexture:atIndex:")
+    fn set_fragment_texture(encoder: mac.Obj, texture: mac.Obj, index: u64);
+    @objc("drawPrimitives:vertexStart:vertexCount:")
+    fn draw_primitives(encoder: mac.Obj, kind: u64, start: u64, count: u64);
+}
+
+/// 0 if Metal refuses it.
+@export("dz_set_card_pipeline")
+pub fn dz_set_card_pipeline(device: u64, format: u32) -> u64 {
+    provide { mac.Runtime, mac.Foundation, CardFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let source = mac.nsstring_str(card_shader_source()) ?? { return 0 }
+        defer mac.release_obj(source)
+        let vs_name = mac.nsstring_str("vs") ?? { return 0 }
+        defer mac.release_obj(vs_name)
+        let fs_name = mac.nsstring_str("fs") ?? { return 0 }
+        defer mac.release_obj(fs_name)
+        let dev = mac.obj_from(device)
+        let error = 0u64
+        let library = CardFfi.new_library(dev, source, 0, mut error) ?? { return 0 }
+        defer mac.release_obj(library)
+        let info = CardFfi.new_obj(CardFfi.pipeline_descriptor_cls())
+        defer mac.release_obj(info)
+        let vertex = CardFfi.new_function(library, vs_name) ?? { return 0 }
+        defer mac.release_obj(vertex)
+        let fragment = CardFfi.new_function(library, fs_name) ?? { return 0 }
+        defer mac.release_obj(fragment)
+        CardFfi.set_vertex_function(info, vertex)
+        CardFfi.set_fragment_function(info, fragment)
+        let attachments = CardFfi.color_attachments(info)
+        let attachment = CardFfi.attachment_at(attachments, 0)
+        CardFfi.set_pixel_format(attachment, format.to_u64())
+        let made = CardFfi.new_pipeline(dev, info, mut error) ?? { return 0 }
+        mac.obj_raw(made)
+    }
+}
+
+@export("dz_set_card_draw")
+pub fn dz_set_card_draw(pass: u64, pipeline: u64, face: u64, uniforms: [f32]) {
+    provide { mac.Runtime, CardFfi } {
+        let pool = mac.pool_push()
+        defer mac.pool_pop(pool)
+        let encoder = mac.obj_from(pass)
+        CardFfi.set_pipeline(encoder, mac.obj_from(pipeline))
+        CardFfi.set_fragment_bytes(encoder, uniforms, uniforms.len() * 4u64, 0)
+        CardFfi.set_fragment_texture(encoder, mac.obj_from(face), 0)
+        CardFfi.draw_primitives(encoder, 3u64, 0, 3)
+    }
+}

@@ -1,0 +1,125 @@
+namespace shell
+
+// The clipboard. Scripts have one of their own (`Shell.script_start`), never the user's.
+
+pub const TYPE_TEXT: str = "public.utf8-plain-text"
+pub const TYPE_HTML: str = "public.html"
+pub const TYPE_PNG: str = "public.png"
+/// Password managers and such say with it that what's copied is secret.
+pub const TYPE_CONCEALED: str = "org.nspasteboard.ConcealedType"
+
+pub struct ClipItem {
+    pub kind: str
+    pub bytes: Vec<u8>
+}
+
+/// Puts one thing on the clipboard in several types, such as text and HTML.
+pub fn clipboard_write(items: [ClipItem]) -> bool needs { Native } {
+    Native.clip_clear()
+    let all = true
+    for item in items { all = Native.clip_add(bytes_of(item.kind), item.bytes) && all }
+    all
+}
+
+/// Text, with the HTML of it if there's any.
+pub fn clipboard_write_text(text: str, html: str) -> bool needs { Native } {
+    let items: Vec<ClipItem> = [ClipItem { kind: TYPE_TEXT, bytes: bytes_of(text) }]
+    if html.len() > 0 { items.push(ClipItem { kind: TYPE_HTML, bytes: bytes_of(html) }) }
+    clipboard_write(items)
+}
+
+/// The bytes of a type, any pasteboard type's name.
+pub fn clipboard_read(kind: str) -> Option<Vec<u8>> needs { Native } {
+    let name = bytes_of(kind)
+    let none: [u8; 1] = [0]
+    let len = Native.clip_read(name, mut none[0..0])
+    if len == 0 { return .None }
+    let out = Vec.filled<u8>(len, 0)
+    if Native.clip_read(name, mut out) != len { return .None }
+    .Some(move out)
+}
+
+/// Its text, or that of its HTML when there's only that; "" if none.
+pub fn clipboard_text() -> str needs { Native } {
+    let none: [u8; 1] = [0]
+    let len = Native.clip_text(mut none[0..0])
+    let out = Vec.filled<u8>(len, 0)
+    if len == 0 || Native.clip_text(mut out) != len { return "" }
+    std.text.from_utf8_lossy(out)
+}
+
+/// The paths of the files copied.
+pub fn clipboard_files() -> Vec<str> needs { Native } {
+    let none: [u8; 1] = [0]
+    let len = Native.clip_files(mut none[0..0])
+    let out = Vec.filled<u8>(len, 0)
+    if len == 0 || Native.clip_files(mut out) != len { return [] }
+    split_nul(out)
+}
+
+pub fn clipboard_write_files(paths: [str]) -> bool needs { Native } { Native.clip_write_files(joined(paths)) }
+
+/// The clipboard's image and its MIME type, PNG if there are several.
+pub fn clipboard_image() -> Option<(Vec<u8>, str)> needs { Native } {
+    for (kind, mime) in [
+        ("public.png", "image/png"), ("public.tiff", "image/tiff"), ("public.jpeg", "image/jpeg")
+        ("com.compuserve.gif", "image/gif"), ("org.webmproject.webp", "image/webp"), ("public.heic", "image/heic")
+    ] {
+        if clipboard_read(kind) is .Some(bytes) { return .Some((move bytes, mime.clone())) }
+    }
+    .None
+}
+
+/// Changes each time anybody copies something.
+pub fn clipboard_count() -> i64 needs { Native } { Native.clip_count() }
+
+// File panels: a sheet on the window, whose answer comes later as `Event.PanelClosed`.
+
+@derive(Copy, Eq, Show)
+pub enum PanelKind { Open, Save, Folder }
+
+pub struct Panel {
+    pub kind: PanelKind = .Open
+    pub multiple: bool = false
+    pub title: str = ""
+    /// The button's text.
+    pub accept: str = ""
+    /// The folder it opens in, or the file it proposes to save.
+    pub location: str = ""
+    /// Extensions, such as "png"; empty for any file.
+    pub filters: Vec<str> = []
+}
+
+/// Opens a file panel. False if one is open already. A hidden window answers at once with what
+/// `script_pick_files` said.
+pub fn panel_show(panel: Panel) -> bool needs { Native } {
+    let kind: u32 = match panel.kind { .Open => 0, .Save => 1, .Folder => 2 }
+    let texts: Vec<str> = [panel.title.clone(), panel.accept.clone(), panel.location.clone()]
+    Native.panel_show(kind, panel.multiple, joined(texts), joined(panel.filters))
+}
+
+pub fn panel_is_open() -> bool needs { Native } { Native.panel_is_open() }
+
+pub fn panel_cancel() needs { Native } { Native.panel_cancel() }
+
+/// What leaves the window with the mouse. An image goes as a file of it.
+pub struct DragOut {
+    pub files: Vec<str> = []
+    /// Dragged when there are no files.
+    pub text: str = ""
+    /// A PNG shown under the pointer; empty for the file's icon or the text.
+    pub preview: Vec<u8> = []
+    /// Where that starts, in points.
+    pub rect: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+/// Hands the press under way to macOS as a drag, which ends as `Event.DragEnded`.
+pub fn drag_out(drag: DragOut) -> bool needs { Native } {
+    Native.drag_out(joined(drag.files), bytes_of(drag.text), drag.preview, [drag.rect.x, drag.rect.y, drag.rect.w, drag.rect.h])
+}
+
+/// Opens a URL in the browser, or whatever app takes it.
+pub fn open_url(url: str) -> bool needs { Native } { Native.open_url(bytes_of(url)) }
+
+/// Shows a file in Finder.
+pub fn reveal_file(path: str) needs { Native } { Native.reveal(bytes_of(path)) }

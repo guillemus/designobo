@@ -1,0 +1,26 @@
+namespace library
+
+// `designobo open` asks through the database: it stores a reference in the "open" pref, and the app
+// open on that database, or the one it then starts, takes it and goes there.
+
+priv const OPEN_PREF: str = "open"
+priv const OPEN_WAIT_MS: i64 = 1500
+priv const OPEN_CHECK_EVERY_MS: i64 = 25
+
+/// Asks the open app to show `reference`, and says whether one did.
+pub fn open_ask(env: config.Config, mut c: db.Conn, reference: Reference) -> bool needs { Data, Native } fails { db.Error } {
+    db.pref_set(mut c, OPEN_PREF, reference_text(reference))?
+    notify_post(env, db.file(c))
+    for _ in 0..OPEN_WAIT_MS / OPEN_CHECK_EVERY_MS {
+        std.sys.Clock.sleep(std.time.millis(OPEN_CHECK_EVERY_MS))
+        if db.pref_get(mut c, OPEN_PREF)? == "" { return true }
+    }
+    false
+}
+
+/// Takes what was asked for, if anything.
+pub fn open_take(mut c: db.Conn) -> Option<Reference> needs { db.Sql } {
+    let asked = db.pref_get(mut c, OPEN_PREF) ?? ""
+    if asked == "" || (try db.pref_set(mut c, OPEN_PREF, "")) is .Err(_) { return .None }
+    reference_parse(asked)
+}

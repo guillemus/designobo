@@ -1,0 +1,508 @@
+namespace drive
+
+// Runs script steps on the app: those of --do, ; apart, or those `designobo ctl` sends to a running one. The
+// window stays hidden unless --show. A point is x,y or @T.
+//
+// The pointer and the keyboard, through AppKit as a person's (pointer.blood):
+//
+//   click:T  dbl:T  rclick:T  hover:T  move:T  press:T  release  bclick:N|T
+//   drag:A>B  glide:T[|ms]  glide:A>B    hold:shift+alt, and hold to let go
+//   key:cmd+z  type:text  wheel:T|dy[|dx]  hwheel:T|dx  cmdwheel:T|dy  zoom:T|scale
+//   clip:text  clip-image:path.png  expect-clip:text (* for any start or end)
+//   drop-file:path|path@T  dock:drop|path|path  window:blur  window:focus
+//
+// Time: wait:ms  wait-real:ms  idle[:seconds]. idle waits until nothing is pending.
+//
+//   record:path.mp4  record-stop    a video at 30 frames a second of the app's clock
+//   frames:mark  expect-frames:N  expect-frames:A..B
+//   log:text  note:text
+//
+// Designobo's (steps.blood, say.blood, shots.blood):
+//
+//   snapshot                 list what's on screen to aim at: e1 button "Focus" 1392,28
+//   see:@T  see:!@T          fail unless T is on screen (or isn't)
+//   whole:@T                 fail if a text in T is cut short
+//   shot:path.png            save the next frame (path.tif: uncompressed RGBA, much quicker)
+//   record-real:path.mp4     every frame as it happened, in real time, each one in path.log
+//   record-real-stop
+//   home  open:name  link:url  page:name  visit:name  select:id,id  deselect  tool:move|hand|note  frame:name  fit
+//   pan:dx,dy[,ms]           glide the canvas by wheeling at the pointer
+//   coast:dx,dy,frames       move the canvas by dx,dy points on every frame, to measure one
+//   cam:u,v,zoom             centre the canvas on a point of the page's bounds (0..1), at a zoom
+//   camfit:u,v,k             the same at k times the zoom that fits the page
+//   camon:n,zoom             centre the canvas on the page's nth screen, at a zoom; or on a node by its id
+//   pick-file:path           choose this file whenever the app asks for one, without opening a panel
+//   video:id                 play or pause the video of a layer
+//   focus-mode:on|off  status  layers  memory  video-say  quit
+//
+// T is a target from the snapshot: @e12 (its ref), @Focus (a label, exact, then its start, then anywhere in it),
+// @frame:Home (a role too), @Nav item#2 (the second), @Focus^ or @Focus~ (its top left or bottom right, and dx+dy after
+// it). A step aiming at a target waits for the screen to settle first; a failed step drops the steps after it.
+
+const FRESH_TURNS: u64 = 2
+const STEP_GAP: f64 = 0.03
+const TYPE_GAP: f64 = 0.01
+const AIM_WAIT_S: f64 = 2.0
+const IDLE_MAX_S: f64 = 15.0
+const IDLE_DRAWING_S: f64 = 20.0
+const AGAIN_S: f64 = 0.01
+/// The most of one loop's work that counts on the virtual clock while waiting on something outside the app: a busy
+/// machine stretches frames, and time limits mustn't lapse.
+const STALL_ALLOWANCE_S: f64 = 0.05
+/// Seconds without a skip after which real time counts too.
+const STUCK_S: f64 = 0.5
+/// An animation's next frame comes a 60 Hz frame later on the app's clock, on any display.
+const FRAME_MS: u64 = 16
+const SECOND_NS: f64 = 1e9
+/// How soon to look again while a thread, another process or the GPU has something for the app.
+const OUTSIDE_MS: u64 = 2
+const IDLE_POLL_MS: u64 = 20
+const FOREVER_MS: u64 = 3_600_000
+
+/// What only the app's loop knows, after each of its turns.
+pub struct Pending {
+    /// It waits on a thread, another process or the renderer, which take real time.
+    pub outside: bool = false
+    /// It only waits for time to pass, which the virtual clock skips.
+    pub animating: bool = false
+    /// The frame on screen isn't the last one: text, pictures or the canvas are still being drawn.
+    pub drawing: bool = false
+    /// Text or pictures are missing in it: not only its last frame, as while a video plays.
+    pub missing: bool = false
+    /// Counts the canvas's frames as they get on screen.
+    pub shown: u64 = 0
+    /// The onboarding's step, as `status` says it.
+    pub welcome: str = ""
+}
+
+/// An event for the window, once its time comes.
+@derive(Eq)
+enum Act {
+    Move { at: [f32; 2] }
+    Press { at: [f32; 2], button: shell.Button, mods: ui.Mods }
+    Release { at: [f32; 2], button: shell.Button, mods: ui.Mods }
+    Wheel { at: [f32; 2], delta: [f32; 2], mods: ui.Mods }
+    Pinch { at: [f32; 2], scale: f32 }
+    Key { key: ui.KeyIn, mods: ui.Mods, down: bool }
+    Mods { mods: ui.Mods }
+    Text { text: str }
+    DragOver { at: [f32; 2], files: Vec<str> }
+    Drop { at: [f32; 2], files: Vec<str> }
+    Focus { on: bool }
+}
+
+struct Due { at: f64, act: Act }
+
+/// What a step is told to do next.
+enum Then {
+    Next
+    /// The step runs again a moment later.
+    Again
+}
+
+pub struct Script {
+    /// There are steps to run, or may be: without it the app runs as it does for a person.
+    pub on: bool = false
+    /// The app should close.
+    pub quit: bool = false
+    /// The next turn draws though nothing happened.
+    pub wake: bool = false
+    /// Turns to draw before the next step.
+    fresh: u64 = 0
+    controlled: bool = false
+    virtual: bool = false
+    null_gpu: bool = false
+
+    steps: Vec<str> = []
+    at: u64 = 0
+    /// Where `later` puts steps.
+    insert_at: u64 = 0
+    queue: Vec<Due> = []
+    /// Seconds on the app's clock.
+    clock: f64 = 0.0
+    wait_until: f64 = 0.0
+    idle: bool = false
+    idle_until: f64 = 0.0
+    /// The seconds an `idle` step gave, 0 if none did.
+    idle_asked: f64 = 0.0
+    aimed: bool = false
+    /// `quit` was asked for.
+    leaving: bool = false
+    /// Real times, in nanoseconds, 0 for none.
+    real_until: u64 = 0
+    drawing_until: u64 = 0
+    skipped_at: u64 = 0
+    turn_at: u64 = 0
+    /// Frames a second on the real clock, 0 for the display's (--hz), and when the next may start.
+    hz: f64 = 0.0
+    frame_due: u64 = 0
+    /// Real time counts on the clock in this turn.
+    turn_real: bool = false
+    ended: bool = true
+
+    passes: u64 = 0
+    fails: u64 = 0
+    fails_seen: u64 = 0
+    frames: u64 = 0
+    frames_mark: u64 = 0
+
+    /// A `ctl` call runs, and this is what it's said so far.
+    running: bool = false
+    reply: str = ""
+    started: u64 = 0
+    ticks: u64 = 0
+    work_ms: f64 = 0.0
+    slowest: f64 = 0.0
+
+    pointer: [f32; 2] = [0.0, 0.0]
+    held: ui.Mods = ui.Mods {}
+    down: Option<shell.Button> = .None
+    pressed_at: f64 = -10.0
+    /// The `ctl` calls so far, and the one of the last press.
+    calls: u64 = 0
+    pressed_call: u64 = 0
+    pressed: [f32; 2] = [0.0, 0.0]
+    clicks: u32 = 0
+
+    refs: Vec<Ref> = []
+    shot: Shot = Shot {}
+    video: Recording = Recording {}
+    real: Recording = Recording {}
+    tries: u64 = 0
+}
+
+/// The script of an app that starts: what the environment asks for. Its steps, or @ and a file that has them.
+pub fn script_new(config: config.Config) -> Script needs { std.sys.Fs } {
+    let controlled = config.control != ""
+    let s = Script { on: controlled || config.steps != "", controlled, virtual: config.virtual_clock, hz: config.hz, null_gpu: config.null_gpu }
+    if config.steps.starts_with("@") { s.add(std.sys.Fs.read_text(config.steps[1..config.steps.len()].clone()) ?? config.steps.clone()) }
+    else if config.steps != "" { s.add(config.steps) } else if controlled { s.add("idle") }
+    s
+}
+
+/// Puts the window on the script's clock, with a clipboard of its own.
+pub fn Script.begin(mut s: Script, mut sh: shell.Shell) needs { shell.Native } {
+    if !s.on { return }
+    sh.script_start(sh.now_ns)
+}
+
+/// Adds steps, ; apart.
+fn Script.add(mut s: Script, steps: str) {
+    if s.at >= s.steps.len() {
+        s.steps = []
+        s.at = 0
+    }
+    for part in steps.split(";") {
+        let step = part.trim_view().to_owned()
+        if step != "" { s.steps.push(move step) }
+    }
+    s.ended = false
+}
+
+/// Runs a step next, before those already waiting; steps given in one step run in order.
+fn Script.later(mut s: Script, step: str) {
+    s.steps.insert(std.num.min(s.insert_at, s.steps.len()), step.clone()) ?? ()
+    s.insert_at += 1
+}
+
+/// A step failed, so the app has to exit with an error.
+pub fn Script.failed(s: Script) -> bool { s.fails > 0 }
+
+fn Script.done(s: Script) -> bool { s.ended && s.at >= s.steps.len() }
+
+/// Something is going on that only ends by itself.
+fn Script.busy(s: Script, p: Pending, moving: bool) -> bool { moving || p.animating || p.outside }
+
+fn Script.advance(mut s: Script, mut sh: shell.Shell, seconds: f64) needs { shell.Native } {
+    s.clock += seconds
+    sh.script_advance(seconds)
+}
+
+/// How long until the script has something to do, in ms of its clock.
+fn Script.wait_ms(s: Script, busy: bool, outside: bool) -> u64 {
+    if s.queue.len() > 0 {
+        let left = s.queue[0].at - s.clock
+        return if left <= 0.0 { 0 } else { std.num.min((left * 1000.0).to_u64() + 1, 50) }
+    }
+    if s.done() { return FOREVER_MS }
+    if s.real_until > 0 { return 10 }
+    if s.clock < s.wait_until { return std.num.min(((s.wait_until - s.clock) * 1000.0).to_u64() + 1, 1000) }
+    if s.idle {
+        // Waiting out the app's timers can skip to them; a poll for a step about to run can't.
+        if !s.virtual || !busy || outside { return IDLE_POLL_MS }
+        return std.num.min(((s.idle_until - s.clock).max(0.0) * 1000.0).to_u64() + 1, 1000)
+    }
+    0
+}
+
+/// How long until the next frame, in ms: a hidden window gets no ticks from the display.
+fn Script.frame_ms(s: Script, now: u64) -> u64 {
+    if s.virtual { FRAME_MS } else { (s.frame_due.saturating_sub(now) + 500_000) / 1_000_000 }
+}
+
+/// Before a turn of the loop: says how long it may sleep, and with --virtual-clock moves the clock by what it
+/// would have slept for instead: step gaps, `wait`, `idle`, the app's timers and animations, so a run takes as long as
+/// its frames. Waits on macOS, other processes and threads stay real.
+pub fn Script.before<Msg>(mut s: Script, mut sh: shell.Shell, scene: ui.Scene<Msg>, p: Pending) needs { shell.Native } {
+    if !s.on { return }
+    let now = std.perf.now_ns()
+    s.turn_at = now
+    s.turn_real = false
+    sh.script_wait_ms = 0
+    if s.wake {
+        // Real time goes on in a turn that doesn't sleep too: on a clock that stood still, a pan would look settled.
+        s.turn_real = !s.virtual
+        return
+    }
+
+    let moving = sh.is_moving()
+    let due = sh.due_in_ms(scene)
+    if s.done() {
+        sh.script_wait_ms = if moving { std.num.min(due, s.frame_ms(now)) } else { due }
+        s.turn_real = true
+        return
+    }
+    let outside = p.outside || s.real_until > 0
+    let wait = std.num.min(due, s.wait_ms(s.busy(p, moving), outside))
+    if s.video.on {
+        // The video's frames move its clock.
+        sh.script_wait_ms = if outside || p.drawing { std.num.min(wait, OUTSIDE_MS) } else { 0 }
+        return
+    }
+    if outside || !s.virtual {
+        let most = if !moving && !p.outside { FOREVER_MS } else if s.virtual { OUTSIDE_MS } else { s.frame_ms(now) }
+        sh.script_wait_ms = std.num.min(wait, most)
+        s.turn_real = true
+        return
+    }
+
+    let skip = if moving { std.num.min(wait, FRAME_MS) } else { wait }
+    if skip == 0 { return }
+    s.advance(mut sh, skip.to_f64() / 1000.0)
+    s.skipped_at = now
+}
+
+/// After a turn: `drew` if it wasn't one with nothing new. Runs the next step, or says how they went.
+pub fn Script.after<Msg>(mut s: Script, mut a: core.App, k: kit.State, mut sh: shell.Shell, scene: ui.Scene<Msg>, p: Pending, c: Control, mut traced: perf.State, drew: bool) needs { Drive } {
+    if !s.on { return }
+    let now = std.perf.now_ns()
+    let slept = sh.slept_ns.to_f64() / 1e9
+    let worked = (now - s.turn_at).to_f64() / 1e9 - slept
+    s.wake = false
+    if drew {
+        let period = (SECOND_NS / (if s.hz > 0.0 { s.hz } else { sh.info.hz.to_f64().max(1.0) })).to_u64()
+        s.frame_due = std.num.max(s.frame_due + period, now)
+        s.frames += 1
+        if s.running {
+            s.ticks += 1
+            s.work_ms += worked * 1000.0
+            s.slowest = s.slowest.max(worked * 1000.0)
+        }
+    }
+
+    // The virtual clock stands still during a turn, and what one really took counts only while something outside the
+    // app is waited for, so every run of a script sees the same times.
+    if s.skipped_at == 0 || p.drawing { s.skipped_at = now }
+    let stuck = (now - s.skipped_at).to_f64() / 1e9 > STUCK_S
+    if s.video.on {
+        s.video_frame(mut a, mut sh, p)
+    } else if s.turn_real || stuck {
+        s.advance(mut sh, slept + worked.max(0.0).min(STALL_ALLOWANCE_S))
+    }
+    if drew { s.real_frame(sh) }
+
+    if s.controlled && !s.running {
+        if c.asked.try_recv() is .Ok(steps) {
+            s.running = true
+            s.calls += 1
+            s.reply = ""
+            s.started = now
+            s.ticks = 0
+            s.work_ms = 0.0
+            s.slowest = 0.0
+            s.add(steps)
+            s.wake = true
+            // Behind on what others wrote meanwhile, the steps would run on what was there before.
+            s.advance(mut sh, STALL_ALLOWANCE_S)
+            return
+        }
+    }
+    s.step(mut a, k, mut sh, scene, p, c, mut traced)
+}
+
+fn Script.step<Msg>(mut s: Script, mut a: core.App, k: kit.State, mut sh: shell.Shell, scene: ui.Scene<Msg>, p: Pending, c: Control, mut traced: perf.State) needs { Drive } {
+    if s.fails > s.fails_seen {
+        s.at = s.steps.len()
+        s.queue = []
+    }
+    s.fails_seen = s.fails
+    if s.done() { return }
+
+    if s.queue.len() > 0 {
+        if s.queue[0].at <= s.clock {
+            if (try s.queue.remove(0)) is .Ok(next) { s.act(next.act) }
+        }
+        return
+    }
+    if s.fresh > 0 {
+        s.fresh -= 1
+        s.wake = true
+        return
+    }
+    let now = std.perf.now_ns()
+    if s.real_until > 0 {
+        if now < s.real_until { return }
+        s.real_until = 0
+    }
+    if s.clock < s.wait_until { return }
+    // Something was asked to be drawn again at once.
+    if sh.due_in_ms(scene) == 0 { return }
+
+    if s.idle {
+        let busy = s.busy(p, sh.is_moving())
+        if busy && s.clock < s.idle_until { return }
+        // A slow machine draws text over many frames, and pictures once decoded on another thread; a shot then would
+        // miss some.
+        if p.drawing {
+            if s.drawing_until == 0 { s.drawing_until = now + (IDLE_DRAWING_S * 1e9).to_u64() }
+            if now < s.drawing_until { return }
+        }
+        // Said in words: how long it took doesn't tell, as the virtual clock skips the wait.
+        if s.idle_asked > 0.0 && busy { s.print("idle: still busy after ${seconds_said(s.idle_asked)} s") }
+        s.drawing_until = 0
+        s.idle = false
+        s.idle_asked = 0.0
+    }
+
+    if s.at >= s.steps.len() {
+        // A recording goes on across `ctl` calls.
+        if !s.controlled && s.video_tail() { return }
+        s.finish(c)
+        return
+    }
+
+    let step = s.steps[s.at].clone()
+    let (name, arg) = cut(step, ":")
+    if !s.aimed && arg.contains("@") {
+        s.aimed = true
+        s.idle = true
+        s.idle_until = s.clock + AIM_WAIT_S
+        return
+    }
+    s.aimed = false
+    s.at += 1
+    s.insert_at = s.at
+    perf.trace_step(mut traced, s.at, step)
+    if name == "shot" { perf.trace_shot(mut traced, arg) }
+    s.video.log("> $step")
+    s.real.log("> $step")
+    s.run(mut a, k, mut sh, scene, p, step, name, arg)
+}
+
+/// The steps ran out: a `ctl` call gets its reply and the app waits for more; other scripts end the app.
+fn Script.finish(mut s: Script, c: Control) needs { Drive } {
+    s.print("done: ${s.passes} ok, ${s.fails} failed, ${s.frames} frames, ${s.frames} paints")
+    s.ended = true
+    if !s.controlled {
+        s.quit = true
+        return
+    }
+    if s.running {
+        s.running = false
+        let took = (std.perf.now_ns() - s.started).to_f64() / 1e6
+        let average = s.work_ms / std.num.max(s.ticks, 1).to_f64()
+        let reply = std.mem.take(mut s.reply)
+        reply.push("done in ${fixed(took, 0)} ms: ${s.ticks} frames, ${fixed(average, 2)} ms of work a frame on average, slowest ${fixed(s.slowest, 2)} ms\n")
+        if s.leaving { s.quit = true }
+        let _ = c.answers.send(move reply)
+    }
+}
+
+/// Says a line: to the `ctl` call that runs, else on stdout.
+fn Script.print(mut s: Script, line: str) needs { std.sys.Stdio } { if s.running { s.reply.push("$line\n") } else { print("$line\n") } }
+
+/// The same, for what Designobo's own steps say, which a real-time recording notes too.
+fn Script.say(mut s: Script, line: str) needs { Drive } {
+    s.print(line)
+    s.real.log(line)
+}
+
+/// Fails the step: a FAIL line, and the steps after it are dropped.
+fn Script.fail(mut s: Script, why: str) needs { std.sys.Stdio } {
+    s.print("FAIL $why")
+    s.fails += 1
+}
+
+fn Script.report(mut s: Script, ok: bool, step: str, got: str) needs { std.sys.Stdio } {
+    if ok {
+        s.print("ok   $step")
+        s.passes += 1
+    } else { s.fail("$step, got ${design.quoted(got)}") }
+}
+
+/// Seconds as they're shown: whole numbers without a decimal.
+fn seconds_said(seconds: f64) -> str {
+    if seconds == seconds.floor() { "${seconds.to_i64()}" } else { "$seconds" }
+}
+
+/// Has the window hear of something `delay` seconds after what's already on its way.
+fn Script.push(mut s: Script, move act: Act, delay: f64) {
+    let last = if s.queue.len() > 0 { s.queue[s.queue.len() - 1].at.max(s.clock) } else { s.clock }
+    s.queue.push(Due { at: last + delay, act })
+}
+
+/// The steps about time and what the harness itself does, then the pointer's and the keyboard's, then Designobo's.
+fn Script.run<Msg>(mut s: Script, mut a: core.App, k: kit.State, mut sh: shell.Shell, scene: ui.Scene<Msg>, p: Pending, step: str, name: str, arg: str) needs { Drive } {
+    match name {
+        "wait" => s.wait_until = s.clock + (std.num.parse_i64(arg) ?? 0).to_f64() / 1000.0
+        "wait-real" => s.real_until = std.perf.now_ns() + ((std.num.parse_f64(arg) ?? 0.0).max(0.0) * 1e6).to_u64()
+        "idle" => {
+            let seconds = if arg == "" { IDLE_MAX_S } else { std.num.parse_f64(arg) ?? 0.0 }
+            s.idle = true
+            s.idle_until = s.clock + seconds
+            s.idle_asked = seconds
+        }
+        "log" => {
+            s.print("log: $arg")
+            s.video.log(arg)
+        }
+        "note" => {
+            s.print("note: $arg")
+            s.video.log(arg)
+        }
+        "frames" => if arg == "mark" { s.frames_mark = s.frames } else { s.report(false, step, "want frames:mark") }
+        "expect-frames" => {
+            let made = s.frames - s.frames_mark
+            s.report(in_range(made.to_i64(), arg), step, "$made")
+        }
+        // Videos don't show them.
+        "caption" | "ticker" => {}
+        "record" => s.video_start(arg)
+        "record-stop" => s.video_stop()
+        _ => {
+            if s.run_input(mut a, k, sh, scene, step, name, arg) { return }
+            match s.run_app(mut a, k, mut sh, scene, p, name, arg) {
+                .Some(.Next) => {
+                    s.wake = true
+                    // The canvas may first read a frame that's selected, which the panels show a turn later.
+                    if name is "select" | "frame" | "open" | "page" | "visit" | "link" { s.fresh = FRESH_TURNS }
+                }
+                .Some(.Again) => {
+                    s.at -= 1
+                    s.wait_until = s.clock + AGAIN_S
+                    s.wake = true
+                }
+                .None => s.fail("unknown step $step")
+            }
+        }
+    }
+}
+
+/// `spec`: a number, or from..to.
+fn in_range(n: i64, spec: str) -> bool {
+    let (low, high) = cut(spec, "..")
+    let from = std.num.parse_i64(low) ?? { return false }
+    if !spec.contains("..") { return n == from }
+    let to = std.num.parse_i64(high) ?? { return false }
+    n >= from && n <= to
+}

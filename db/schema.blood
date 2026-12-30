@@ -1,0 +1,173 @@
+namespace db
+
+// Every table of schema.sql as a struct, column for column and in the same order, so the shape of
+// the data reads in one place. A nullable column is an Option. schema_tests.blood fails when the two
+// drift apart: change both together. The structs the app uses (Project, Page, Frame…) are shaped
+// for their screens and live with their queries.
+
+@derive(dsql.Read, Eq, Show)
+pub struct CounterRow {
+    pub name: str
+    pub value: i64
+}
+
+@derive(dsql.Read, Eq, Show)
+pub struct ProjectRow {
+    pub id: i64 = 0
+    pub name: str = ""
+    pub created_at: i64 = 0
+    pub updated_at: i64 = 0
+    pub page: i64 = 0
+    pub cover_frame: Option<i64> = .None
+    pub theme: Option<i64> = .None
+    pub rules: str = ""
+    pub description: str = ""
+}
+
+@derive(dsql.Read, Eq, Show)
+pub struct PageRow {
+    pub id: i64
+    pub project: i64
+    pub name: str
+    pub position: i64
+    pub cam_x: Option<f64>
+    pub cam_y: Option<f64>
+    pub zoom: Option<f64>
+    pub rules: str
+    pub description: str
+    pub opened_at: Option<i64>
+}
+
+@derive(dsql.Read, Eq, Show)
+pub struct FrameRow {
+    pub id: i64
+    pub page: i64
+    pub name: str
+    pub x: f64
+    pub y: f64
+    pub position: i64
+    pub html: str
+    pub next_id: i64
+    pub updated_at: i64
+    pub rev: i64
+    pub kind: str
+    pub parent: Option<i64>
+}
+
+@derive(dsql.Read, Eq, Show)
+pub struct ImageRow {
+    pub sha: str
+    pub bytes: Vec<u8>
+}
+
+@derive(dsql.Read, Eq, Show)
+pub struct FrameImageRow {
+    pub frame: i64
+    pub image: str
+}
+
+@derive(Copy, dsql.Read, Eq, Show)
+pub struct FrameLinkRow {
+    pub frame: i64
+    pub target: i64
+}
+
+@derive(dsql.Read, Eq, Show)
+pub struct VideoRow {
+    pub path: str
+    pub bookmark: Vec<u8>
+    pub size: i64
+    pub modified: i64
+    pub still: Vec<u8>
+}
+
+@derive(dsql.Read, Eq, Show)
+pub struct FrameVideoRow {
+    pub frame: i64
+    pub path: str
+}
+
+@derive(dsql.Read, Eq, Show)
+pub struct FontRow {
+    pub key: str
+    pub bytes: Vec<u8>
+}
+
+@derive(dsql.Read, Eq, Show)
+pub struct PrefRow {
+    pub key: str
+    pub value: Option<str>
+}
+
+@derive(dsql.Read, Eq, Show)
+pub struct ArrowRow {
+    pub id: i64 = 0
+    pub page: i64 = 0
+    pub from_frame: i64 = 0
+    pub from_side: str = ""
+    pub to_frame: i64 = 0
+    pub to_node: str = ""
+    pub to_side: str = ""
+    pub label: str = ""
+    pub color: str = ""
+    pub dashed: bool = false
+    pub heads: str = ""
+}
+
+@derive(Copy, dsql.Read, Eq, Show)
+pub struct FavoriteRow {
+    pub project: i64
+    pub position: i64
+}
+
+@derive(dsql.Read, Eq, Show)
+pub struct ThemeRow {
+    pub id: i64
+    pub name: str
+    pub rev: i64
+    pub updated_at: i64
+    pub guidelines: str
+}
+
+@derive(dsql.Read, Eq, Show)
+pub struct ThemeVarRow {
+    pub theme: i64
+    pub name: str
+    pub light: str
+    pub dark: str
+}
+
+@derive(dsql.Read, Eq, Show)
+pub struct StarredFontRow {
+    pub family: str
+    pub position: i64
+}
+
+@derive(Copy, dsql.Read, Eq, Show)
+pub struct ThemeFavoriteRow {
+    pub theme: i64
+    pub position: i64
+}
+
+/// Each table and its struct's fields, for schema_tests.blood.
+priv fn schema_rows() -> Vec<(str, Vec<dsql.Field>)> {
+    [
+        ("counters", dsql.fields_of<CounterRow>()),
+        ("projects", dsql.fields_of<ProjectRow>()),
+        ("pages", dsql.fields_of<PageRow>()),
+        ("frames", dsql.fields_of<FrameRow>()),
+        ("images", dsql.fields_of<ImageRow>()),
+        ("frame_images", dsql.fields_of<FrameImageRow>()),
+        ("frame_links", dsql.fields_of<FrameLinkRow>()),
+        ("videos", dsql.fields_of<VideoRow>()),
+        ("frame_videos", dsql.fields_of<FrameVideoRow>()),
+        ("fonts", dsql.fields_of<FontRow>()),
+        ("prefs", dsql.fields_of<PrefRow>()),
+        ("arrows", dsql.fields_of<ArrowRow>()),
+        ("favorites", dsql.fields_of<FavoriteRow>()),
+        ("themes", dsql.fields_of<ThemeRow>()),
+        ("theme_vars", dsql.fields_of<ThemeVarRow>()),
+        ("starred_fonts", dsql.fields_of<StarredFontRow>()),
+        ("theme_favorites", dsql.fields_of<ThemeFavoriteRow>()),
+    ]
+}

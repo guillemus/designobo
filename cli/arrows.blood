@@ -1,0 +1,127 @@
+namespace cli
+
+// Arrows between frames.
+
+priv const NO_ARROW: str = "(arrows PAGE lists them)"
+
+/// The frame an id names, and the layer when it names one.
+priv fn cli_end(text: str) -> (i64, str) fails { design.Error } {
+    let dash = text.find("-") ?? 0
+    let id = library.parse_id(if dash > 0 { text[0..dash].clone() } else { text.clone() }) ?? { fail bad("${design.quoted(text)} is not a frame or layer id") }
+    (id, if dash == 0 || text == design.root_id(id) { "" } else { text.clone() })
+}
+
+priv fn cli_frame_end(text: str) -> i64 fails { design.Error } {
+    let (id, node) = cli_end(text)?
+    if node != "" { fail bad("$text is a layer: arrows join whole frames, edge to edge; say which button in -label") }
+    id
+}
+
+priv fn arrow_flags(args: CliArgs, mut arrow: db.ArrowRow) fails { design.Error } {
+    if args.flags.lookup("label") is .Some(label) { arrow.label = label }
+    if args.flags.lookup("color") is .Some(color) {
+        if !(color is "ink" | "red" | "yellow") { fail bad("-color ${design.quoted(color)}: ink, red for a failure or yellow for waiting") }
+        arrow.color = color
+    }
+    if args.flags.lookup("heads") is .Some(heads) {
+        if !(heads is "end" | "start" | "both" | "none" | "dot") { fail bad("-heads ${design.quoted(heads)}: end, start, both, none or dot") }
+        arrow.heads = heads
+    }
+    if args.has("dashed") { arrow.dashed = args.flag("dashed") == "1" }
+    if args.flag("solid") == "1" { arrow.dashed = false }
+    if side_flag(args, "from-side")? is .Some(side) { arrow.from_side = side }
+    if side_flag(args, "to-side")? is .Some(side) { arrow.to_side = side }
+}
+
+priv fn side_flag(args: CliArgs, flag: str) -> Option<str> fails { design.Error } {
+    let given = args.flags.lookup(flag) ?? { return .None }
+    let side = if given == "auto" { "" } else { given }
+    if !(side is "" | "left" | "right" | "top" | "bottom") { fail bad("-$flag ${design.quoted(side)}: left, right, top, bottom or auto") }
+    .Some(side)
+}
+
+/// Checks an arrow's frames, and puts it on their page.
+priv fn arrow_ends(mut s: Session, mut arrow: db.ArrowRow) needs { App } fails { design.Error } {
+    let from_page = frame_page(mut s, arrow.from_frame, "frame")?
+    let to_page = frame_page(mut s, arrow.to_frame, "frame")?
+    if from_page != to_page { fail bad("frames ${arrow.from_frame} and ${arrow.to_frame} are on different pages") }
+    if arrow.from_frame == arrow.to_frame { fail bad("an arrow needs two different frames") }
+    arrow.page = from_page
+}
+
+priv fn page_touch(mut s: Session, page: i64) needs { App } fails { db.Error } {
+    let project = db.page_get(mut s.c, page)?.project
+    db.project_touch(mut s.c, project)?
+}
+
+priv fn cli_arrow(mut s: Session, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    cli_need(args, 2, "arrow")?
+    let arrow = db.ArrowRow { from_frame: cli_frame_end(args.positional[0])?, to_frame: cli_frame_end(args.positional[1])?, color: "ink", heads: "end" }
+    arrow_ends(mut s, mut arrow)?
+    arrow_flags(args, mut arrow)?
+    let id = db.arrow_insert(mut s.c, arrow)?
+    page_touch(mut s, arrow.page)?
+    say("arrow $id from ${args.positional[0]} to ${args.positional[1]}")
+}
+
+priv fn cli_get_arrow(mut s: Session, id: i64) -> db.ArrowRow needs { App } fails { design.Error } {
+    try { db.arrow_get(mut s.c, id)? } catch { e => { fail library.lookup_error(s.c, e, "no arrow $id $NO_ARROW") } }
+}
+
+priv fn cli_edit_arrow(mut s: Session, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    let id = cli_need_id(args, 1, "edit-arrow")?
+    let arrow = cli_get_arrow(mut s, id)?
+    if args.flags.lookup("from") is .Some(from) { arrow.from_frame = cli_frame_end(from)? }
+    if args.flags.lookup("to") is .Some(to) {
+        arrow.to_frame = cli_frame_end(to)?
+        arrow.to_node = ""
+    }
+    if args.has("from") || args.has("to") {
+        let page = arrow.page
+        arrow_ends(mut s, mut arrow)?
+        if arrow.page != page { fail bad("arrow $id is on page $page; its frames must be too") }
+    }
+    arrow_flags(args, mut arrow)?
+    db.arrow_update(mut s.c, arrow)?
+    page_touch(mut s, arrow.page)?
+    say(arrow_line(arrow))
+}
+
+priv fn cli_delete_arrow(mut s: Session, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    cli_need(args, 1, "delete-arrow")?
+    for id in cli_ids(args.positional[0])? {
+        let arrow = cli_get_arrow(mut s, id)?
+        db.arrow_delete(mut s.c, id)?
+        page_touch(mut s, arrow.page)?
+
+        // A pointer is there for its arrow.
+        let project = library.page_project(mut s.c, arrow.page)?
+        let designs = library.load_designs(mut s.c, s.env, project)
+        let from = library.find_design(designs, arrow.from_frame) ?? { continue }
+        if designs.frames[from].kind != "pointer" { continue }
+        let out = std.text.Builder.new()
+        cli_delete_frame(mut s, arrow.from_frame, [], mut out)?
+        print(out.finish())
+    }
+}
+
+priv fn arrow_line(arrow: db.ArrowRow) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("arrow ${arrow.id} ${arrow.from_frame} -> ${if arrow.to_node == "" { "${arrow.to_frame}" } else { arrow.to_node.clone() }}")
+    if arrow.label != "" { out.push_str(" ${design.quoted(arrow.label)}") }
+    out.push_str(" ${arrow.color}")
+    if arrow.dashed { out.push_str(" dashed") }
+    if arrow.heads != "end" { out.push_str(" heads:${arrow.heads}") }
+    if arrow.from_side != "" || arrow.to_side != "" { out.push_str(" sides:${side_name(arrow.from_side)}/${side_name(arrow.to_side)}") }
+    move out.finish()
+}
+
+priv fn side_name(side: str) -> str { if side == "" { "auto" } else { side.clone() } }
+
+priv fn cli_arrows(mut s: Session, args: CliArgs) needs { App } fails { design.Error } {
+    let page = cli_need_id(args, 1, "arrows")?
+    let _ = library.page_project(mut s.c, page)?
+    let arrows = db.arrow_list(mut s.c, page) ?? []
+    if arrows.is_empty() { say("no arrows") }
+    for arrow in arrows { say(arrow_line(arrow)) }
+}

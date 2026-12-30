@@ -1,0 +1,79 @@
+namespace applog
+
+pub const MAX_BYTES: u64 = 5 * 1024 * 1024
+
+/// The checkout whose build/ this binary is in.
+pub fn checkout_dir() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(bytes) = std.sys.Env.arg0_bytes() else { return .None }
+    let run = bytes.to_str() ?? ""
+    if !run.contains("/") { return .None }
+
+    let exe = std.sys.Fs.resolve(run) ?? ""
+    let exe_dir = std.path.parent(exe) ?? ""
+    if !exe_dir.ends_with("/build") { return .None }
+    let checkout = std.path.parent(exe_dir) ?? ""
+    if !(std.sys.Fs.exists("$checkout/mise.toml") ?? false) { return .None }
+    .Some(checkout)
+}
+
+/// Where the log is: in the checkout for a binary in its build/, else in ~/Library/Logs.
+pub fn path() -> str needs { std.sys.Env, std.sys.Fs } {
+    if checkout_dir() is .Some(checkout) { return "$checkout/tmp/designobo.log" }
+    "${std.sys.Env.var("HOME") ?? ""}/Library/Logs/Designobo/designobo.log"
+}
+
+/// Where a log that got too long goes.
+pub fn old_path(path: str) -> str {
+    let stem = if path.ends_with(".log") { path[0..path.len() - ".log".len()].clone() } else { path.clone() }
+    "$stem.old.log"
+}
+
+/// Logs to the file at `path`, from Info up. Warnings and errors go to stderr too.
+pub layer File(move path: str): std.Log needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    fn enabled(level: std.log.Level, _target: str) -> bool { level >= std.log.Level.Info }
+
+    fn emit(level: std.log.Level, _target: str, _ctx: Option<std.log.SpanContext>, msg: str, _fields: [std.log.Field]) {
+        write(path, level, msg)
+    }
+
+    fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
+
+    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) {
+        let _ = std.log.SpanOpen.into_parts(move open)
+    }
+}
+
+priv fn write(path: str, level: std.log.Level, text: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    if level < std.log.Level.Info { return }
+    if level >= std.log.Level.Warn { std.sys.Stdio.eprintln("designobo: $text") }
+
+    let dir = std.path.parent(path) ?? ""
+    if dir != "" { std.sys.Fs.make_dir_all(dir) ?? () }
+
+    let line = "${stamp(std.sys.Clock.wall())} ${level_name(level)} $text\n"
+    if !file_write(path, line) { std.sys.Stdio.eprintln("designobo: can't write the log at $path") }
+}
+
+priv fn file_write(path: str, line: str) -> bool needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat(path)) is .Ok(info) && info.len > MAX_BYTES {
+        std.sys.Fs.rename(path, old_path(path)) ?? ()
+    }
+    let fd = std.sys.Fs.open(path, .Append) ?? { return false }
+    let _ = try std.sys.Fs.write_all(fd, std.bytes.of_str(line))
+    let _ = try std.sys.Fs.close(move fd)
+    true
+}
+
+/// The time in UTC to the second, as 2026-12-26T04:21:07Z.
+priv fn stamp(at: std.time.Timestamp) -> str {
+    std.time.format_rfc3339(std.time.Timestamp { ns: at.ns - at.ns % 1000000000 })
+}
+
+priv fn level_name(level: std.log.Level) -> str {
+    match level {
+        .Trace | .Debug => "DEBUG",
+        .Info => "INFO",
+        .Warn => "WARN",
+        .Error => "ERROR",
+    }
+}

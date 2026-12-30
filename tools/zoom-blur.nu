@@ -1,5 +1,5 @@
 #!/usr/bin/env nu
-use lib.nu [repo stamp]
+use lib.nu [repo stamp ensure-built]
 
 const project = "Port: Logs workspace"
 const page = "big frames stress test"
@@ -283,7 +283,7 @@ def main [
     }
 
     cd $repo
-    ^mise run build:trace | ignore
+    ensure-built
     let out = $"($repo)/build/zoom-blur/(stamp)"
     mkdir $out
 
@@ -294,16 +294,8 @@ def main [
         ^sqlite3 $copy "DELETE FROM prefs WHERE key = 'project'"
         steps $out $names $video | save $"($out)/steps"
 
-        let vars = {
-            DESIGNOBO_DO: $"@($out)/steps"
-            DESIGNOBO_TRACE: $"($out)/trace.tsv"
-            DESIGNOBO_SHOW: "1"
-            DESIGNOBO_DB: $copy
-            DESIGNOBO_SIZE: $"($size.0)x($size.1)"
-            DESIGNOBO_FONTS: offline
-        }
-        with-env $vars {
-            try { ^./build/designobo-trace app o+e> $"($out)/app.log" }
+        try {
+            ^./build/designobo-test --db $copy --do $"@($out)/steps" --trace $"($out)/trace.tsv" --show --size $"($size.0)x($size.1)" --offline-fonts app o+e> $"($out)/app.log"
         }
         null
     } catch {|err|

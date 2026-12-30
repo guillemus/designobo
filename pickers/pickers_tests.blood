@@ -1,0 +1,364 @@
+namespace pickers
+
+// What the pickers work out and what they change, on a database of its own. How they look is checked against pictures.
+
+priv const BOXES: str = "<div data-name=\"Box\" style=\"width:40px;height:20px;background:#00ff00\"></div><p style=\"color:#112233\">Hello</p>"
+priv const RED: design.Color = design.Color { r: 255, g: 0, b: 0, a: 255 }
+priv const ANCHOR: ui.Rect = ui.Rect { x: 1160.0, y: 300.0, w: 256.0, h: 28.0 }
+
+/// An app on a project with a frame of a green box and a text.
+priv fn open_app() -> core.App needs { core.Host } fails { db.Error, db.SchemaError, design.Error } {
+    let conn = db.open_at(":memory:")?
+    let env = design.Env.new()
+    let made = db.project_create(mut conn, "Shop")?
+    let designs = library.load_designs(mut conn, env, made.0)
+    let at = library.new_design(mut designs, mut conn, made.1, "Home", 0.0, 0.0, library.NewDesign { styles: [("width", "400px"), ("height", "300px")].to_vec() })?
+    let root = designs.doc(at).root.base.id.clone()
+    let written = design.insert_html(designs.env, designs.library, designs.doc(at), .Into(root, .None), BOXES)?
+    designs.frames[at].put_doc(written.doc.clone())
+    library.save_designs(mut designs, mut conn, [at])?
+    let painter = render.painter_new(gfx.offscreen_init() ?? gfx.Renderer {}, 2.0)
+    let a = core.app_new(config.Config { fonts_offline: true, ..config.Config {} }, move conn, render.canvas_new(move painter, 1440.0, 900.0), move env, library.FontFiles {})
+    a.window = core.WindowSize { w: 1440.0, h: 900.0, density: 2.0, leading: 0.0 }
+    core.clock_tick(mut a, 1.0)
+    core.prefs_load(mut a)
+    core.open_project(mut a, made.0)
+    for _ in 0..30 {
+        core.clock_tick(mut a, a.clock.time + 0.016)
+        core.load_frames(mut a)
+    }
+    for id in a.frames.clone() { core.draw_in_full(mut a, id, false) }
+    a
+}
+
+/// The ids of the box and the text, with the first one selected.
+priv fn layers(mut a: core.App) -> Vec<str> needs { core.Host } {
+    let at = core.design_at(a, a.frames[0]) ?? 0
+    let _ = library.read_design(mut a.designs, mut a.db, at)
+    let ids = [child.base.id.clone() for child in a.designs.doc(at).root.children]
+    core.select_only(mut a, [ids[0].clone()])
+    ids
+}
+
+priv fn html_of(a: core.App) -> str fails { design.Error } {
+    let doc = a.designs.doc(core.design_at(a, a.frames[0]) ?? 0)
+    design.write_html(a.designs.env, a.designs.library, doc, doc.root.base.id, false)?
+}
+
+priv fn fill_ask(id: str) -> ColorAsk { ColorAsk { target: .Style { id: id.clone(), prop: "background" }, title: "Fill", color: design.Color { r: 0, g: 255, b: 0, a: 255 }, anchor: ANCHOR } }
+
+/// A turn with the pointer somewhere, and its button held or not.
+priv fn turn(mut s: State, mut a: core.App, mut k: kit.State, x: f32, y: f32, held: bool) needs { core.Host } {
+    a.pointer = [x, y]
+    a.over.pressed = held
+    tick(mut s, mut a, mut k)
+}
+
+priv fn font(family: str, category: str) -> design.Font { design.Font { family: family.clone(), lower_family: design.lower(family), category: category.clone(), weights: [400, 700] } }
+
+priv fn some_fonts() -> design.Fonts {
+    let fonts = design.Fonts {}
+    for f in [font("Noto Sans", "sans"), font("Lora", "serif"), font("Sansita", "display"), font("Open Sans", "sans")] { fonts.google.push(f.clone()) }
+    for i in 0..fonts.google.len() { fonts.indexes.insert(fonts.google[i].lower_family.clone(), i) }
+    fonts.custom.insert("my sans", font("My Sans", ""))
+    design.set_installed_fonts(mut fonts, [font("Lora", "installed"), font("Zapfino", "installed")])
+    fonts
+}
+
+/// The list in one line, with the sections in brackets and what's asked about with a question mark.
+priv fn said(items: [FontItem]) -> str {
+    let out = ""
+    for item in items { out = "$out${match item.kind { .Section => "[${item.name}]", .Confirm => "${item.name}?", .Font => item.name.clone() }} " }
+    out.trim().clone()
+}
+
+priv fn named(items: [FontItem], at: Option<u64>) -> str { if at is .Some(i) { items[i].name.clone() } else { "-" } }
+
+test "a colour goes to hue, saturation and brightness and back" {
+    for n in 0..512u32 {
+        let c = design.Color { r: (n * 37 % 256).to_u8(), g: (n * 101 % 256).to_u8(), b: (n * 7 % 256).to_u8(), a: (n % 256).to_u8() }
+        assert hsv_color(color_hsv(c)) == c
+    }
+    assert color_hsv(RED) == Hsv { hue: 0.0, sat: 1.0, val: 1.0 }
+    assert hsv_color(Hsv { hue: 360.0, sat: 1.0, val: 1.0 }) == RED
+}
+
+test "greys keep the hue, and black the saturation too" {
+    let was = Hsv { hue: 200.0, sat: 0.6, val: 0.8 }
+    let grey = hsv_after(was, design.Color { r: 90, g: 90, b: 90, a: 255 })
+    assert grey.hue == 200.0
+    assert grey.sat == 0.0
+    let black = hsv_after(was, theme.BLACK)
+    assert black.hue == 200.0
+    assert black.sat == 0.6
+    assert hsv_after(was, RED).hue == 0.0
+}
+
+test "keys move the square and the bars, within their ends" {
+    let was = Hsv { hue: 355.0, sat: 0.5, val: 0.5 }
+    let up = hsv_key(was, .Sat, .Up, false) ?? (was, .Sat)
+    assert up.1 == .Val
+    assert percent(up.0.val) == 51
+    let far = hsv_key(was, .Val, .Left, true) ?? (was, .Val)
+    assert far.1 == .Sat
+    assert percent(far.0.sat) == 40
+    assert (hsv_key(was, .Hue, .Right, true) ?? (was, .Hue)).0.hue == 360.0
+    assert (hsv_key(was, .Hue, .Home, false) ?? (was, .Hue)).0.hue == 0.0
+    assert (hsv_key(was, .Alpha, .PageDown, false) ?? (was, .Hue)).0.alpha == 0.9
+    assert (hsv_key(was, .Sat, .End, false) ?? (was, .Hue)).0.sat == 1.0
+    assert hsv_key(was, .Hue, .Enter, false).is_none()
+}
+
+test "a place on the square or a bar is a colour, also past their ends" {
+    let now = Hsv { hue: 100.0, sat: 0.5, val: 0.5 }
+    let corner = area_at(now, AREA_W + 50.0, -20.0)
+    assert corner.sat == 1.0
+    assert corner.val == 1.0
+    assert bar_at(now, .Hue, AREA_W / 2.0).hue == 180.0
+    assert bar_at(now, .Alpha, -5.0).alpha == 0.0
+    assert bar_text(bar_at(now, .Alpha, AREA_W / 2.0), .Alpha) == "50%"
+    assert bar_text(now, .Hue) == "100°"
+}
+
+test "typed colours keep the opacity unless they have one" {
+    let half = design.Color { a: 128, ..RED }
+    assert (hex_parse(" 1a2b3c ", half) ?? RED) == design.Color { r: 0x1a, g: 0x2b, b: 0x3c, a: 128 }
+    assert (hex_parse("#0f0", half) ?? RED) == design.Color { r: 0, g: 255, b: 0, a: 128 }
+    assert (hex_parse("00ff0080", RED) ?? RED).a == 128
+    assert hex_parse("ff0000", RED).is_none()
+    assert hex_parse("", RED).is_none()
+    assert hex_parse("not a colour", RED).is_none()
+    assert (alpha_parse("50%", 255) ?? 0) == 128
+    assert (alpha_parse("400", 0) ?? 0) == 255
+    assert alpha_parse("100", 255).is_none()
+    assert alpha_parse("half", 255).is_none()
+}
+
+test "numbers and colours as text" {
+    assert format_num(12.0) == "12"
+    assert format_num(12.5) == "12.50"
+    assert format_num(-0.25) == "-0.25"
+    assert (number_of(" 7 ", 8.0) ?? 0.0) == 7.0
+    assert number_of("8", 8.0).is_none()
+    assert number_of("inf", 8.0).is_none()
+    assert css_color(design.Color { a: 128, ..RED }) == "#ff000080"
+    assert color_text(design.Color { a: 128, ..RED }) == "#FF0000 50%"
+    assert font_family_of("'Open Sans', sans-serif") == "Open Sans"
+    assert weight_name(600) == "Semibold"
+    assert tile_name(600) == "SemiBold"
+}
+
+test "the page's colours are those used most, eight at most" {
+    let counts: Map<u32, u64> = Map.new()
+    for n in 0..12u8 { for _ in 0..n.to_u64() + 1 { color_count(mut counts, design.Color { r: n, g: 0, b: 0, a: 255 }) } }
+    color_count(mut counts, design.Color {})
+    let ranked = colors_ranked(counts)
+    assert ranked.len() == PAGE_COLORS
+    assert ranked[0].r == 11
+    assert ranked[7].r == 4
+}
+
+test "the list has the fonts in sections" {
+    let fonts = some_fonts()
+    assert said(font_items(fonts, ["lora"], .All, "", "")) == "[Starred] Lora [Yours] My Sans [Google Fonts] Noto Sans Lora Sansita Open Sans [Installed on this Mac] Zapfino"
+    assert said(font_items(fonts, ["lora"], .Sans, "", "")) == "[Google Fonts] Noto Sans Open Sans"
+    assert said(font_items(fonts, ["lora"], .Serif, "", "")) == "[Starred] Lora [Google Fonts] Lora"
+    assert said(font_items(fonts, ["gone"], .Starred, "", "")) == ""
+    assert said(font_items(fonts, [], .Yours, "", "my sans")) == "[Yours] My Sans?"
+}
+
+test "a search puts names that start with it first, then those with a word that does" {
+    let fonts = some_fonts()
+    assert said(font_items(fonts, [], .All, "sans", "")) == "[Yours] My Sans [Google Fonts] Sansita Noto Sans Open Sans"
+    assert said(font_items(fonts, [], .All, "ora", "")) == "[Google Fonts] Lora"
+    assert font_matches(fonts, "sans") == 4
+    assert font_items(fonts, [], .Mono, "sans", "").len() == 0
+}
+
+test "steps go from font to font, over the headings" {
+    let items = font_items(some_fonts(), ["lora"], .All, "", "")
+    assert (item_step(items, .Some(1), .Down) ?? 99) == 3
+    assert (item_step(items, .Some(3), .Up) ?? 99) == 1
+    assert (item_step(items, .Some(1), .Up) ?? 99) == 1
+    assert (item_step(items, .None, .Down) ?? 99) == 1
+    assert (item_step(items, .Some(1), .Last) ?? 99) == items.len() - 1
+    assert item_step([], .None, .Down).is_none()
+}
+
+test "typing goes to a name, and the same letter to the next one" {
+    let items = font_items(some_fonts(), [], .All, "", "")
+    assert named(items, item_typed(items, .None, "o")) == "Open Sans"
+    assert named(items, item_typed(items, .None, "no")) == "Noto Sans"
+    assert named(items, item_typed(items, item_of(items, "Lora"), "l")) == "Lora"
+    assert named(items, item_typed(items, item_of(items, "Sansita"), "ss")) == "Sansita"
+    assert named(items, item_typed(items, .None, "x")) == "-"
+}
+
+test "a height of the list is one of its items" {
+    let tops = item_tops(font_items(some_fonts(), [], .Yours, "", ""))
+    assert item_at(tops, -1.0).is_none()
+    assert (item_at(tops, 10.0) ?? 9) == 0
+    assert (item_at(tops, SECTION_H) ?? 9) == 1
+    assert item_at(tops, SECTION_H + FONT_ROW_H).is_none()
+}
+
+test "a new font takes the place of the one unused for longest, but of none drawn now" {
+    let f = Faces { turn: 50 }
+    for i in 0..FACES_MAX { f.faces.push(Face { name: "$i", weight: 400, key: "", ready: true, used: if i == 7 { 3 } else { 50 } }) }
+    assert (face_place(f) ?? 999) == 7
+    f.faces[7].used = 50
+    assert face_place(f).is_none()
+    let _ = f.faces.pop()?
+    assert (face_place(f) ?? 999) == FACES_MAX - 1
+}
+
+test "asking twice for a picker closes it, and one takes the other's place" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app()?
+        let s = State {}
+        let ids = layers(mut a)
+        color_toggle(mut s, mut a, fill_ask(ids[0]))
+        assert color_open(s, .Style { id: ids[0].clone(), prop: "background" })
+        font_toggle(mut s, mut a, FontAsk { target: .Layer(ids[0].clone()), family: "Inter", anchor: ANCHOR })
+        assert font_shown(s)
+        assert !color_open(s, .Style { id: ids[0].clone(), prop: "background" })
+        font_toggle(mut s, mut a, FontAsk { target: .Layer(ids[0].clone()), family: "Inter", anchor: ANCHOR })
+        assert !is_open(s)
+    }
+}
+
+test "a drag in the square is saved once, as it ends" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app()?
+        let s = State {}
+        let k = kit.State {}
+        let ids = layers(mut a)
+        color_toggle(mut s, mut a, fill_ask(ids[0]))
+        turn(mut s, mut a, mut k, 1000.0, 400.0, false)
+        let undos = a.undo.len()
+        on(mut s, mut a, mut k, .Color(.Hold { part: .Sat, to: Hsv { hue: 0.0, sat: 0.5, val: 1.0 }, grab: [0.0, 0.0] }))
+        turn(mut s, mut a, mut k, 1000.0, 400.0, true)
+        for step in 1..5u64 {
+            on(mut s, mut a, mut k, .Color(.Slide { part: .Sat, to: Hsv { hue: 0.0, sat: 0.5 + step.to_f32() / 8.0, val: 1.0 } }))
+            turn(mut s, mut a, mut k, 1000.0, 400.0, true)
+        }
+        assert a.undo.len() == undos
+        assert html_of(a)?.contains("#00ff00")
+        turn(mut s, mut a, mut k, 1000.0, 400.0, false)
+        assert a.undo.len() == undos + 1
+        assert html_of(a)?.contains("#ff0000")
+        // The button was let go: a move after it changes nothing.
+        on(mut s, mut a, mut k, .Color(.Slide { part: .Sat, to: Hsv { hue: 120.0, sat: 1.0, val: 1.0 } }))
+        turn(mut s, mut a, mut k, 1000.0, 400.0, false)
+        assert html_of(a)?.contains("#ff0000")
+    }
+}
+
+test "a press outside closes a picker, but not one in it, in the inspector or that opened it" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app()?
+        let s = State {}
+        let k = kit.State {}
+        let ids = layers(mut a)
+        a.over.pressed = true
+        a.pointer = [1170.0, 310.0]
+        color_toggle(mut s, mut a, fill_ask(ids[0]))
+        turn(mut s, mut a, mut k, 1170.0, 310.0, true)
+        assert is_open(s)
+        let at = if s.color is .Some(p) { color_rect(p, a) } else { ui.Rect.zero() }
+        for place in [[at.x + 20.0, at.y + 20.0], [1300.0, 200.0]] {
+            turn(mut s, mut a, mut k, place[0], place[1], false)
+            turn(mut s, mut a, mut k, place[0], place[1], true)
+            assert is_open(s)
+        }
+        turn(mut s, mut a, mut k, 100.0, 300.0, false)
+        turn(mut s, mut a, mut k, 100.0, 300.0, true)
+        assert !is_open(s)
+    }
+}
+
+test "a picker closes when what it's for isn't selected any more" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app()?
+        let s = State {}
+        let k = kit.State {}
+        let ids = layers(mut a)
+        color_toggle(mut s, mut a, fill_ask(ids[0]))
+        turn(mut s, mut a, mut k, 0.0, 0.0, false)
+        assert is_open(s)
+        core.select_only(mut a, [ids[1].clone()])
+        turn(mut s, mut a, mut k, 0.0, 0.0, false)
+        assert !is_open(s)
+    }
+}
+
+test "Escape turns the eyedropper off first" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app()?
+        let s = State {}
+        let k = kit.State {}
+        let ids = layers(mut a)
+        color_toggle(mut s, mut a, fill_ask(ids[0]))
+        on(mut s, mut a, mut k, .Color(.Eyedropper))
+        assert key(mut s, mut a, mut k, core.shortcut_of(core.NO_MODS, .Escape))
+        assert is_open(s)
+        assert key(mut s, mut a, mut k, core.shortcut_of(core.NO_MODS, .Escape))
+        assert !is_open(s)
+        assert !key(mut s, mut a, mut k, core.shortcut_of(core.NO_MODS, .Escape))
+    }
+}
+
+test "a font and its weight are one undo step" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app()?
+        let s = State {}
+        let k = kit.State {}
+        let ids = layers(mut a)
+        core.select_only(mut a, [ids[1].clone()])
+        font_toggle(mut s, mut a, FontAsk { target: .Layer(ids[1].clone()), family: "Inter", anchor: ANCHOR })
+        let undos = a.undo.len()
+        on(mut s, mut a, mut k, .Font(.Weight { weight: 700, use: false }))
+        on(mut s, mut a, mut k, .Font(.Use))
+        assert !is_open(s)
+        assert a.undo.len() == undos + 1
+        let html = html_of(a)?
+        assert html.contains("font-family:Inter") || html.contains("font-family: Inter")
+        assert html.contains("font-weight:700") || html.contains("font-weight: 700")
+    }
+}
+
+test "the theme's colour and font come out as changes" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app()?
+        let s = State {}
+        let k = kit.State {}
+        color_toggle(mut s, mut a, ColorAsk { target: .ThemeVar("primary"), title: "primary", color: design.Color { a: 128, ..RED }, anchor: ANCHOR })
+        on(mut s, mut a, mut k, .Color(.Hex("00ff00")))
+        font_toggle(mut s, mut a, FontAsk { target: .ThemeVar("font-sans"), family: "Inter", anchor: ANCHOR })
+        on(mut s, mut a, mut k, .Font(.Use))
+        let changes = changes_take(mut s)
+        assert changes.len() == 2
+        assert changes[0] is .ThemeColor { name, color } && name == "primary" && color == design.Color { r: 0, g: 255, b: 0, a: 128 }
+        assert changes[1] is .ThemeFont { slot, family } && slot == "font-sans" && family == "Inter"
+        assert changes_take(mut s).len() == 0
+    }
+}
+
+test "a file that isn't a font says so, and a star stays" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal } {
+        let a = open_app()?
+        let s = State {}
+        let k = kit.State {}
+        font_toggle(mut s, mut a, FontAsk { target: .ThemeVar("font-sans"), family: "Inter", anchor: ANCHOR })
+        files_picked(mut s, mut a, ["/nowhere/notes.txt"])
+        assert s.font is .Some(p) && p.error == "notes.txt isn't a font. Add a .ttf, .otf, .woff or .woff2 file."
+        files_picked(mut s, mut a, ["/nowhere/a.ttf"])
+        assert s.font is .Some(p) && p.error == "Can't read a.ttf."
+        on(mut s, mut a, mut k, .Font(.HideError))
+        assert s.font is .Some(p) && p.error == ""
+        on(mut s, mut a, mut k, .Font(.Star("Lora")))
+        assert s.font is .Some(p) && is_starred(p, "lora") && p.items[0].name == "Starred"
+        on(mut s, mut a, mut k, .Font(.Star("Lora")))
+        assert db.font_list_starred(mut a.db)?.len() == 0
+    }
+}

@@ -1,0 +1,186 @@
+namespace core
+
+// Links in the text of notes: to web pages, and to frames as the references "Copy reference" gives. A click opens one
+// unless its text is being edited; there ⌘-click does. Links in screens are part of the design and don't open, so a
+// click there still selects.
+
+/// What the link picker was opened for: a range of the edited text.
+@derive(Copy, Eq, Show)
+pub struct LinkPick {
+    pub from: u64 = 0
+    pub to: u64 = 0
+    /// Links the text there, instead of putting a name in its place.
+    pub keeps: bool = false
+    /// It's a link already.
+    pub linked: bool = false
+}
+
+/// The page and scene the broken links were last looked for in.
+@derive(Copy, Eq)
+struct LinksChecked { page: i64 = 0, still_gen: u64 = 0 }
+
+priv const NEW_NOTE_GAP: f64 = 80.0
+
+/// Follows a link of a note.
+pub fn link_open(mut a: App, link: str) needs { Host } {
+    let target = library.link_target_of(link) ?? {
+        toast(mut a, "Can't open $link")
+        return
+    }
+    let reference = library.reference_parse(target) ?? {
+        ask(mut a, .OpenUrl(target))
+        return
+    }
+
+    let frame = library.link_frame(target)
+    if frame != 0 {
+        // Where it is now: it may have moved since it was linked.
+        match try db.frame_place(mut a.db, frame) {
+            .Ok(place) => { reference = library.Reference { project: place.0, page: place.1, items: reference.items.clone() } },
+            .Err(.NoRows) => {
+                toast(mut a, "This link is broken: its frame was deleted")
+                return
+            },
+            .Err(e) => {
+                toast_failed(mut a, e, "open the link")
+                return
+            },
+        }
+    }
+    end_text_edit(mut a)
+    open_reference(mut a, reference)
+}
+
+/// The link of a note drawn at a point of the canvas, "" for none. `id` is what is there.
+pub fn link_at(mut a: App, mouse: [f32; 2], id: str) -> str needs { Host } {
+    let frame = frame_of_node(a, id)
+    if !frame_is_note(a, frame) { return "" }
+    let x = mouse[0].to_f64()
+    let y = mouse[1].to_f64()
+    let picked = if render.pick(mut a.c, x, y, "", .Deep) is .Node { id: deep } { deep.clone() } else { return "" }
+    if frame_of_node(a, picked) != frame { return "" }
+
+    let run = render.text_run_at(mut a.c, picked, x, y) ?? { return "" }
+    let at = design_at(a, frame) ?? { return "" }
+    if !library.read_design(mut a.designs, mut a.db, at) { return "" }
+    let node = node_of(a, at, picked) ?? { return "" }
+    if node.kind is .Text(text) { design.text_link(text, run) } else { "" }
+}
+
+/// Finds the page's links to deleted frames again when something changed, to strike them through.
+pub fn links_check(mut a: App) needs { Host } {
+    let now = LinksChecked { page: a.page, still_gen: a.c.still_gen() }
+    if a.links_checked == now || a.designs.project == 0 || a.change_depth > 0 { return }
+    a.links_checked = now
+
+    let broken = db.link_list_broken(mut a.db, a.page) ?? { return }
+    let runs: Vec<render.TextRun> = []
+    for i in 0..broken.len() {
+        let id = broken[i].frame
+        if (i > 0 && broken[i - 1].frame == id) || !frame_is_note(a, id) { continue }
+        let at = design_at(a, id) ?? { continue }
+        if !library.read_design(mut a.designs, mut a.db, at) { continue }
+        let gone = [link.target for link in broken if link.frame == id]
+        broken_runs(mut runs, a.designs.doc(at), gone)
+    }
+    render.set_broken_runs(mut a.c, move runs)
+}
+
+/// Adds the runs of a document that link to one of `gone`.
+priv fn broken_runs(mut runs: Vec<render.TextRun>, doc: design.Document, gone: Vec<i64>) {
+    for node in design.all_nodes(doc.root) {
+        if node.kind is .Text(text) {
+            for span in 0..(if text.spans.len() == 0 { 1 } else { text.spans.len() }) {
+                let target = library.link_frame(design.text_link(text, span))
+                if target != 0 && gone.contains(target) { runs.push(render.TextRun { id: node.base.id.clone(), span }) }
+            }
+        }
+    }
+}
+
+// Making links while a note is edited
+
+/// What's selected of the edited text, or the caret twice.
+fn edit_range(a: App) -> (u64, u64) {
+    let caret = a.c.text_edit.caret
+    let anchor = a.c.text_edit.anchor
+    if caret < anchor { (caret, anchor) } else { (anchor, caret) }
+}
+
+/// Makes a link of a pasted address: of the selected text, else of its own.
+fn link_paste(mut a: App, pasted: str) -> bool needs { Host } {
+    if !a.c.text_edit.blocks { return false }
+    let link = library.link_target_of(pasted) ?? { return false }
+    let (from, to) = edit_range(a)
+    if from != to {
+        render.text_edit_link_set(mut a.c, from, to, link)
+        return true
+    }
+
+    let label = link.clone()
+    let frame = library.link_frame(link)
+    if frame != 0 { if (try db.frame_stored(mut a.db, frame)) is .Ok(stored) { label = stored.name.clone() } }
+    if a.c.text_edit.text.len() + label.len() > design.MAX_TEXT_BYTES { return false }
+    render.text_edit_link_insert(mut a.c, from, to, label, link)
+    true
+}
+
+/// Opens the picker once [[ is typed in a note.
+priv fn link_pick_typed(mut a: App) {
+    let caret = a.c.text_edit.caret
+    if !a.c.text_edit.blocks || caret != a.c.text_edit.anchor { return }
+    if a.c.text_edit.text[0..caret].ends_with("[[") { ask(mut a, .PickLink(LinkPick { from: caret - 2, to: caret })) }
+}
+
+/// Opens the picker for the selected text, or for the link at the caret.
+pub fn link_pick_selection(mut a: App) {
+    if !a.c.text_edit.blocks { return }
+    let (from, to) = edit_range(a)
+    let pick = LinkPick { from, to, keeps: from != to }
+    if render.text_edit_link_range(a.c) is .Some(range) {
+        pick.linked = true
+        if !pick.keeps { pick = LinkPick { from: range.from, to: range.to, keeps: true, linked: true } }
+    }
+    ask(mut a, .PickLink(pick))
+}
+
+/// Links what the picker was opened for: the text it was for, or `label` in its place.
+pub fn link_put(mut a: App, pick: LinkPick, label: str, link: str) needs { Host } {
+    if !a.c.text_edit.active || pick.to > a.c.text_edit.text.len() { return }
+    if pick.keeps {
+        render.text_edit_link_set(mut a.c, pick.from, pick.to, link)
+        return
+    }
+    if a.c.text_edit.text.len() + label.len() > design.MAX_TEXT_BYTES {
+        toast(mut a, "A text holds at most 16 KB")
+        return
+    }
+    render.text_edit_link_insert(mut a.c, pick.from, pick.to, label, link)
+}
+
+/// Makes a note called `name` right of the edited one, below what is there already, and gives the link to it.
+pub fn note_new_beside(mut a: App, name: str) -> str needs { Host } {
+    let edited_note = frame_of_node(a, a.c.text_edit.id)
+    let box = render.node_world_rect(mut a.c, frame_key(edited_note)) ?? { return "" }
+    let size = a.c.text_edit.base.font_size
+    let x = box[0] + box[2] + NEW_NOTE_GAP
+    let y = box[1]
+    let moved = true
+    while moved {
+        moved = false
+        for id in a.frames.clone() {
+            if frame_is_section(a, id) { continue }
+            let other = render.node_world_rect(mut a.c, frame_key(id)) ?? { continue }
+            let beside = other[0] < x + box[2] && other[0] + other[2] > x
+            let level = other[1] < y + size * 4.0 && other[1] + other[3] > y
+            if beside && level {
+                y = (other[1] + other[3] + NEW_NOTE_GAP).round()
+                moved = true
+            }
+        }
+    }
+
+    let made = note_make(mut a, x, y, size, box[2], name, true) ?? { return "" }
+    adopt_into_sections(mut a, [frame_key(made)])
+    library.frame_link(a.project.id, a.page, made)
+}

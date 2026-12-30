@@ -1,0 +1,444 @@
+namespace design
+
+// A document's nodes written back as HTML.
+
+/// The HTML of a node as its frame's source has it, or written from the node where it has no
+/// element there. `pinned` writes instances by their component's id as well as its tag, as a
+/// stored frame keeps them, so renaming frames leaves it readable.
+pub fn write_html(env: Env, library: Library, doc: Document, id: str, pinned: bool) -> str fails { Error } {
+    let found = tree_find(doc, id)?
+    if !doc.source.is_empty() {
+        let element: Option<Located> = try { .Some(element_of(doc, found)?) } catch { Error { .. } => .None }
+        if element is .Some(place) {
+            let at = located_node(doc.root, place).base.at
+            return doc.source[at.start.to_u64()..at.end.to_u64()].clone()
+        }
+    }
+    let writer = HtmlWriter { env, library, doc, pinned }
+    write_node(mut writer, located_node(doc.root, found), parent_context(env, doc, found), 0, "")
+    move writer.out.finish()
+}
+
+priv struct HtmlWriter {
+    out: std.text.Builder = std.text.Builder.new()
+    env: view Env
+    library: view Library
+    doc: view Document
+    pinned: bool
+}
+
+priv fn HtmlWriter.put(mut w: HtmlWriter, text: str) { w.out.push_str(text) }
+
+priv fn HtmlWriter.indent(mut w: HtmlWriter, indent: u64) { for _ in 0..indent { w.out.push_str("  ") } }
+
+priv fn is_caption(node: Node) -> bool { if node.kind is .Box(box) { box.table == .Caption } else { false } }
+
+/// The element a box is written as: a list item's <li>, a list of them <ul> or <ol>, so that nested
+/// lists parse back as they were.
+pub fn box_tag(node: Node, box: BoxNode) -> str {
+    match box.table {
+        .Table => { return "table" },
+        .Row => { return "tr" },
+        .Cell => { return if box.cell.header { "th" } else { "td" } },
+        .Caption => { return "caption" },
+        .None => {},
+    }
+    if node.base.marker.is_some() { return "li" }
+    let tag = "div"
+    for child in node.children {
+        if child.base.marker is .Some(marker) {
+            if !marker_symbol(marker.view().kind) { return "ol" }
+            tag = "ul"
+        }
+    }
+    tag
+}
+
+priv fn attr_text(name: str, value: str) -> str { " $name=\"${escape_attr(value)}\"" }
+
+/// Writes a node; `extra` are attributes its parent gives it, such as the slot it fills.
+priv fn write_node(mut w: HtmlWriter, node: Node, parent: ParentContext, indent: u64, extra: str) {
+    w.indent(indent)
+    if node.kind is .Instance(instance) {
+        write_instance(mut w, node, instance, parent, indent, extra)
+        return
+    }
+
+    let attrs = "${attr_text("id", node.base.id)}${attr_text("data-name", node.base.name)}$extra${mark_attrs(node)}"
+    let decls = css_of(node, parent)
+    if node.kind is .Box(box) {
+        if box.control is .Some(held) {
+            write_control(mut w, node, box, held.view(), attrs, control_export_decls(w.env, held.view(), decls, parent), parent, indent)
+            return
+        }
+    }
+    if node.base.marker is .Some(marker) {
+        if !marker_symbol(marker.view().kind) { attrs.push(" value=\"${marker.view().number}\"") }
+    }
+
+    if node.base.id == w.doc.root.base.id {
+        // The size the canvas card keeps while instances hug.
+        if w.doc.hug_w { attrs.push(attr_text("data-width", css_format_number(node.base.w.px))) }
+        if w.doc.hug_h { attrs.push(attr_text("data-height", css_format_number(node.base.h.px))) }
+        for i in 0..decls.len() {
+            let hugs = (decls[i].prop == "width" && w.doc.hug_w) || (decls[i].prop == "height" && w.doc.hug_h)
+            if hugs { decls[i].value = "fit-content" }
+        }
+    }
+    if node.kind is .Box(box) {
+        if box.table == .Cell {
+            if box.cell.col_span > 1 { attrs.push(" colspan=\"${box.cell.col_span}\"") }
+            if box.cell.row_span > 1 { attrs.push(" rowspan=\"${box.cell.row_span}\"") }
+        }
+    }
+    attrs.push(style_text(decls))
+
+    match node.kind {
+        .Box(box) => write_box(mut w, node, box, attrs, parent, indent),
+        .Rect(_) => w.put("<hr$attrs>\n"),
+        .Text(text) => {
+            // A <p> can't hold the boxes of its atomic inlines.
+            let tag = if node.base.marker.is_some() { "li" } else if node.children.len() == 0 { "p" } else { "div" }
+            let inside = atom_context(text, parent)
+            let atoms: Vec<str> = [atom_html(w, child, inside) for child in node.children]
+            let link = text.link.clone()
+            if link.is_empty() { if text.folded is .Some(folded) { link = folded.view().span.link.clone() } }
+            w.put("<$tag$attrs>${rich_text(text, atoms, link)}</$tag>\n")
+        },
+        .Image(image) => {
+            if image.video.is_empty() {
+                w.put("<img${attr_text("src", image.src)}$attrs>\n")
+            } else {
+                let poster: str = if image.src.starts_with(STILL_PREFIX) { "" } else { attr_text("poster", image.src) }
+                w.put("<video${attr_text("src", image.video)}$poster$attrs></video>\n")
+            }
+        },
+        .Svg(svg) => {
+            if svg.markup.starts_with("<svg") {
+                w.put("<svg$attrs${svg.markup[4..svg.markup.len()]}\n")
+            } else {
+                w.put("<svg$attrs>${svg.markup}</svg>\n")
+            }
+        },
+        .Instance(_) => {},
+    }
+}
+
+priv fn style_text(decls: [Decl]) -> str { if decls.len() == 0 { "" } else { attr_text("style", style_attr(decls)) } }
+
+priv fn atom_html(w: HtmlWriter, node: Node, parent: ParentContext) -> str {
+    let inner = HtmlWriter { env: w.env, library: w.library, doc: w.doc, pinned: w.pinned }
+    write_node(mut inner, node, parent, 0, "")
+    let written = move inner.out.finish()
+    trim_right(written).to_owned()
+}
+
+priv fn trim_right(s: view str) -> view str from { s } {
+    let b: [u8] = s
+    let end = b.len()
+    while end > 0 && css_is_space(b[end - 1]) { end -= 1 }
+    s[0..end]
+}
+
+priv fn write_box(mut w: HtmlWriter, node: Node, box: BoxNode, attrs: str, parent: ParentContext, indent: u64) {
+    let tag = box_tag(node, box)
+    if node.children.len() == 0 {
+        w.put("<$tag$attrs></$tag>\n")
+        return
+    }
+    w.put("<$tag$attrs>\n")
+    let inside = box_context(node.base, box, parent)
+    if box.table != .Table {
+        for child in node.children { write_node(mut w, child, inside, indent + 1, "") }
+    } else {
+        for child in node.children { if is_caption(child) { write_node(mut w, child, inside, indent + 1, "") } }
+        for col in box.cols {
+            let width: str = if col.percent > 0.0 { " style=\"width: ${css_format_number(col.percent)}%\"" } else if col.width > 0.0 { " style=\"width: ${css_px(col.width)}\"" } else { "" }
+            w.indent(indent + 1)
+            w.put("<col span=\"${col.span}\"$width>\n")
+        }
+        // The HTML parser would add a tbody to a table's rows, so one is written.
+        w.indent(indent + 1)
+        w.put("<tbody>\n")
+        for child in node.children { if !is_caption(child) { write_node(mut w, child, inside, indent + 2, "") } }
+        w.indent(indent + 1)
+        w.put("</tbody>\n")
+    }
+    w.indent(indent)
+    w.put("</$tag>\n")
+}
+
+/// The component marks of a layer.
+priv fn mark_attrs(node: Node) -> str {
+    let out = ""
+    if !node.base.prop.is_empty() { out.push(attr_text("data-prop", node.base.prop)) }
+    if node.kind is .Box(box) {
+        if box.slot is .Some(name) { out.push(if name.is_empty() { " data-slot" } else { attr_text("data-slot", name) }) }
+    }
+    if node.kind is .Text(text) { if text.lists { out.push(" data-lists") } }
+    if node.base.hidden { out.push(" hidden") }
+    if !node.base.to.is_empty() { out.push(attr_text("data-to", node.base.to)) }
+    out
+}
+
+/// Writes an instance compactly: its component's tag, props and slot content.
+priv fn write_instance(mut w: HtmlWriter, node: Node, instance: InstanceNode, parent: ParentContext, indent: u64, extra: str) {
+    let tag: str = "Component"
+    let of = root_id(instance.component)
+    let named = false
+    if instance_component(w.library, instance) is .Some(component) {
+        tag = component_tag(component.name)
+        named = node.base.name == component.name
+        if library_named(w.library, component_key(component.name)).len() == 1 && !w.pinned { of = "" }
+    }
+
+    let attrs = attr_text("id", node.base.id)
+    if !named { attrs.push(attr_text("data-name", node.base.name)) }
+    attrs.push(extra)
+    if !of.is_empty() { attrs.push(attr_text("of", of)) }
+    for key in sorted_keys(instance.props) { attrs.push(attr_text(key, instance.props.lookup_str(key) ?? "")) }
+    attrs.push(mark_attrs(node))
+    attrs.push(style_text(css_of(node, parent)))
+
+    let filled = false
+    for holder in node.children {
+        let .Box(box) = holder.kind else { continue }
+        let name: str = box.slot.clone() ?? ""
+        let slot: str = if name.is_empty() { "" } else { attr_text("slot", name) }
+        let inside = box_context(holder.base, box, parent)
+        for child in holder.children {
+            if !filled { w.put("<$tag$attrs>\n") }
+            filled = true
+            write_node(mut w, child, inside, indent + 1, slot)
+        }
+    }
+    if !filled {
+        w.put("<$tag$attrs/>\n")
+        return
+    }
+    w.indent(indent)
+    w.put("</$tag>\n")
+}
+
+/// What the atomic inlines of a text resolve against, `parent` being the text's.
+pub fn atom_context(text: TextNode, parent: ParentContext) -> ParentContext {
+    let out = parent.clone()
+    out.inherit.typo = text.typography.clone()
+    out.inherit.transform = text.transform
+    out.layout = .Column
+    out.align = .Start
+    out.flow = true
+    out.inline = true
+    out.grid = .None
+    out
+}
+
+/// Text with each OBJECT_CHAR replaced by the HTML of its atom, in order.
+priv fn atom_text(text: str, atoms: [str], mut next: u64) -> str {
+    if !text.contains(OBJECT_STRING) { return escape_text(text) }
+    let out = ""
+    let first = true
+    for part in text.split(OBJECT_STRING) {
+        if !first {
+            if next < atoms.len() { out.push(atoms[next]) }
+            next += 1
+        }
+        first = false
+        out.push(escape_text(part))
+    }
+    out
+}
+
+/// The style of a text's own element, which its spans are relative to.
+pub fn text_base(text: TextNode) -> Typography { if text.folded is .Some(folded) { folded.view().base.clone() } else { text.typography.clone() } }
+
+/// A text's content as inline HTML; `atoms` are the HTML of its children, and `link` is for all of
+/// the text, when the element written around it isn't one.
+pub fn rich_text(text: TextNode, atoms: [str], link: str) -> str {
+    let next: u64 = 0
+    if text.spans.len() == 0 {
+        let content = atom_text(text.text, atoms, mut next)
+        return if link.is_empty() { content } else { "<a${attr_text("href", link)}>$content</a>" }
+    }
+
+    let base = text_base(text)
+    let out = ""
+    let open: i64 = 0
+    for span in text.spans {
+        boxes_change(mut out, text, base, open, span.box, link)
+        open = span.box
+        let format = if span.box != 0 { span_inside(text, base, span) } else { span.clone() }
+        let decls = span_decls(format, base)
+        let to: view str = if format.link.is_empty() && span.box == 0 { link } else { format.link }
+        let content = atom_text(span.text, atoms, mut next)
+        if decls.len() == 0 && to.is_empty() {
+            out.push(content)
+            continue
+        }
+        let tag = span_tag_write(mut out, decls, to)
+        out.push("$content</$tag>")
+    }
+    boxes_change(mut out, text, base, open, 0, link)
+    out
+}
+
+/// Opens the element of a run or an inline box, and is its tag.
+priv fn span_tag_write(mut out: str, decls: [Decl], link: str) -> str {
+    let tag: str = if link.is_empty() { "span" } else { "a" }
+    let href: str = if link.is_empty() { "" } else { attr_text("href", link) }
+    out.push("<$tag$href${style_text(decls)}>")
+    tag
+}
+
+priv fn box_at(text: TextNode, box: i64) -> view SpanBox from { text } { text.boxes[(box - 1).to_u64()] }
+
+/// Closes the inline boxes around a run in the box `from` that the next one, in the box `to`, isn't
+/// in, and opens those only the next one is in.
+priv fn boxes_change(mut out: str, text: TextNode, base: Typography, from: i64, to: i64, link: str) {
+    let box = from
+    while box != 0 && !box_holds(text, box, to) {
+        out.push(if box_link(text, box, link).is_empty() { "</span>" } else { "</a>" })
+        box = box_at(text, box).parent
+    }
+
+    let opened: Vec<i64> = []
+    let inner = to
+    while inner != box {
+        opened.push(inner)
+        inner = box_at(text, inner).parent
+    }
+    opened.reverse()
+    for at in opened {
+        let held = box_at(text, at)
+        let format = held.format.clone()
+        if held.parent != 0 {
+            format.box = held.parent
+            format = span_inside(text, base, format)
+        }
+        let decls = span_decls(format, base)
+        paint_css(mut decls, held.paint)
+        let border = inside_stroke(held.paint)
+        let padding = held.padding
+        for i in 0..4 { padding[i] -= border[i] }
+        add_padding(mut decls, padding, [0.0, 0.0, 0.0, 0.0])
+        if held.margin_left != 0.0 { decls.push(Decl { prop: "margin-left", value: css_px(held.margin_left) }) }
+        if held.margin_right != 0.0 { decls.push(Decl { prop: "margin-right", value: css_px(held.margin_right) }) }
+        let _ = span_tag_write(mut out, decls, box_link(text, at, link))
+    }
+}
+
+/// The link an inline box of text is written with: its own when the box around it has another,
+/// `link` being for all of the text.
+priv fn box_link(text: TextNode, box: i64, link: str) -> str {
+    let held = box_at(text, box)
+    if held.parent == 0 { return if held.format.link.is_empty() { link.clone() } else { held.format.link.clone() } }
+    if held.format.link == box_at(text, held.parent).format.link { "" } else { held.format.link.clone() }
+}
+
+/// Whether the inline box `outer` of a text is `inner` or around it.
+priv fn box_holds(text: TextNode, outer: i64, inner: i64) -> bool {
+    let box = inner
+    while box != 0 {
+        if box == outer { return true }
+        box = box_at(text, box).parent
+    }
+    false
+}
+
+/// The format of a run in an inline box as written inside the box's element, which passes its own
+/// format down.
+priv fn span_inside(text: TextNode, base: Typography, span: Span) -> Span {
+    let outer = box_at(text, span.box).format.clone()
+    let inside = span_for("", span_typography(base, span), span_typography(base, outer))
+    inside.line_height = .None
+    if span.line_height != outer.line_height { inside.line_height = .Some(span.line_height ?? line_height_of(base)) }
+    let shift = span.shift ?? 0.0
+    let outer_shift = outer.shift ?? 0.0
+    if shift != outer_shift { inside.shift = .Some(round2(shift - outer_shift)) }
+    if span.align != outer.align { inside.align = span.align }
+    if span.link != outer.link { inside.link = span.link.clone() }
+    inside
+}
+
+priv fn span_typography(base: Typography, span: Span) -> Typography {
+    let formatted = TextNode { typography: base.clone() }
+    apply_span_format(mut formatted, span)
+    move formatted.typography
+}
+
+/// Drops the declarations of a control that its defaults already give, so the element written back
+/// carries only what its author set.
+priv fn control_export_decls(env: Env, control: Control, decls: [Decl], parent: ParentContext) -> Vec<Decl> {
+    let own = ControlStyle {
+        kind: control.kind,
+        type: control.type.clone(),
+        styled: control.styled,
+        disabled: control.disabled,
+        accent: control.accent,
+    }
+    let defaults = control_defaults(own, control.checked)
+    let quiet = discard_scope()
+    let style = compute_style(env, control_tag(control), defaults, parent, mut quiet)
+    let base = Base {}
+    let box = BoxNode {}
+    apply_box(style, mut base, mut box, parent, mut quiet)
+    let probed = css_of(Node { base: move base, kind: .Box(move box) }, parent)
+    let kept: Vec<Decl> = []
+    for decl in decls {
+        // A default is dropped with its longhands.
+        let is_default = defaults.find_index({ default => decl.prop.starts_with(default.prop) }).is_some()
+        if is_default && probed.contains(decl) { continue }
+        kept.push(decl.clone())
+    }
+    kept
+}
+
+/// Writes a form control as its element, with the attributes its state sets.
+priv fn write_control(mut w: HtmlWriter, node: Node, box: BoxNode, control: Control, attrs: str, move decls: Vec<Decl>, parent: ParentContext, indent: u64) {
+    let tag = control_tag(control)
+    let extra = ""
+    if control.kind == .Button {
+        if !control.type.is_empty() {
+            extra.push(attr_text("type", control.type))
+            if !control.value.is_empty() { extra.push(attr_text("value", control.value)) }
+        }
+    } else if control.kind == .Textarea {
+        if control.rows != 2 { extra.push(" rows=\"${control.rows}\"") }
+        if control.cols != 20 { extra.push(" cols=\"${control.cols}\"") }
+    } else if control.kind == .Input {
+        if control.type != "text" { extra.push(attr_text("type", control.type)) }
+        if control.type is "checkbox" | "radio" {
+            if control.checked { extra.push(" checked") }
+        } else {
+            if control.size != 20 { extra.push(" size=\"${control.size}\"") }
+            if !control.value.is_empty() { extra.push(attr_text("value", control.value)) }
+            if !control.placeholder.is_empty() { extra.push(attr_text("placeholder", control.placeholder)) }
+        }
+    }
+    if control.disabled { extra.push(" disabled") }
+    if control.accent is .Some(accent) { decls.push(Decl { prop: "accent-color", value: color_css(accent) }) }
+    w.put("<$tag$attrs$extra${style_text(decls)}>")
+
+    if control.kind == .Button && control.type.is_empty() {
+        if node.children.len() > 0 {
+            w.put("\n")
+            let inside = box_context(node.base, box, parent)
+            for child in node.children { write_node(mut w, child, inside, indent + 1, "") }
+            w.indent(indent)
+        }
+        w.put("</button>\n")
+    } else if control.kind == .Textarea {
+        w.put("${escape_text(control.value)}</textarea>\n")
+    } else if control.kind == .Select {
+        w.put("\n")
+        for i in 0..control.options.len() {
+            let selected = if i.to_i64() == control.selected { " selected" } else { "" }
+            w.indent(indent + 1)
+            w.put("<option$selected>${escape_text(control.options[i])}</option>\n")
+        }
+        w.indent(indent)
+        w.put("</select>\n")
+    } else {
+        w.put("\n")
+    }
+}

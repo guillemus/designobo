@@ -1,0 +1,123 @@
+screens 50
+size 1000 500 1
+layered 1
+put 1 tests/bench/designs/form.html 0 761.5 lazy
+put 3 tests/bench/designs/photos.html 1400 939.5 lazy
+settle
+settle
+resizenode @1.52 2800 1100 238 32 r
+settle
+solo f3
+frame
+wanted
+frame
+pan -53 21
+time 16
+frame
+pan -47 45
+time 16
+frame
+pan 0 53
+time 16
+frame
+pan -5 59
+time 16
+frame
+frame
+frame
+plain f1
+frame
+time 300
+frame
+rect f3
+pan 49 -56
+time 16
+frame
+pan -4.362159418414953 -3
+time 16
+frame
+pan 18.330359479954893 -37
+time 16
+frame
+pan 50 4
+time 16
+frame
+pan -46 -32
+time 16
+frame
+frame
+resizenode @2.40 0 2217.5 487 178 rt
+frame
+heading 323 304 1
+frame
+zoom 1.384 873 320
+time 16
+frame
+frame
+snap f1 2800 2652.5 1050 268 l 30
+frame
+fit 7
+frame
+plain f2,f3
+frame
+presence - #ff8800
+frame
+select -
+settle
+pick 125 893 @3.60 deep
+pick 41 266 - deep
+clear
+closed
+put 2 tests/css/hunt/min-g-login-noshrink.html 1400 1507.5 lazy
+frame
+select @2.37,f2
+frame
+opts -
+frame
+around @2.44,@2.53,@2.26,@2.46
+settle
+plain -
+frame
+zoom 1.056 549 286
+time 16
+frame
+zoom 1.094 887 393
+time 16
+frame
+frame
+pick 895 34 f2 descend
+select f2
+frame
+put 6 tests/css/hunt/intrinsic-13-aspect-width-only-row.html 2458 0 lazy
+settle
+zoom 1.045 698 352
+time 16
+frame
+settle
+plain f2,f3
+frame
+rows @6.24
+pick 377 710 @6.27 same
+hover @6.31,@2.37,@6.32,@2.52
+frame
+zoom 0.944 214 668
+time 16
+frame
+zoom 1.051 548 300
+time 16
+frame
+zoom 1.238 840 574
+time 16
+frame
+zoom 0.733 242 531
+time 16
+frame
+frame
+pick 386 329 - descend
+fit 90
+frame
+raise @6.18
+settle
+broken @6.37,@6.35,@2.22,@2.47 3
+frame
+settle

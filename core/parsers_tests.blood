@@ -1,0 +1,171 @@
+namespace core
+
+test "threads read a page's frames, and again once a component of theirs changed" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("designobo-parsers-")?
+        defer std.r#test.TempDir.close(move dir)?
+        let file = dir.join("app.db")?
+        let a = open_app(file)?
+        let home = a.frames[0]
+        let cart = a.frames[1]
+        // Cart places Home.
+        let at = design_at(a, cart) ?? 0
+        let _ = library.read_design(mut a.designs, mut a.db, at)
+        let html = "<Home of=\"${design.root_id(home)}\" />"
+        library.components_read(mut a.designs, mut a.db, html)
+        let placed = insert_doc(a, at, html)?
+        library.set_doc(mut a.designs, at, move placed)
+        library.save_designs(mut a.designs, mut a.db, [at])?
+
+        let parsers = parsers_new()
+        scope {
+            let reading = fork { std.tasks.parallel_for(2, { _ => parse_work(parsers, file, { => () }) }) }
+            parsers_take(mut a, parsers)
+            open_project(mut a, a.project.id)
+            assert parsers_settle(mut a, parsers)
+            for id in a.frames.clone() {
+                assert drawn_in_full(a, frame_key(id))
+                // This thread read nothing itself.
+                assert !a.designs.frames[design_at(a, id) ?? 0].loaded
+            }
+
+            // Another process gives the component another size.
+            let _ = outside_changes(mut a)
+            let added: Option<()> = try add_text(file, a.env, home)
+            assert added.is_some()
+            assert outside_changes(mut a) != .None
+            assert parsers_settle(mut a, parsers)
+            assert drawn_in_full(a, frame_key(cart))
+
+            parsers_stop(parsers)
+            std.tasks.Task.join_ok(move reading)
+        }
+        parsers_free(move parsers)
+    }
+}
+
+/// Runs frames until nothing is left to read; false after a while.
+priv fn parsers_settle(mut a: App, parsers: std.sync.Shared<Parsers>) -> bool needs { Host } {
+    for _ in 0..500 {
+        clock_tick(mut a, a.clock.time + 0.016)
+        cam_glide_step(mut a)
+        parsers_take(mut a, parsers)
+        loader_install(mut a)
+        parsers_take(mut a, parsers)
+        for id in a.load.installed { assert !a.load.busy.contains(id) }
+        load_frames(mut a)
+        for id in a.frames.clone() { if !drawn_in_full(a, frame_key(id)) && !a.load.pending.contains(id) && !a.load.busy.contains(id) { loader_request(mut a, [id], true) } }
+        parsers_give(mut a, parsers)
+        if !loader_pending(a) && a.redraws.len() == 0 { return true }
+        std.sys.Clock.sleep(std.time.millis(4))
+    }
+    false
+}
+
+priv fn insert_doc_of(designs: library.Designs, at: u64, html: str) -> design.Document fails { design.Error } {
+    design.insert_html(designs.env, designs.library, designs.doc(at), .Into(designs.doc(at).root.base.id.clone(), .None), html)?.doc.clone()
+}
+
+/// Adds a text to a frame, as another process.
+priv fn add_text(file: str, env: design.Env, id: i64) needs { Host } fails { db.Error, db.SchemaError, design.Error } {
+    let other = db.open_at(file)?
+    defer db.close(move other) ?? {}
+    let found = library.designs_of_frame(mut other, env, id)?
+    let theirs = found.0.clone()
+    let doc = insert_doc_of(theirs, found.1, "<p>More</p>")?
+    library.set_doc(mut theirs, found.1, move doc)
+    library.save_designs(mut theirs, mut other, [found.1])?
+}
+
+test "a thread keeps the components it read, and its frames where they are" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib } {
+        let dir = std.r#test.TempDir.with_prefix("designobo-parsers-")?
+        defer std.r#test.TempDir.close(move dir)?
+        let file = dir.join("app.db")?
+        let conn = db.open_at(file)?
+        let env = design.Env.new()
+        let project = db.project_create(mut conn, "Shop")?
+        let designs = library.load_designs(mut conn, env, project.0)
+        let button = library.new_design(mut designs, mut conn, project.1, "Button", 0.0, 0.0)?
+        let home = library.new_design(mut designs, mut conn, project.1, "Home", 0.0, 0.0)?
+        let placed = insert_doc_of(designs, home, "<Button></Button>")?
+        library.set_doc(mut designs, home, move placed)
+        library.save_designs(mut designs, mut conn, [button, home])?
+
+        let reader = Reader { of: IndexOf { generation: 1 }, designs: library.load_designs(mut conn, env, project.0) }
+        let maker = render.maker_new()
+        let fonts = render.maker_fonts_new()
+        defer render.maker_fonts_free(move fonts)
+        let parsed = Parsed { generation: 1, id: designs.frames[home].id, fonts: 0, names: 0 }
+        parse_frame(mut reader, mut conn, mut maker, fonts, mut parsed)
+        assert parsed.made.len() == 1
+        assert reader.designs.library.components.contains(designs.frames[button].id)
+        assert !reader.designs.frames[home].loaded && reader.of.generation == 1
+
+        // What can't be read has the frames taken again.
+        let row = db.frame_list(mut conn, project.0)?[home]
+        let _ = db.frame_write(mut conn, row, "<nonsense")?
+        let failed = Parsed { generation: 1, id: designs.frames[home].id, fonts: 0, names: 0 }
+        parse_frame(mut reader, mut conn, mut maker, fonts, mut failed)
+        assert failed.made.len() == 0 && reader.of == IndexOf {}
+        render.maker_free(mut maker)
+        db.close(move conn)?
+    }
+}
+
+test "a project's frames are read before it opens, and only used while they still hold" {
+    provide { std.sys.Host, std.Log.Null, db.dsql.Sqlite, embed.Assets, media.ImageIo, media.Svg, movie.AvFoundation, text.TextLib, gfx.Metal, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("designobo-parsers-")?
+        defer std.r#test.TempDir.close(move dir)?
+        let file = dir.join("app.db")?
+        let a = open_app(file)?
+        let project = a.project.id
+        let home = a.frames[0]
+        let parsers = parsers_new()
+        let woke = std.sync.Channel.unbounded<()>()
+        scope {
+            let reading = fork { std.tasks.parallel_for(2, { _ => parse_work(parsers, file, { => let _ = woke.send(()) }) }) }
+            parsers_take(mut a, parsers)
+            // Not from the editor.
+            project_ahead(mut a, project)
+            assert a.ahead is .None
+
+            open_dashboard(mut a)
+            project_ahead(mut a, project)
+            assert a.ahead.is_some() && a.screen == .Dashboard && a.load.pending.contains(home)
+            let generation = a.load.generation
+            for _ in 0..500 {
+                parsers_give(mut a, parsers)
+                parsers_take(mut a, parsers)
+                loader_install(mut a)
+                load_frames(mut a)
+                if a.load.done.len() == a.load.rank.len() { break }
+                woke.recv() ?? { break }
+            }
+            assert a.load.done.len() == a.load.rank.len() && a.load.done.len() > 0
+            open_project(mut a, project)
+            assert a.ahead is .None && a.load.generation == generation && a.load.done.len() > 0
+            assert parsers_settle(mut a, parsers)
+            for id in a.frames.clone() { assert drawn_in_full(a, frame_key(id)) }
+
+            // Let go of elsewhere.
+            open_dashboard(mut a)
+            project_ahead(mut a, project)
+            project_ahead_drop(mut a)
+            assert a.ahead is .None && a.designs.project == 0 && a.load.pending.len() == 0
+
+            // Another process wrote meanwhile.
+            project_ahead(mut a, project)
+            generation = a.load.generation
+            let added: Option<()> = try add_text(file, a.env, home)
+            assert added.is_some()
+            open_project(mut a, project)
+            assert a.load.generation != generation
+
+            parsers_stop(parsers)
+            std.tasks.Task.join_ok(move reading)
+        }
+        std.sync.Channel.release(move woke)
+        parsers_free(move parsers)
+    }
+}

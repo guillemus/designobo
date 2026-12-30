@@ -1,0 +1,34 @@
+namespace db
+
+/// What went wrong. Mistakes in the calling code aren't here: they trap.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    // Expected: the caller handles these, so they aren't logged.
+
+    /// `get` found no row.
+    NoRows
+    /// A UNIQUE or PRIMARY KEY constraint.
+    Unique
+    ForeignKey
+    /// NOT NULL, CHECK and the rest.
+    Constraint
+
+    // The file doesn't match the code: logged with the SQL.
+
+    /// SQLite rejected the SQL: a typo, or a table or column the file doesn't have.
+    Sql
+    /// A row doesn't fit what it's read into: a column with no field, NULL into a field that isn't an
+    /// `Option`, the wrong type.
+    Scan
+
+    // The machine: logged with the SQL.
+
+    /// Another connection held the lock past `busy_ms`.
+    Busy
+    ReadOnly
+    Full
+    Io
+    Corrupt
+    NoMemory
+    Other
+}

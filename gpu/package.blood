@@ -1,0 +1,47 @@
+/// What the renderer draws with: Metal textures, buffers, passes and shaders.
+Package {
+    name: "gfx"
+    caps: []
+    test_caps: [.Fs]
+    deps: [Dep { name: "mac", source: .Path { path: "../mac" }, allow_ffi: true }]
+    ffi: Ffi {
+        symbols: [
+            "dz_gpu_*", "dz_gpu_mark_dealloc",
+            "memcpy", "malloc", "free", "OSAtomicAdd64", "MTLCreateSystemDefaultDevice",
+            "NSObject", "new",
+            "newCommandQueue", "newSharedEvent", "newSamplerStateWithDescriptor:",
+            "newLibraryWithSource:options:error:", "newRenderPipelineStateWithDescriptor:error:",
+            "newComputePipelineStateWithFunction:error:", "newBufferWithLength:options:",
+            "newTextureWithDescriptor:", "hasUnifiedMemory", "registryID", "dealloc",
+            "signaledValue", "waitUntilSignaledValue:timeoutMS:",
+            "MTLSamplerDescriptor", "setMinFilter:", "setMagFilter:", "setMipFilter:", "setLodMaxClamp:",
+            "newFunctionWithName:", "device",
+            "MTLRenderPipelineDescriptor", "setVertexFunction:", "setFragmentFunction:",
+            "setVertexDescriptor:", "colorAttachments", "objectAtIndexedSubscript:",
+            "setPixelFormat:", "setBlendingEnabled:", "setSourceRGBBlendFactor:",
+            "setDestinationRGBBlendFactor:", "setSourceAlphaBlendFactor:", "setDestinationAlphaBlendFactor:",
+            "MTLVertexDescriptor", "vertexDescriptor", "attributes", "layouts",
+            "setFormat:", "setOffset:", "setBufferIndex:", "setStride:", "setStepFunction:",
+            "length", "contents",
+            "MTLTextureDescriptor", "setWidth:", "setHeight:", "setMipmapLevelCount:",
+            "setUsage:", "setStorageMode:", "newTextureViewWithPixelFormat:",
+            "replaceRegion:mipmapLevel:withBytes:bytesPerRow:",
+            "commandBuffer", "encodeSignalEvent:value:", "commit", "waitUntilCompleted",
+            "status", "error", "GPUEndTime", "GPUStartTime",
+            "renderCommandEncoderWithDescriptor:", "blitCommandEncoder", "computeCommandEncoder",
+            "MTLRenderPassDescriptor", "renderPassDescriptor", "setRenderTargetWidth:",
+            "setRenderTargetHeight:", "setTexture:", "setLevel:", "setLoadAction:",
+            "setStoreAction:", "setClearColor:",
+            "endEncoding", "setRenderPipelineState:", "setVertexBuffer:offset:atIndex:",
+            "setVertexBytes:length:atIndex:", "setFragmentBuffer:offset:atIndex:",
+            "setFragmentBytes:length:atIndex:", "setFragmentSamplerState:atIndex:",
+            "setFragmentTextures:withRange:", "setFragmentTexture:atIndex:",
+            "setViewport:", "setScissorRect:",
+            "drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:",
+            "copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:",
+            "setComputePipelineState:", "setTexture:atIndex:", "setBuffer:offset:atIndex:",
+            "setBytes:length:atIndex:", "dispatchThreadgroups:threadsPerThreadgroup:",
+        ]
+        macos: Link { frameworks: ["Foundation", "Metal"] }
+    }
+}

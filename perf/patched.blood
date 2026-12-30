@@ -1,0 +1,22 @@
+namespace perf
+
+// What the renderer and its scheduler wrote down of a frame.
+
+/// A piece of a frame's work, with a name. Times are of std.perf.now_ns.
+priv struct Note {
+    name: str
+    start: u64
+    end: u64
+    /// Background work the scheduler counts, how long it took by its count, and its size.
+    unit: bool
+    ms: f64
+    weight: u64
+}
+
+/// Whether to write down this frame's.
+priv fn notes_on(mut a: core.App, on: bool) { a.c.p.gpu.sched.noting = on }
+
+priv fn notes_take(mut a: core.App) -> Vec<Note> {
+    let notes = std.mem.take(mut a.c.p.gpu.sched.notes)
+    [Note { name: note.name.clone(), start: note.start, end: note.end, unit: note.unit, ms: note.ms, weight: note.weight } for note in notes]
+}

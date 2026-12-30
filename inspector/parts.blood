@@ -1,0 +1,79 @@
+namespace inspector
+
+// The rows of the panel that pick a value: a colour, a colour of the theme, a font, a weight.
+
+@derive(Copy, Eq)
+enum ChoiceLook {
+    Closed
+    /// Its menu is open.
+    Open
+    /// Its picker is.
+    Picking
+}
+
+/// The filled style of a row that opens something, with a line around while it's open or under the pointer.
+priv fn choice_style(look: ChoiceLook) -> ui.Style {
+    let line = match look { .Closed => kit.CLEAR, .Open => theme.LINE, .Picking => theme.ACCENT }
+    ui.Style {
+        radius: theme.RADIUS_MD
+        bg: .Some(kit.ink(theme.SURFACE_RAISED))
+        border_w: 1.0
+        border: .Some(kit.ink(line))
+        hover_border: .Some(kit.ink(if look == .Picking { theme.ACCENT } else { theme.LINE }))
+    }
+}
+
+/// A filled row with a value and an arrow. What it opens goes right after.
+fn choice<M: std.Clone>(mut v: ui.View<M>, key: str, value: str, name: str, width: ui.Sizing, arrow: f32, face: u8, look: ChoiceLook) {
+    let style = v.style(choice_style(look))
+    v.row(key, ui.Box { w: width, h: .Fixed { pt: pickers.ROW_H }, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), align: .Center, style }) { mut v =>
+        kit.label(mut v, value, kit.Text { variant: .Compact, width: .Fill, face })
+        kit.icon(mut v, .ChevronDown, arrow, theme.MUTED)
+    }
+    v.describe(0, name)
+}
+
+/// The colour of a layer's `prop`, or what there is instead. `hidden` says the eye hides a fill.
+fn color_row<M: Host + pickers.Host + kit.Host + std.Clone + std.Storable>(mut v: ui.View<M>, a: core.App, p: pickers.State, k: kit.State, key: str, id: str, prop: str, shown: ColorShown, title: str, hidden: bool, scope: u64) {
+    let target = pickers.Target.Style { id: id.clone(), prop: prop.clone() }
+    let open = pickers.color_open(p, target)
+    if a.designs.env.theme.is_some() && !hidden {
+        token_bar(mut v, key, target, shown, title, open)
+        return
+    }
+    let muted = kit.Text { variant: .Compact, tone: .Muted }
+    pickers.color_bar(mut v, key, open) { mut v =>
+        let solid = shown.kind == .Solid
+        pickers.color_swatch(mut v, "swatch", target, title, shown.color, solid && !hidden)
+        if hidden && solid {
+            kit.label(mut v, pickers.hex_text(shown.color), kit.Text { width: .Fill, ..muted })
+            kit.label(mut v, pickers.alpha_text(shown.color.a), muted)
+        } else if !solid {
+            kit.label(mut v, kind_text(shown.kind), kit.Text { width: .Fill, ..muted })
+        } else {
+            pickers.hex_input(mut v, k, "hex", shown.color, title, scope) { move typed => typed_msg<M>(id, .Hex { prop: prop.clone(), color: shown.color }, move typed) }
+            pickers.alpha_input(mut v, k, "alpha", shown.color.a, scope) { move typed => typed_msg<M>(id, .Alpha { prop: prop.clone(), color: shown.color }, move typed) }
+        }
+    }
+}
+
+priv fn kind_text(kind: ColorKind) -> str { match kind { .Gradient => "Gradient", .Image => "Image", _ => "None" } }
+
+/// The same in a project with a theme: the whole row opens the picker, which lists the theme's colours.
+priv fn token_bar<M: pickers.Host + std.Clone>(mut v: ui.View<M>, key: str, target: pickers.Target, shown: ColorShown, title: str, open: bool) {
+    let style = v.style(choice_style(if open { .Picking } else { .Closed }))
+    let empty = shown.token == "" && shown.kind != .Solid
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: pickers.ROW_H }, gap: 8.0, pad: ui.Insets { left: 6.0, right: 8.0 }, align: .Center, style }) { mut v =>
+        if empty {
+            kit.icon(mut v, .SquareDashed, 16.0, theme.MUTED)
+            kit.label(mut v, kind_text(shown.kind), kit.Text { variant: .Compact, tone: .Muted, width: .Fill })
+        } else {
+            pickers.swatch(mut v, "swatch", shown.color, 16.0)
+            kit.label(mut v, if shown.token != "" { shown.token.clone() } else { pickers.hex_text(shown.color) }, kit.Text { variant: .Compact, width: .Fill })
+            if shown.token == "" { kit.label(mut v, pickers.alpha_text(shown.color.a), COMPACT) }
+        }
+        kit.icon(mut v, .ChevronDown, 12.0, theme.MUTED)
+    }
+    v.describe(0, "Pick ${design.lower(title)} color")
+    pickers.opens_color(mut v, target, title, if empty { design.Color {} } else { shown.color })
+}

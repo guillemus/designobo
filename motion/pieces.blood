@@ -1,0 +1,205 @@
+namespace anim
+
+// The pieces of a page that fly into the mark, drawn around a point.
+
+/// Where they start, on a page of DESIGN's size.
+priv const SPOTS: [[f32; 2]; 64] = [
+    [205.0, 150.0], [742.0, 128.0], [838.0, 300.0], [150.0, 318.0], [300.0, 470.0],
+    [668.0, 470.0], [468.0, 92.0], [330.0, 236.0], [628.0, 216.0], [575.0, 388.0],
+    [215.0, 402.0], [835.0, 192.0], [924.0, 561.0], [50.0, 566.0], [917.0, 37.0],
+    [32.0, 65.0], [907.0, 432.0], [212.0, 30.0], [483.0, 524.0], [40.0, 179.0],
+    [405.0, 364.0], [768.0, 570.0], [615.0, 568.0], [347.0, 565.0], [38.0, 461.0],
+    [792.0, 33.0], [492.0, 193.0], [627.0, 59.0], [193.0, 563.0], [769.0, 388.0],
+    [317.0, 34.0], [112.0, 49.0], [138.0, 484.0], [896.0, 113.0], [609.0, 311.0],
+    [136.0, 228.0], [330.0, 121.0], [712.0, 314.0], [810.0, 493.0], [434.0, 450.0],
+    [638.0, 124.0], [520.0, 461.0], [703.0, 54.0], [725.0, 213.0], [315.0, 332.0],
+    [408.0, 30.0], [522.0, 29.0], [892.0, 367.0], [856.0, 558.0], [908.0, 495.0],
+    [99.0, 113.0], [690.0, 410.0], [195.0, 85.0], [61.0, 398.0], [422.0, 148.0],
+    [819.0, 107.0], [418.0, 507.0], [731.0, 521.0], [572.0, 521.0], [537.0, 141.0],
+    [226.0, 220.0], [811.0, 439.0], [433.0, 206.0], [48.0, 236.0],
+]
+
+priv const PIECES: u64 = 64
+/// The first ones, each its own piece; the rest are of SMALL_KINDS kinds.
+priv const HERO_COUNT: u64 = 12
+priv const SMALL_KINDS: u64 = 12
+
+priv const TINTS: [design.Color; 8] = [AMBER, SKY, CORAL, GREEN, ROSE, BLUE, RED, MINT]
+priv const HERO_TINTS: [design.Color; 12] = [BLUE, GREEN, CORAL, INK, AMBER, BLUE, BLUE, ROSE, INK, AGENT, SKY, INK]
+
+priv const HERO_HALF: [[f32; 2]; 12] = [
+    [56.0, 19.0], [27.0, 15.0], [44.0, 18.0], [80.0, 34.0], [70.0, 16.0], [75.0, 10.0],
+    [70.0, 10.0], [56.0, 42.0], [36.0, 36.0], [64.0, 20.0], [82.0, 17.0], [52.0, 15.0],
+]
+priv const SMALL_HALF: [[f32; 2]; 12] = [
+    [14.0, 14.0], [23.0, 11.0], [13.0, 13.0], [10.0, 10.0], [30.0, 13.0], [28.0, 8.0],
+    [17.0, 10.0], [11.0, 11.0], [22.0, 17.0], [24.0, 8.0], [32.0, 7.0], [42.0, 13.0],
+]
+
+priv fn piece_half(piece: u64) -> [f32; 2] {
+    if piece < HERO_COUNT { HERO_HALF[piece] } else { SMALL_HALF[(piece - HERO_COUNT) % SMALL_KINDS] }
+}
+
+priv fn piece_mass(piece: u64) -> f32 {
+    let half = piece_half(piece)
+    (half[0] * half[1]).pow(0.75)
+}
+
+/// A piece's mass, of the biggest one's.
+priv fn piece_bite(piece: u64) -> f32 { piece_mass(piece) / piece_mass(3) }
+
+priv fn piece_tint(piece: u64) -> design.Color { if piece < HERO_COUNT { HERO_TINTS[piece] } else { TINTS[piece % TINTS.len()] } }
+
+/// How bright the light of a piece is: ink's would blind.
+priv fn piece_glow(piece: u64) -> f32 { if piece_tint(piece) == INK { 0.4 } else { 1.0 } }
+
+priv const REGULAR: Face = Face {}
+priv const MEDIUM: Face = Face { weight: .Medium }
+priv const SEMIBOLD: Face = Face { weight: .Semibold }
+priv const BOLD: Face = Face { weight: .Bold }
+
+priv fn piece(mut m: Motion, mut p: render.Painter, piece: u64, cx: f32, cy: f32) needs { gfx.Metal, text.TextLib } {
+    if piece >= HERO_COUNT {
+        small_piece(mut m, mut p, piece, cx, cy)
+        return
+    }
+
+    let area = around([cx, cy], HERO_HALF[piece])
+    let x = area.x
+    let y = area.y
+    match piece {
+        0 => {
+            shadow(mut m, mut p, area, 19.0, [0.0, 6.0], 18.0, fade(BLUE, 0.35))
+            rrect(mut m, mut p, area, 19.0, BLUE)
+            text_mid(mut m, mut p, cx, cy + 5.0, "Publish", 13.0, WHITE, SEMIBOLD)
+        },
+        1 => {
+            rrect(mut m, mut p, area, 15.0, GREEN)
+            circle(mut m, mut p, cx + 12.0, cy, 12.0, WHITE)
+        },
+        2 => {
+            let colors = [AMBER, SKY, CORAL]
+            for slot in 0..3 {
+                let at = cx - 26.0 + slot.to_f32() * 24.0
+                circle(mut m, mut p, at, cy, 18.0, BG)
+                circle(mut m, mut p, at, cy, 16.0, colors[slot])
+            }
+        },
+        3 => {
+            rrect(mut m, mut p, area, 12.0, RAISED)
+            stroke(mut m, mut p, area, 12.0, 1.0, LINE)
+            let _ = text(mut m, mut p, x + 14.0, y + 26.0, "Make it yours", 14.0, INK, SEMIBOLD)
+            bar(mut m, mut p, x + 14.0, y + 38.0, 120.0, 6.0, fade(WHITE, 0.16))
+            bar(mut m, mut p, x + 14.0, y + 50.0, 84.0, 6.0, fade(WHITE, 0.16))
+        },
+        4 => {
+            let colors = [RED, AMBER, GREEN, BLUE, ROSE]
+            rrect(mut m, mut p, area, 16.0, RAISED)
+            for slot in 0..5 { circle(mut m, mut p, x + 18.0 + slot.to_f32() * 26.0, cy, 9.0, colors[slot]) }
+        },
+        5 => {
+            bar(mut m, mut p, cx - 75.0, cy - 3.0, 150.0, 6.0, fade(WHITE, 0.14))
+            bar(mut m, mut p, cx - 75.0, cy - 3.0, 96.0, 6.0, BLUE)
+            circle(mut m, mut p, cx + 21.0, cy, 10.0, WHITE)
+        },
+        6 => {
+            rrect(mut m, mut p, render.Rect { x, y, w: 20.0, h: 20.0 }, 6.0, BLUE)
+            check(mut m, mut p, cx - 60.0, cy, 6.0)
+            let _ = text(mut m, mut p, cx - 40.0, cy + 5.0, "Remember me", 13.0, INK, REGULAR)
+        },
+        7 => {
+            gradient(mut m, mut p, area, 12.0, 150.0, AMBER, CORAL, 1.0)
+            circle(mut m, mut p, x + 30.0, y + 28.0, 10.0, fade(WHITE, 0.85))
+            rrect(mut m, mut p, render.Rect { x: x + 12.0, y: y + 56.0, w: 88.0, h: 16.0 }, 8.0, fade(WHITE, 0.45))
+        },
+        8 => {
+            rrect(mut m, mut p, area, 14.0, INK)
+            text_mid(mut m, mut p, cx, cy + 12.0, "Aa", 30.0, DARK, SEMIBOLD)
+        },
+        9 => {
+            rrect(mut m, mut p, area, 20.0, WHITE)
+            circle(mut m, mut p, x + 20.0, cy, 11.0, AGENT)
+            let _ = text(mut m, mut p, x + 38.0, cy + 5.0, "Love this", 13.0, DARK, MEDIUM)
+        },
+        10 => {
+            rrect(mut m, mut p, area, 10.0, PANEL)
+            stroke(mut m, mut p, area, 10.0, 1.0, LINE)
+            circle(mut m, mut p, x + 18.0, cy, 6.0, MUTED)
+            circle(mut m, mut p, x + 18.0, cy, 4.0, PANEL)
+            let _ = text(mut m, mut p, x + 32.0, cy + 5.0, "Search screens", 12.0, FAINT, REGULAR)
+        },
+        _ => {
+            rrect(mut m, mut p, area, 15.0, RAISED)
+            rrect(mut m, mut p, render.Rect { x: x + 4.0, y: y + 4.0, w: 48.0, h: 22.0 }, 11.0, fade(WHITE, 0.12))
+            text_mid(mut m, mut p, x + 28.0, cy + 4.0, "Light", 11.0, INK, MEDIUM)
+            text_mid(mut m, mut p, x + 78.0, cy + 4.0, "Dark", 11.0, MUTED, MEDIUM)
+        },
+    }
+}
+
+priv fn small_piece(mut m: Motion, mut p: render.Painter, piece: u64, cx: f32, cy: f32) needs { gfx.Metal, text.TextLib } {
+    let tint = piece_tint(piece)
+    let kind = (piece - HERO_COUNT) % SMALL_KINDS
+    let area = around([cx, cy], SMALL_HALF[kind])
+    let x = area.x
+    let y = area.y
+    match kind {
+        0 => {
+            circle(mut m, mut p, cx, cy, 14.0, RAISED)
+            circle(mut m, mut p, cx, cy, 12.0, tint)
+            circle(mut m, mut p, cx, cy - 3.0, 4.0, fade(WHITE, 0.9))
+            rrect(mut m, mut p, render.Rect { x: cx - 6.0, y: cy + 3.0, w: 12.0, h: 5.0 }, 2.5, fade(WHITE, 0.9))
+        },
+        1 => {
+            rrect(mut m, mut p, area, 11.0, fade(tint, 0.2))
+            text_mid(mut m, mut p, cx, cy + 4.0, "New", 11.0, tint, SEMIBOLD)
+        },
+        2 => rrect(mut m, mut p, area, 7.0, tint),
+        3 => {
+            circle(mut m, mut p, cx, cy, 10.0, tint)
+            circle(mut m, mut p, cx, cy, 8.0, BG)
+            circle(mut m, mut p, cx, cy, 5.0, tint)
+        },
+        4 => {
+            rrect(mut m, mut p, area, 8.0, RAISED)
+            stroke(mut m, mut p, area, 8.0, 1.0, LINE)
+            text_mid(mut m, mut p, cx, cy + 4.0, "Share", 11.0, INK, MEDIUM)
+        },
+        5 => {
+            bar(mut m, mut p, cx - 28.0, cy - 7.0, 56.0, 5.0, fade(WHITE, 0.2))
+            bar(mut m, mut p, cx - 28.0, cy + 2.0, 36.0, 5.0, fade(WHITE, 0.12))
+        },
+        6 => {
+            rrect(mut m, mut p, area, 10.0, LINE)
+            circle(mut m, mut p, cx - 7.0, cy, 7.5, MUTED)
+        },
+        7 => {
+            circle(mut m, mut p, cx, cy, 11.0, tint)
+            text_mid(mut m, mut p, cx, cy + 4.0, "3", 11.0, WHITE, BOLD)
+        },
+        8 => {
+            gradient(mut m, mut p, area, 7.0, 150.0, tint, fade(tint, 0.45), 1.0)
+            circle(mut m, mut p, x + 12.0, y + 11.0, 4.0, fade(WHITE, 0.85))
+        },
+        9 => {
+            rrect(mut m, mut p, render.Rect { x, y, w: 16.0, h: 16.0 }, 4.0, tint)
+            check(mut m, mut p, cx - 16.0, cy, 5.0)
+            bar(mut m, mut p, cx - 2.0, cy - 2.5, 26.0, 5.0, fade(WHITE, 0.18))
+        },
+        10 => {
+            bar(mut m, mut p, cx - 32.0, cy - 2.0, 64.0, 4.0, fade(WHITE, 0.14))
+            bar(mut m, mut p, cx - 32.0, cy - 2.0, 38.0, 4.0, tint)
+            circle(mut m, mut p, cx + 6.0, cy, 6.5, WHITE)
+        },
+        _ => {
+            rrect(mut m, mut p, area, 7.0, PANEL)
+            stroke(mut m, mut p, area, 7.0, 1.0, LINE)
+            let _ = text(mut m, mut p, x + 10.0, cy + 4.0, "Email", 11.0, FAINT, REGULAR)
+        },
+    }
+}
+
+priv fn check(mut m: Motion, mut p: render.Painter, cx: f32, cy: f32, size: f32) {
+    let points = [[cx - size * 0.6, cy], [cx - size * 0.15, cy + size * 0.5], [cx + size * 0.65, cy - size * 0.5]]
+    pen_line(mut m, mut p, points, 1.8, WHITE)
+}

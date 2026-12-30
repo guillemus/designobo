@@ -1,4 +1,4 @@
-// Draws every fixture in headless Chrome as the reference for the CSS test (tests/css/main.odin):
+// Draws every fixture in headless Chrome as the reference for the CSS test (css/main.blood):
 // the frame's HTML as plain CSS in a box the frame's size, at 2x, with the CSS reset the design
 // docs promise and the same Inter the app embeds. Writes build/css/chrome/<fixture>.png and .json
 // (the layout boxes of the frame and of every [data-name] element). A fixture is drawn again only
@@ -59,19 +59,12 @@ const lucide = Object.fromEntries(
     .map((line) => line.split('\t')),
 )
 
-// Without a prefix, only the everyday groups: hunt/ and what generate.mjs wrote are many more, and
-// are drawn when named.
+// Without a prefix, only the everyday groups: hunt/ is drawn when named.
 const EVERYDAY = ['layout', 'paint', 'effects', 'text', 'elements', 'instances']
-const generated = path.join(root, 'build/css/generated')
 const fixtureFiles = {}
-for (const [dir, groups] of [
-  [here, [...EVERYDAY, 'hunt']],
-  [generated, fs.existsSync(generated) ? fs.readdirSync(generated).filter((group) => !group.includes('.')) : []],
-]) {
-  for (const group of groups) {
-    for (const f of fs.readdirSync(path.join(dir, group)).sort()) {
-      if (f.endsWith('.html')) fixtureFiles[`${group}/${f.slice(0, -5)}`] = path.join(dir, group, f)
-    }
+for (const group of [...EVERYDAY, 'hunt']) {
+  for (const f of fs.readdirSync(path.join(here, group)).sort()) {
+    if (f.endsWith('.html')) fixtureFiles[`${group}/${f.slice(0, -5)}`] = path.join(here, group, f)
   }
 }
 const fixtures = Object.keys(fixtureFiles)

@@ -1,0 +1,43 @@
+namespace render
+
+// What a screen not on the canvas is drawn as: a stub's root and the average color of its picture, for the app to
+// keep between launches.
+
+@derive(Copy, Eq)
+pub struct CardGeometry {
+    pub root: StubRoot = StubRoot {}
+    /// Of its last picture; alpha 0 until there is one.
+    pub tint: design.Color = design.Color {}
+}
+
+pub fn card_geometry_ok(card: CardGeometry) -> bool { card.root.bounds.w > 0.0 && card.root.bounds.h > 0.0 }
+
+/// The card of a screen that was never drawn, from the size its HTML gives it.
+pub fn card_from_html(w: f32, h: f32, fill: design.Color) -> CardGeometry {
+    let box = Rect { x: 0.0, y: 0.0, w, h }
+    CardGeometry { root: StubRoot { box, bounds: box, fill: .Some(fill), kids: true } }
+}
+
+/// The card of a frame that is laid out, and the version it is of.
+pub fn card_of_frame(c: Canvas, slot: u64) -> Option<(CardGeometry, u64)> {
+    if slot >= c.frames.len() { return .None }
+    let frame = c.frames[slot]
+    if frame.nodes.is_empty() || frame.dirty { return .None }
+
+    let root = frame.nodes[0]
+    let fill: Option<design.Color> = if root.fill_kind == .Solid { .Some(shown_fill(c.p, frame)) } else { .None }
+    let kids = if frame.stub { frame.stub_kids } else { frame.nodes.len() > 1 }
+    let card = CardGeometry { root: StubRoot { box: root.box, bounds: root.bounds, fill, kids } }
+    if tint_known(frame) { card.tint = frame.tint }
+    if card_geometry_ok(card) { .Some((card, frame.version)) } else { .None }
+}
+
+/// Puts a stub drawn as the card, unless the card has no size.
+pub fn put_card_geometry(mut c: Canvas, card: CardGeometry, root: FrameRoot) -> bool {
+    let slot = put_stub(mut c, card.root, root) ?? { return false }
+    if card.tint.a > 0 {
+        c.frames[slot].tint = card.tint
+        c.frames[slot].tint_version = c.frames[slot].version
+    }
+    true
+}

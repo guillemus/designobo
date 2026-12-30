@@ -1,0 +1,327 @@
+namespace design
+
+pub fn color_hex(color: Color) -> str {
+    let out = std.text.Builder.new()
+    out.push_byte('#')
+    let count: u64 = if color.a == 255 { 3 } else { 4 }
+    let channels = [color.r, color.g, color.b, color.a]
+    for i in 0..count { out.push_hex(channels[i].to_u64(), 2, .Lower) }
+    move out.finish()
+}
+
+/// How the HTML format writes the colour: hex when opaque, rgba() otherwise.
+pub fn color_css(color: Color) -> str {
+    if color.a == 255 { return color_hex(color) }
+    let alpha = css_format_float(std.f64.round(color.a.to_f64() / 255.0 * 1000.0) / 1000.0)
+    "rgba(${color.r}, ${color.g}, ${color.b}, $alpha)"
+}
+
+/// Reads every common CSS colour form: hex, named colours, rgb(), hsl(), hwb(), lab(), lch(),
+/// oklab(), oklch() and color(), in legacy comma and modern space syntax, relative ones
+/// (rgb(from ...)) and color-mix().
+pub fn parse_color(text: str) -> Option<Color> {
+    let value = trim_lower(text)
+    if value == "" { return .None }
+    if cut_prefix(value, "#") is .Some(hex) { return parse_hex(hex) }
+    if named_color(value) is .Some(named) { return .Some(named) }
+
+    let .Some(call) = css_function(value) else { return .None }
+    let name = call.0
+    let args = call.1
+    if name == "color-mix" { return color_mix(args).map { move rgba => color_of(rgba) } }
+    if args.starts_with("from ") { return relative_color(name, args).map { move rgba => color_of(rgba) } }
+    if name == "lab" || name == "lch" || name == "color" { return color_function(name, args).map { move rgba => color_of(rgba) } }
+
+    let .Some(read) = color_args(args) else { return .None }
+    let channels = read.0
+
+    let full: [f64; 3] = match name {
+        "rgb" | "rgba" => [255.0, 255.0, 255.0],
+        "hsl" | "hsla" | "hwb" => [0.0, 100.0, 100.0],
+        "oklab" => [1.0, 0.4, 0.4],
+        "oklch" => [1.0, 0.4, 0.0],
+        _ => { return .None },
+    }
+    let v = [0.0f64, 0.0, 0.0]
+    for i in 0..3u64 {
+        let number = if full[i] == 0.0 { hue(channels[i]) } else { color_number(channels[i], full[i]) }
+        v[i] = number ?? { return .None }
+    }
+
+    let rgb = match name {
+        "rgb" | "rgba" => [v[0] / 255.0, v[1] / 255.0, v[2] / 255.0],
+        "hsl" | "hsla" => hsl_to_rgb(v[0], v[1] / 100.0, v[2] / 100.0),
+        "hwb" => hwb_to_rgb(v[0], v[1] / 100.0, v[2] / 100.0),
+        "oklab" => oklab_to_rgb(v[0], v[1], v[2]),
+        _ => {
+            let radians = v[2] * std.f64.PI / 180.0
+            oklab_to_rgb(v[0], v[1] * std.f64.cos(radians), v[1] * std.f64.sin(radians))
+        },
+    }
+    .Some(Color { r: channel(rgb[0]), g: channel(rgb[1]), b: channel(rgb[2]), a: channel(read.1) })
+}
+
+pub fn channel(value: f64) -> u8 {
+    if std.f64.is_nan(value) { return 0 }
+    std.f64.round(std.f64.clamp(value, 0.0, 1.0) * 255.0).to_u8()
+}
+
+pub fn parse_hex(hex: str) -> Option<Color> {
+    let b: [u8] = hex
+    let n = b.len()
+    if n != 3 && n != 4 && n != 6 && n != 8 { return .None }
+    let digits = [0u8; 8]
+    for i in 0..n {
+        let c = b[i]
+        digits[i] = if c >= '0' && c <= '9' {
+            c - '0'
+        } else if c >= 'a' && c <= 'f' {
+            c - 'a' + 10
+        } else if c >= 'A' && c <= 'F' {
+            c - 'A' + 10
+        } else {
+            return .None
+        }
+    }
+    if n <= 4 {
+        return .Some(Color { r: digits[0] * 17, g: digits[1] * 17, b: digits[2] * 17, a: if n == 4 { digits[3] * 17 } else { 255 } })
+    }
+    .Some(Color {
+        r: digits[0] * 16 + digits[1],
+        g: digits[2] * 16 + digits[3],
+        b: digits[4] * 16 + digits[5],
+        a: if n == 8 { digits[6] * 16 + digits[7] } else { 255 },
+    })
+}
+
+/// Splits "1 2 3 / 0.5" or "1, 2, 3, 0.5" into channels and alpha (0..1).
+pub fn color_args(args: view str) -> Option<([view str; 3], f64)> from { args } {
+    let commas = index_byte(args, ',').is_some()
+    let slash = if commas { args.len() } else { index_byte(args, '/') ?? args.len() }
+    let parts = if commas { split_on(args, ',') } else { fields(args[0..slash]) }
+    let count = parts.len()
+    if count != 3 && !(commas && count == 4) { return .None }
+    let alpha = if count == 4 { color_number(parts[3], 1.0) } else if slash < args.len() { color_number(trim_in(args, slash + 1, args.len()), 1.0) } else { Option.Some(1.0f64) }
+    let .Some(a) = alpha else { return .None }
+    .Some(([parts[0], parts[1], parts[2]], a))
+}
+
+/// Reads a number or a percentage of `full`; "none" is 0.
+pub fn color_number(text: str, full: f64) -> Option<f64> {
+    if text == "none" { return .Some(0.0) }
+    if cut_suffix(text, "%") is .Some(percent) { return css_number(percent).map { move v => v / 100.0 * full } }
+    css_number(text)
+}
+
+/// What C's fmod gives.
+pub fn go_mod(x: f64, y: f64) -> f64 { x % y }
+
+/// `v` as degrees from 0 to 360.
+pub fn turn(v: f64) -> f64 { go_mod(go_mod(v, 360.0) + 360.0, 360.0) }
+
+pub fn hue(text: str) -> Option<f64> {
+    if text == "none" { return .Some(0.0) }
+    if angle(text) is .Some(degrees) { return .Some(turn(degrees)) }
+    css_number(text).map { move v => turn(v) }
+}
+
+/// Reads a CSS angle in degrees.
+pub fn angle(text: str) -> Option<f64> {
+    let units = [("deg", 1.0f64), ("grad", 0.9), ("rad", 180.0 / std.f64.PI), ("turn", 360.0)]
+    for unit in units {
+        let .Some(number) = cut_suffix(text, unit.0) else { continue }
+        let degrees = (css_number(number) ?? { return .None }) * unit.1
+        return if std.f64.is_infinite(degrees) { .None } else { .Some(degrees) }
+    }
+    if text == "0" { .Some(0.0) } else { .None }
+}
+
+pub fn hsl_to_rgb(h: f64, s: f64, l: f64) -> [f64; 3] { [hsl_channel(0.0, h, s, l), hsl_channel(8.0, h, s, l), hsl_channel(4.0, h, s, l)] }
+
+priv fn hsl_channel(n: f64, h: f64, s: f64, l: f64) -> f64 {
+    let k = go_mod(n + h / 30.0, 12.0)
+    let a = s * std.f64.min(l, 1.0 - l)
+    l - a * std.f64.max(-1.0, std.f64.min(std.f64.min(k - 3.0, 9.0 - k), 1.0))
+}
+
+pub fn hwb_to_rgb(h: f64, w: f64, b: f64) -> [f64; 3] {
+    if w + b >= 1.0 {
+        let gray = w / (w + b)
+        return [gray, gray, gray]
+    }
+    let pure = hsl_to_rgb(h, 1.0, 0.5)
+    let left = 1.0 - w - b
+    [pure[0] * left + w, pure[1] * left + w, pure[2] * left + w]
+}
+
+pub fn oklab_to_rgb(l: f64, a: f64, b: f64) -> [f64; 3] {
+    let lp = l + 0.3963377774 * a + 0.2158037573 * b
+    let mp = l - 0.1055613458 * a - 0.0638541728 * b
+    let sp = l - 0.0894841775 * a - 1.2914855480 * b
+    let lc = lp * lp * lp
+    let mc = mp * mp * mp
+    let sc = sp * sp * sp
+    [
+        gamma(4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc),
+        gamma(-1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc),
+        gamma(-0.0041960863 * lc - 0.7034186147 * mc + 1.7076147010 * sc),
+    ]
+}
+
+pub fn gamma(v: f64) -> f64 { if v <= 0.0031308 { 12.92 * v } else { 1.055 * std.f64.pow(v, 1.0 / 2.4) - 0.055 } }
+
+pub fn named_color(name: str) -> Option<Color> {
+    if name == "transparent" { return .Some(Color {}) }
+    let rgb: u32 = match name {
+        "aliceblue" => 0xf0f8ff,
+        "antiquewhite" => 0xfaebd7,
+        "aqua" => 0x00ffff,
+        "aquamarine" => 0x7fffd4,
+        "azure" => 0xf0ffff,
+        "beige" => 0xf5f5dc,
+        "bisque" => 0xffe4c4,
+        "black" => 0x000000,
+        "blanchedalmond" => 0xffebcd,
+        "blue" => 0x0000ff,
+        "blueviolet" => 0x8a2be2,
+        "brown" => 0xa52a2a,
+        "burlywood" => 0xdeb887,
+        "cadetblue" => 0x5f9ea0,
+        "chartreuse" => 0x7fff00,
+        "chocolate" => 0xd2691e,
+        "coral" => 0xff7f50,
+        "cornflowerblue" => 0x6495ed,
+        "cornsilk" => 0xfff8dc,
+        "crimson" => 0xdc143c,
+        "cyan" => 0x00ffff,
+        "darkblue" => 0x00008b,
+        "darkcyan" => 0x008b8b,
+        "darkgoldenrod" => 0xb8860b,
+        "darkgray" => 0xa9a9a9,
+        "darkgreen" => 0x006400,
+        "darkgrey" => 0xa9a9a9,
+        "darkkhaki" => 0xbdb76b,
+        "darkmagenta" => 0x8b008b,
+        "darkolivegreen" => 0x556b2f,
+        "darkorange" => 0xff8c00,
+        "darkorchid" => 0x9932cc,
+        "darkred" => 0x8b0000,
+        "darksalmon" => 0xe9967a,
+        "darkseagreen" => 0x8fbc8f,
+        "darkslateblue" => 0x483d8b,
+        "darkslategray" => 0x2f4f4f,
+        "darkslategrey" => 0x2f4f4f,
+        "darkturquoise" => 0x00ced1,
+        "darkviolet" => 0x9400d3,
+        "deeppink" => 0xff1493,
+        "deepskyblue" => 0x00bfff,
+        "dimgray" => 0x696969,
+        "dimgrey" => 0x696969,
+        "dodgerblue" => 0x1e90ff,
+        "firebrick" => 0xb22222,
+        "floralwhite" => 0xfffaf0,
+        "forestgreen" => 0x228b22,
+        "fuchsia" => 0xff00ff,
+        "gainsboro" => 0xdcdcdc,
+        "ghostwhite" => 0xf8f8ff,
+        "gold" => 0xffd700,
+        "goldenrod" => 0xdaa520,
+        "gray" => 0x808080,
+        "green" => 0x008000,
+        "greenyellow" => 0xadff2f,
+        "grey" => 0x808080,
+        "honeydew" => 0xf0fff0,
+        "hotpink" => 0xff69b4,
+        "indianred" => 0xcd5c5c,
+        "indigo" => 0x4b0082,
+        "ivory" => 0xfffff0,
+        "khaki" => 0xf0e68c,
+        "lavender" => 0xe6e6fa,
+        "lavenderblush" => 0xfff0f5,
+        "lawngreen" => 0x7cfc00,
+        "lemonchiffon" => 0xfffacd,
+        "lightblue" => 0xadd8e6,
+        "lightcoral" => 0xf08080,
+        "lightcyan" => 0xe0ffff,
+        "lightgoldenrodyellow" => 0xfafad2,
+        "lightgray" => 0xd3d3d3,
+        "lightgreen" => 0x90ee90,
+        "lightgrey" => 0xd3d3d3,
+        "lightpink" => 0xffb6c1,
+        "lightsalmon" => 0xffa07a,
+        "lightseagreen" => 0x20b2aa,
+        "lightskyblue" => 0x87cefa,
+        "lightslategray" => 0x778899,
+        "lightslategrey" => 0x778899,
+        "lightsteelblue" => 0xb0c4de,
+        "lightyellow" => 0xffffe0,
+        "lime" => 0x00ff00,
+        "limegreen" => 0x32cd32,
+        "linen" => 0xfaf0e6,
+        "magenta" => 0xff00ff,
+        "maroon" => 0x800000,
+        "mediumaquamarine" => 0x66cdaa,
+        "mediumblue" => 0x0000cd,
+        "mediumorchid" => 0xba55d3,
+        "mediumpurple" => 0x9370db,
+        "mediumseagreen" => 0x3cb371,
+        "mediumslateblue" => 0x7b68ee,
+        "mediumspringgreen" => 0x00fa9a,
+        "mediumturquoise" => 0x48d1cc,
+        "mediumvioletred" => 0xc71585,
+        "midnightblue" => 0x191970,
+        "mintcream" => 0xf5fffa,
+        "mistyrose" => 0xffe4e1,
+        "moccasin" => 0xffe4b5,
+        "navajowhite" => 0xffdead,
+        "navy" => 0x000080,
+        "oldlace" => 0xfdf5e6,
+        "olive" => 0x808000,
+        "olivedrab" => 0x6b8e23,
+        "orange" => 0xffa500,
+        "orangered" => 0xff4500,
+        "orchid" => 0xda70d6,
+        "palegoldenrod" => 0xeee8aa,
+        "palegreen" => 0x98fb98,
+        "paleturquoise" => 0xafeeee,
+        "palevioletred" => 0xdb7093,
+        "papayawhip" => 0xffefd5,
+        "peachpuff" => 0xffdab9,
+        "peru" => 0xcd853f,
+        "pink" => 0xffc0cb,
+        "plum" => 0xdda0dd,
+        "powderblue" => 0xb0e0e6,
+        "purple" => 0x800080,
+        "rebeccapurple" => 0x663399,
+        "red" => 0xff0000,
+        "rosybrown" => 0xbc8f8f,
+        "royalblue" => 0x4169e1,
+        "saddlebrown" => 0x8b4513,
+        "salmon" => 0xfa8072,
+        "sandybrown" => 0xf4a460,
+        "seagreen" => 0x2e8b57,
+        "seashell" => 0xfff5ee,
+        "sienna" => 0xa0522d,
+        "silver" => 0xc0c0c0,
+        "skyblue" => 0x87ceeb,
+        "slateblue" => 0x6a5acd,
+        "slategray" => 0x708090,
+        "slategrey" => 0x708090,
+        "snow" => 0xfffafa,
+        "springgreen" => 0x00ff7f,
+        "steelblue" => 0x4682b4,
+        "tan" => 0xd2b48c,
+        "teal" => 0x008080,
+        "thistle" => 0xd8bfd8,
+        "tomato" => 0xff6347,
+        "turquoise" => 0x40e0d0,
+        "violet" => 0xee82ee,
+        "wheat" => 0xf5deb3,
+        "white" => 0xffffff,
+        "whitesmoke" => 0xf5f5f5,
+        "yellow" => 0xffff00,
+        "yellowgreen" => 0x9acd32,
+        _ => { return .None },
+    }
+    .Some(Color { r: (rgb >> 16).to_u8(), g: (rgb >> 8).to_u8(), b: rgb.to_u8(), a: 255 })
+}

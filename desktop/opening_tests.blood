@@ -1,0 +1,69 @@
+namespace desktop
+
+test "a page opens until everything of it came" {
+    let o = Opening {}
+    o.turn(7, 1.0, false)
+    assert o.on
+    o.drawn(true)
+    o.turn(7, 1.1, false)
+    assert o.on
+    o.drawn(false)
+    assert !o.on
+    // What loads later, such as after a zoom, isn't the page opening.
+    o.turn(7, 1.2, false)
+    o.drawn(true)
+    assert !o.on
+}
+
+test "what the user or another process does ends the opening, but not when it opens the page" {
+    let o = Opening {}
+    o.turn(7, 1.0, true)
+    assert o.on
+    o.drawn(true)
+    o.turn(7, 1.1, true)
+    assert !o.on
+    o.turn(8, 1.2, true)
+    assert o.on
+}
+
+test "a page that never comes in stops opening, and leaving for no page doesn't start one" {
+    let o = Opening {}
+    o.turn(7, 1.0, false)
+    o.turn(7, 1.0 + OPENING_S + 0.1, false)
+    assert !o.on
+    o.turn(8, 4.0, false)
+    o.turn(0, 4.1, false)
+    assert !o.on
+}
+
+test "the page before stays until the screens came, for a moment at most" {
+    let o = Opening {}
+    // Nothing was there before the first.
+    o.turn(7, 1.0, false)
+    assert !o.hold
+    o.turn(8, 2.0, true)
+    o.ready(true)
+    assert o.hold
+    o.turn(8, 2.05, false)
+    o.ready(false)
+    assert !o.hold && o.on
+    o.ready(true)
+    assert !o.hold
+
+    o.turn(7, 3.0, false)
+    o.turn(7, 3.0 + HOLD_S + 0.01, false)
+    assert !o.hold && o.on
+
+    o.turn(8, 4.0, false)
+    o.turn(8, 4.05, true)
+    assert !o.hold
+    // Page after page is one wait.
+    o.turn(7, 5.0, false)
+    o.turn(8, 5.1, true)
+    assert o.hold
+    o.turn(8, 5.16, false)
+    assert !o.hold
+    o.turn(7, 6.0, false)
+    o.turn(0, 6.05, false)
+    assert !o.hold
+}

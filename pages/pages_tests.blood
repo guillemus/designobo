@@ -1,0 +1,47 @@
+namespace pages
+
+// Compares every test page, and made up ones, with what the golden fixtures say of them
+// (pages/testdata/pages.tsv). To see where one differs, run pages.main on it.
+
+/// The hash of what a page says, by its name.
+priv fn wanted_hashes() -> Map<str, str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let hashes: Map<str, str> = Map.new()
+    for line in std.sys.Fs.read_text("pages/testdata/pages.tsv")?.split("\n") {
+        let parts = line.split("\t")
+        if parts.len() == 2 { hashes.insert(parts[0].clone(), parts[1].clone()) }
+    }
+    hashes
+}
+
+priv fn check_page(env: design.Env, name: str, html: str, wanted: str) needs { std.test.Asserts } {
+    let said = page_transcript(env, html)
+    if "${said.len()} ${std.hash.fnv1a(said)}" != wanted { std.test.fail_msg("$name reads, writes, draws or edits unlike the golden fixtures") }
+}
+
+test "the test pages read, write, draw and edit alike" {
+    provide { std.sys.Host } {
+        let hashes = wanted_hashes()?
+        let env = page_env()
+        let checked: u64 = 0
+        for name in hashes.keys() {
+            if !name.contains("/") { continue }
+            check_page(env, name, std.sys.Fs.read_text("$name")?, hashes.get(name)?)
+            checked += 1
+        }
+        assert checked > 1000
+    }
+}
+
+test "made up pages read, write, draw and edit alike" {
+    provide { std.sys.Host } {
+        let hashes = wanted_hashes()?
+        let env = page_env()
+        let checked: u64 = 0
+        for page in std.sys.Fs.read_text("pages/testdata/random.html")?.split("#### ") {
+            let end = page.find("\n") ?? { continue }
+            check_page(env, page[0..end], page[end + 1..page.len()], hashes.get(page[0..end])?)
+            checked += 1
+        }
+        assert checked > 400
+    }
+}

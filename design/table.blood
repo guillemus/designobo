@@ -1,0 +1,363 @@
+namespace design
+
+// Tables: a table is a box whose children are rows (its row groups are dropped, their rows kept
+// in order), and a row's children are cells. Rows and cells are boxes, so they paint their own
+// backgrounds and borders; the renderer lays them out as a table.
+
+pub fn style_is_table(style: Style) -> bool { style.display == "table" || style.display == "inline-table" }
+
+pub fn style_is_table_part(style: Style) -> bool {
+    match style.display {
+        "table-row" | "table-cell" | "table-row-group" | "table-header-group" | "table-footer-group" => true,
+        "table-caption" | "table-column" | "table-column-group" => true,
+        _ => false,
+    }
+}
+
+/// The box CSS puts around content that a table, a row or a block can't hold as it is, with a copy
+/// of each of its nodes.
+priv fn anonymous_box(mut p: DocumentParser, display: str, content: [u64]) -> u64 {
+    let box = p.add(HtmlNode { type: .Element, data: "div", attrs: [HtmlAttr { key: "style", value: "display: $display" }] })
+    for node in content {
+        let copy = p.tree.nodes[node].clone()
+        copy.next_sibling = .None
+        let decls = p.decls[node].clone()
+        let id = html_add(mut p.tree, move copy)
+        p.decls.push(move decls)
+        html_append_child(mut p.tree, box, id)
+    }
+    box
+}
+
+/// Puts the content of a table that is not a row, or that of a row that is not a cell, in an
+/// anonymous one, as CSS does.
+priv fn table_wrapped(mut p: DocumentParser, nodes: [u64], display: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let run: Vec<u64> = []
+    for node in nodes {
+        if p.tree.nodes[node].type == .Text {
+            if run.len() == 0 && trim_text(p.tree.nodes[node].data).is_empty() { continue }
+        } else if p.tree.nodes[node].type != .Element {
+            continue
+        } else if is_skipped(p.tree.nodes[node].data) || fits_table(display, element_display(p, node)) {
+            if run.len() > 0 {
+                out.push(anonymous_box(mut p, display, run))
+                run.clear()
+            }
+            out.push(node)
+            continue
+        }
+        run.push(node)
+    }
+    if run.len() > 0 { out.push(anonymous_box(mut p, display, run)) }
+    out
+}
+
+priv fn fits_table(display: str, child: str) -> bool {
+    if child == "none" { return true }
+    if display == "table-cell" { child == "table-cell" } else { child != "table-cell" && child.starts_with("table-") }
+}
+
+/// Puts the table rows and cells right in a block, next to each other, in an anonymous table, as CSS
+/// does.
+pub fn orphan_parts(mut p: DocumentParser, nodes: [u64]) -> Vec<u64> {
+    let parts: Vec<bool> = [is_orphan(p, node) for node in nodes]
+    if !parts.contains(true) { return nodes.to_vec() }
+    let out: Vec<u64> = []
+    let run: Vec<u64> = []
+    for i in 0..nodes.len() {
+        let blank = p.tree.nodes[nodes[i]].type == .Text && trim_text(p.tree.nodes[nodes[i]].data).is_empty()
+        if parts[i] || (blank && run.len() > 0) {
+            run.push(nodes[i])
+            continue
+        }
+        if run.len() > 0 {
+            out.push(anonymous_box(mut p, "table", run))
+            run.clear()
+        }
+        out.push(nodes[i])
+    }
+    if run.len() > 0 { out.push(anonymous_box(mut p, "table", run)) }
+    out
+}
+
+priv fn is_orphan(p: DocumentParser, node: u64) -> bool {
+    if p.tree.nodes[node].type != .Element || p.component_root == .Some(node) { return false }
+    if p.tree.nodes[node].data == INSTANCE_TAG || is_markerless(p.tree.nodes[node].data) { return false }
+    let display = display_of(p.decls[node])
+    display.starts_with("table-") && !display.starts_with("table-column") && !out_of_flow(position_of(p.decls[node]))
+}
+
+pub fn table_box(mut p: DocumentParser, el: u64, style: Style, parent: ParentContext, depth: u64, mut scope: Scope) -> Node fails { Error } {
+    let base = parser_base(mut p, el, box_name(p.tree.nodes[el].data), mut scope)?
+    let box = BoxNode {}
+    apply_box(style, mut base, mut box, parent, mut scope)
+    box.layout = .Table
+    box.table = .Table
+    // A table is as wide as its cells even as a block.
+    if parent.flow && style.width.is_none() && base.align_self.is_none() && !out_of_flow(style.position) { base.align_self = .Some(.Start) }
+    box.gap = 0.0
+    box.spacing = if style.collapse { [0.0, 0.0] } else { style.spacing ?? [0.0, 0.0] }
+    box.collapse = style.collapse
+    box.fixed_layout = style.fixed_layout
+
+    let inside = parser_child_context(base, box, style, parent)
+    let outer = std.mem.replace(mut p.holder, base.id.clone())
+    let children = table_children(mut p, el, inside, .None, depth + 1, mut scope)?
+    box.cols = table_cols(p, el, parent, mut scope)
+    p.holder = move outer
+    Node { base: move base, children: move children, kind: .Box(move box) }
+}
+
+/// Reads the rows of a table or of a row group, in the order they show: a group's rows are the
+/// table's own, so a thead comes first and a tfoot last, as the browser lays them out.
+priv fn table_children(mut p: DocumentParser, el: u64, parent: ParentContext, valign: Option<Valign>, depth: u64, mut scope: Scope) -> Vec<Node> fails { Error } {
+    let out: Vec<Node> = []
+    let in_table = p.tree.nodes[el].data == "table"
+    for child in table_wrapped(mut p, html_children(p.tree, el), "table-row") {
+        if p.tree.nodes[child].type != .Element { continue }
+        let hoisted = p.hoisted.len()
+        let outer = scope_enter(mut scope, at_element(child))
+        let made = table_child(mut p, child, in_table, parent, valign, depth, mut scope)?
+        let _ = scope_enter(mut scope, move outer)
+        if made.0 {
+            // Each caption goes before the ones so far.
+            made.1.append_move(move out)
+            out = made.1.clone()
+        } else {
+            out.append_move(made.1.clone())
+        }
+        mark_hoisted(mut p, child, hoisted)
+    }
+    out
+}
+
+/// What a child of a table is, and whether it goes first, as a caption does.
+priv fn table_child(mut p: DocumentParser, child: u64, in_table: bool, parent: ParentContext, valign: Option<Valign>, depth: u64, mut scope: Scope) -> (bool, Vec<Node>) fails { Error } {
+    if p.tree.nodes[child].data == INSTANCE_TAG {
+        let part: PlacedPart = match element_display(p, child) {
+            "table-row" | "none" => .Row,
+            "table-row-group" | "table-header-group" | "table-footer-group" => .RowGroup,
+            "table-caption" => if in_table { .Caption } else { .None },
+            _ => .None,
+        }
+        if part != .None { return (part == .Caption, [table_instance(mut p, child, parent, part, valign, depth, mut scope)?]) }
+    }
+
+    let style = computed(p, child, parent, mut scope)
+    match style.display {
+        "none" => (false, []),
+        "table-row" => (false, [table_row(mut p, child, style, parent, valign, depth, mut scope)?]),
+        "table-row-group" | "table-header-group" | "table-footer-group" => (false, table_group(mut p, child, style, parent, valign, depth, mut scope)?),
+        "table-caption" => {
+            if in_table { return (true, [table_caption(mut p, child, style, parent, depth, mut scope)?]) }
+            warn(mut scope, "display", "table-caption", "a caption must go directly in the table, so this was ignored", "move the caption out of the row group")
+            (false, [])
+        },
+        "table-column" | "table-column-group" => {
+            if !in_table { warn(mut scope, "display", style.display, "columns go directly in the table, so this was ignored", "move the column out of the row group") }
+            (false, [])
+        },
+        _ => {
+            ignored_table_child(p.tree.nodes[child].data, mut scope, "a table holds rows, so this was ignored", "put it in a <tr>")
+            (false, [])
+        },
+    }
+}
+
+/// The rows of a row group, which has no layer of its own.
+pub fn table_group(mut p: DocumentParser, el: u64, style: Style, parent: ParentContext, valign: Option<Valign>, depth: u64, mut scope: Scope) -> Vec<Node> fails { Error } {
+    let group = parent.clone()
+    group.inherit = style.inherit.clone()
+    let own = if style.valign.is_some() { style.valign } else { valign }
+    let rows = table_children(mut p, el, group, own, depth, mut scope)?
+
+    let paint = Paint {}
+    apply_paint(style, mut paint, .None, mut scope)
+    if paint.stroke.is_some() {
+        warn(mut scope, "border", "", "row group borders are not supported yet, so they were ignored", "put the border on its rows")
+    }
+    for i in 0..rows.len() {
+        let _ = edit_box_node(mut rows[i]) { mut box => if box.paint.fill == .None { box.paint.fill = paint.fill.clone() } }
+        place_instance(mut rows[i]) { mut placed => placed.row_fill = paint.fill.clone() }
+    }
+    rows
+}
+
+/// Changes where an instance is placed, if the node is one.
+pub fn place_instance(mut node: Node, edit: |mut Placement| -> ()) {
+    let _ = edit_instance_node(mut node) { mut instance =>
+        if instance.placed is .Some(placed) {
+            let place = placed.view().to_owned()
+            edit(mut place)
+            instance.placed = .Some(Box.new(move place))
+        }
+    }
+}
+
+/// A component placed as a part of a table, which `component_part` reads there.
+priv fn table_instance(mut p: DocumentParser, el: u64, parent: ParentContext, part: PlacedPart, valign: Option<Valign>, depth: u64, mut scope: Scope) -> Node fails { Error } {
+    if p.depth + depth > MAX_DEPTH { fail too_deep() }
+    let node = parse_instance(mut p, el, parent, depth, mut scope)?
+    place_instance(mut node) { mut placed =>
+        placed.part = part
+        placed.valign = valign
+    }
+    node
+}
+
+/// Reads a component's root as the part of a table it is placed as: one layer, or the rows of a row
+/// group.
+pub fn component_part(mut p: DocumentParser, el: u64, placed: Placement, parent: ParentContext, mut scope: Scope) -> Vec<Node> fails { Error } {
+    let style = computed(p, el, parent, mut scope)
+    match placed.part {
+        .None => [],
+        .RowGroup => table_group(mut p, el, style, parent, placed.valign, 0, mut scope)?,
+        .Row => [table_row(mut p, el, style, parent, placed.valign, 0, mut scope)?],
+        .Cell => [table_cell(mut p, el, style, parent, placed.valign, 0, mut scope)?],
+        .Caption => [table_caption(mut p, el, style, parent, 0, mut scope)?],
+    }
+}
+
+/// Reads a table's column elements, directly or in a colgroup. A column takes its own width, or else
+/// its group's.
+priv fn table_cols(p: DocumentParser, el: u64, parent: ParentContext, mut scope: Scope) -> Vec<Col> {
+    let out: Vec<Col> = []
+    for child in html_children(p.tree, el) {
+        if p.tree.nodes[child].type != .Element { continue }
+        let outer = scope_enter(mut scope, at_element(child))
+        let style = computed(p, child, parent, mut scope)
+        if style.display == "table-column" {
+            out.push(column(p, child, parent, style, mut scope))
+        } else if style.display == "table-column-group" {
+            let group = col_width(parent, style, mut scope)
+            let has_columns = false
+            for inner in html_children(p.tree, child) {
+                if p.tree.nodes[inner].type != .Element { continue }
+                let around = scope_enter(mut scope, at_element(inner))
+                let own = computed(p, inner, parent, mut scope)
+                if own.display == "table-column" {
+                    has_columns = true
+                    let col = column(p, inner, parent, own, mut scope)
+                    if col.width == 0.0 && col.percent == 0.0 { col = Col { span: col.span, width: group.width, percent: group.percent } }
+                    out.push(col)
+                }
+                let _ = scope_enter(mut scope, move around)
+            }
+            if !has_columns {
+                group.span = span_attr(p, child, "span", 1000, mut scope)
+                out.push(group)
+            }
+        }
+        let _ = scope_enter(mut scope, move outer)
+    }
+    out
+}
+
+priv fn column(p: DocumentParser, el: u64, parent: ParentContext, style: Style, mut scope: Scope) -> Col {
+    let col = col_width(parent, style, mut scope)
+    col.span = span_attr(p, el, "span", 1000, mut scope)
+    col
+}
+
+/// A column with the width its element sets, if any.
+priv fn col_width(parent: ParentContext, style: Style, mut scope: Scope) -> Col {
+    let base = Base {}
+    let box = BoxNode {}
+    apply_box(style, mut base, mut box, parent, mut scope)
+    match base.w.mode { .Fixed => Col { width: base.w.px }, .Percent => Col { percent: base.w.percent }, _ => Col {} }
+}
+
+/// Reads what a cell or a caption holds. Each is its own block formatting context: its children's
+/// margins stay in it.
+priv fn contained_content(mut p: DocumentParser, el: u64, mut base: Base, box: BoxNode, style: Style, parent: ParentContext, depth: u64, mut scope: Scope) -> Vec<Node> fails { Error } {
+    let inside = parser_child_context(base, box, style, parent)
+    if p.component_root == .Some(el) { inside.positioned = true }
+    let children = held_content(mut p, base.id, html_children(p.tree, el), inside, depth + 1, mut scope)?
+    if inside.flow {
+        inside.flow = false
+        collapse_margins(mut base, box, mut children, inside, style)
+    }
+    children
+}
+
+/// A table's caption, a block drawn above the table's grid.
+priv fn table_caption(mut p: DocumentParser, el: u64, style: Style, parent: ParentContext, depth: u64, mut scope: Scope) -> Node fails { Error } {
+    let base = parser_base(mut p, el, box_name(p.tree.nodes[el].data), mut scope)?
+    let box = BoxNode {}
+    apply_box(style, mut base, mut box, parent, mut scope)
+    box.table = .Caption
+    let children = contained_content(mut p, el, mut base, box, style, parent, depth, mut scope)?
+    Node { base: move base, children: move children, kind: .Box(move box) }
+}
+
+priv fn table_row(mut p: DocumentParser, el: u64, style: Style, parent: ParentContext, valign: Option<Valign>, depth: u64, mut scope: Scope) -> Node fails { Error } {
+    let base = parser_base(mut p, el, box_name(p.tree.nodes[el].data), mut scope)?
+    let box = BoxNode {}
+    apply_box(style, mut base, mut box, parent, mut scope)
+    box.layout = .None
+    box.table = .Row
+    box.gap = 0.0
+
+    let own = if style.valign.is_some() { style.valign } else { valign }
+    let inside = parser_child_context(base, box, style, parent)
+    let outer = std.mem.replace(mut p.holder, base.id.clone())
+    let children = table_cells(mut p, el, inside, own, depth + 1, mut scope)?
+    p.holder = move outer
+    Node { base: move base, children: move children, kind: .Box(move box) }
+}
+
+priv fn table_cells(mut p: DocumentParser, el: u64, parent: ParentContext, valign: Option<Valign>, depth: u64, mut scope: Scope) -> Vec<Node> fails { Error } {
+    let out: Vec<Node> = []
+    for child in table_wrapped(mut p, html_children(p.tree, el), "table-cell") {
+        if p.tree.nodes[child].type != .Element { continue }
+        let hoisted = p.hoisted.len()
+        let outer = scope_enter(mut scope, at_element(child))
+        if p.tree.nodes[child].data == INSTANCE_TAG {
+            out.push(table_instance(mut p, child, parent, .Cell, valign, depth, mut scope)?)
+        } else {
+            let style = computed(p, child, parent, mut scope)
+            if style.display == "table-cell" {
+                out.push(table_cell(mut p, child, style, parent, valign, depth, mut scope)?)
+            } else if style.display != "none" {
+                ignored_table_child(p.tree.nodes[child].data, mut scope, "a table row holds cells, so this was ignored", "put it in a <td>")
+            }
+        }
+        let _ = scope_enter(mut scope, move outer)
+        mark_hoisted(mut p, child, hoisted)
+    }
+    out
+}
+
+priv fn table_cell(mut p: DocumentParser, el: u64, style: Style, parent: ParentContext, valign: Option<Valign>, depth: u64, mut scope: Scope) -> Node fails { Error } {
+    let tag = p.tree.nodes[el].data.clone()
+    let base = parser_base(mut p, el, box_name(tag), mut scope)?
+    let box = BoxNode {}
+    apply_box(style, mut base, mut box, parent, mut scope)
+    box.table = .Cell
+    let tag_valign: Valign = if tag == "td" || tag == "th" { .Middle } else { .Baseline }
+    box.cell = Cell {
+        col_span: span_attr(p, el, "colspan", 1000, mut scope),
+        row_span: span_attr(p, el, "rowspan", 65534, mut scope),
+        valign: style.valign ?? valign ?? tag_valign,
+        header: tag == "th",
+    }
+    let children = contained_content(mut p, el, mut base, box, style, parent, depth, mut scope)?
+    Node { base: move base, children: move children, kind: .Box(move box) }
+}
+
+/// Reads a cell's colspan or rowspan: a whole number from 1 up to `limit`.
+priv fn span_attr(p: DocumentParser, el: u64, name: str, limit: i64, mut scope: Scope) -> i64 {
+    let value = p.attr(el, name) ?? { return 1 }
+    let span = css_int(trim_text(value)) ?? 0
+    if span < 1 {
+        warn(mut scope, name, value, "$name must be a number from 1 up, so it was ignored", "")
+        return 1
+    }
+    std.num.min(span, limit)
+}
+
+priv fn ignored_table_child(tag: str, mut scope: Scope, problem: str, suggestion: str) {
+    if is_meta_tag(tag) { return }
+    if skipped_tag(tag) is .Some(why) { warn(mut scope, "", "", why.0, why.1) } else { warn(mut scope, "display", "", problem, suggestion) }
+}

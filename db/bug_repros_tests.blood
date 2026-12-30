@@ -1,0 +1,38 @@
+namespace db
+
+// The bugs kept from coming back, under the same numbers.
+
+test "bug 09: database at a negative version" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_at(":memory:")?
+        defer close(move c)?
+        c.sql.exec("PRAGMA user_version = -1", [])?
+        assert try { migrate(mut c, 0)?; false } catch { SchemaError.BadVersion => true, _ => ? }
+    }
+}
+
+test "bug 14: copy of a missing project" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_at(":memory:")?
+        defer close(move c)?
+        let (existing, _) = project_create(mut c, "Kept")?
+        assert try { let _ = project_copy(mut c, existing + 100)?; false } catch { e => e == .NoRows }
+        assert project_list(mut c)?.len() == 1
+    }
+}
+
+test "bug 14: copy keeps the theme" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_at(":memory:")?
+        defer close(move c)?
+        let (project, _) = project_create(mut c, "Themed")?
+        let theme = theme_create(mut c, "Acme", [])?
+        project_set_theme(mut c, project, theme)?
+        let (copied, _) = project_copy(mut c, project)?
+        assert project_get(mut c, copied)?.theme == .Some(theme)
+    }
+}
+
+test "quirk: formatting does not split a word" {
+    assert html_words("<p>a <b>Bol</b>d word</p>") == html_words("<p>a Bold word</p>")
+}

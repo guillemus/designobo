@@ -1,0 +1,20 @@
+namespace design
+
+/// Writes text-decoration and the longhands it does not reset.
+pub fn decoration_decls(mut decls: Vec<Decl>, decoration: Decoration) {
+    decls.push(Decl { prop: "text-decoration", value: decoration_css(decoration) })
+    if decoration.underline_offset is .Some(offset) { decls.push(Decl { prop: "text-underline-offset", value: css_px(offset) }) }
+    if decoration.skip_ink == .Some(false) { decls.push(Decl { prop: "text-decoration-skip-ink", value: "none" }) }
+}
+
+pub fn decoration_css(decoration: Decoration) -> str {
+    if decoration.lines.bits == 0 { return "none" }
+    let parts: Vec<str> = []
+    for line in DECORATION_LINES { if has_line(decoration.lines, line.0) { parts.push(line.1.clone()) } }
+    if decoration.style != .Solid {
+        for style in DECORATION_STYLES { if style.0 == decoration.style { parts.push(style.1.clone()) } }
+    }
+    if decoration.color is .Some(color) { parts.push(color_css(color)) }
+    if decoration.thickness > 0.0 { parts.push(css_px(round2(decoration.thickness))) }
+    std.text.join(parts, " ")
+}

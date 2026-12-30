@@ -1,0 +1,127 @@
+namespace media
+
+/// The decode a load asks for, of an image of w x h.
+priv fn decoded_for(job: DecodeJob, w: i32, h: i32) -> Decoded {
+    let scale = (job.max_px.to_f32() / std.num.max(w, h).to_f32()).min(1.0)
+    Decoded {
+        image: job.image
+        ticket: job.ticket
+        pixels: [0, 0, 0, 0]
+        w: (w.to_f32() * scale).to_i32()
+        h: (h.to_f32() * scale).to_i32()
+        size: [w, h]
+    }
+}
+
+/// Draws the image at px in a frame of its own, and gives the load that asks for, if any.
+priv fn draw_frame(mut cache: ImageCache, id: u64, px: f32) -> Option<DecodeJob> {
+    cache.frame += 1
+    let _ = image_cache_draw(mut cache, id, px)
+    image_cache_end_frame(mut cache)
+    let loads = std.mem.take(mut cache.loads)
+    .Some(loads.pop() ?? { return .None })
+}
+
+test "an image is loaded again bigger or smaller as it's drawn" {
+    let cache = ImageCache {}
+    let id = image_cache_intern(mut cache, "a")
+    let first = draw_frame(mut cache, id, 100.0) ?? DecodeJob {}
+    assert first.src == "a" && first.max_px == 256 && image_cache_loading(cache)
+    image_cache_arrive(mut cache, decoded_for(first, 4000, 2000), 1)
+    assert cache.list[id].state == .Ready && cache.list[id].w == 256 && !image_cache_loading(cache)
+
+    // Up at once, showing the old texture meanwhile.
+    let bigger = draw_frame(mut cache, id, 900.0) ?? DecodeJob {}
+    assert bigger.max_px == 2048 && image_cache_loading(cache)
+    assert image_cache_draw(mut cache, id, 900.0) == .Some(1)
+    assert draw_frame(mut cache, id, 900.0).is_none()
+    image_cache_arrive(mut cache, decoded_for(bigger, 4000, 2000), 2)
+    assert std.mem.take(mut cache.released) == [1] && image_cache_draw(mut cache, id, 900.0) == .Some(2)
+    assert cache.bytes == 2048 * 1024 * 4 * 4 / 3
+
+    // Down only when it's drawn 4 times smaller, two frames in a row.
+    assert draw_frame(mut cache, id, 600.0).is_none()
+    assert draw_frame(mut cache, id, 100.0).is_none()
+    let smaller = draw_frame(mut cache, id, 100.0) ?? DecodeJob {}
+    assert smaller.max_px == 256
+
+    // An upgrade that fails keeps what there was.
+    image_cache_arrive(mut cache, Decoded { image: smaller.image, ticket: smaller.ticket }, 0)
+    assert cache.list[id].state == .Ready && cache.list[id].texture == 2 && !cache.list[id].upgrading
+    cache_check(cache)
+}
+
+test "the textures drawn the longest ago leave when the budget is spent" {
+    // Room for two of 256 x 256.
+    let cache = ImageCache { budget: 256 * 256 * 4 * 4 / 3 * 2 }
+    for i in 0..3u64 {
+        let id = image_cache_intern(mut cache, "image $i")
+        let job = draw_frame(mut cache, id, 100.0) ?? DecodeJob {}
+        image_cache_arrive(mut cache, decoded_for(job, 1000, 1000), i.to_u32() + 1)
+    }
+    // Over it, but the last two frames drew 1 and 2.
+    assert cache.bytes > cache.budget && cache.released.is_empty()
+    assert draw_frame(mut cache, 2, 100.0).is_none()
+    assert cache.released == [1] && cache.evicted == 1 && cache.bytes == cache.budget
+    assert cache.list[0].state == .Idle && cache.list[0].size == [1000, 1000]
+    assert draw_frame(mut cache, 0, 100.0).is_some()
+    cache_check(cache)
+}
+
+test "a decode nobody waits for any more is dropped" {
+    let cache = ImageCache {}
+    let id = image_cache_intern(mut cache, "a")
+    let first = draw_frame(mut cache, id, 100.0) ?? DecodeJob {}
+    image_cache_unload(mut cache, id)
+    let second = draw_frame(mut cache, id, 100.0) ?? DecodeJob {}
+    assert first.ticket != second.ticket
+
+    let late = decoded_for(first, 100, 100)
+    assert !image_cache_uploads(cache, late)
+    image_cache_arrive(mut cache, late, 7)
+    assert cache.list[id].state == .Loading && cache.released == [7]
+
+    let forgotten = decoded_for(second, 100, 100)
+    image_cache_forget(mut cache, id)
+    assert image_cache_intern(mut cache, "b") == id
+    assert !image_cache_uploads(cache, forgotten)
+    for image in [-1i32, 9] { assert !image_cache_uploads(cache, Decoded { image, pixels: [0] }) }
+    cache_check(cache)
+}
+
+test "the cache gets its images from the decoder" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ImageIo, Svg } {
+        let photo = read_bytes("$IMAGES/big.jpg")?
+        let decoder = decoder_new()
+        let cache = ImageCache {}
+        scope {
+            let workers = fork { test_workers(decoder) }
+            let ids = [image_cache_intern(mut cache, "red"), image_cache_intern(mut cache, "gone"), image_cache_intern_bytes(mut cache, "photo", photo)]
+            for id in ids { assert image_cache_draw(mut cache, id, 300.0).is_none() }
+            image_cache_submit(mut cache, decoder)
+            assert cache.loads.is_empty() && decode_pending(decoder) == 3
+
+            let textures: u32 = 0
+            for _ in 0..3 {
+                wait_done(decoder, 1)
+                assert image_cache_waiting(decoder)
+                let decoded = decode_take_one(decoder) ?? { break }
+                let texture: u32 = 0
+                if image_cache_uploads(cache, decoded) {
+                    textures += 1
+                    texture = textures
+                }
+                image_cache_arrive(mut cache, decoded, texture)
+            }
+            assert textures == 2 && !image_cache_loading(cache) && !image_cache_waiting(decoder)
+            assert cache.list[ids[0]].w == 1024 && image_cache_info(cache.list[ids[0]]).size == [20.0, 10.0]
+            assert image_cache_info(cache.list[ids[1]]).state == .Failed
+            assert cache.list[ids[2]].w == 1024 && cache.list[ids[2]].size == [3000, 2000]
+            decode_stop(decoder)
+            std.tasks.Task.join_ok(move workers)
+        }
+        image_cache_destroy(mut cache)
+        assert cache.released.len() == 2 && cache.bytes == 0
+        decoder_free(move decoder)
+    }
+}

@@ -1,0 +1,420 @@
+namespace settings
+
+// Settings, Shortcuts: every shortcut of the app, and the recorder that changes them. As in Raycast, the recorder shows
+// the keys as they're pressed and saves them on its own after a moment. One that another command has waits for Replace
+// instead.
+
+const RECORDER_SAVE_S: f64 = 1.5
+const RECORDER_W: f32 = 288.0
+/// The recorder's popover.
+const RECORDER: str = "recorder"
+priv const LIST: str = "shortcuts"
+/// What kit.rule takes.
+priv const HAIRLINE: f32 = 0.5
+priv const SHORTCUT_ROW_H: f32 = 40.0
+const NO_KEYS: [core.Shortcut; 2] = [core.Shortcut {}, core.Shortcut {}]
+
+struct Recorder {
+    /// `.None` while it's closed.
+    command: core.Command = .None
+    /// The last one pressed in it.
+    pressed: core.Shortcut = core.Shortcut {}
+    pressed_at: f64 = 0.0
+    /// `pressed` is a default that another command has, not a key pressed.
+    resetting: bool = false
+    held: core.Mods = core.NO_MODS
+    /// It was open when the last turn ended: the key that opened it isn't for it.
+    listening: bool = false
+    /// The row under the pointer, which shows its button to take the shortcut away.
+    hovered: core.Command = .None
+}
+
+fn key_alone(key: core.Key) -> core.Shortcut { core.Shortcut { mods: core.NO_MODS, key } }
+
+fn recorder_open(mut r: Recorder, mut a: core.App, command: core.Command) needs { core.Host } {
+    if !a.shortcuts.loaded { if !core.shortcuts_load(mut a) { return } }
+    r.command = command
+    r.pressed = core.Shortcut {}
+    r.resetting = false
+}
+
+/// Puts back a command's default shortcuts. The recorder asks first about one that another has.
+fn reset_ask(mut s: State, mut a: core.App, mut k: kit.State, command: core.Command) needs { core.Host } {
+    if !a.shortcuts.loaded { if !core.shortcuts_load(mut a) { return } }
+    for shortcut in default_keys(a, command) {
+        let owner = core.shortcut_command(a, shortcut)
+        if owner == .None || owner == command { continue }
+        recorder_open(mut s.recorder, mut a, command)
+        s.recorder.pressed = shortcut
+        s.recorder.resetting = true
+        k.open(RECORDER, record_at(a, k, s.window.query, command))
+        return
+    }
+    core.shortcut_reset(mut a, command)
+}
+
+priv fn default_keys(a: core.App, command: core.Command) -> [core.Shortcut; 2] {
+    for info in a.shortcuts.commands { if info.command == command { return info.keys } }
+    NO_KEYS
+}
+
+fn recorder_close(mut r: Recorder, mut k: kit.State) {
+    r.command = .None
+    r.listening = false
+    k.close(RECORDER)
+}
+
+fn recorder_save(mut s: State, mut a: core.App, mut k: kit.State) needs { core.Host } {
+    if recorder_keep(mut s.recorder, mut a) { recorder_close(mut s.recorder, mut k) }
+}
+
+/// Whether the recorder is done.
+fn recorder_keep(mut r: Recorder, mut a: core.App) -> bool needs { core.Host } {
+    let command = r.command
+    if r.pressed.key == .None { return true }
+
+    if r.resetting {
+        // The second default can be another command's too: that one is asked about next.
+        let second = default_keys(a, command)[1]
+        let owner = core.shortcut_command(a, second)
+        if r.pressed != second && owner != .None && owner != command {
+            r.pressed = second
+            return false
+        }
+        core.shortcut_reset(mut a, command)
+        return true
+    }
+
+    match core.shortcut_problem(a, command, r.pressed) {
+        .None | .Taken(_) => {}
+        _ => return false
+    }
+    // Pressing one it already has keeps the other too.
+    if core.shortcut_command(a, r.pressed) != command { core.shortcut_set(mut a, command, [r.pressed, core.Shortcut {}]) }
+    true
+}
+
+/// A key while the recorder is open: it takes all of them.
+fn recorder_key(mut s: State, mut a: core.App, mut k: kit.State, pressed: core.Shortcut) needs { core.Host } {
+    if pressed == key_alone(.Escape) { recorder_close(mut s.recorder, mut k) }
+    else if pressed == key_alone(.Enter) { recorder_save(mut s, mut a, mut k) }
+    else if pressed == key_alone(.Backspace) {
+        core.shortcut_set(mut a, s.recorder.command, NO_KEYS)
+        recorder_close(mut s.recorder, mut k)
+    } else {
+        s.recorder.pressed = pressed
+        s.recorder.pressed_at = a.clock.time
+        s.recorder.resetting = false
+    }
+}
+
+fn recorder_tick(mut s: State, mut a: core.App, mut k: kit.State) needs { core.Host } {
+    if s.recorder.command == .None { return }
+    // A press outside closed it.
+    if !k.is_open(RECORDER) {
+        s.recorder.command = .None
+        return
+    }
+    if !recorder_ready(s.recorder, a) { return }
+    if a.clock.time - s.recorder.pressed_at >= RECORDER_SAVE_S { recorder_save(mut s, mut a, mut k) } else { a.clock.animating = true }
+}
+
+/// What was pressed can be saved.
+priv fn recorder_ready(r: Recorder, a: core.App) -> bool { r.pressed.key != .None && core.shortcut_problem(a, r.command, r.pressed) == .None }
+
+const SECTIONS: [core.ShortcutSection; 3] = [.General, .View, .Edit]
+priv const SECTION_TITLE_H: f32 = 40.0
+
+/// The commands and the fixed shortcuts of a section that match the query.
+priv fn section_rows(a: core.App, section: core.ShortcutSection, query: str) -> (Vec<core.CommandInfo>, Vec<core.FixedShortcut>) {
+    let commands: Vec<core.CommandInfo> = []
+    for info in a.shortcuts.commands {
+        if info.section == section && core.shortcut_matches(query, info.name, core.shortcut_keys(a, info.command)) { commands.push(info.clone()) }
+    }
+    (commands, [one.clone() for one in core.fixed_shortcuts() if one.section == section && core.shortcut_matches(query, one.name, one.keys)])
+}
+
+/// How far down the list the row of each command is.
+fn command_tops(a: core.App, query: str) -> Vec<(core.Command, f32)> {
+    let out: Vec<(core.Command, f32)> = []
+    let y: f32 = 0.0
+    for section in SECTIONS {
+        let (commands, fixed) = section_rows(a, section, query)
+        let count = commands.len() + fixed.len()
+        if count == 0 { continue }
+        y += SECTION_TITLE_H
+        for i in 0..commands.len() { out.push((commands[i].command, y + i.to_f32() * (SHORTCUT_ROW_H + HAIRLINE))) }
+        y += count.to_f32() * (SHORTCUT_ROW_H + HAIRLINE) - HAIRLINE
+    }
+    out
+}
+
+/// Where the button that records a command's shortcut is, as far as the recorder's place goes: its right end.
+priv fn record_at(a: core.App, k: kit.State, query: str, command: core.Command) -> ui.Rect {
+    let list = k.scroll_rect(LIST) ?? { return ui.Rect.zero() }
+    for row in command_tops(a, query) {
+        if row.0 == command { return ui.Rect.new(list.x + list.w - 34.0, list.y + row.1 + 6.0 - k.scroll_y(LIST), 28.0, 28.0) }
+    }
+    list
+}
+
+fn shortcuts_tick(mut s: State, mut a: core.App, mut k: kit.State) needs { core.Host } {
+    recorder_tick(mut s, mut a, mut k)
+    s.recorder.listening = s.recorder.command != .None
+    s.recorder.hovered = .None
+    if s.window.section != .Shortcuts || s.recorder.command != .None { return }
+    let list = k.scroll_rect(LIST) ?? { return }
+    if !list.contains(a.pointer[0], a.pointer[1]) { return }
+    let y = a.pointer[1] - list.y + k.scroll_y(LIST)
+    for row in command_tops(a, s.window.query) { if y >= row.1 && y < row.1 + SHORTCUT_ROW_H { s.recorder.hovered = row.0 } }
+}
+
+fn query_field_id() -> ui.Id { field_id([WINDOW, "panel", "window", "content", "search_row", "search_box"], "search") }
+
+fn shortcuts_pane<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    v.row("search_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        // The kit's own icon goes closer to the edge.
+        v.stack("search_box", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            kit.field(mut v, k, "search", s.window.query, kit.Field {
+                style: .Boxed
+                height: 36.0
+                pad: 34.0
+                label: "Search shortcuts"
+                placeholder: "Search by name or keys"
+                autofocus: true
+                revision: s.window.query_revision
+            }) { move text => Host.from_settings<M>(.Query(text)) }
+            v.row("icon", ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, pad: ui.Insets { left: 12.0 }, align: .Center }) { mut v => kit.icon(mut v, .Search, 14.0, theme.MUTED) }
+        }
+        if core.shortcuts_any_changed(a) { kit.button(mut v, "reset_all", "Reset all", kit.Button { kind: .Ghost }, Host.from_settings<M>(.ShortcutsResetAll)) }
+    }
+    v.spacer("under_search", .Fill, .Fixed { pt: 8.0 })
+    kit.scroll(mut v, k, LIST, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { bottom: 32.0 } }) { mut v =>
+        let found = false
+        for section in SECTIONS { if shortcut_section(s, a, section, mut v) { found = true } }
+        if !found {
+            v.spacer("over_nothing", .Fill, .Fixed { pt: 16.0 })
+            kit.label(mut v, "Nothing matches.", kit.Text { tone: .Muted })
+        }
+    }
+}
+
+priv fn shortcut_section<M: Host + std.Clone + std.Storable>(s: State, a: core.App, section: core.ShortcutSection, mut v: ui.View<M>) -> bool {
+    let (commands, fixed) = section_rows(a, section, s.window.query)
+    if commands.len() + fixed.len() == 0 { return false }
+
+    let title = match section { .General => "General", .View => "View", .Edit => "Edit" }
+    v.col("title:$title", ui.Box { w: .Fill, h: .Fixed { pt: SECTION_TITLE_H }, pad: ui.Insets { bottom: 8.0 }, justify: .End }) { mut v =>
+        kit.label(mut v, title, kit.Text { variant: .Label, weight: .Medium, tone: .Secondary })
+    }
+    let style = v.style(ui.Style { radius: theme.RADIUS_LG, border_w: 1.0, border: .Some(kit.ink(theme.LINE)) })
+    v.col("rows:$title", ui.Box { w: .Fill, h: .Hug, style }) { mut v =>
+        for i in 0..commands.len() {
+            if i > 0 { kit.rule(mut v, theme.LINE_SUBTLE) }
+            command_row(s, a, commands[i], mut v)
+        }
+        for i in 0..fixed.len() {
+            if i + commands.len() > 0 { kit.rule(mut v, theme.LINE_SUBTLE) }
+            fixed_row(fixed[i], i, mut v)
+        }
+    }
+    true
+}
+
+priv fn command_row<M: Host + std.Clone + std.Storable>(s: State, a: core.App, info: core.CommandInfo, mut v: ui.View<M>) {
+    let command = info.command
+    let keys = core.shortcut_keys(a, command)
+    let recording = s.recorder.command == command
+    let box = ui.Box { w: .Fill, h: .Fixed { pt: SHORTCUT_ROW_H }, gap: 4.0, pad: ui.Insets { left: 14.0, right: 6.0 }, align: .Center }
+    v.row("command:${info.name}", box) { mut v =>
+        let hovered = s.recorder.hovered == command
+        kit.label(mut v, info.name, kit.Text { width: .Fill })
+        if core.shortcut_changed(a, command) {
+            let tip = "Reset to ${std.text.join(core.shortcut_caps(info.keys[0]), "")}"
+            kit.icon_button(mut v, "reset", .Reset, kit.IconButton { tip, size: 28.0 }, Host.from_settings<M>(.ShortcutReset(command)))
+        }
+        if hovered && keys[0].key != .None {
+            kit.icon_button(mut v, "remove", .Close, kit.IconButton { tip: "Remove shortcut", size: 28.0 }, Host.from_settings<M>(.ShortcutRemove(command)))
+        }
+        record_button(s, command, keys, recording, mut v)
+        kit.role(mut v, "button", "Record the shortcut of ${info.name}")
+    }
+}
+
+priv fn record_button<M: Host + std.Clone + std.Storable>(s: State, command: core.Command, keys: [core.Shortcut; 2], recording: bool, mut v: ui.View<M>) {
+    let line = if recording { theme.ACCENT } else { theme.LINE_STRONG }
+    let style = v.style(ui.Style {
+        radius: theme.RADIUS_MD
+        border_w: 1.0
+        border: .Some(if recording { kit.ink(theme.ACCENT) } else { ui.Color.clear() })
+        hover_border: .Some(kit.ink(line))
+        hover_bg: .Some(kit.ink(theme.FILL))
+    })
+    v.row("record", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, gap: 8.0, pad: ui.Insets.xy(4.0, 0.0), align: .Center, style }) { mut v =>
+        if keys[0].key == .None {
+            v.row("none", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+                kit.label_hover(mut v, "Record shortcut", kit.Text { variant: .Label, tone: if recording { .Ink } else { .Muted } }, theme.INK)
+            }
+        }
+        for i in 0..2u64 { if keys[i].key != .None { key_caps(core.shortcut_caps(keys[i]), i, false, mut v) } }
+    }
+    v.on_input { move e =>
+        // Only a press that's taken gets its release.
+        if e.kind is .Down { button: .Left, .. } { return .Take }
+        let at = e.rect
+        let go = match e.kind {
+            .Up { button: .Left } => e.x >= 0.0 && e.y >= 0.0 && e.x < at.w && e.y < at.h
+            .Key { key, repeat } => !repeat && (key is .Enter || key is .Space)
+            _ => false
+        }
+        if go { .Send(Host.from_settings<M>(.Record { command, at })) } else { .Pass }
+    }
+}
+
+priv fn fixed_row<M: std.Storable + std.Clone>(fixed: core.FixedShortcut, i: u64, mut v: ui.View<M>) {
+    v.row_at("fixed", i, ui.Box { w: .Fill, h: .Fixed { pt: SHORTCUT_ROW_H }, gap: 6.0, pad: ui.Insets { left: 14.0, right: 11.0 }, align: .Center }) { mut v =>
+        kit.label(mut v, fixed.name, kit.Text { width: .Fill })
+        if fixed.before != "" { kit.label(mut v, fixed.before, kit.Text { variant: .Label, tone: .Muted }) }
+        key_caps(fixed.caps, 0, true, mut v)
+    }
+}
+
+/// Faint outlines for the ones that can't be changed.
+priv fn key_caps<M: std.Storable + std.Clone>(caps: [str], ix: u64, fixed: bool, mut v: ui.View<M>) {
+    let style = v.style(if fixed { ui.Style { radius: theme.RADIUS_SM, border_w: 1.0, border: .Some(kit.ink(theme.LINE)) } } else { ui.Style { radius: theme.RADIUS_SM, bg: .Some(kit.ink(theme.FILL_STRONG)) } })
+    v.row_at("caps", ix, ui.Box { w: .Hug, h: .Hug, gap: 3.0, align: .Center }) { mut v =>
+        for i in 0..caps.len() {
+            v.row_at("cap", i, ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, min_w: 20.0, pad: ui.Insets.xy(5.0, 0.0), align: .Center, justify: .Center, style }) { mut v =>
+                kit.keys(mut v, caps[i], kit.Text { variant: .Label, tone: if fixed { .Muted } else { .Ink } })
+            }
+        }
+    }
+}
+
+/// The recorder, next to the button of the command it's for.
+fn recorder_draw<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    let r = s.recorder
+    if r.command == .None { return }
+    let problem = core.shortcut_problem(a, r.command, r.pressed)
+    let any = r.pressed.key != .None
+    let ready = any && problem == .None
+    let taken = any && problem is .Taken(_)
+    let wrong = any && !ready
+    let place = kit.Place { side: .Bottom, align: .End, offset: 6.0 }
+    kit.popover(mut v, k, RECORDER, kit.Popover { place, width: .Fixed { pt: RECORDER_W }, pad: ui.Insets { left: 16.0, right: 16.0, top: 20.0, bottom: 14.0 }, gap: 0.0 }) { mut v =>
+        v.col("body", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+            recorder_caps(r, wrong, mut v)
+            gap(mut v, "a", 14.0)
+            let message = if !any { "Press the new shortcut" } else {
+                match problem {
+                    .None => core.command_name(a, r.command)
+                    .NeedsModifier => "Add ⌘ or ⌃ to it"
+                    .System => "macOS uses it"
+                    .Fixed(owner) => "“$owner” always has it"
+                    .Taken(owner) => "“$owner” has it"
+                }
+            }
+            kit.text(mut v, message, RECORDER_W - 32.0, kit.Text { weight: .Medium, tone: if wrong { .Danger } else { .Secondary }, align: .Center, width: .Fill })
+            gap(mut v, "b", 12.0)
+            let track = v.style(ui.Style { radius: 1.0, bg: if ready { .Some(kit.ink(theme.FILL_STRONG)) } else { .None } })
+            v.row("track", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: track }) { mut v =>
+                if ready {
+                    // Fills up until it saves.
+                    let share = ((a.clock.time - r.pressed_at) / RECORDER_SAVE_S).max(0.0).min(1.0).to_f32()
+                    let bar = v.style(ui.Style { radius: 1.0, bg: .Some(kit.ink(theme.ACCENT)) })
+                    v.rect("bar", ui.Box { w: .Fixed { pt: share * (RECORDER_W - 34.0) }, h: .Fixed { pt: 2.0 }, style: bar })
+                }
+            }
+            if taken {
+                gap(mut v, "c", 12.0)
+                kit.button(mut v, "replace", "Replace", kit.Button { height: 32.0, width: .Fill }, Host.from_settings<M>(.RecordSave))
+            }
+            gap(mut v, "d", 12.0)
+            v.row("hints", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .Center }) { mut v =>
+                if ready || taken { recorder_hint("Enter", "Save", mut v) }
+                recorder_hint("Delete", "Remove", mut v)
+                recorder_hint("Esc", "Cancel", mut v)
+            }
+        }
+    }
+}
+
+priv fn recorder_hint<M: std.Storable + std.Clone>(key: str, action: str, mut v: ui.View<M>) {
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+        kit.label(mut v, key, kit.Text { variant: .Label, tone: .Secondary })
+        kit.label(mut v, action, kit.Text { variant: .Label, tone: .Muted })
+    }
+}
+
+/// What was pressed, or the modifiers held so far.
+priv fn recorder_caps<M: std.Storable + std.Clone>(r: Recorder, wrong: bool, mut v: ui.View<M>) {
+    let caps = if r.pressed.key == .None { core.mods_caps(r.held) } else { core.shortcut_caps(r.pressed) }
+    let waiting = caps.len() == 0
+    if waiting { caps = ["⌘", "K"] }
+    let line = if wrong { theme.DANGER } else if waiting { theme.LINE } else { theme.LINE_STRONG }
+    let style = v.style(ui.Style {
+        radius: theme.RADIUS_LG
+        bg: if waiting { .None } else { .Some(kit.ink(theme.FILL_STRONG)) }
+        border_w: 1.0
+        border: .Some(kit.ink(line))
+    })
+    v.row("caps", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+        for i in 0..caps.len() {
+            v.row_at("cap", i, ui.Box { w: .Hug, h: .Fixed { pt: 36.0 }, min_w: 36.0, pad: ui.Insets.xy(10.0, 0.0), align: .Center, justify: .Center, style }) { mut v =>
+                kit.keys(mut v, caps[i], kit.Text { weight: .Semibold, tone: if wrong { .Danger } else if waiting { .Faint } else { .Ink } })
+            }
+        }
+    }
+}
+
+/// A key event of the window as the shortcut it makes. As desktop's `key_of`, which this can't reach.
+fn shortcut_of_event(event: ui.engine.HostEvent) -> core.Shortcut {
+    let m = ui.engine.mac_mods(event.mods)
+    let held = core.Mods { cmd: m.cmd, shift: m.shift, alt: m.opt, ctrl: m.ctrl }
+    let key: ui.KeyIn = match event.input(0.0, 0.0) { .Some(.Key { key, .. }) => key, _ => ui.engine.mac_key(event.a) }
+    core.shortcut_of(held, key_of(key))
+}
+
+priv const LETTERS: [core.Key; 26] = [.A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V, .W, .X, .Y, .Z]
+priv const DIGITS: [core.Key; 10] = [.N0, .N1, .N2, .N3, .N4, .N5, .N6, .N7, .N8, .N9]
+
+fn key_of(key: ui.KeyIn) -> core.Key {
+    match key {
+        .Tab => .Tab
+        .Enter => .Enter
+        .Escape => .Escape
+        .Backspace => .Backspace
+        .Space => .Space
+        .Insert => .Insert
+        .Delete => .Delete
+        .Home => .Home
+        .End => .End
+        .PageUp => .PageUp
+        .PageDown => .PageDown
+        .Left => .Left
+        .Right => .Right
+        .Up => .Up
+        .Down => .Down
+        .F { n: 2 } => .F2
+        .F { n: 6 } => .F6
+        .F { n: 10 } => .F10
+        .Char { ch } => key_char(ch)
+        _ => .None
+    }
+}
+
+priv fn key_char(ch: u32) -> core.Key {
+    if ch >= 97 && ch <= 122 { return LETTERS[(ch - 97).to_u64()] }
+    if ch >= 65 && ch <= 90 { return LETTERS[(ch - 65).to_u64()] }
+    if ch >= 48 && ch <= 57 { return DIGITS[(ch - 48).to_u64()] }
+    match ch {
+        44 => .Comma
+        46 => .Period
+        47 => .Slash
+        45 => .Minus
+        61 => .Equals
+        91 => .LeftBracket
+        93 => .RightBracket
+        _ => .None
+    }
+}

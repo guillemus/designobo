@@ -1,0 +1,161 @@
+/// An update's download, which the window's thread follows and stops. There's one at a time.
+/// The progress and cancel state lives in a small cell kept on the shared NSObject anchor.
+namespace settings
+
+/// CURLOPT_* values from curl.h.
+priv const CURLOPT_NOPROGRESS: i32 = 43
+priv const CURLOPT_FAILONERROR: i32 = 45
+priv const CURLOPT_FOLLOWLOCATION: i32 = 52
+priv const CURLOPT_CONNECTTIMEOUT: i32 = 78
+priv const CURLOPT_NOSIGNAL: i32 = 99
+priv const CURLOPT_WRITEDATA: i32 = 10001
+priv const CURLOPT_URL: i32 = 10002
+priv const CURLOPT_USERAGENT: i32 = 10018
+priv const CURLOPT_XFERINFOFUNCTION: i32 = 20219
+
+/// CURL_GLOBAL_DEFAULT.
+priv const CURL_GLOBAL_DEFAULT: i64 = 3
+
+/// Offsets into the state cell: got, whole, stopped.
+priv const OFF_GOT: u64 = 0
+priv const OFF_WHOLE: u64 = 8
+priv const OFF_STOPPED: u64 = 16
+
+extern service SetFfi {
+    fn calloc(n: u64, size: u64) -> u64 = "calloc";
+    fn os_atomic_add(amount: i64, ptr: u64) -> i64 = "OSAtomicAdd64";
+    fn os_atomic_cas(old: i64, new: i64, ptr: u64) -> u8 = "OSAtomicCompareAndSwap64";
+    fn access(path: std.ffi.CStr, mode: i32) -> i32 = "access";
+    fn curl_global_init(flags: i64) -> i32 = "curl_global_init";
+    fn curl_easy_init() -> u64 = "curl_easy_init";
+    fn curl_easy_setopt(curl: u64, opt: i32, ...val: i64) -> i32 = "curl_easy_setopt";
+    fn curl_easy_perform(curl: u64) -> i32 = "curl_easy_perform";
+    fn curl_easy_cleanup(curl: u64) = "curl_easy_cleanup";
+    fn fopen(path: std.ffi.CStr, mode: std.ffi.CStr) -> u64 = "fopen";
+    fn fclose(file: u64) -> i32 = "fclose";
+
+    @c_symbol("dz_set_progress_cb")
+    fn progress_cb() -> std.ffi.CFn<fn(u64, i64, i64, i64, i64) -> i32>;
+}
+
+/// The state cell, created on first use.
+priv fn cell() -> u64 needs { mac.Runtime, SetFfi } {
+    let key = mac.sel_static(std.ffi.cstr_static("dz.settings.download"))
+    let raw = mac.state_get(key)
+    if raw != 0u64 { return raw }
+    mac.state_lock()
+    defer mac.state_unlock()
+    let again = mac.state_get(key)
+    if again != 0u64 { return again }
+    let addr = SetFfi.calloc(1, 32)
+    mac.state_set(key, addr)
+    addr
+}
+
+priv fn load(addr: u64) -> i64 needs { SetFfi } { SetFfi.os_atomic_add(0, addr) }
+
+priv fn store(addr: u64, value: i64) needs { SetFfi } {
+    let cur = SetFfi.os_atomic_add(0, addr)
+    while cur != value {
+        if SetFfi.os_atomic_cas(cur, value, addr) != 0u8 { break }
+        cur = SetFfi.os_atomic_add(0, addr)
+    }
+}
+
+priv fn report(now: i64, total: i64) needs { mac.Runtime, SetFfi } {
+    let state = cell()
+    store(state + OFF_WHOLE, total)
+    store(state + OFF_GOT, now)
+}
+
+priv fn stopped() -> u32 needs { mac.Runtime, SetFfi } {
+    if load(cell() + OFF_STOPPED) != 0 { 1u32 } else { 0u32 }
+}
+
+@export("dz_set_begin")
+pub fn dz_set_begin() {
+    provide { mac.Runtime, SetFfi } {
+        let state = cell()
+        store(state + OFF_GOT, 0)
+        store(state + OFF_WHOLE, 0)
+        store(state + OFF_STOPPED, 0)
+    }
+}
+
+@export("dz_set_report")
+pub fn dz_set_report(now: i64, total: i64) {
+    provide { mac.Runtime, SetFfi } { report(now, total) }
+}
+
+@export("dz_set_progress")
+pub fn dz_set_progress(mut now: i64, mut total: i64) {
+    provide { mac.Runtime, SetFfi } {
+        let state = cell()
+        now = load(state + OFF_GOT)
+        total = load(state + OFF_WHOLE)
+    }
+}
+
+@export("dz_set_stop")
+pub fn dz_set_stop() {
+    provide { mac.Runtime, SetFfi } { store(cell() + OFF_STOPPED, 1) }
+}
+
+@export("dz_set_stopped")
+pub fn dz_set_stopped() -> u32 {
+    provide { mac.Runtime, SetFfi } { stopped() }
+}
+
+@export("dz_set_wait")
+pub fn dz_set_wait(ms: u32) {
+    provide { std.sys.Clock.Live } { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
+}
+
+@export("dz_set_writable")
+pub fn dz_set_writable(path: std.ffi.CStr) -> u32 {
+    provide { SetFfi } { if SetFfi.access(path, 2) == 0 { 1u32 } else { 0u32 } }
+}
+
+@c_fn("dz_set_progress_cb")
+pub fn dz_set_progress_cb(_user: u64, total: i64, now: i64, _up_total: i64, _up_now: i64) -> i32 {
+    provide { mac.Runtime, SetFfi } {
+        report(now, total)
+        if stopped() != 0u32 { 1 } else { 0 }
+    }
+}
+
+/// Saves what's at url in a file; 0 when it fails or was stopped.
+@export("dz_set_download")
+pub fn dz_set_download(url: std.ffi.CStr, path: std.ffi.CStr) -> u32 {
+    provide { mac.Runtime, SetFfi } {
+        let curl_key = mac.sel_static(std.ffi.cstr_static("dz.curl.started"))
+        if mac.state_get(curl_key) == 0u64 {
+            mac.state_lock()
+            if mac.state_get(curl_key) == 0u64 {
+                let _ = SetFfi.curl_global_init(CURL_GLOBAL_DEFAULT)
+                mac.state_set(curl_key, mac.sel_raw(curl_key))
+            }
+            mac.state_unlock()
+        }
+        let curl = SetFfi.curl_easy_init()
+        if curl == 0u64 { return 0u32 }
+        let file = SetFfi.fopen(path, std.ffi.cstr_static("wb"))
+        if file == 0u64 {
+            SetFfi.curl_easy_cleanup(curl)
+            return 0u32
+        }
+        let _ = SetFfi.curl_easy_setopt(curl, CURLOPT_URL, url.as_ptr().to_i64())
+        let _ = SetFfi.curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1)
+        let _ = SetFfi.curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1)
+        let _ = SetFfi.curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1)
+        let _ = SetFfi.curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10)
+        let _ = SetFfi.curl_easy_setopt(curl, CURLOPT_USERAGENT, std.ffi.cstr_static("Designobo").as_ptr().to_i64())
+        let _ = SetFfi.curl_easy_setopt(curl, CURLOPT_WRITEDATA, file.to_i64())
+        let _ = SetFfi.curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0)
+        let _ = SetFfi.curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, SetFfi.progress_cb().raw().to_i64())
+        let ok = SetFfi.curl_easy_perform(curl) == 0
+        if SetFfi.fclose(file) != 0 { ok = false }
+        SetFfi.curl_easy_cleanup(curl)
+        if ok { 1u32 } else { 0u32 }
+    }
+}

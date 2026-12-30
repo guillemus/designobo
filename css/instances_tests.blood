@@ -1,0 +1,192 @@
+namespace css
+
+// An instance draws as its component's HTML written in its place: every property an instance's style takes is drawn on an
+// instance, on the same div and on the instance once detached, by the app's renderer. The CSS test compares divs with
+// Chrome, so what holds for them holds for instances.
+
+priv const FRAME_W: u64 = 320
+priv const FRAME_H: u64 = 240
+priv const ITEM_FILE: i64 = 70
+priv const SIBLING_FILE: i64 = 71
+/// A pixel differs when a channel is further apart than this.
+priv const SAME_WITHIN: i64 = 8
+
+priv fn frame_of(env: design.Env, lib: design.Library, file: i64, name: str, style: str, html: str) -> design.Document fails { design.Error } {
+    // The last value of a property written twice counts, as in a style attribute.
+    let styles: Vec<(str, str)> = []
+    for decl in design.parse_style_attr(style) {
+        styles.retain({ kept => kept.0 != decl.prop })
+        styles.push((decl.prop.clone(), decl.value.clone()))
+    }
+    let made = design.new_document(env, lib, file, name, styles)?
+    let written = design.insert_html(env, lib, made.doc, .Into(made.doc.root.base.id.clone(), .None), html)?
+    design.load_stored(env, lib, design.store_frame(env, lib, written.doc)?)?
+}
+
+priv fn component_add(env: design.Env, mut lib: design.Library, file: i64, name: str, style: str, html: str) fails { design.Error } {
+    let doc = frame_of(env, lib, file, name, style, html)?
+    lib.add(file, name)
+    lib.components.insert(file, design.Component { file, name: name.clone(), doc: move doc })
+}
+
+/// A picture's pixels, or none when the renderer never settled.
+priv fn pixels_of(mut s: Stage, lib: design.Library, doc: design.Document) -> Vec<u8> needs { Mac } {
+    let picture = render.picture_start(mut s.c.p, design.expand_frame(s.env, lib, doc))
+    let pixels: Vec<u8> = []
+    for _ in 0..500 {
+        if render.picture_draw(mut s.c.p, mut picture, 1.0, 0, 0, FRAME_W, FRAME_H, false) is .Some(drawn) {
+            pixels = drawn.clone()
+            break
+        }
+        let _ = stage_poll(mut s)
+    }
+    render.picture_stop(mut s.c.p, move picture)
+    pixels
+}
+
+priv fn pixels_apart(a: [u8], b: [u8]) -> u64 {
+    if a.len() == 0 || a.len() != b.len() { return FRAME_W * FRAME_H }
+    let apart: u64 = 0
+    for at in 0..a.len() / 4 {
+        for c in 0..4u64 {
+            if (a[at * 4 + c].to_i64() - b[at * 4 + c].to_i64()).abs() > SAME_WITHIN {
+                apart += 1
+                break
+            }
+        }
+    }
+    apart
+}
+
+/// A component's root is a flex column, and one that fits its content still stretches.
+priv fn div_style(root: str) -> str { "display: flex; flex-direction: column; ${root.replace("fit-content", "auto")}" }
+
+priv fn in_parent(case: Case, child: str) -> str {
+    "<div style=\"position: relative; width: 200px; height: 100px; background: #e2e8f0; ${case.parent}\">$child<Sibling/><Sibling/></div>"
+}
+
+/// Draws a case on an instance, on the same div and on the instance once detached, and says how they differ. A case of a
+/// property that draws nothing would pass whatever the instance does with it.
+priv fn case_check(mut s: Stage, case: Case, mut problems: Vec<str>) needs { Mac } fails { design.Error } {
+    let page = "width: 320px; height: 240px; padding: 30px; background: #ffffff"
+    let lib = design.Library.new()
+    let root = "background: #3b82f6; ${case.component}"
+    component_add(s.env, mut lib, ITEM_FILE, "Item", root, case.content)?
+    component_add(s.env, mut lib, SIBLING_FILE, "Sibling", "background: #3b82f6; $SIZED", MARK)?
+
+    let plain = div_style(root)
+    let host = frame_of(s.env, lib, 1, "Host", page, in_parent(case, "<Item data-name=\"item\" style=\"${case.style}\"/>"))?
+    let on_div = frame_of(s.env, lib, 1, "Host", page, in_parent(case, "<div style=\"$plain; ${case.style}\">${case.content}</div>"))?
+    let div = pixels_of(mut s, lib, on_div)
+    let where = "\"${case.style}\" on a component with \"${case.component}\" in a parent with \"${case.parent}\""
+
+    let instance = pixels_of(mut s, lib, host)
+    let apart = pixels_apart(instance, div)
+    if apart > 0 { problems.push("$where: $apart px unlike the same div") }
+    for node in design.all_nodes(host.root) {
+        if node.base.name != "item" { continue }
+        let detached = design.detach(s.env, lib, host, node.base.id)?.doc
+        let drawn = pixels_of(mut s, lib, detached)
+        let off = pixels_apart(drawn, div)
+        if off > 0 { problems.push("$where: detached, $off px unlike the same div") }
+        break
+    }
+
+    if case.prop == "" { return }
+    let undone = frame_of(s.env, lib, 1, "Host", page, in_parent(case, "<div style=\"$plain\">${case.content}</div>"))?
+    let without = pixels_of(mut s, lib, undone)
+    if pixels_apart(div, without) == 0 || !case.style.contains(case.prop) { problems.push("the case for ${case.prop} doesn't test it") }
+}
+
+test "instances draw like divs" {
+    provide { std.sys.Host, text.TextLib, gfx.Metal, media.ImageIo, media.Svg } {
+        let s = stage_open("")? ?? {
+            std.test.fail_msg("no GPU")
+            return
+        }
+        let problems: Vec<str> = []
+        let cases = prop_cases()
+        for list in [design.BOX_PROPS[0..design.BOX_PROPS.len()], design.TEXT_PROPS[0..design.TEXT_PROPS.len()]] {
+            for prop in list {
+                let known = false
+                for case in cases { if case.prop == prop { known = true } }
+                for none in NO_CASE { if none.0 == prop { known = true } }
+                if !known { problems.push("no case for $prop: add one to prop_cases") }
+            }
+        }
+        cases.append_move(more_cases())
+        for case in cases {
+            if (try case_check(mut s, case, mut problems)) is .Err(e) { problems.push("${case.prop} \"${case.style}\": ${e.message}") }
+        }
+        assert std.text.join(problems, "\n") == ""
+    }
+}
+
+test "a hidden instance draws nothing" {
+    provide { std.sys.Host, text.TextLib, gfx.Metal, media.ImageIo, media.Svg } {
+        let s = stage_open("")? ?? {
+            std.test.fail_msg("no GPU")
+            return
+        }
+        for content in [DOT, "Hidden text"] {
+            let lib = design.Library.new()
+            component_add(s.env, mut lib, ITEM_FILE, "Item", SIZED, content)?
+            let host = frame_of(s.env, lib, 1, "Host", SIZED, "<Item hidden style=\"display: contents\"/>")?
+            let detached = design.detach(s.env, lib, host, host.root.children[0].base.id)?.doc
+            let empty = frame_of(s.env, lib, 1, "Host", SIZED, "<div hidden></div>")?
+            let blank = pixels_of(mut s, lib, empty)
+            let hidden = pixels_of(mut s, lib, host)
+            assert pixels_apart(blank, hidden) == 0
+            let loose = pixels_of(mut s, lib, detached)
+            assert pixels_apart(blank, loose) == 0
+
+            let shown = frame_of(s.env, lib, 1, "Host", SIZED, "<Item style=\"display: contents\"/>")?
+            let visible = pixels_of(mut s, lib, shown)
+            assert pixels_apart(blank, visible) > 0
+        }
+    }
+}
+
+/// A component placed at each %s of a page, in places that draw it differently.
+priv struct Repeated { component: str, content: str, page: str }
+
+priv fn repeated() -> Vec<Repeated> {
+    [
+        Repeated {
+            component: "display: table-cell"
+            content: "$WORDS"
+            page: "<div style=\"display: table; border-spacing: 4px\"><div style=\"$PASSED_BOTTOM\">%s</div><div style=\"display: table-cell; vertical-align: top; display: table-row; height: 40px\">%s</div><div style=\"$BOTTOM_ROW\">%s</div></div>"
+        },
+        Repeated {
+            component: "display: contents"
+            content: "<div>$PIN</div>"
+            page: "<div style=\"position: relative; width: 200px; height: 80px\">%s</div><div style=\"position: relative; width: 120px; height: 60px\"><div>%s</div></div><div style=\"position: relative; width: 90px; height: 70px\"><div style=\"width: 9px\">%s</div></div>"
+        },
+    ]
+}
+
+test "a component placed in different places draws like divs, as its instances are detached" {
+    provide { std.sys.Host, text.TextLib, gfx.Metal, media.ImageIo, media.Svg } {
+        let s = stage_open("")? ?? {
+            std.test.fail_msg("no GPU")
+            return
+        }
+        let page = "width: 320px; height: 240px; background: #ffffff"
+        for item in repeated() {
+            let lib = design.Library.new()
+            let style = "$FITS; background: #3b82f6; ${item.component}"
+            component_add(s.env, mut lib, ITEM_FILE, "Item", style, item.content)?
+            let div = "<div style=\"${style.replace("fit-content", "auto")}\">${item.content}</div>"
+            let of_divs = frame_of(s.env, lib, 1, "Host", page, item.page.replace("%s", div))?
+            let divs = pixels_of(mut s, lib, of_divs)
+            let host = frame_of(s.env, lib, 1, "Host", page, item.page.replace("%s", "<Item data-name=\"item\"/>"))?
+            for detached in 0..item.page.split("%s").len() {
+                let drawn = pixels_of(mut s, lib, host)
+                if pixels_apart(drawn, divs) > 0 { std.test.fail_msg("${item.component}, $detached detached") }
+                let next = ""
+                for node in design.all_nodes(host.root) { if node.kind is .Instance(_) && next == "" { next = node.base.id.clone() } }
+                if next != "" { host = design.detach(s.env, lib, host, next)?.doc.clone() }
+            }
+        }
+    }
+}

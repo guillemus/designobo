@@ -1,0 +1,118 @@
+namespace render
+
+// Where the runs of a text are drawn, for the links in them.
+
+priv const BROKEN_COLOR: design.Color = design.Color { r: 229, g: 72, b: 77, a: 255 }
+priv const STRIKE_HEIGHT: f32 = 0.32
+priv const STRIKE_THICKNESS: f32 = 0.08
+
+/// A run of a text, by its span's index (0 for a text without spans).
+@derive(Eq)
+pub struct TextRun {
+    pub id: str
+    pub span: u64
+}
+
+/// The runs whose link goes nowhere, struck through.
+pub fn set_broken_runs(mut c: Canvas, move runs: Vec<TextRun>) {
+    if runs.is_empty() && c.broken_runs.is_empty() { return }
+    c.broken_runs = move runs
+    c.dirty = true
+}
+
+/// node_ref for a text that may be in a lazy frame, one with only its root indexed until it's selected.
+pub fn Canvas.text_ref(c: Canvas, id: str) -> Option<NodeRef> {
+    let ref: Option<NodeRef> = c.node_ref(id)
+    if ref.is_none() {
+        let dash = id.find("-") ?? id.len()
+        let slot = c.frame_slot("${id[0..dash]}-0") ?? { return .None }
+        for node in 0..c.frames[slot].nodes.len() { if c.frames[slot].nodes[node].id == id { ref = .Some(NodeRef { frame: slot, node }) } }
+    }
+    let at = ref ?? { return .None }
+    if c.frames[at.frame].nodes[at.node].text.is_some() { ref } else { .None }
+}
+
+/// The index of the span of a text drawn at a point, in CSS px, or 0 for a text without spans.
+pub fn text_run_at(mut c: Canvas, id: str, css_x: f64, css_y: f64) -> Option<u64> needs { text.TextLib } {
+    layout_dirty_frames(mut c)
+    let ref = c.text_ref(id) ?? { return .None }
+    let at = node_point(c, ref, css_x, css_y) ?? { return .None }
+
+    let frame = c.frames[ref.frame]
+    let laid = text_laid(frame, frame.nodes[ref.node])
+    for i in laid.line_first..laid.line_first + laid.line_count {
+        let line = frame.laid.lines[i.to_u64()]
+        if at.y < line.y || at.y >= line.y + line.h { continue }
+
+        let first = line.glyph_first.to_u64()
+        let glyphs = frame.laid.glyphs[first..first + line.glyph_count.to_u64()]
+        if glyphs.len() == 0 || at.x > line.x + line.w { return .None }
+        if at.x < glyphs[0].x { return .None }
+
+        let span: u64 = 0
+        for glyph in glyphs {
+            if glyph.x > at.x { break }
+            span = glyph.span.to_u64()
+        }
+        return .Some(span)
+    }
+    .None
+}
+
+/// A point of the canvas, in CSS px, from a node's box's top left, in its own units.
+priv fn node_point(c: Canvas, ref: NodeRef, css_x: f64, css_y: f64) -> Option<text.Point> {
+    let frame = c.frames[ref.frame]
+    let node = frame.nodes[ref.node]
+    let x = (c.camera.x + css_x / c.camera.zoom - frame.x).to_f32()
+    let y = (c.camera.y + css_y / c.camera.zoom - frame.y).to_f32()
+    let at = xform_point(xform_inverse(node.xform) ?? { return .None }, x, y)
+    .Some(text.Point { x: at.x - node.box.x, y: at.y - node.box.y })
+}
+
+priv fn draw_broken_runs(mut c: Canvas) {
+    for i in 0..c.broken_runs.len() {
+        let ref = c.text_ref(c.broken_runs[i].id) ?? { continue }
+        let over = node_overlay(mut c, ref)
+        let span = c.broken_runs[i].span
+        for strike in run_strikes(c.frames[ref.frame], ref.node, span) {
+            let scale = c.xform(ref.frame).scale
+            let rect = Rect { x: over.rect[0] + strike.x * scale, y: over.rect[1] + strike.y * scale, w: strike.w * scale, h: (strike.h * scale).max(c.p.pixel_ratio) }
+            fill_rect(mut c, rect, BROKEN_COLOR, 0.0)
+        }
+        c.p.batch.space = gfx.DEVICE_SPACE
+    }
+}
+
+/// The lines through a run of a text, from its box's top left.
+priv fn run_strikes(frame: Frame, idx: u64, span: u64) -> Vec<Rect> {
+    let out: Vec<Rect> = []
+    let block = frame.nodes[idx].text ?? { return move out }
+    let info = frame.texts[block].info
+    let laid = frame.texts[block].laid
+    let size = if span < info.spans.len() { info.spans[span].size } else { info.font_size }
+    for l in laid.line_first..laid.line_first + laid.line_count {
+        let line = frame.laid.lines[l.to_u64()]
+        let first = line.glyph_first.to_u64()
+        let glyphs = frame.laid.glyphs[first..first + line.glyph_count.to_u64()]
+        let i: u64 = 0
+        while i < glyphs.len() {
+            if glyphs[i].span.to_u64() != span {
+                i += 1
+                continue
+            }
+            let from = glyphs[i].x
+            while i < glyphs.len() && glyphs[i].span.to_u64() == span { i += 1 }
+            let to = if i < glyphs.len() { glyphs[i].x } else { line.x + line.w }
+
+            // The space after a run has no glyph, but the run's underline ends before it.
+            for d in laid.decoration_first..laid.decoration_first + laid.decoration_count {
+                let under = frame.laid.decorations[d.to_u64()]
+                if under.box { continue }
+                let on_line = under.y >= line.y && under.y < line.y + line.h
+                if on_line && under.x >= from - 1.0 && under.x < to { to = to.min(under.x + under.w) }
+            }
+            out.push(Rect { x: from, y: line.baseline - size * STRIKE_HEIGHT, w: to - from, h: size * STRIKE_THICKNESS })
+        }
+    }
+    move out
+}

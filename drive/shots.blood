@@ -1,0 +1,303 @@
+namespace drive
+
+// Pictures and videos of the window, from what it shows: the canvas and the widgets over it.
+
+/// How long a shot waits for what's still missing in it, in real time.
+const SHOT_WAIT_S: u64 = 10
+const SHEET_FRAMES: u64 = 12
+const RECORD_TAIL_S: f64 = 0.5
+
+/// A shot on its way.
+struct Shot {
+    /// Real time, 0 for none.
+    since: u64 = 0
+    /// Turns in a row that ended with nothing missing: the window shows what the canvas drew a turn late.
+    ready: u64 = 0
+    /// The canvas's frame on screen when it was asked for.
+    from: u64 = 0
+}
+
+/// The canvas can have this many frames on their way when a shot is asked for.
+const SHOT_FRAMES: u64 = 4
+
+/// A video being made. `record` makes it on the app's clock, a frame per 1/30 s however long one takes to draw, so
+/// animations and waits come out at their real pace. `record-real` takes each frame as it happens.
+struct Recording {
+    on: bool = false
+    path: str = ""
+    /// Boxed ffmpeg child, 0 before it's open.
+    pipe: u64 = 0
+    /// The log's file descriptor, -1 before it's open.
+    notes: i32 = -1
+    size: [u64; 2] = [0, 0]
+    frames: u64 = 0
+    /// When it started, in real time; 0 when its time is its frames'.
+    started: u64 = 0
+    tailed: bool = false
+}
+
+const O_WRONLY: i32 = 0x0001
+const O_TRUNC: i32 = 0x0400
+
+fn write_all(fd: i32, bytes: [u8]) -> bool needs { Native } {
+    let at: u64 = 0
+    while at < bytes.len() {
+        match try Native.write(fd, bytes[at..bytes.len()]) {
+            .Ok(n) => {
+                if n <= 0 { return false }
+                at += n.to_u64()
+            },
+            .Err(e) => if !interrupted(e) { return false },
+        }
+    }
+    true
+}
+
+fn notes_open(path: str) -> i32 needs { Native } {
+    match try Native.open_path(c_text(path), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 438u32) {
+        .Ok(fd) => fd,
+        .Err(_) => -1,
+    }
+}
+
+fn pipe_write(handle: u64, bytes: [u8]) -> bool needs { std.sys.Process } {
+    let child = std.hot.try_box_take<std.sys.IoChild>(handle) ?? { return false }
+    let ok = match try child.write_all(bytes) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+    match std.hot.try_box_put(handle, move child) {
+        .None => (),
+        .Some(left) => left.abort(),
+    }
+    ok
+}
+
+fn pipe_close(handle: u64) needs { std.sys.Process } {
+    let child = std.hot.try_box_into_inner<std.sys.IoChild>(handle) ?? { return }
+    match try child.close_exit() {
+        .Ok(_) => (),
+        .Err(_) => (),
+    }
+}
+
+fn ffmpeg_available() -> bool needs { std.sys.Process } {
+    let command = std.sys.command("ffmpeg")
+    command.args.push("-version")
+    command.stdout = .Null
+    command.stderr = .Null
+    match try std.sys.Process.run_status(command) {
+        .Ok(out) => out.status == .Code { code: 0 },
+        .Err(_) => false,
+    }
+}
+
+fn Recording.seconds(r: Recording) -> f64 { if r.started > 0 { (std.perf.now_ns() - r.started).to_f64() / 1e9 } else { r.frames.to_f64() / VIDEO_FPS } }
+
+/// Writes a line to the video's log, with its time in the video.
+fn Recording.log(mut r: Recording, line: str) needs { Native } {
+    if r.notes < 0 { return }
+    let seconds = r.seconds()
+    let minutes = (seconds / 60.0).to_u64()
+    let left = seconds - minutes.to_f64() * 60.0
+    let shown = if r.started > 0 { "${if left < 10.0 { "0" } else { "" }}${fixed(left, 3)}" } else { "${if left < 10.0 { "0" } else { "" }}${fixed(left, 1)}" }
+    let _ = write_all(r.notes, std.bytes.of_str("[${if minutes < 10 { "0" } else { "" }}$minutes:$shown] $line\n"))
+}
+
+fn Recording.open(mut r: Recording, path: str, started: u64) needs { Native, std.sys.Fs } {
+    if (try std.path.parent(path)) is .Ok(dir) { std.sys.Fs.make_dir_all(dir) ?? () }
+    r = Recording { on: true, path: path.clone(), started }
+    r.notes = notes_open("${video_base(path)}.log")
+}
+
+/// Adds a frame; what's wrong if it can't.
+fn Recording.add(mut r: Recording, pixels: shell.Pixels, fps: u64, scale: u64) -> str needs { Native, std.sys.Process } {
+    if r.pipe == 0 {
+        let filter = if scale > 1 { "scale=trunc(iw/${scale * 2})*2:trunc(ih/${scale * 2})*2" } else { "pad=ceil(iw/2)*2:ceil(ih/2)*2" }
+        let command = std.sys.command("ffmpeg")
+        for arg in ["-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "${pixels.w}x${pixels.h}", "-framerate", "$fps", "-i", "-", "-vf", filter, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", r.path.clone()] {
+            command.args.push(arg.clone())
+        }
+        let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true }) ?? { return "can't start ffmpeg" }
+        r.pipe = match std.hot.try_box_new<std.sys.IoChild>(move child) {
+            .Ok(handle) => handle,
+            .Err(held) => { held.abort(); return "can't start ffmpeg" },
+        }
+        r.size = [pixels.w, pixels.h]
+    }
+    if r.size != [pixels.w, pixels.h] { return "the window changed size" }
+    let _ = pipe_write(r.pipe, pixels.rgba)
+    r.frames += 1
+    ""
+}
+
+/// Ends the video, and saves a contact sheet of 12 of its frames beside it (path-sheet.png), to look it over without
+/// watching it. Gives what to say.
+fn Recording.close(mut r: Recording) -> Vec<str> needs { Native, std.sys.Process } {
+    if !r.on { return [] }
+    let said: Vec<str> = ["recorded ${r.frames} frames (${fixed(r.seconds(), 1)} s)"]
+    if r.pipe != 0 { pipe_close(r.pipe) }
+    if r.notes >= 0 { let _ = Native.close_fd(r.notes) ?? 0 }
+    if r.frames > 0 {
+        let sheet = "${video_base(r.path)}-sheet.png"
+        let every = std.num.max(r.frames / SHEET_FRAMES, 1)
+        // Without -nostdin, ffmpeg sets up the terminal it inherits, and macOS stops it for good when the app runs in
+        // the background there.
+        let command = std.sys.command("ffmpeg")
+        for arg in ["-nostdin", "-loglevel", "error", "-y", "-i", r.path.clone(), "-vf", "select=not(mod(n\\,$every)),scale=480:-2,tile=4x3", "-frames:v", "1", "-fps_mode", "vfr", sheet.clone()] {
+            command.args.push(arg.clone())
+        }
+        command.stdout = .Null
+        command.stderr = .Null
+        let ok = match try std.sys.Process.run_status(command) {
+            .Ok(out) => out.status == .Code { code: 0 },
+            .Err(_) => false,
+        }
+        if ok { said.push("sheet $sheet") }
+    }
+    r = Recording {}
+    said
+}
+
+fn video_base(path: str) -> str { if path.ends_with(".mp4") { path[0..path.len() - 4].clone() } else { path.clone() } }
+
+fn Script.shoot(mut s: Script, sh: shell.Shell, p: Pending, path: str) -> Then needs { Drive } {
+    if s.null_gpu {
+        s.fail("shot:$path needs the GPU, and this run has none (--null-gpu)")
+        return .Next
+    }
+    let now = std.perf.now_ns()
+    if s.shot.since == 0 {
+        // What the steps before changed is on the next frame.
+        s.shot = Shot { since: now, from: p.shown }
+        return .Again
+    }
+    s.shot.ready = if p.drawing { 0 } else { s.shot.ready + 1 }
+    // While something moves, a newer frame is always on its way.
+    let moved = !p.missing && p.shown >= s.shot.from + SHOT_FRAMES
+    if s.shot.ready < 2 && !moved {
+        if now - s.shot.since < SHOT_WAIT_S * 1_000_000_000 { return .Again }
+        s.fail("shot:$path: text or pictures were still missing after $SHOT_WAIT_S s")
+        s.shot = Shot {}
+        return .Next
+    }
+    s.shot = Shot {}
+
+    let saved = false
+    let size = ""
+    if sh.pixels() is .Some(pixels) {
+        size = "${pixels.w}x${pixels.h}"
+        saved = if path.ends_with(".tif") { save_tiff(path, pixels) } else {
+            (try pagemap.save_png(path, pagemap.Pixels { w: pixels.w, h: pixels.h, bytes: pixels.rgba.clone() })).is_ok()
+        }
+    }
+    if saved { s.say("shot $path ($size)") } else { s.fail("shot:$path: can't save it") }
+    .Next
+}
+
+const TIFF_HEADER: u64 = 142
+
+/// An uncompressed picture, opaque, making its folder: much quicker than a PNG.
+fn save_tiff(path: str, pixels: shell.Pixels) -> bool needs { std.sys.Fs } {
+    if (try std.path.parent(path)) is .Ok(dir) { std.sys.Fs.make_dir_all(dir) ?? () }
+    let file: Vec<u8> = Vec.filled(TIFF_HEADER + pixels.rgba.len(), 255u8)
+    tiff_header(mut file, pixels.w, pixels.h)
+    file.copy_from_slice(TIFF_HEADER, pixels.rgba, 0, pixels.rgba.len())
+    let i = TIFF_HEADER + 3
+    while i < file.len() {
+        file[i] = 255
+        i += 4
+    }
+    (try std.sys.Fs.write(path, file)).is_ok()
+}
+
+/// Entries are the tag, its kind (3 for 16 bits, 4 for 32), how many and the value or where they are.
+fn tiff_header(mut file: Vec<u8>, w: u64, h: u64) {
+    let bits = TIFF_HEADER - 8
+    let entries: [[u64; 4]; 10] = [
+        [256, 4, 1, w], [257, 4, 1, h], [258, 3, 4, bits], [259, 3, 1, 1], [262, 3, 1, 2]
+        [273, 4, 1, TIFF_HEADER], [277, 3, 1, 4], [278, 4, 1, h], [279, 4, 1, w * h * 4], [338, 3, 1, 2]
+    ]
+    let at: u64 = 0
+    for (value, size) in [(0x4949u64, 2u64), (42, 2), (8, 4), (10, 2)] { at = put(mut file, at, value, size) }
+    for entry in entries {
+        at = put(mut file, at, entry[0], 2)
+        at = put(mut file, at, entry[1], 2)
+        at = put(mut file, at, entry[2], 4)
+        at = put(mut file, at, entry[3], 4)
+    }
+    at = put(mut file, at, 0, 4)
+    for _ in 0..4u64 { at = put(mut file, at, 8, 2) }
+}
+
+fn put(mut file: Vec<u8>, at: u64, value: u64, size: u64) -> u64 {
+    for i in 0..size { file[at + i] = ((value >> (i * 8)) & 255).to_u8() }
+    at + size
+}
+
+fn Script.video_start(mut s: Script, path: str) needs { Drive } {
+    s.video_stop()
+    if s.null_gpu {
+        s.fail("record:$path needs the GPU, and this run has none (--null-gpu)")
+        return
+    }
+    if !ffmpeg_available() {
+        s.fail("record needs ffmpeg on the PATH")
+        return
+    }
+    s.video.open(path, 0)
+    s.print("recording $path")
+}
+
+fn Script.video_stop(mut s: Script) needs { Drive } { for line in s.video.close() { s.print(line) } }
+
+/// At the end of the script a recording keeps going a moment, for the last step's effect.
+fn Script.video_tail(mut s: Script) -> bool needs { Drive } {
+    if !s.video.on { return false }
+    if s.video.tailed {
+        s.video_stop()
+        return false
+    }
+    s.video.tailed = true
+    s.wait_until = s.clock + RECORD_TAIL_S
+    true
+}
+
+/// Adds the turn's frame to the video and moves its clock on. A frame that still misses something is left out.
+fn Script.video_frame(mut s: Script, mut a: core.App, mut sh: shell.Shell, p: Pending) needs { Drive } {
+    if s.real_until > 0 || p.drawing { return }
+    s.wake = true
+    let pixels = sh.pixels() ?? { return }
+    let problem = s.video.add(pixels, 30, 1)
+    if problem != "" {
+        s.print("recording stopped: $problem")
+        s.video_stop()
+        return
+    }
+    s.advance(mut sh, 1.0 / VIDEO_FPS)
+}
+
+fn Script.real_start(mut s: Script, path: str) needs { Drive } {
+    s.real_stop()
+    if s.null_gpu {
+        s.fail("record-real:$path needs the GPU, and this run has none (--null-gpu)")
+        return
+    }
+    s.real.open(path, std.perf.now_ns())
+    s.say("recording $path")
+}
+
+fn Script.real_stop(mut s: Script) needs { Drive } { for line in s.real.close() { s.print(line) } }
+
+/// Adds a turn's frame to the video of what really happens, in points.
+fn Script.real_frame(mut s: Script, sh: shell.Shell) needs { Drive } {
+    if !s.real.on { return }
+    let pixels = sh.pixels() ?? { return }
+    let problem = s.real.add(pixels, 60, sh.info.density.to_u64())
+    if problem != "" {
+        s.say("recording stopped: $problem")
+        s.real_stop()
+        return
+    }
+    s.real.log("frame ${s.real.frames - 1} at ${fixed(std.sys.Clock.wall().ns.to_f64() / 1e6, 3)}")
+}

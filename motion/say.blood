@@ -1,0 +1,31 @@
+namespace anim
+
+/// Says every instance and draw command of a batch.
+priv fn say_batch(mut out: std.text.Builder, batch: gfx.Batch) {
+    for b in batch.instances {
+        out.push_str("i")
+        say_bytes(mut out, "meta", b.meta)
+        say_floats(mut out, "rect", b.rect)
+        say_floats(mut out, "radii", b.radii)
+        say_floats(mut out, "clip", b.clip)
+        say_floats(mut out, "clip_radii", b.clip_radii)
+        for value in b.uv { say_f(mut out, "uv", value * 1000.0) }
+        say_bytes(mut out, "color0", b.color0)
+        say_bytes(mut out, "color1", b.color1)
+        say_floats(mut out, "params", b.params)
+        out.push_str(" extra=${b.extra[0]},${b.extra[1]}\n")
+    }
+    for c in batch.commands {
+        out.push_str("draw first=${c.first} count=${c.count} layer=${c.layer} textures=${c.used}\n")
+    }
+}
+
+priv fn say_bytes(mut out: std.text.Builder, name: str, v: [u8; 4]) { out.push_str(" $name=${v[0]},${v[1]},${v[2]},${v[3]}") }
+
+priv fn say_floats(mut out: std.text.Builder, name: str, values: [f32]) { for value in values { say_f(mut out, name, value) } }
+
+/// In thousandths.
+priv fn say_f(mut out: std.text.Builder, name: str, value: f32) {
+    let whole = (value.to_f64() * 1000.0).round().to_i64()
+    out.push_str(" $name=$whole")
+}

@@ -1,0 +1,404 @@
+namespace cli
+
+// Projects, their pages and rules. `designobo` on its own lists the projects, a row each, so an agent can
+// tell where a request belongs; `designobo PROJECT` that project's pages and rules, and `ls -page PAGE` a
+// page's frames.
+
+/// What a description holds, in bytes: one line, so the list of every project and page stays short.
+priv const DESCRIPTION_MAX: u64 = 100
+
+// Finding them
+
+/// The project of an id or a name.
+priv fn cli_project(mut s: Session, text: str) -> i64 needs { App } fails { design.Error } {
+    if library.parse_id(text) is .Some(id) { return id }
+
+    let wanted = design.lower(design.trim_text(text))
+    let found: i64 = 0
+    for project in db.project_list(mut s.c) ?? [] {
+        if design.lower(project.row.name) != wanted { continue }
+        if found != 0 { fail bad("two projects are called ${design.quoted(text)}: give the id (projects lists them)") }
+        found = project.row.id
+    }
+    if found == 0 { fail bad("no project ${design.quoted(text)} (projects lists them)") }
+    found
+}
+
+priv fn cli_get_project(mut s: Session, id: i64) -> db.ProjectRow needs { App } fails { design.Error } {
+    try { db.project_get(mut s.c, id)? } catch { e => { fail library.lookup_error(s.c, e, "no project $id (projects lists them)") } }
+}
+
+/// The project of an id or a name, which has to exist.
+priv fn cli_known_project(mut s: Session, text: str) -> i64 needs { App } fails { design.Error } {
+    let id = cli_project(mut s, text)?
+    let _ = cli_get_project(mut s, id)?
+    id
+}
+
+priv fn cli_page(mut s: Session, args: CliArgs, index: u64) -> db.PageRow needs { App } fails { design.Error } {
+    let id = cli_id(args, index)?
+    let _ = library.page_project(mut s.c, id)?
+    try { db.page_get(mut s.c, id)? } catch { e => { fail library.lookup_error(s.c, e, "") } }
+}
+
+/// Where a page goes among the others, from 0.
+priv fn cli_place(text: str, what: str) -> i64 fails { design.Error } {
+    let place = library.parse_id(text) ?? 0
+    if place < 1 { fail bad("$what${design.quoted(text)} is not a place among the pages: 1 is first") }
+    place - 1
+}
+
+// Listing them
+
+priv fn cli_projects(mut s: Session) needs { App } {
+    for project in db.project_list(mut s.c) ?? [] {
+        say("${project.row.id}\t${project.row.name}\t${project.frames} frames\tedited ${library.time_ago(project.row.updated_at)}")
+    }
+}
+
+priv fn cli_pages(mut s: Session, project: i64) needs { App } fails { design.Error } {
+    let _ = cli_get_project(mut s, project)?
+    let designs = library.load_designs(mut s.c, s.env, project)
+    for page in db.page_list(mut s.c, project) ?? [] {
+        say("page ${page.row.id} ${design.quoted(page.row.name)} ${frames_on(designs, page.row.id).len()} frames")
+    }
+}
+
+priv fn frames_on(designs: library.Designs, page: i64) -> Vec<u64> { [at for at in 0..designs.frames.len() if designs.frames[at].page == page] }
+
+priv fn cli_ls_command(mut s: Session, args: CliArgs) needs { App } fails { design.Error } {
+    if args.flags.lookup("page") is .Some(text) {
+        let page = page_flag(text)?
+        let project = library.page_project(mut s.c, page)?
+        cli_ls(mut s, project, page)?
+        return
+    }
+    cli_need(args, 1, "ls")?
+    let project = cli_project(mut s, args.positional[0])?
+    cli_ls(mut s, project, 0)?
+}
+
+/// Every page of the project, or only page `only`.
+priv fn cli_ls(mut s: Session, id: i64, only: i64) needs { App } fails { design.Error } {
+    let project = cli_get_project(mut s, id)?
+    let designs = library.load_designs(mut s.c, s.env, id)
+    say("project $id ${design.quoted(project.name)}")
+    cli_ls_about(project.description, project.rules)
+    for page in db.page_list(mut s.c, id) ?? [] {
+        if only != 0 && page.row.id != only { continue }
+        say("page ${page.row.id} ${design.quoted(page.row.name)}")
+        cli_ls_about(page.row.description, page.row.rules)
+        for at in frames_on(designs, page.row.id) {
+            if library.read_design(mut designs, mut s.c, at) { say(ls_frame_line(designs, at)) }
+        }
+        for arrow in db.arrow_list(mut s.c, page.row.id) ?? [] { say("  ${arrow_line(arrow)}") }
+    }
+}
+
+priv fn ls_frame_line(designs: library.Designs, at: u64) -> str {
+    let frame = designs.frames[at]
+    let where = "${design.quoted(frame.name)} ${frame_size_text(designs, at)} at ${xy_text(frame.x, frame.y)}"
+    let parent = library.find_design(designs, frame.parent)
+    if !library.is_design(frame) {
+        let relation = if parent is .Some(of) { relation_text(frame, designs.frames[of]) } else { "" }
+        return "  ${frame.kind} ${frame.id} $where$relation"
+    }
+    let section = if parent.is_some() { " in section ${frame.parent}" } else { "" }
+    let image = if library.is_image_frame(frame) { " image" } else { "" }
+    "  frame ${frame.id} $where <${design.component_tag(frame.name)}/>$section$image"
+}
+
+priv fn relation_text(frame: library.Design, parent: library.Design) -> str {
+    if library.is_section(parent) { return " in section ${parent.id}" }
+    match frame.kind {
+        "pointer" => " points into ${parent.id}",
+        "disc" => " finding on ${parent.id}",
+        "marker" => " marks ${parent.id}",
+        _ => " caption of ${parent.id}",
+    }
+}
+
+priv fn xy_text(x: f64, y: f64) -> str { "${design.css_format_float(x)},${design.css_format_float(y)}" }
+
+/// A frame's width and height, fit for what follows its content.
+priv fn frame_size_text(designs: library.Designs, at: u64) -> str {
+    let doc = designs.doc(at)
+    let summary = try { design.tree_summary(designs.env, designs.library, doc, doc.root.base.id, 0)? } catch { design.Error { .. } => { return "" } }
+    let w = if doc.hug_w { "fit" } else { side_text(summary.w) }
+    let h = if doc.hug_h { "fit" } else { side_text(summary.h) }
+    "${w}x$h"
+}
+
+priv fn side_text(side: Option<f64>) -> str { if side is .Some(px) { design.css_format_float(px) } else { "fit" } }
+
+/// The description and rules above what they apply to, so agents read them first.
+priv fn cli_ls_about(description: str, rules: str) needs { App } {
+    if !description.is_empty() { say("  description: $description") }
+    for line in rule_lines(rules) { say("  rule: $line") }
+}
+
+priv fn rule_lines(rules: str) -> Vec<str> {
+    let text = design.trim_text(rules).to_owned()
+    if text.is_empty() { return [] }
+    split_lines(text)
+}
+
+/// Splits lines, counting a last line that's empty.
+priv fn split_lines(text: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    for line in design.split_on(text, '\n') { lines.push(if line.ends_with("\r") { line[0..line.len() - 1].clone() } else { line.to_owned() }) }
+    lines
+}
+
+// The map
+
+priv fn cli_map(cfg: config.Config) -> u8 needs { App } {
+    let s = try { cli_open(cfg)? } catch { design.Error { message } => {
+        complain(message)
+        return 1
+    } }
+    defer cli_close(move s)
+
+    let open_id = open_project(mut s)
+    let projects = db.project_list(mut s.c) ?? []
+    if projects.len() == 0 {
+        say("Designobo has no projects yet: new-project NAME makes one.")
+        return 0
+    }
+
+    // The open project first, then the most recently edited.
+    if (projects.find_index({ project => project.row.id == open_id })) is .Some(i) {
+        if (try projects.remove(i)) is .Ok(project) { projects.insert(0, move project) ?? () }
+    }
+
+    let rows: Vec<[str; 4]> = []
+    for project in projects {
+        let name = if project.row.id == open_id { "${project.row.name} (open)" } else { project.row.name.clone() }
+        rows.push(["${project.row.id}", name, "${(db.page_list(mut s.c, project.row.id) ?? []).len()}", project.row.description.clone()])
+    }
+    let widths = [column_width(rows, 0, 2), column_width(rows, 1, "name".len())]
+    say("${pad_right("id", widths[0])}  ${pad_right("name", widths[1])}  pages  description")
+    for row in rows { say_row("${pad_left(row[0], widths[0])}  ${pad_right(row[1], widths[1])}  ${pad_left(row[2], 5)}  ${row[3]}") }
+    say("\ndesignobo PROJECT shows a project's rules and pages.")
+    0
+}
+
+/// What the project holds and the rules to follow, a page a row.
+priv fn cli_project_view(mut s: Session, id: i64) needs { App } fails { design.Error } {
+    let project = cli_get_project(mut s, id)?
+    let pages = db.page_list(mut s.c, id) ?? []
+    let head = "$id  ${project.name}"
+    if id == open_project(mut s) {
+        for page in pages { if page.row.id == project.page { head.push("  open, on ${page.row.id} ${page.row.name}") } }
+    }
+
+    let indent = pad_left("", "$id".len() + 2)
+    say(head)
+    if !project.description.is_empty() { say("$indent${project.description}") }
+    view_rules(project.rules, indent)
+
+    let designs = library.load_designs(mut s.c, s.env, id)
+    let rows: Vec<[str; 4]> = [["${page.row.id}", page.row.name.clone(), "${frames_on(designs, page.row.id).len()}", page.row.description.clone()] for page in pages]
+    let widths = [column_width(rows, 0, 2), column_width(rows, 1, "page".len())]
+    say("\n${pad_right("id", widths[0])}  ${pad_right("page", widths[1])}  frames  description")
+    let about = pad_left("", widths[0] + widths[1] + 12)
+    for i in 0..rows.len() {
+        let row = rows[i]
+        say_row("${pad_left(row[0], widths[0])}  ${pad_right(row[1], widths[1])}  ${pad_left(row[2], 6)}  ${row[3]}")
+        view_rules(pages[i].row.rules, about)
+    }
+    say("\nls -page PAGE lists a page's frames.")
+}
+
+priv fn view_rules(rules: str, indent: str) needs { App } { for line in rule_lines(rules) { say("${indent}rule: $line") } }
+
+/// The project the app shows.
+priv fn open_project(mut s: Session) -> i64 needs { App } { library.parse_id(db.pref_get(mut s.c, "project") ?? "") ?? 0 }
+
+priv fn say_row(row: str) needs { App } { say(row.trim_end()) }
+
+priv fn column_width(rows: Vec<[str; 4]>, column: u64, least: u64) -> u64 {
+    let width = least
+    for row in rows { width = std.num.max(width, std.text.char_count(row[column])) }
+    width
+}
+
+priv fn pad_right(text: str, width: u64) -> str { "$text${gap_text(text, width)}" }
+
+priv fn pad_left(text: str, width: u64) -> str { "${gap_text(text, width)}$text" }
+
+priv fn gap_text(text: str, width: u64) -> str {
+    let gap = std.text.Builder.new()
+    for _ in std.num.min(std.text.char_count(text), width)..width { gap.push_byte(' ') }
+    move gap.finish()
+}
+
+// Changing them
+
+priv fn cli_new_project(mut s: Session, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    cli_need(args, 1, "new-project")?
+    let (project, page) = db.project_create(mut s.c, args.words(0))?
+    say("project $project, page $page")
+}
+
+priv fn cli_new_page(mut s: Session, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    cli_need(args, 2, "pages new")?
+    let project = cli_known_project(mut s, args.positional[0])?
+    let name = page_name(args)?
+    let about = one_line(args.flag("describe"))
+    if about.is_empty() { fail bad("a page needs -describe 'what goes on it', in one line") }
+    if about.len() > DESCRIPTION_MAX { fail bad("-describe is one line under $DESCRIPTION_MAX characters") }
+    let index: i64 = if args.flags.lookup("at") is .Some(at) { cli_place(at, "-at ")? } else { -1 }
+
+    let page = db.page_create(mut s.c, project, name)?
+    db.page_set_description(mut s.c, page, about)?
+    if index >= 0 { db.page_move(mut s.c, project, page, index)? }
+    db.project_touch(mut s.c, project)?
+    say("page $page ${design.quoted(name)}")
+}
+
+priv fn page_name(args: CliArgs) -> str fails { design.Error } {
+    let name = design.trim_text(args.words(1)).to_owned()
+    if name.is_empty() { fail bad("a page needs a name") }
+    name
+}
+
+/// The words of a text with one space between them.
+priv fn one_line(text: str) -> str { std.text.join([word.to_owned() for word in design.fields(text)], " ") }
+
+priv fn cli_rename_page(mut s: Session, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    cli_need(args, 2, "pages rename")?
+    let page = cli_page(mut s, args, 0)?
+    db.page_rename(mut s.c, page.id, page_name(args)?)?
+    db.project_touch(mut s.c, page.project)?
+}
+
+priv fn cli_move_page(mut s: Session, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    cli_need(args, 2, "pages move")?
+    let page = cli_page(mut s, args, 0)?
+    db.page_move(mut s.c, page.project, page.id, cli_place(args.positional[1], "")?)?
+    db.project_touch(mut s.c, page.project)?
+    cli_pages(mut s, page.project)?
+}
+
+priv fn cli_delete_page(mut s: Session, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    cli_need(args, 1, "pages delete")?
+    let page = cli_page(mut s, args, 0)?
+    let project = page.project
+    if (db.page_list(mut s.c, project) ?? []).len() <= 1 {
+        fail bad("page ${page.id} is the only page of project $project, and a project keeps at least one (pages new PROJECT NAME -describe TEXT adds another)")
+    }
+
+    let designs = library.load_designs(mut s.c, s.env, project)
+    let frames = frames_on(designs, page.id)
+    let gone: Vec<i64> = [designs.frames[at].id for at in frames]
+    let list = std.text.join(["${designs.frames[at].id} ${design.quoted(designs.frames[at].name)}" for at in frames], ", ")
+    let title = "page ${page.id} ${design.quoted(page.name)}"
+    if gone.len() > 0 && args.flag("force") != "1" {
+        fail bad("$title has ${gone.len()} frames: $list. pages delete ${page.id} -force deletes them with it, and frames on other pages that place them get their layers instead; move FRAME -page PAGE keeps one")
+    }
+
+    let detaching = library.Detaching {}
+    library.detach_users(mut designs, mut s.c, gone, mut detaching)?
+    library.move_detached_arrows(designs, mut s.c, detaching)?
+    let changed = library.detached_frames(mut designs, detaching)
+    library.save_designs(mut designs, mut s.c, changed, gone)?
+    db.page_delete(mut s.c, page.id)?
+    db.project_touch(mut s.c, project)?
+
+    if gone.len() == 0 { say("deleted $title, which had no frames") } else { say("deleted $title and its ${gone.len()} frames: $list") }
+    print(library.detached_lines(designs, detaching))
+}
+
+// Rules and descriptions
+
+priv fn cli_rules(mut s: Session, command: str, args: CliArgs) needs { App } fails { design.Error, db.Error } {
+    if command == "rules" {
+        cli_need(args, 1, command)?
+        let project = cli_known_project(mut s, args.positional[0])?
+        cli_show_rules(mut s, project)?
+        return
+    }
+
+    let (project, page, text) = cli_target_text(mut s, command, args)?
+    if command == "describe" {
+        let line = one_line(text)
+        if line.len() > DESCRIPTION_MAX { fail bad("a description is one line of what goes there, under $DESCRIPTION_MAX characters; put the rest in rules") }
+        if page != 0 { db.page_set_description(mut s.c, page, line)? } else { db.project_set_description(mut s.c, project, line)? }
+        db.project_touch(mut s.c, project)?
+        return
+    }
+
+    let rules = clean_guidelines(text)
+    if command == "rules add" {
+        if rules.is_empty() { fail bad("rules add needs a rule") }
+        let old = if page != 0 { db.page_get(mut s.c, page)?.rules } else { db.project_get(mut s.c, project)?.rules }
+        if !old.is_empty() { rules = "$old\n$rules" }
+    }
+    if page != 0 { db.page_set_rules(mut s.c, page, rules)? } else { db.project_set_rules(mut s.c, project, rules)? }
+    db.project_touch(mut s.c, project)?
+}
+
+priv fn cli_show_rules(mut s: Session, project: i64) needs { App } fails { db.Error } {
+    say("project $project rules:")
+    print_rules(db.project_get(mut s.c, project)?.rules)
+    for page in db.page_list(mut s.c, project) ?? [] {
+        say("page ${page.row.id} ${design.quoted(page.row.name)} rules:")
+        print_rules(page.row.rules)
+    }
+}
+
+priv fn print_rules(rules: str) needs { App } {
+    let lines = rule_lines(rules)
+    if lines.len() == 0 { say("  none") }
+    for line in lines { say("  $line") }
+}
+
+/// PROJECT TEXT or -page PAGE TEXT; for rules, TEXT from stdin when it's - or missing.
+priv fn cli_target_text(mut s: Session, command: str, args: CliArgs) -> (i64, i64, str) needs { App } fails { design.Error } {
+    let page: i64 = 0
+    let project: i64 = 0
+    let from: u64 = 1
+    if args.flags.lookup("page") is .Some(text) {
+        page = library.parse_id(text) ?? { fail bad("-page ${design.quoted(text)} is not an id") }
+        project = library.page_project(mut s.c, page)?
+        from = 0
+    } else {
+        cli_need(args, 1, command)?
+        project = cli_known_project(mut s, args.positional[0])?
+    }
+
+    let text = args.words(from)
+    if command != "describe" && (text == "" || text == "-") { text = stdin_text()? }
+    (project, page, text)
+}
+
+priv fn stdin_text() -> str needs { App } fails { design.Error } {
+    try { read_stdin()? } catch { e => { fail bad("reading stdin: ${library.io_error_name(e)}") } }
+}
+
+/// The lines of a list, without their bullets.
+priv fn clean_guidelines(text: str) -> str {
+    let lines: Vec<str> = []
+    for line in split_lines(text) {
+        let trimmed = design.trim_text(trim_start(design.trim_text(line).to_owned(), "-·*•")).to_owned()
+        if !trimmed.is_empty() { lines.push(trimmed) }
+    }
+    std.text.join(lines, "\n")
+}
+
+/// A text without the characters of `cutset` it starts with.
+priv fn trim_start(text: str, cutset: str) -> str {
+    let out = std.text.Builder.new()
+    let started = false
+    for c in text.chars() {
+        started = started || !has_char(cutset, c)
+        if started { out.push_char(c) }
+    }
+    move out.finish()
+}
+
+priv fn has_char(text: str, wanted: std.text.Char) -> bool {
+    for c in text.chars() { if c == wanted { return true } }
+    false
+}

@@ -1,0 +1,424 @@
+namespace design
+
+// Detaching an instance writes its component's layers into the host in its place, as it draws:
+// props applied, slot content in its slots, the tag's style on the root. The component's own marks
+// go, the instance's stay; nested instances stay instances. The root keeps the instance's id and
+// the other layers get new ones, which ids maps from their expanded ids.
+
+pub struct Detached {
+    pub doc: Document
+    pub ids: Map<str, str>
+}
+
+pub fn detach(env: Env, library: Library, host: Document, instance_id: str) -> Detached fails { Error } {
+    let not_instance = Error { message: "$ERR_NOT_INSTANCE: $instance_id is not an instance of the frame" }
+    let located = instance_of(host, instance_id) ?? { fail not_instance }
+    let node = located_node(host.root, located)
+    let .Instance(instance) = node.kind else { fail not_instance }
+    let unwritten = SourceSpan {}
+    if node.base.at == unwritten { fail not_instance }
+
+    let missing = Error { message: "$ERR_UNKNOWN_COMPONENT: the component ${root_id(instance.component)} of $instance_id is missing" }
+    let .Some(component) = instance_component(library, instance) else { fail missing }
+    if component.doc.source.is_empty() { fail missing }
+
+    let span = node.base.at.bounds()
+    let written = element_at(host.source, node.base.at.start, library)?
+    let parsed = parse_source(component.doc.source, library)?
+    let last: Option<u64> = .None
+    for top in parsed.1 { if parsed.0.nodes[top].type == .Element { last = .Some(top) } }
+    let root_el = last ?? { fail Error { message: "$ERR_INVALID: ${root_id(component.file)} has no root" } }
+
+    let expander = Expander { env, library }
+    let drawn = expander_instance(mut expander, node, Inherited {}, [doc_file_id(host)], 0)
+    let detacher = Detacher {
+        src: component.doc.source.clone(),
+        tree: move parsed.0,
+        root: component.doc.root,
+        file: doc_file_id(host),
+        next_id: host.next_id,
+        instance_id: instance_id.clone(),
+        drawn: move drawn.root,
+        props: instance.props.clone(),
+        signature: signature_of(component.doc),
+        groups: group_content(host.source, written.0, written.1),
+    }
+    find_slot_targets(mut detacher, root_el)
+
+    let placed_part: PlacedPart = .None
+    let breaks = false
+    if instance.placed is .Some(held) {
+        let placement = held.view()
+        placed_part = placement.part
+        breaks = root_breaks_show(env, component.doc, decls_of_attr(detacher.tree.nodes[root_el]), placement)
+    }
+    let out = detached_root_tag(detacher, component.doc, node, written.0.nodes[written.1], root_el, placed_part)
+    out.push(write_children(mut detacher, root_el, Map.new(), breaks))
+    let close = detacher.tree.nodes[root_el].at
+    let end_tag = detacher.src[close.close_start.to_u64()..close.end.to_u64()].clone()
+
+    let source = splice(host.source, span.0, span.1, "$out$end_tag")
+    let doc = reload(env, library, host, source, detacher.next_id)?.doc
+
+    // A prop on an instance shows or hides it, but on a layer holding just a text it sets the text:
+    // an empty hidden layer keeps it a switch, and takes no room.
+    let holds_text = if find_path(doc.root, instance_id) is .Some(path) { text_of_layer(node_at(doc.root, path)).is_some() } else { false }
+    if !node.base.prop.is_empty() && holds_text {
+        let switch_id = detacher.new_id()
+        let keeps = "<div id=\"$switch_id\" data-name=\"Keeps ${node.base.prop} a switch\" hidden></div>"
+        source = splice(host.source, span.0, span.1, "$out$keeps$end_tag")
+        doc = reload(env, library, host, source, detacher.next_id)?.doc
+    }
+
+    let ids: Map<str, str> = Map.new()
+    for old in detacher.ids.keys() { if detacher.ids.lookup_str(old) is .Some(new) { ids.insert(derived_id(instance_id, old), new.clone()) } }
+    Detached { doc: move doc, ids: move ids }
+}
+
+/// Where a layer id of a frame points after detach moved it: ids are the ones detach gave, by
+/// expanded id. Layers inside a nested instance follow that instance.
+pub fn detached_id(ids: Map<str, str>, id: str) -> Option<str> {
+    if ids.lookup_str(id) is .Some(new) { return .Some(new.clone()) }
+    let b: [u8] = id
+    let cut = id.len()
+    while cut > 1 {
+        cut -= 1
+        if b[cut] != '/' && b[cut] != '.' { continue }
+        if ids.lookup_str(id[0..cut]) is .Some(new) { return .Some("$new${id[cut..id.len()]}") }
+    }
+    .None
+}
+
+priv struct Detacher {
+    src: str
+    /// The component's elements.
+    tree: HtmlTree
+    /// The component's layers.
+    root: view Node
+    file: i64
+    next_id: i64
+    instance_id: str
+    /// The instance expanded, its own layers included.
+    drawn: Node
+    props: Map<str, str>
+    signature: Signature
+    /// The instance's children by the slot they fill, as written in the host.
+    groups: Map<str, Vec<Piece>>
+    /// The slot boxes content goes in, by slot name.
+    slot_targets: Map<str, str> = Map.new()
+    /// The text props' values by the element they set.
+    texts: Map<str, str> = Map.new()
+    ids: Map<str, str> = Map.new()
+}
+
+priv fn Detacher.new_id(mut detacher: Detacher) -> str {
+    let id = node_id(detacher.file, detacher.next_id)
+    detacher.next_id += 1
+    id
+}
+
+priv fn Detacher.attr(detacher: Detacher, el: u64, name: str) -> Option<str> { attr_of(detacher.tree.nodes[el], name) }
+
+priv fn attr_of(node: HtmlNode, name: str) -> Option<str> { if html_attr(node, name) is .Some(value) { .Some(value.to_owned()) } else { .None } }
+
+/// An instance child: an element, or text written straight in the instance.
+priv struct Piece {
+    html: str
+    element: bool
+}
+
+/// The element of `source` that starts at `start`.
+pub fn element_at(source: str, start: i64, library: Library) -> (HtmlTree, u64) fails { Error } {
+    let parsed = parse_source(source, library)?
+    let found: Option<u64> = .None
+    for top in parsed.1 { if found.is_none() { found = find_element(parsed.0, top, start) } }
+    let el = found ?? { fail Error { message: "$ERR_INVALID: no element at $start" } }
+    (move parsed.0, el)
+}
+
+priv fn find_element(tree: HtmlTree, el: u64, start: i64) -> Option<u64> {
+    if tree.nodes[el].type != .Element { return .None }
+    if tree.nodes[el].at.start == start { return .Some(el) }
+    for child in html_children(tree, el) { if find_element(tree, child, start) is .Some(found) { return .Some(found) } }
+    .None
+}
+
+priv fn group_content(src: str, tree: HtmlTree, el: u64) -> Map<str, Vec<Piece>> {
+    let groups: Map<str, Vec<Piece>> = Map.new()
+    let at = tree.nodes[el].at
+    if at.open_end == at.end { return groups }
+
+    let unwritten = SourceSpan {}
+    let cursor = at.open_end.to_u64()
+    for child in html_children(tree, el) {
+        if tree.nodes[child].type != .Element || tree.nodes[child].at == unwritten { continue }
+        let span = tree.nodes[child].at.bounds()
+        add_text_piece(mut groups, src[cursor..span.0].clone())
+        let slot = attr_of(tree.nodes[child], "slot") ?? ""
+        add_piece(mut groups, trim_text(slot).to_owned(), Piece { html: src[span.0..span.1].clone(), element: true })
+        cursor = span.1
+    }
+    add_text_piece(mut groups, src[cursor..at.close_start.to_u64()].clone())
+    groups
+}
+
+priv fn add_text_piece(mut groups: Map<str, Vec<Piece>>, move text: str) {
+    if trim_text(text).is_empty() { return }
+    add_piece(mut groups, "", Piece { html: move text, element: false })
+}
+
+priv fn add_piece(mut groups: Map<str, Vec<Piece>>, move name: str, move piece: Piece) {
+    let group: Vec<Piece> = groups.shift_remove(name) ?? []
+    group.push(move piece)
+    groups.insert(move name, move group)
+}
+
+/// Picks the box each slot's content goes in: the first marked with it.
+priv fn find_slot_targets(mut detacher: Detacher, el: u64) {
+    for child in html_children(detacher.tree, el) {
+        if detacher.tree.nodes[child].type != .Element { continue }
+        let id = detacher.attr(child, "id") ?? ""
+        if !id.is_empty() {
+            if detacher.slot_of(id) is .Some(slot) { if !detacher.slot_targets.contains(slot) { detacher.slot_targets.insert(slot.clone(), id.clone()) } }
+        }
+        find_slot_targets(mut detacher, child)
+    }
+}
+
+/// The slot a layer of the component is the box of.
+priv fn Detacher.slot_of(detacher: Detacher, id: str) -> Option<str> {
+    let path = find_path(detacher.root, id) ?? { return .None }
+    let layer = node_at(detacher.root, path)
+    if layer.kind is .Box(box) { box.slot.clone() } else { .None }
+}
+
+/// Whether a component layer draws once the instance's props are set.
+priv fn draws_layer(mut detacher: Detacher, path: Vec<u64>) -> bool {
+    let node = node_at(detacher.root, path)
+    let value = detacher.props.lookup_str(node.base.prop) ?? {
+        // The elements it is written in have been written, so only its own switch counts.
+        if node.base.switches.len() > 0 { return !node.base.switches[0].hidden }
+        return !node.base.hidden
+    }
+    if node.base.prop.is_empty() { return if node.base.switches.len() > 0 { !node.base.switches[0].hidden } else { !node.base.hidden } }
+
+    let is_switch = if signature_param(detacher.signature, node.base.prop) is .Some(param) { param.kind == .Boolean } else { false }
+    if !is_switch {
+        if text_of_layer(node) is .Some(text) {
+            let unwritten = SourceSpan {}
+            let target = if text.base.at != unwritten { text.base.id.clone() } else { node.base.id.clone() }
+            detacher.texts.insert(move target, value.clone())
+            return true
+        }
+    }
+    value != "false"
+}
+
+/// The elements in el as its source has them: those in one the parser added, such as a table's
+/// tbody, are el's own there.
+priv fn written_children(tree: HtmlTree, el: u64) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let unwritten = SourceSpan {}
+    for child in html_children(tree, el) {
+        let at = tree.nodes[child].at
+        if tree.nodes[child].type != .Element || at == unwritten { continue }
+        if at.open_end == at.start { found.append_move(written_children(tree, child)) } else { found.push(child) }
+    }
+    found
+}
+
+/// Writes el's content; nested are the slots of a nested instance el that the instance fills, which
+/// replace what the component put in them. drops_breaks leaves out the line breaks between its
+/// children, as drop_layout_space does.
+priv fn write_children(mut detacher: Detacher, el: u64, nested: Map<str, Vec<Piece>>, drops_breaks: bool) -> str {
+    let out = ""
+    let replaced_default = nested.contains("")
+    let at = detacher.tree.nodes[el].at
+    let cursor = at.open_end.to_u64()
+    for child in written_children(detacher.tree, el) {
+        let span = detacher.tree.nodes[child].at.bounds()
+        let gap: str = detacher.src[cursor..span.0].clone()
+        out.push(kept_gap(gap, drops_breaks, replaced_default))
+        cursor = span.1
+        let slot = detacher.attr(child, "slot") ?? ""
+        if nested.contains(trim_text(slot).to_owned()) { continue }
+        out.push(write_element(mut detacher, child))
+    }
+    let tail: str = detacher.src[cursor..at.close_start.to_u64()].clone()
+    out.push(kept_gap(tail, drops_breaks, replaced_default))
+
+    let names = nested.keys()
+    names.sort_by({ a, b => a.cmp(b) })
+    for name in names {
+        if nested.get_view(name) is .Some(pieces) { for i in 0..pieces.len() { out.push(slotted(pieces[i], name)) } }
+    }
+    out
+}
+
+/// What stays of the text between two elements.
+priv fn kept_gap(gap: str, drops_breaks: bool, replaced: bool) -> str {
+    let blank = trim_text(gap).is_empty()
+    if blank && drops_breaks && gap.contains("\n") { return "" }
+    if replaced && !blank { return "" }
+    gap.clone()
+}
+
+/// Whether the line breaks in a component's root would show where it is placed.
+priv fn root_breaks_show(env: Env, doc: Document, own: [Decl], placement: Placement) -> bool {
+    let quiet = discard_scope()
+    let style = compute_style(env, "div", component_decls(doc, own, placement.decls), placement.parent, mut quiet)
+    breaks_show(style.inherit.white_space)
+}
+
+/// The slots of nested instance el that the instance fills, by slot name.
+priv fn nested_groups(detacher: Detacher, el: u64) -> Map<str, Vec<Piece>> {
+    let found: Map<str, Vec<Piece>> = Map.new()
+    if detacher.attr(el, INSTANCE_TAG_ATTR).is_none() { return found }
+    let prefix = "${detacher.attr(el, "id") ?? ""}/"
+    for name in detacher.groups.keys() {
+        if !name.starts_with(prefix) { continue }
+        if detacher.groups.get_view(name) is .Some(group) { found.insert(name[prefix.len()..name.len()].clone(), group.to_owned()) }
+    }
+    found
+}
+
+priv fn write_element(mut detacher: Detacher, el: u64) -> str {
+    let at = detacher.tree.nodes[el].at
+    let tag: str = detacher.src[at.start.to_u64()..at.open_end.to_u64()].clone()
+    let id = detacher.attr(el, "id") ?? ""
+    let layer: Option<Vec<u64>> = if detacher.has_id(el) { find_path(detacher.root, id) } else { .None }
+    let is_layer = layer.is_some()
+    let slot: Option<str> = .None
+    if layer is .Some(path) {
+        if !draws_layer(mut detacher, path) { return "" }
+        let new_id = detacher.new_id()
+        detacher.ids.insert(id.clone(), new_id.clone())
+        tag = tag_set(tag, "id", new_id)
+        for mark in ["data-prop", "data-slot", "hidden"] { tag = tag_remove(tag, mark) }
+        slot = detacher.slot_of(id)
+    }
+
+    let pieces: Vec<Piece> = []
+    if slot is .Some(name) {
+        let is_target = if detacher.slot_targets.lookup_str(name) is .Some(target) { target == id } else { false }
+        if is_target { if detacher.groups.get_view(name) is .Some(group) { pieces = group.to_owned() } }
+    }
+    let filled = pieces.len() > 0
+    let style = detacher.attr(el, "style") ?? ""
+    if filled { tag = laid_out_as_slot(tag, style, holds_absolute_layers(detacher, id)) }
+
+    let set: Option<str> = .None
+    if is_layer { if detacher.texts.lookup_str(id) is .Some(text) { set = .Some(text.clone()) } }
+    let written = ""
+    if set is .Some(text) {
+        if needs_pre_wrap(text) { tag = keeping_spaces(tag, style) }
+        written = escape_text(text)
+    } else if filled {
+        for piece in pieces { written.push(slotted(piece, "")) }
+    } else {
+        let nested = nested_groups(detacher, el)
+        written = write_children(mut detacher, el, nested, false)
+    }
+
+    let self_closing = at.open_end == at.end
+    if !self_closing { return "$tag$written${detacher.src[at.close_start.to_u64()..at.end.to_u64()]}" }
+    if written.is_empty() { return tag }
+    let open = tag.clone()
+    if open.ends_with(">") { open = open[0..open.len() - 1].clone() }
+    if open.ends_with("/") { open = open[0..open.len() - 1].clone() }
+    "${open.trim_end_view()}>$written</${tag[1..tag_name_end(tag)]}>"
+}
+
+priv fn Detacher.has_id(detacher: Detacher, el: u64) -> bool { detacher.attr(el, "id").is_some() }
+
+/// Whether the component's layer id is drawn with absolute layers in it, those that instances in
+/// its content leave outside them included.
+priv fn holds_absolute_layers(detacher: Detacher, id: str) -> bool {
+    let path = find_path(detacher.drawn, derived_id(detacher.instance_id, id)) ?? { return false }
+    node_at(detacher.drawn, path).children.any({ child => child.base.positioning == .Absolute })
+}
+
+/// Lays a filled slot box out as instances fill it: what goes in a slot is laid out as in a flex
+/// column, never as the box's own text, and is placed against the box.
+priv fn laid_out_as_slot(tag: str, style: str, holds_absolute: bool) -> str {
+    let decls = parse_style_attr(style)
+    let flexes = false
+    for decl in decls {
+        if decl.prop != "display" { continue }
+        let display = trim_lower(decl.value)
+        if display.contains("flex") || display.contains("grid") { flexes = true }
+    }
+    let positions = holds_absolute && !has_decl(decls, "position")
+    if flexes && !positions { return tag.clone() }
+
+    if !flexes {
+        set_decl(mut decls, "display", "flex")
+        if !has_decl(decls, "flex-direction") { decls.push(Decl { prop: "flex-direction", value: "column" }) }
+    }
+    if positions { decls.push(Decl { prop: "position", value: "relative" }) }
+    tag_set(tag, "style", escape_attr(style_attr(decls)))
+}
+
+/// Keeps the spaces of a text an instance set, which it draws as given.
+priv fn keeping_spaces(tag: str, style: str) -> str {
+    let decls = parse_style_attr(style)
+    let white_space = "pre-wrap"
+    for decl in decls { if decl.prop == "white-space" && trim_lower(decl.value) == "nowrap" { white_space = "pre" } }
+    set_decl(mut decls, "white-space", white_space)
+    tag_set(tag, "style", escape_attr(style_attr(decls)))
+}
+
+/// A piece filling a slot of what it goes in: "" for a box's own content.
+priv fn slotted(piece: Piece, slot: str) -> str {
+    if !piece.element { return piece.html.clone() }
+    let open_end = tag_close(piece.html, 1) ?? { return piece.html.clone() }
+    let tag: str = piece.html[0..open_end + 1].clone()
+    tag = if slot.is_empty() { tag_remove(tag, "slot") } else { tag_set(tag, "slot", escape_attr(slot)) }
+    "$tag${piece.html[open_end + 1..piece.html.len()]}"
+}
+
+/// The component root's start tag as placed where the instance is.
+priv fn detached_root_tag(detacher: Detacher, doc: Document, instance: Node, host_el: HtmlNode, root_el: u64, part: PlacedPart) -> str {
+    let at = detacher.tree.nodes[root_el].at
+    let root_tag: str = detacher.src[at.start.to_u64()..at.open_end.to_u64()].clone()
+    let out = "${root_tag[0..tag_name_end(root_tag)]} id=\"${escape_attr(instance.base.id)}\" data-name=\"${escape_attr(instance.base.name)}\""
+    for name in ["data-prop", "slot"] { if html_attr(host_el, name) is .Some(value) { out.push(" $name=\"${escape_attr(value.to_owned())}\"") } }
+    if instance.base.hidden { out.push(" hidden") }
+    let to = if instance.base.to.is_empty() { doc.root.base.to.clone() } else { instance.base.to.clone() }
+    if !to.is_empty() { out.push(" data-to=\"${escape_attr(to)}\"") }
+
+    let decls: Vec<Decl> = []
+    let own = parse_style_attr(detacher.attr(root_el, "style") ?? "")
+    // A frame without a display is a flex column.
+    if !has_decl(own, "display") {
+        decls.push(Decl { prop: "display", value: "flex" })
+        decls.push(Decl { prop: "flex-direction", value: "column" })
+    }
+    // Its size as a frame is written below.
+    for decl in own { if decl.prop != "width" && decl.prop != "height" { decls.push(decl.clone()) } }
+
+    let placed = parse_style_attr(attr_of(host_el, "style") ?? "")
+    for decl in placed { set_decl(mut decls, decl.prop, decl.value) }
+
+    // An axis the component hugs on is left to its content, as the instance draws it: a parent that
+    // stretches still stretches it, where fit-content would not.
+    if !has_decl(placed, "width") && !doc.hug_w { set_decl(mut decls, "width", css_px(doc.root.base.w.px)) }
+    if !has_decl(placed, "height") && !doc.hug_h { set_decl(mut decls, "height", css_px(doc.root.base.h.px)) }
+
+    let holds = component_holds(decls, part)
+    if holds && !has_decl(decls, "position") && detacher.drawn.base.positioning == .Relative { decls.push(Decl { prop: "position", value: "relative" }) }
+    let style = style_attr(decls)
+    if !style.is_empty() { out.push(" style=\"${escape_attr(style)}\"") }
+    out.push(">")
+    out
+}
+
+/// Adds a declaration after the ones it overrides: the same property and its longhands.
+priv fn set_decl(mut decls: Vec<Decl>, name: str, value: str) {
+    let prop = normalize_prop(name)
+    let removed = removed_by(prop)
+    decls.retain { old => old.prop != prop && !removed.contains(old.prop) }
+    decls.push(Decl { prop: move prop, value: value.clone() })
+}
+
+priv fn has_decl(decls: Vec<Decl>, prop: str) -> bool { decls.any({ decl => decl.prop == prop }) }

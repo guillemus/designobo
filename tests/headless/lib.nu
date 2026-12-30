@@ -1,12 +1,27 @@
-use ../lib.nu [test-env]
-use ../../tools/lib.nu port-locks
+use ../../tools/lib.nu [gpu-slots port-locks]
 
 const repo = path self ../..
+
+# Global CLI flags every dev-build invocation takes: where the library is, never waiting on the disk,
+# the GPU slots folder and the notify ports. Fonts are offline when the case asked.
+export def base-flags [] {
+    let flags = [
+        --sync-off
+        --gpu-slots (gpu-slots)
+        --notify ($env.HL_NOTIFY? | default "45000")
+    ]
+    if ($env.HL_FONTS? == "offline") { $flags ++ [--offline-fonts] } else { $flags }
+}
+
+# Makes the CLI commands and launches of this case use offline fonts.
+export def --env offline-fonts [] {
+    $env.HL_FONTS = "offline"
+}
 
 # What timeout exits with when it ran out.
 const timed_out = 124
 
-export def app [] { $env.DESIGNOBO_BIN? | default $"($repo)/build/designobo-fast" }
+export def app [] { $env.DESIGNOBO_BIN? | default $"($repo)/build/designobo-test" }
 export def out [] { $env.HL_OUT }
 export def db [] { $env.HL_DB }
 def step-timeout [] { $env.HEADLESS_STEP_TIMEOUT? | default 20 | into int }
@@ -40,10 +55,8 @@ export def alive [] {
 def run-app [timeout: int, args: list<string>]: any -> record {
     let input = $in | default ""
     let bin = app
-    let result = with-env {DESIGNOBO_DB: (db), DESIGNOBO_TIMEOUT: $timeout} {
-        hide-env -i DESIGNOBO_CONTROL
-        $input | ^$bin ...$args o+e>| complete
-    }
+    let flags = [...(base-flags) --db (db) --timeout ($timeout | into string)]
+    let result = $input | ^$bin ...$flags ...$args o+e>| complete
 
     {said: ($result.stdout | str trim --right), code: $result.exit_code}
 }
@@ -57,18 +70,21 @@ def post-steps [steps: string] {
 
 def launch [fonts: string = "offline"] {
     let log = $"(out)/app.log"
-    let vars = {
-        DESIGNOBO_DB: (db)
-        DESIGNOBO_CONTROL: $env.HL_PORT
-        DESIGNOBO_SIZE: ($env.HL_SIZE? | default 1440x900)
-        DESIGNOBO_FONTS: $fonts
-        DESIGNOBO_HZ: 60
-        DESIGNOBO_CLOCK: $env.HL_CLOCK
-        DESIGNOBO_GPU: $env.HL_GPU
-    }
+    let flags = ([
+        --db (db)
+        --control $env.HL_PORT
+        --size ($env.HL_SIZE? | default "1440x900")
+        --hz 60
+        --sync-off
+        --gpu-slots (gpu-slots)
+        --notify ($env.HL_NOTIFY? | default "45000")
+    ]
+        ++ (if $fonts == "offline" { [--offline-fonts] } else { [] })
+        ++ (if $env.HL_CLOCK? == "virtual" { [--virtual-clock] } else { [] })
+        ++ (if $env.HL_GPU? == "null" { [--null-gpu] } else { [] }))
     let said_before = try { open --raw $log | str length } catch { 0 }
     let bin = app
-    let job = job spawn { with-env $vars { ^$bin app o+e>> $log } }
+    let job = job spawn { ^$bin ...$flags app o+e>> $log }
 
     mut pids = []
     for _ in 1..200 {
@@ -196,7 +212,7 @@ def strays [] {
     if ($pids | is-empty) { return }
 
     let found = ^ps eww -o pid=,command= -p ($pids | str join ,) | complete | get stdout | lines
-    for process in ($found | where { str contains $"DESIGNOBO_DB=(db) " }) {
+    for process in ($found | where { str contains $"--db (db) " }) {
         let pid = $process | str trim | split row " " | first
         if ($pid | into int) != $mine { ^kill -9 $pid | complete | ignore }
     }
@@ -477,8 +493,8 @@ export def root-id [dir: string] {
 }
 
 # How far below HEADLESS_PORT the ports start on which the apps are told of writes, and how many each may
-# listen on (NOTIFY_PORTS in src/notify.odin).
-const notify_below = 2600
+# listen on (NOTIFY_PORTS in library/notify.blood).
+const notify_below = 3200
 const notify_ports = 16
 
 # A case's ports: the one its app is driven on, and the first of those it's told of writes on.
@@ -509,7 +525,7 @@ export def run-case [file: string, ports: record<control: int, notify: int>, dir
         HL_DB: $db
         HL_GPU: (if (needs-gpu $file) { "metal" } else { "null" })
         HL_CLOCK: ($env.HEADLESS_CLOCK? | default virtual)
-    } | merge (test-env 0) | merge {DESIGNOBO_NOTIFY: $ports.notify}
+    } | merge {HL_NOTIFY: ($ports.notify | into string)}
     let script = $"use ($repo)/tests/headless/lib.nu *
 try { source ($file | path expand) } catch {|e| threw $e }
 finish"

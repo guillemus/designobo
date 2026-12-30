@@ -1,0 +1,63 @@
+namespace db
+
+test "the database's path" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("designobo-db-test-")?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = std.sys.Fs.resolve(dir.path())?
+        std.sys.Fs.make_dir_all("${root}/build")?
+        std.sys.write_text("${root}/build/designobo", "")?
+        let arg0 = std.bytes.Bytes.from_vec(std.bytes.of_str("${root}/build/designobo"))
+
+        assert checkout_dir(.Some(arg0.clone())) is .None
+        std.sys.write_text("${root}/mise.toml", "")?
+        assert checkout_dir(.Some(arg0)) == .Some(root)
+        assert checkout_dir(.Some(std.bytes.Bytes.from_vec(std.bytes.of_str("designobo")))) is .None
+        assert checkout_dir(.None) is .None
+    }
+}
+
+test "the pragmas a database opens with" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let dir = std.r#test.TempDir.with_prefix("designobo-db-test-")?
+        defer std.r#test.TempDir.close(move dir)?
+        let c = open_at(dir.join("new folder/a.db")?)?
+        defer close(move c)?
+        assert c.sql.get<str>("PRAGMA journal_mode", [])? == "wal"
+        assert count(mut c, "PRAGMA auto_vacuum")? == AUTO_VACUUM_INCREMENTAL
+        assert count(mut c, "PRAGMA synchronous")? == 1
+        assert count(mut c, "PRAGMA checkpoint_fullfsync")? == 1
+        assert count(mut c, "PRAGMA temp_store")? == 1
+        assert count(mut c, "PRAGMA journal_size_limit")? == 134217728
+        assert count(mut c, "PRAGMA foreign_keys")? == 1
+        assert count(mut c, "PRAGMA busy_timeout")? == 0
+        reclaim(mut c)?
+        assert free_pages(mut c)? == 0
+    }
+}
+
+test "a frame's head is cut at a whole character" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let c = open_filled()?
+        defer close(move c)?
+        c.sql.exec("UPDATE frames SET html = 'aéb' WHERE id = 3", [])?
+        assert frame_head(c, 3, 100)? == "aéb"
+        assert frame_head(c, 3, 3)? == "aé"
+        assert frame_head(c, 3, 2)? == "a"
+        assert frame_head(c, 3, 0)? == ""
+    }
+}
+
+test "old views are removed" {
+    provide { std.sys.Host, dsql.Sqlite, embed.Assets, std.Log.Null } {
+        let dir = std.r#test.TempDir.with_prefix("designobo-db-test-")?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("a.db")?
+        let c = open_at(path)?
+        defer close(move c)?
+        std.sys.write_text("${path}.views", "x")?
+        old_views_remove(c)
+        assert !std.sys.Fs.exists("${path}.views")?
+        assert std.sys.Fs.exists(path)?
+    }
+}

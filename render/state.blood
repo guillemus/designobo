@@ -1,0 +1,183 @@
+namespace render
+
+priv const FILL_NONE: u8 = 0
+priv const FILL_SOLID: u8 = 1
+priv const FILL_IMAGE: u8 = 3
+priv const FILL_PAINT: u8 = 4
+
+/// The most a live recording's cells are magnified.
+priv const LIVE_MAGNIFY: f32 = 1.1
+
+/// What the last frame took.
+@derive(Copy)
+pub struct Stats {
+    /// CPU time of the last frame (layout, batching and GPU calls).
+    pub frame_ms: f32 = 0.0
+    /// Of the last layout pass.
+    pub layout_ms: f32 = 0.0
+    /// Of the last scene, frame or node parsed.
+    pub parse_ms: f32 = 0.0
+    pub instances: u64 = 0
+    pub draw_calls: u64 = 0
+    pub glyphs_drawn: u64 = 0
+    pub glyphs_rastered: u64 = 0
+    /// Drawn from their curves.
+    pub glyphs_vector: u64 = 0
+    pub svgs_rastered: u64 = 0
+    pub nodes_visited: u64 = 0
+    /// Glyph and svg cells rasterised, and the time spent on it.
+    pub raster_px: u64 = 0
+    pub raster_us: u64 = 0
+    /// The end-of-frame flush of the atlases.
+    pub flush_us: u64 = 0
+    pub budget_hit: bool = false
+    pub max_glyph_px: u64 = 0
+    pub wait_us: u64 = 0
+    /// Scene draws that moved its last pixels instead.
+    pub layer_moves: u64 = 0
+}
+
+/// Glyph curves or bands on the GPU, and how many of them.
+@derive(Copy)
+priv struct Sent {
+    storage: gfx.Storage = gfx.Storage {}
+    count: u64 = 0
+    capacity: u64 = 0
+}
+
+/// The capacity to hold count elements, and from which one on to send them.
+priv fn sent_room(mut sent: Sent, count: u64) -> u64 {
+    if count > sent.capacity {
+        // A bigger buffer starts empty: send everything.
+        sent.capacity = std.num.max(count + count / 2, 1u64 << 12)
+        sent.count = 0
+    }
+    let first = sent.count
+    sent.count = count
+    first
+}
+
+/// The video drawn in place of a node's still.
+pub struct Playing {
+    pub node: str
+    pub texture: u32
+    pub w: i32
+    pub h: i32
+}
+
+/// What draws frames: the GPU, the caches of what they are drawn from (glyphs, images, SVGs, blurs), and
+/// the batch being made.
+pub struct Painter {
+    pub gpu: gfx.Renderer
+    pub text: text.Text = text.Text {}
+    pub glyphs: text.GlyphStore = text.GlyphStore.new()
+    priv curves_sent: Sent = Sent {}
+    priv bands_sent: Sent = Sent {}
+    pub atlas: Atlas = Atlas {}
+    pub colors: ColorAtlas = ColorAtlas {}
+    pub svgs: SvgStore = SvgStore {}
+    pub images: ImageStore = ImageStore {}
+    pub batch: gfx.Batch = gfx.Batch {}
+    pub bakes: Bakes = Bakes {}
+
+    pub pixel_ratio: f32 = 1.0
+    /// How many edges boxes snap to in a CSS px; 0 for the screen's pixel_ratio.
+    pub edge_density: f32 = 0.0
+    pub background: design.Color = design.Color { r: 243, g: 244, b: 246, a: 255 }
+    pub playing: Option<Playing> = .None
+
+    /// The first layer depth free for effect passes while drawing a node.
+    priv free_depth: u64 = 0
+    pub frame_index: u64 = 0
+    pub stats: Stats = Stats {}
+
+    /// Which textures `touch_textures` was told of, kept for its room.
+    priv touched: Vec<bool> = []
+
+    /// Something was drawn below final quality: ask for another frame.
+    pub more_frames: bool = false
+    pub partial: bool = false
+    pub glyph_budget_hit: bool = false
+    /// Things drawn without a font, an image or a glyph on its way, so far.
+    pub unready: u64 = 0
+    /// Boxes drawn grey for an image that's missing.
+    pub missing_drawn: u64 = 0
+    /// Images that came, so far, and how many had when a missing one last came after all.
+    pub loads: u64 = 0
+    pub recovered_at: u64 = 0
+    pub flushes: u64 = 0
+    /// Everything drawn from the glyph store before is stale.
+    pub base_gen: u64 = 0
+    /// Some texture changed or went.
+    pub resource_gen: u64 = 0
+
+    pub zooming: bool = false
+    /// UI text is drawing: its glyphs skip the frame budget, so no word shows half drawn.
+    pub ui_text: bool = false
+    /// A live recording is being made, or a picture.
+    pub recording: bool = false
+    pub picturing: bool = false
+    /// The most a cell was magnified in the recording, and whether one was missing.
+    pub cell_magnification: f32 = 0.0
+    pub cell_gap: bool = false
+    /// Set where a blur reads the pixels around it.
+    pub reads_around: bool = false
+}
+
+pub fn painter_new(move renderer: gfx.Renderer, pixel_ratio: f32) -> Painter { Painter { gpu: move renderer, pixel_ratio } }
+
+@inline
+pub fn Painter.density(p: Painter) -> f32 { if p.edge_density > 0.0 { p.edge_density } else { p.pixel_ratio.max(1.0) } }
+
+/// What passes read besides their instances.
+pub fn Painter.own(p: Painter) -> gfx.PassOwn { gfx.PassOwn { curves: p.curves_sent.storage, bands: p.bands_sent.storage } }
+
+/// Once a frame before anything draws.
+pub fn painter_begin(mut p: Painter) {
+    p.frame_index += 1
+    p.images.cache.frame = p.frame_index
+    p.glyph_budget_hit = false
+    p.more_frames = false
+    p.stats = Stats { frame_ms: p.stats.frame_ms, layout_ms: p.stats.layout_ms, parse_ms: p.stats.parse_ms }
+
+    text.shape_cache_trim(mut p.text.shaper)
+    gfx.batch_begin(mut p.batch)
+    svgs_begin_frame(mut p)
+    atlas_begin_frame(mut p)
+    if text.glyph_store_begin_frame(mut p.glyphs) {
+        p.curves_sent.count = 0
+        p.bands_sent.count = 0
+        p.base_gen += 1
+        p.resource_gen += 1
+    }
+    color_atlas_begin_frame(mut p)
+}
+
+/// Uploads what the frame rasterised so far.
+priv fn painter_upload(mut p: Painter) needs { gfx.Metal } {
+    gfx.sched_unit_begin(mut p.gpu.sched, gfx.UNIT_UPLOAD)
+    atlas_upload(mut p)
+    svgs_upload(mut p)
+    if p.glyphs.curves.len() != p.curves_sent.count {
+        let first = sent_room(mut p.curves_sent, p.glyphs.curves.len())
+        gfx.storage_upload_floats(mut p.gpu, mut p.curves_sent.storage, first, p.glyphs.curves, p.curves_sent.capacity * 16)
+    }
+    if p.glyphs.bands.len() != p.bands_sent.count {
+        let first = sent_room(mut p.bands_sent, p.glyphs.bands.len())
+        gfx.storage_upload_words(mut p.gpu, mut p.bands_sent.storage, first, p.glyphs.bands, p.bands_sent.capacity * 4)
+    }
+    color_atlas_render(mut p)
+    gfx.sched_unit_end(mut p.gpu.sched, 1)
+}
+
+/// Draws the batch into a target and starts another.
+pub fn painter_flush(mut p: Painter, target: u32, options: gfx.PassOptions) needs { gfx.Metal } {
+    painter_upload(mut p)
+    bakes_flush(mut p)
+    p.flushes += 1
+    p.stats.instances += p.batch.instances.len()
+    p.stats.draw_calls += p.batch.commands.len()
+    let own = p.own()
+    gfx.draw_batch(mut p.gpu, mut p.batch, target, gfx.PassOptions { own, ..options })
+    gfx.batch_begin(mut p.batch)
+}

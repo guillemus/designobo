@@ -1,0 +1,59 @@
+namespace embed
+
+/// Every file of the repo embedded into the binary.
+@derive(Copy, Eq)
+pub enum Asset {
+    Schema,
+    Skill,
+    ThemeNeutral,
+    ThemeSorbet,
+    ThemeTerminal,
+    ThemeEditorial,
+    FontUpright,
+    FontItalic,
+    FontEmoji,
+    FontFunnel,
+    TourSection,
+    TourWelcome,
+    TourTitle,
+    TourColor,
+    TourAgent,
+    TourProject,
+}
+
+pub shareable extern service Assets {
+    priv fn len(id: u32) -> u64 = "dz_embed_len"
+    priv fn copy(id: u32, mut out: [u8]) -> () = "dz_embed_copy"
+}
+
+priv fn asset_id(asset: Asset) -> u32 {
+    match asset {
+        .Schema => 0
+        .Skill => 1
+        .ThemeNeutral => 2
+        .ThemeSorbet => 3
+        .ThemeTerminal => 4
+        .ThemeEditorial => 5
+        .FontUpright => 6
+        .FontItalic => 7
+        .FontEmoji => 8
+        .FontFunnel => 9
+        .TourSection => 10
+        .TourWelcome => 11
+        .TourTitle => 12
+        .TourColor => 13
+        .TourAgent => 14
+        .TourProject => 15
+    }
+}
+
+/// The exact bytes of an embedded asset.
+pub fn bytes(asset: Asset) -> Vec<u8> needs { Assets } {
+    let id = asset_id(asset)
+    let out = Vec.filled<u8>(Assets.len(id), 0u8)
+    Assets.copy(id, mut out)
+    out
+}
+
+/// An embedded asset decoded as UTF-8 text.
+pub fn text(asset: Asset) -> str needs { Assets } { std.text.from_utf8_lossy(bytes(asset).view_of()) }

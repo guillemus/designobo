@@ -1,0 +1,426 @@
+namespace pickers
+
+// The font picker: categories, a list to search with each name in its own font, and how the picked one looks.
+
+const FONT_W: f32 = 780.0
+const FONT_H: f32 = 560.0
+const HEAD_H: f32 = 52.0
+/// How far to the right of its control it goes in the theme editor.
+const THEME_INDENT: f32 = 200.0
+/// The name of its list for the kit.
+const FONT_LIST: str = "fonts"
+const LIST_PAD: f32 = 4.0
+const PREVIEWS_AT_ONCE: u64 = 24
+/// Typing in the list goes on with the same name within this.
+const TYPING_S: f64 = 0.7
+const SAMPLE: str = "Grow a garden that grows with you"
+const UPPER: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+const LOWER: str = "abcdefghijklmnopqrstuvwxyz 0123456789 & ?!"
+/// All the letters it draws in a font that isn't here yet.
+const SAMPLE_TEXT: str = "${SAMPLE}Aa$UPPER$LOWER"
+
+pub enum FontMsg {
+    /// Something was pressed that takes no focus.
+    Hold
+    Category(FontCategory)
+    /// The search field was left, or Enter was pressed in it.
+    Searched
+    /// The list was clicked at a height, once or twice.
+    At { y: f32, twice: bool }
+    Step(FontStep)
+    Typed(str)
+    Weight { weight: i64, use: bool }
+    /// Takes what's picked.
+    Use
+    Star(str)
+    AskRemove(str)
+    Keep
+    Remove(str)
+    AddFiles
+    HideError
+    ShowAll
+    Retry
+}
+
+/// Whether the picked font can be drawn, and else why not.
+@derive(Eq)
+enum FontStatus { Ready, Loading, Failed(str) }
+
+struct FontPicker {
+    ask: FontAsk
+    page: i64
+    category: FontCategory = .All
+    query: str = ""
+    /// The field takes the query again when this changes.
+    revision: u64 = 0
+    /// What it had when it opened, to go back to.
+    used: (str, i64)
+    starred: Vec<str> = []
+    /// The items were made for these.
+    made_for: str = ""
+    items: Vec<FontItem> = []
+    tops: Vec<f32> = [0.0]
+    /// With nothing found in a category, how many there are in all.
+    elsewhere: u64 = 0
+    error: str = ""
+    removing: str = ""
+    uses: u64 = 0
+    /// Scroll to the picked font once the list is laid out.
+    reveal: bool = true
+    /// Where the search field's caret was when `Hold` came.
+    caret: Option<ui.TextField> = .None
+    caret_turn: u64 = 0
+    typed: str = ""
+    typed_at: f64 = 0.0
+    /// The names of the faces that rows are drawn in, by family; "" for the app's font.
+    names: Map<str, str> = Map.new()
+    names_for: u64 = 0
+    status: FontStatus = .Ready
+    /// The name of the face the picked font is drawn in at a weight, for each of its weights.
+    shown: str = ""
+    tiles: Vec<(i64, str)> = []
+}
+
+fn font_picker_new(mut a: core.App, move ask: FontAsk) -> FontPicker needs { core.Host } {
+    let p = FontPicker { page: a.page, used: (ask.family.clone(), ask.weight), starred: db.font_list_starred(mut a.db) ?? [], ask: move ask }
+    font_refresh(mut p, a)
+    p
+}
+
+fn font_query(p: FontPicker) -> str { design.lower(p.query.trim()) }
+
+/// Makes the list again when something it's made of changed.
+fn font_refresh(mut p: FontPicker, a: core.App) {
+    let query = font_query(p)
+    let made_for = "${category_name(p.category)}/${library.font_hash(a.files)}/${std.text.join(p.starred, "\t")}/${p.removing}/$query"
+    if made_for == p.made_for { return }
+    p.made_for = made_for
+    p.items = font_items(a.env.fonts, p.starred, p.category, query, p.removing)
+    p.tops = item_tops(p.items)
+    p.elsewhere = if p.items.len() == 0 && query != "" && p.category != .All { font_matches(a.env.fonts, query) } else { 0 }
+}
+
+fn font_in_editor(p: FontPicker, a: core.App) -> bool { p.ask.target is .ThemeVar(_) && a.over.theme_editor }
+
+fn font_valid(s: State, mut a: core.App, p: FontPicker) -> bool needs { core.Host } {
+    match p.ask.target {
+        .ThemeVar(_) => a.over.theme_editor || s.theme.tab
+        .Layer(id) => p.page == a.page && !a.focus && !a.over.theme_editor && a.screen == .Editor && inspector_shows(mut a, id)
+    }
+}
+
+fn font_rect(p: FontPicker, a: core.App) -> ui.Rect {
+    let anchor = p.ask.anchor
+    let lowest = (a.window.h - FONT_H - core.INSET).max(core.TITLE_H)
+    if a.over.theme_editor {
+        let most = (a.window.w - FONT_W - core.INSET).max(core.INSET)
+        return ui.Rect.new((anchor.x + THEME_INDENT).min(most).max(core.INSET), (anchor.y + anchor.h + 8.0).min(lowest).max(core.TITLE_H), FONT_W, FONT_H)
+    }
+    ui.Rect.new((core.inspector_rect(a).x - core.INSET - FONT_W).max(core.INSET), (anchor.y - 80.0).min(lowest).max(core.TITLE_H), FONT_W, FONT_H)
+}
+
+/// The id of its search field, from the kit's root.
+fn search_id() -> ui.Id {
+    let id = ui.Id.root().child("kit")
+    for name in ["font-picker", "panel", "head", "search", "query", "box", "line", "text"] { id = id.child(name) }
+    id
+}
+
+fn font_tick(mut s: State, mut a: core.App, mut k: kit.State, pressed: bool) needs { core.Host } {
+    let p = std.mem.take(mut s.font) ?? { return }
+    if !font_valid(s, mut a, p) { return }
+    if pressed && s.opened != s.turn && pressed_outside(s, a, font_rect(p, a), !a.over.theme_editor) { return }
+    if k.edit is .Some(e) && e.id == search_id() {
+        // Escape gives the field up, and closes the picker with it.
+        if e.done { return }
+        if e.revision == p.revision { font_search(mut p, a, e.f.value) }
+        if p.caret_turn < s.turn && std.mem.take(mut p.caret) is .Some(f) {
+            if k.edit.take() is .Some(edit) { k.edit = .Some(kit.Edit { f, ..move edit }) }
+        }
+    }
+    font_refresh(mut p, a)
+    font_reveal(mut p, mut a, mut k)
+    font_faces(mut s, mut a, k, mut p)
+    s.font = .Some(move p)
+}
+
+/// Takes what's typed in the search field, and picks the best match.
+fn font_search(mut p: FontPicker, a: core.App, typed: str) {
+    if typed == p.query { return }
+    p.query = typed.clone()
+    font_pick_top(mut p, a)
+}
+
+fn font_pick_top(mut p: FontPicker, a: core.App) {
+    p.reveal = true
+    font_refresh(mut p, a)
+    if font_query(p) == "" { return }
+    for i in 0..p.items.len() {
+        if p.items[i].kind != .Font { continue }
+        font_pick(mut p, a, p.items[i].name.clone())
+        return
+    }
+}
+
+fn font_pick(mut p: FontPicker, a: core.App, family: str) {
+    let weights: Vec<i64> = if design.lookup_font(a.env.fonts, family) is .Some(font) { font.weights.clone() } else { [] }
+    p.ask.weight = library.nearest_weight(weights, p.ask.weight)
+    p.ask.family = family.clone()
+    p.removing = ""
+}
+
+/// Scrolls to the picked font, or up when it isn't in the list or is near its start.
+fn font_reveal(mut p: FontPicker, mut a: core.App, mut k: kit.State) {
+    if !p.reveal { return }
+    if p.items.len() == 0 {
+        p.reveal = false
+        return
+    }
+    let view = k.scroll_rect(FONT_LIST) ?? {
+        a.clock.busy = true
+        return
+    }
+    p.reveal = false
+    let y: f32 = if item_of(p.items, p.ask.family) is .Some(at) { p.tops[at] } else { 0.0 }
+    k.scroll_to(FONT_LIST, if y < view.h - FONT_ROW_H * 2.0 { 0.0 } else { y - view.h / 3.0 })
+}
+
+// The fonts it draws in
+
+/// Asks for the fonts of the picked one, of the rows in view, and then of those near.
+fn font_faces(mut s: State, mut a: core.App, k: kit.State, mut p: FontPicker) needs { core.Host } {
+    font_status(mut s, mut a, mut p)
+    for name in CATEGORY_FACES { want_face(mut s, name.0, name.1) }
+
+    if p.names_for != s.faces.news {
+        p.names = Map.new()
+        p.names_for = s.faces.news
+    }
+    let pending: u64 = 0
+    for key in s.faces.queued.keys() { if key.starts_with(library.FONT_PREVIEW) { pending += 1 } }
+    let h = if k.scroll_rect(FONT_LIST) is .Some(rect) { rect.h } else { FONT_H - HEAD_H }
+    let top = k.scroll_y(FONT_LIST)
+    for seen in [true, false] {
+        for i in 0..p.items.len() {
+            let above = p.tops[i + 1] < top
+            let below = p.tops[i] > top + h
+            if (above || below) == seen || p.items[i].kind != .Font { continue }
+            if p.tops[i + 1] < top - h * 2.0 { continue }
+            if p.tops[i] > top + h * 3.0 { break }
+            font_row_face(mut s, mut a, mut p, i, mut pending)
+        }
+    }
+}
+
+/// The families that stand for the categories without an icon.
+const CATEGORY_FACES: [(str, i64); 3] = [("Noto Sans", 400), ("Noto Serif", 400), ("Noto Sans", 800)]
+
+/// Finds what a row's name is drawn in: its whole font when that's here, or a preview with only the letters of the name.
+fn font_row_face(mut s: State, mut a: core.App, mut p: FontPicker, i: u64, mut pending: u64) needs { core.Host } {
+    let family = p.items[i].name.clone()
+    if p.names.lookup(family) is .Some(name) {
+        want_face(mut s, name, 400)
+        return
+    }
+    let name = ""
+    if !p.items[i].symbols {
+        if !(library.font_source(mut a.files, a.env, mut a.db, family, 400, false) is .Fetch { .. }) { name = family.clone() }
+        else {
+            let preview = "${library.FONT_PREVIEW}$family"
+            if library.preview_source(mut a.files, a.env, mut a.db, family) is .File { .. } { name = preview }
+            else if !a.config.fonts_offline && !family.contains("Emoji") {
+                if pending >= PREVIEWS_AT_ONCE && !s.faces.queued.contains(preview) { return }
+                if !s.faces.queued.contains(preview) { pending += 1 }
+                name = preview
+            }
+        }
+    }
+    want_face(mut s, name, 400)
+    p.names.insert(family, name)
+}
+
+/// Works out what the picked font's sample is drawn in.
+fn font_status(mut s: State, mut a: core.App, mut p: FontPicker) needs { core.Host } {
+    let family = p.ask.family.clone()
+    p.status = .Ready
+    p.shown = font_drawn(mut a, family, p.ask.weight)
+    p.tiles = []
+    if p.shown != family {
+        if library.sample_source(mut a.files, a.env, mut a.db, family, p.ask.weight, SAMPLE_TEXT) is .Fetch { key, .. } {
+            p.status = if a.config.fonts_offline { .Failed("Downloads are turned off for this run.") }
+                else if s.faces.failed.contains(key) { .Failed("Couldn't reach Google Fonts. Check your connection and try again.") }
+                else { .Loading }
+        }
+    }
+    if p.status is .Failed(_) { return }
+    want_face(mut s, p.shown, p.ask.weight)
+    if p.status is .Loading || p.ask.target is .ThemeVar(_) { return }
+
+    let weights: Vec<i64> = if design.lookup_font(a.env.fonts, family) is .Some(font) { font.weights.clone() } else { [] }
+    for weight in weights {
+        let name = font_drawn(mut a, family, weight)
+        want_face(mut s, name, weight)
+        if name != family && face(s, name, weight) == 0 { want_face(mut s, INTER_FACE, weight) }
+        p.tiles.push((weight, name))
+    }
+}
+
+/// What a family is drawn in at a weight: the whole font when it's here, else a sample of it.
+fn font_drawn(mut a: core.App, family: str, weight: i64) -> str needs { core.Host } {
+    if library.font_source(mut a.files, a.env, mut a.db, family, weight, false) is .Fetch { family: name, .. } { "${library.FONT_SAMPLE}$name" } else { family.clone() }
+}
+
+// What's done in it
+
+fn font_on(mut s: State, mut a: core.App, mut k: kit.State, move m: FontMsg) needs { core.Host } {
+    let p = std.mem.take(mut s.font) ?? { return }
+    let picked = item_of(p.items, p.ask.family)
+    match move m {
+        .Hold => {
+            if k.edit is .Some(e) && e.id == search_id() {
+                p.caret = .Some(e.f.clone())
+                p.caret_turn = s.turn
+                // The kit gives it the focus again.
+                k.autofocused = []
+            }
+        }
+        .Category(category) => {
+            p.category = category
+            p.removing = ""
+            p.reveal = true
+        }
+        .Searched => {
+            if k.edit is .Some(e) && e.id == search_id() {
+                if e.revision == p.revision { font_search(mut p, a, e.f.value) }
+                if e.done && p.ask.family != "" {
+                    font_use(mut s, mut a, p)
+                    return
+                }
+            }
+        }
+        .At { y, twice } => {
+            // A heading that stays on top covers what's under it.
+            let on_heading = p.items.len() > 0 && y < k.scroll_y(FONT_LIST) - LIST_PAD + SECTION_H
+            if !on_heading && item_at(p.tops, y) is .Some(at) && p.items[at].kind == .Font {
+                font_pick(mut p, a, p.items[at].name.clone())
+                if twice {
+                    font_use(mut s, mut a, p)
+                    return
+                }
+            }
+        }
+        .Step(step) => if item_step(p.items, picked, step) is .Some(at) { font_go(mut p, a, mut k, at) }
+        .Typed(typed) => {
+            if a.clock.time - p.typed_at > TYPING_S { p.typed = "" }
+            if p.typed != "" || typed.trim() != "" {
+                p.typed = "${p.typed}$typed"
+                p.typed_at = a.clock.time
+                if item_typed(p.items, picked, p.typed) is .Some(at) { font_go(mut p, a, mut k, at) }
+            }
+        }
+        .Weight { weight, use } => {
+            p.ask.weight = weight
+            if use {
+                font_use(mut s, mut a, p)
+                return
+            }
+        }
+        .Use => {
+            if p.ask.family != "" {
+                font_use(mut s, mut a, p)
+                return
+            }
+        }
+        .Star(family) => {
+            let on = !is_starred(p, family)
+            if (try db.font_set_starred(mut a.db, family, on)) is .Err(e) { core.toast_failed(mut a, e, "Can't update starred fonts") }
+            p.starred = db.font_list_starred(mut a.db) ?? []
+        }
+        .AskRemove(family) => {
+            p.uses = library.font_uses(mut a.db, a.project.id, family)
+            p.removing = family
+        }
+        .Keep => p.removing = ""
+        .Remove(family) => font_remove(mut s, mut a, mut p, family)
+        .AddFiles => core.ask(mut a, .PickFiles(core.PickFiles { to: .Fonts, multiple: true, filters: ["ttf", "otf", "woff", "woff2"] }))
+        .HideError => p.error = ""
+        .ShowAll => {
+            p.category = .All
+            font_pick_top(mut p, a)
+        }
+        .Retry => {
+            if library.sample_source(mut a.files, a.env, mut a.db, p.ask.family, p.ask.weight, SAMPLE_TEXT) is .Fetch { key, .. } { let _ = s.faces.failed.shift_remove(key) }
+        }
+    }
+    font_refresh(mut p, a)
+    s.font = .Some(move p)
+}
+
+/// Picks an item with the keyboard, and shows it.
+fn font_go(mut p: FontPicker, a: core.App, mut k: kit.State, at: u64) {
+    font_pick(mut p, a, p.items[at].name.clone())
+    k.reveal(FONT_LIST, p.tops[at] + LIST_PAD - SECTION_H, FONT_ROW_H + SECTION_H)
+}
+
+fn is_starred(p: FontPicker, family: str) -> bool { p.starred.any({ name => design.equal_fold(name, family) }) }
+
+/// Gives the font to who asked, and closes.
+fn font_use(mut s: State, mut a: core.App, p: FontPicker) needs { core.Host } {
+    match p.ask.target {
+        .ThemeVar(slot) => s.changes.push(.ThemeFont { slot: slot.clone(), family: p.ask.family.clone() })
+        .Layer(id) => core.set_styles(mut a, id, [("font-family", p.ask.family.clone()), ("font-weight", "${p.ask.weight}")])
+    }
+}
+
+fn font_remove(mut s: State, mut a: core.App, mut p: FontPicker, family: str) needs { core.Host } {
+    p.removing = ""
+    if (try library.remove_custom_font(mut a.files, mut a.env, mut a.db, family)) is .Err(e) {
+        core.toast_failed(mut a, e, "Can't remove the font")
+        return
+    }
+    text.font_family_gone(mut a.c.p.text.fonts, family)
+    fonts_changed(mut s, mut a, family)
+    p.starred = db.font_list_starred(mut a.db) ?? []
+    if design.equal_fold(p.ask.family, family) { p.ask = FontAsk { family: p.used.0.clone(), weight: p.used.1, ..p.ask } }
+    if a.screen == .Editor { core.reload_page(mut a) }
+}
+
+/// Tells who draws with fonts that a family's files are others.
+fn fonts_changed(mut s: State, mut a: core.App, family: str) {
+    a.designs.env.fonts = a.env.fonts.clone()
+    faces_forget(mut s, family)
+}
+
+/// Adds font files, and picks the last one.
+fn font_add(mut s: State, mut a: core.App, mut p: FontPicker, paths: [str]) needs { core.Host } {
+    let installed = ""
+    for path in paths {
+        let name = library.file_name(path)
+        if !library.is_font_path(path) {
+            p.error = "$name isn't a font. Add a .ttf, .otf, .woff or .woff2 file."
+            continue
+        }
+        let bytes = std.sys.Fs.read(path) ?? {
+            p.error = "Can't read $name."
+            continue
+        }
+        match try library.install_font(mut a.files, mut a.env, mut a.db, bytes) {
+            .Ok(family) => {
+                text.font_family_arrived(mut a.c.p.text.fonts, family)
+                fonts_changed(mut s, mut a, family)
+                installed = family
+            }
+            .Err(e) => p.error = "$name ${e.message}."
+        }
+    }
+    if installed == "" { return }
+
+    p.error = ""
+    p.category = .Yours
+    p.query = ""
+    p.revision += 1
+    p.ask.weight = 400
+    font_pick(mut p, a, installed)
+    p.reveal = true
+    if a.screen == .Editor { core.reload_page(mut a) }
+}

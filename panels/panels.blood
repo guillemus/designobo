@@ -1,0 +1,228 @@
+namespace panels
+
+// The editor's chrome, floating over the canvas: the top bar with the project and Focus/Full; the sidebar with its
+// Pages and Layers and the export card under it; the tool rail beside the sidebar; the zoom in the bottom right
+// corner; and the canvas's menu. Hiding the sidebar moves the rail to the window's edge, and Focus leaves the top bar,
+// the rail and the zoom.
+
+pub enum Msg {
+    Home
+    Sidebar
+    Focus(bool)
+    RenameProject
+    ProjectName(str)
+    DuplicateProject
+    DeleteProject
+    ShowTab(Tab)
+    Rules
+    NewPage
+    OpenPage(i64)
+    CopyPage(i64)
+    RenamePage(i64)
+    PageName { page: i64, name: str }
+    DeletePage(i64)
+    MovePage { from: u64, to: u64 }
+    PickLayer { id: str, toggle: bool }
+    Unfold { id: str, open: bool }
+    LayerMenu { id: str, x: f32, y: f32 }
+    CopyLayers
+    Scale(u64)
+    Export
+    PickTool(core.Tool)
+    ZoomBy(f64)
+    ZoomTo(f64)
+    ZoomFit
+    ZoomSelection
+    CopyMenu
+    MakePreview
+    SetUpAgents
+    CopyPrompt
+    License
+    Nothing
+}
+
+@derive(Copy, Eq, Show)
+pub enum Tab { Pages, Layers }
+
+/// The app's message, which holds these panels'.
+pub trait Host { fn from_panels(move m: Msg) -> Self }
+
+pub struct State {
+    tab: Tab = .Pages
+    /// The project's name in the top bar is a field.
+    renaming: bool = false
+    /// The page whose name is a field, 0 for none.
+    page_renaming: i64 = 0
+    /// The page whose row is under the pointer, 0 for none.
+    page_over: i64 = 0
+    /// The field has had the focus, so it's done when it loses it.
+    rename_started: bool = false
+
+    layers: Layers = Layers {}
+
+    export_scale: u64 = 2
+    summary: core.ExportSummary = core.ExportSummary {}
+
+    /// Where the canvas's menu was opened.
+    menu_at: [f32; 2] = [0.0, 0.0]
+
+    empty: EmptyCanvas = EmptyCanvas {}
+
+    pub pill: Pill = Pill {}
+}
+
+const TOP_LAYER: str = "layer"
+const PAGES: str = "pages"
+const LAYERS: str = "layers"
+const PROJECT_MENU: str = "project"
+const FORMAT_MENU: str = "export-format"
+const SCALE_MENU: str = "export-scale"
+const ZOOM_MENU: str = "zoom"
+const CANVAS_MENU: str = "canvas"
+
+/// Works out what drawing needs to read the database, lay out or change the canvas for.
+pub fn tick(mut s: State, mut a: core.App, mut k: kit.State) needs { core.Host, std.sys.Process } {
+    pill_tick(mut s.pill, mut a)
+    if a.screen != .Editor {
+        s.renaming = false
+        s.page_renaming = 0
+        return
+    }
+    rename_tick(mut s, a, k)
+    empty_tick(mut s.empty, mut a)
+    if !core.sidebar_shown(a) { return }
+    s.summary = core.export_summary(mut a)
+    let dragging = k.dragged(PAGES).is_some()
+    if dragging { a.cursor = .Grabbing }
+    s.page_over = 0
+    if s.tab == .Pages && !dragging { if list_row(a, k, PAGES, a.pages.len()) is .Some(i) { s.page_over = a.pages[i].row.id } }
+    if s.tab == .Layers { layers_tick(mut s.layers, mut a, k) }
+}
+
+/// Ends a rename whose field lost the focus: it says nothing when its text didn't change.
+fn rename_tick(mut s: State, a: core.App, k: kit.State) {
+    if !s.renaming && s.page_renaming == 0 {
+        s.rename_started = false
+        return
+    }
+    if k.editing() { s.rename_started = true } else if s.rename_started { rename_end(mut s) }
+}
+
+fn rename_end(mut s: State) {
+    s.renaming = false
+    s.page_renaming = 0
+    s.rename_started = false
+}
+
+/// Keys that nothing took. The canvas's menu opens in its middle, as macOS does without a pointer.
+pub fn key(mut s: State, mut a: core.App, mut k: kit.State, pressed: core.Shortcut) -> bool needs { core.Host } {
+    let opens = pressed == core.shortcut_of(core.NO_MODS, .Menu) || pressed == core.shortcut_of(core.SHIFT, .F10)
+        || pressed == core.shortcut_of(core.CTRL, .Enter)
+    if !opens || a.tool != .Move || a.over.typing || a.c.text_edit.active || k.any_open() { return false }
+    canvas_menu(mut s, mut a, mut k, a.window.w / 2.0, a.window.h / 2.0)
+    true
+}
+
+pub fn draw<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    empty_canvas(s.empty, a, mut v)
+    top_bar(s, a, k, mut v)
+    view_toggle(a, mut v)
+    if core.sidebar_shown(a) {
+        sidebar(s, a, k, mut v)
+        export_card(s, a, mut v)
+    }
+    tool_rail(a, mut v)
+    zoom_control(a, k, mut v)
+}
+
+/// What goes over everything: the menus and the page being dragged.
+pub fn draw_over<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    if a.screen != .Editor { return }
+    project_menu(k, mut v)
+    page_menus(a, k, mut v)
+    page_ghost(a, k, mut v)
+    layer_menu(k, mut v)
+    export_menus(s, k, mut v)
+    zoom_menu(k, mut v)
+    canvas_menu_items(a, k, mut v)
+}
+
+pub fn on(mut s: State, mut a: core.App, mut k: kit.State, move m: Msg) needs { core.Host } {
+    // It may come after the turn's drawing, from the keyboard or a drag: the canvas has to follow.
+    core.wake_in(mut a, 0.0)
+    match move m {
+        .Home => core.open_dashboard(mut a)
+        .Sidebar => core.toggle_sidebar(mut a)
+        .Focus(on) => core.set_focus(mut a, on)
+        .RenameProject => {
+            rename_end(mut s)
+            s.renaming = true
+        }
+        .ProjectName(name) => {
+            rename_end(mut s)
+            rename_project(mut a, name)
+        }
+        .DuplicateProject => duplicate_project(mut a, a.project.id)
+        .DeleteProject => core.ask(mut a, .Dialog(core.Dialog { kind: .Delete, id: a.project.id, name: a.project.name.clone() }))
+        .ShowTab(tab) => s.tab = tab
+        .Rules => core.ask(mut a, .Rules)
+        .NewPage => new_page(mut a)
+        .OpenPage(page) => if page != a.page { core.open_page(mut a, page) }
+        .CopyPage(page) => {
+            core.copy_page_reference(mut a, page)
+            show_copied_at(mut a, a.pointer)
+        }
+        .RenamePage(page) => {
+            rename_end(mut s)
+            s.page_renaming = page
+        }
+        .PageName { page, name } => {
+            rename_end(mut s)
+            rename_page(mut a, page, name)
+        }
+        .DeletePage(page) => ask_delete_page(mut a, page)
+        .MovePage { from, to } => move_page(mut a, from, to)
+        .PickLayer { id, toggle } => pick_layer(mut a, id, toggle)
+        .Unfold { id, open } => set_expanded(mut s.layers, id, open)
+        .LayerMenu { id, x, y } => {
+            if !core.is_selected(a, id) { core.select_only(mut a, [id]) }
+            k.on(.OpenAt { name: TOP_LAYER, x, y })
+        }
+        .CopyLayers => {
+            let _ = core.copy_selection(mut a)
+            show_copied_at(mut a, a.pointer)
+        }
+        .Scale(scale) => s.export_scale = scale
+        .Export => {
+            let items = core.export_items(mut a)
+            core.export_start(mut a, items, s.export_scale.to_f64())
+        }
+        .PickTool(tool) => a.tool = tool
+        .ZoomBy(factor) => core.zoom_center(mut a, factor)
+        .ZoomTo(zoom) => core.zoom_center(mut a, zoom / a.c.camera.zoom)
+        .ZoomFit => core.fit_view(mut a)
+        .ZoomSelection => core.zoom_to_selection(mut a)
+        .CopyMenu => {
+            let _ = core.copy_selection(mut a)
+            show_copied_at(mut a, s.menu_at)
+        }
+        .MakePreview => make_preview(mut a)
+        .SetUpAgents => core.ask(mut a, .Onboarding)
+        .CopyPrompt => {
+            core.ask(mut a, .Copy(s.empty.prompt.clone()))
+            s.empty.copied_at = a.clock.time
+        }
+        .License => core.ask(mut a, .Settings(.License))
+        .Nothing => {}
+    }
+}
+
+/// The menu of what's selected on the canvas, at a point. The canvas has selected what's there.
+pub fn canvas_menu(mut s: State, mut a: core.App, mut k: kit.State, x: f32, y: f32) needs { core.Host } {
+    if a.tool != .Move { return }
+    s.menu_at = [x, y]
+    k.on(.OpenAt { name: CANVAS_MENU, x, y })
+}
+
+/// A folder picked for the export. Nothing asks for one yet: Export writes to Downloads.
+pub fn export_to(mut s: State, mut a: core.App, folder: str) needs { core.Host } {}

@@ -1,0 +1,652 @@
+namespace pickers
+
+// The colour picker: the project's theme colours, or a square, bars and fields for any other. What's of a layer is
+// saved when a drag ends; the canvas's colour and the theme's show while it goes on.
+
+const PICKER_W: f32 = 300.0
+const AREA_W: f32 = 276.0
+const AREA_H: f32 = 150.0
+const BAR_H: f32 = 14.0
+const THUMB: f32 = 14.0
+const PAGE_SWATCH: f32 = 22.0
+const PAGE_COLORS: u64 = 8
+const WALK_MAX: u64 = 20000
+const PICKER_PAD: f32 = 12.0
+const PICKER_GAP: f32 = 12.0
+const PARTS_GAP: f32 = 8.0
+/// The theme editor's popover of the shadows, which their colour's picker goes beside.
+const EDITOR_POP_W: f32 = 300.0
+
+pub enum ColorMsg {
+    /// 0 for the theme's colours, 1 for the rest.
+    Tab(u64)
+    Eyedropper
+    /// The square or a bar was pressed. `grab` is how far from the middle of the square's thumb.
+    Hold { part: Part, to: Hsv, grab: [f32; 2] }
+    Slide { part: Part, to: Hsv }
+    Step { part: Part, to: Hsv }
+    /// A bar or the square lost the keyboard.
+    Left(Part)
+    Pick(design.Color)
+    Hex(str)
+    Alpha(str)
+    Token(str)
+    Clear
+    EditTheme
+}
+
+struct ColorPicker {
+    ask: ColorAsk
+    page: i64
+    hsv: Hsv
+    theme_tab: bool = false
+    eyedropping: bool = false
+    held: bool = false
+    grab: [f32; 2] = [0.0, 0.0]
+    /// A drag changed the colour.
+    dragging: bool = false
+    /// The axis of the square that the keys move.
+    axis: Part = .Sat
+    /// The bar whose value shows above it.
+    tip: Option<Part> = .None
+    page_colors: Vec<design.Color> = []
+}
+
+fn color_picker_new(mut a: core.App, move ask: ColorAsk) -> ColorPicker needs { core.Host } {
+    let theme_tab = false
+    if ask.target is .Style { id, prop } {
+        if core.design_at(a, core.frame_of_node(a, id)) is .Some(at) { let _ = library.read_design(mut a.designs, mut a.db, at) }
+        theme_tab = a.designs.env.theme.is_some() && (current_token(a, id, prop) != "" || ask.color.a == 0)
+    }
+    let page_colors: Vec<design.Color> = if ask.target is .ThemeVar(_) { [] } else { page_colors_of(a) }
+    ColorPicker { page: a.page, hsv: color_hsv(ask.color), theme_tab, page_colors, ask: move ask }
+}
+
+/// Whether it has the project's theme colours to pick from.
+fn themed(p: ColorPicker, a: core.App) -> bool { p.ask.target is .Style { .. } && a.designs.env.theme.is_some() }
+
+fn custom(p: ColorPicker, a: core.App) -> bool { !themed(p, a) || !p.theme_tab }
+
+/// Opened from the theme editor.
+fn in_editor(p: ColorPicker, a: core.App) -> bool { p.ask.target is .ThemeVar(_) && a.over.theme_editor }
+
+fn of_shadows(p: ColorPicker) -> bool { p.ask.target is .ThemeVar(name) && name == "shadow-color" }
+
+/// Whether what it's for is still there.
+fn color_valid(s: State, mut a: core.App, p: ColorPicker) -> bool needs { core.Host } {
+    if p.ask.target is .ThemeVar(_) { return (a.over.theme_editor || s.theme.tab) && (!of_shadows(p) || s.theme.shadows) }
+    if p.page != a.page || a.focus || a.over.theme_editor || a.screen != .Editor { return false }
+    match p.ask.target {
+        .Style { id, .. } => inspector_shows(mut a, id)
+        _ => a.selection.len() == 0
+    }
+}
+
+/// `pressed`: a press began, at `s.press`.
+fn color_tick(mut s: State, mut a: core.App, pressed: bool) needs { core.Host } {
+    let p = std.mem.take(mut s.color) ?? { return }
+    if !color_valid(s, mut a, p) { return }
+    if std.mem.take(mut s.pick) && p.eyedropping {
+        p.eyedropping = false
+        let found = eyedrop(mut a, if s.press_turn + 1 >= s.turn { s.press } else { a.pointer })
+        color_set(mut s, mut a, mut p, found)
+    }
+    if pressed && !p.eyedropping && s.opened != s.turn && pressed_outside(s, a, color_rect(p, a), !in_editor(p, a)) { return }
+    if !a.over.pressed {
+        p.held = false
+        if p.dragging {
+            p.dragging = false
+            color_apply(mut s, mut a, p)
+        }
+    }
+    if themed(p, a) && p.theme_tab { want_face(mut s, MONO_FONT, 400) }
+    s.color = .Some(move p)
+}
+
+/// Whether the press fell out of a picker, and of the inspector when that's no outside.
+fn pressed_outside(s: State, a: core.App, rect: ui.Rect, keep_inspector: bool) -> bool {
+    let x = s.press[0]
+    let y = s.press[1]
+    let panel = core.inspector_rect(a)
+    let kept = keep_inspector && core.inspector_shown(a) && holds(ui.Rect.new(panel.x, panel.y, panel.w, panel.h), x, y)
+    !holds(rect, x, y) && !kept
+}
+
+fn holds(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+
+fn color_on(mut s: State, mut a: core.App, move m: ColorMsg) needs { core.Host } {
+    let p = std.mem.take(mut s.color) ?? { return }
+    match move m {
+        .Tab(i) => {
+            p.theme_tab = i == 0
+            p.eyedropping = false
+        }
+        .Eyedropper => p.eyedropping = !p.eyedropping
+        .Hold { part, to, grab } => {
+            p.held = true
+            p.grab = grab
+            color_move(mut s, mut a, mut p, part, to, true)
+        }
+        .Slide { part, to } => if p.held { color_move(mut s, mut a, mut p, part, to, true) }
+        .Step { part, to } => color_move(mut s, mut a, mut p, part, to, false)
+        .Left(part) => if p.tip == .Some(part) { p.tip = .None }
+        .Pick(color) => if color != p.ask.color { color_set(mut s, mut a, mut p, color) }
+        .Hex(typed) => if hex_parse(typed, p.ask.color) is .Some(color) { color_set(mut s, mut a, mut p, color) }
+        .Alpha(typed) => if alpha_parse(typed, p.ask.color.a) is .Some(alpha) { color_set(mut s, mut a, mut p, design.Color { a: alpha, ..p.ask.color }) }
+        .Token(name) => {
+            if p.ask.target is .Style { id, prop } { style_set(mut a, id, prop, "var(--$name)") }
+            return
+        }
+        .Clear => {
+            if p.ask.target is .Style { id, prop } { core.set_styles(mut a, id, [(if prop == "background" { "background" } else { "border" }, "")]) }
+            return
+        }
+        .EditTheme => {
+            s.changes.push(.ThemeTab)
+            return
+        }
+    }
+    s.color = .Some(move p)
+}
+
+/// Moves the square's thumb or a bar's. While dragging, only what shows live is applied.
+fn color_move(mut s: State, mut a: core.App, mut p: ColorPicker, part: Part, to: Hsv, dragging: bool) needs { core.Host } {
+    if part == .Sat || part == .Val {
+        p.axis = part
+        p.tip = .None
+    } else { p.tip = .Some(part) }
+    p.hsv = to
+    let color = hsv_color(to)
+    if p.ask.target is .ThemeVar(_) { color.a = p.ask.color.a }
+    if color == p.ask.color { return }
+    p.ask.color = color
+    if !dragging {
+        color_apply(mut s, mut a, p)
+        return
+    }
+    p.dragging = true
+    match p.ask.target {
+        .Page => canvas_color_set(mut a, color, false)
+        .ThemeVar(_) => color_apply(mut s, mut a, p)
+        .Style { .. } => {}
+    }
+}
+
+fn color_set(mut s: State, mut a: core.App, mut p: ColorPicker, color: design.Color) needs { core.Host } {
+    p.hsv = hsv_after(p.hsv, color)
+    p.ask.color = color
+    color_apply(mut s, mut a, p)
+}
+
+fn color_apply(mut s: State, mut a: core.App, p: ColorPicker) needs { core.Host } {
+    let color = p.ask.color
+    match p.ask.target {
+        .Page => canvas_color_set(mut a, color, true)
+        .Style { id, prop } => style_set(mut a, id, prop, css_color(color))
+        .ThemeVar(name) => s.changes.push(.ThemeColor { name: name.clone(), color })
+    }
+}
+
+/// Gives a layer a colour. A border's colour alone wouldn't show without one.
+fn style_set(mut a: core.App, id: str, prop: str, value: str) needs { core.Host } {
+    if prop == "border-color" && !node_has_stroke(a, id) { core.set_styles(mut a, id, [("border", "1px solid $value")]) }
+    else { core.set_styles(mut a, id, [(prop.clone(), value.clone())]) }
+}
+
+/// The fill or else the stroke of what's at a point of the canvas, or of what it's in.
+fn eyedrop(mut a: core.App, at: [f32; 2]) -> design.Color needs { core.Host } {
+    let id: str = match render.pick(mut a.c, at[0].to_f64(), at[1].to_f64(), "", .Deep) {
+        .None => ""
+        .Node { id } | .Label { id } | .Body { id } => id.clone()
+        .Handle { id, .. } => id.clone()
+    }
+    let .Some(ref) = a.c.node_ref(id) else { return a.c.p.background }
+    let i = ref.node
+    loop {
+        let node = a.c.frames[ref.frame].nodes[i]
+        if node.fill.a > 0 { return node.fill }
+        if node.stroke.a > 0 && node.stroke_width > 0.0 { return node.stroke }
+        if i == 0 { return a.c.p.background }
+        i = node.parent
+    }
+}
+
+/// The colours most used in the page's frames that were read.
+fn page_colors_of(a: core.App) -> Vec<design.Color> {
+    let counts: Map<u32, u64> = Map.new()
+    let walked: u64 = 0
+    for id in a.frames {
+        let at = core.design_at(a, id) ?? continue
+        if a.designs.frames[at].read == .Read { colors_count(mut counts, a.designs.doc(at).root, mut walked) }
+    }
+    colors_ranked(counts)
+}
+
+/// Those used most first, and `PAGE_COLORS` at most.
+fn colors_ranked(counts: Map<u32, u64>) -> Vec<design.Color> {
+    let ranked: Vec<(u64, u32)> = []
+    for color in counts.keys() { ranked.push((counts.lookup(color) ?? 0, color)) }
+    ranked.sort_by({ x, y => if x.0 != y.0 { y.0.cmp(x.0) } else { x.1.cmp(y.1) } })
+    let out: Vec<design.Color> = []
+    for i in 0..std.num.min(ranked.len(), PAGE_COLORS) { out.push(color_unpacked(ranked[i].1)) }
+    out
+}
+
+fn color_packed(c: design.Color) -> u32 { c.r.to_u32() | c.g.to_u32() << 8 | c.b.to_u32() << 16 | c.a.to_u32() << 24 }
+
+fn color_unpacked(n: u32) -> design.Color {
+    design.Color { r: (n & 255).to_u8(), g: (n >> 8 & 255).to_u8(), b: (n >> 16 & 255).to_u8(), a: (n >> 24).to_u8() }
+}
+
+fn color_count(mut counts: Map<u32, u64>, c: design.Color) {
+    if c.a == 0 { return }
+    let key = color_packed(c)
+    counts.insert(key, (counts.lookup(key) ?? 0) + 1)
+}
+
+fn paint_count(mut counts: Map<u32, u64>, paint: design.Paint) {
+    if paint.fill is .Solid(color) { color_count(mut counts, color) }
+    if paint.stroke is .Some(stroke) { color_count(mut counts, stroke.color) }
+}
+
+fn colors_count(mut counts: Map<u32, u64>, node: design.Node, mut walked: u64) {
+    walked += 1
+    if walked > WALK_MAX { return }
+    match node.kind {
+        .Box(box) => {
+            paint_count(mut counts, box.paint)
+            for child in node.children { colors_count(mut counts, child, mut walked) }
+        }
+        .Rect(rect) => paint_count(mut counts, rect.paint)
+        .Image(image) => paint_count(mut counts, image.paint)
+        .Text(text) => color_count(mut counts, text.typography.color)
+        _ => {}
+    }
+}
+
+// Drawing
+
+fn editor_h(p: ColorPicker) -> f32 {
+    let h = AREA_H + PARTS_GAP + BAR_H
+    if !(p.ask.target is .ThemeVar(_)) { h += PARTS_GAP + BAR_H }
+    if p.page_colors.len() > 0 { h += PARTS_GAP + PAGE_SWATCH }
+    h
+}
+
+const TOKEN_ROW_H: f32 = 30.0
+const EDIT_ROW_H: f32 = 32.0
+const HEADING_H: f32 = 28.0
+
+fn theme_list_h(p: ColorPicker, a: core.App) -> f32 {
+    let .Style { id, prop } = p.ask.target else { return 0.0 }
+    let h: f32 = if has_none(a, id, prop) { TOKEN_ROW_H } else { 0.0 }
+    for group in token_lists(prop) {
+        let rows: u64 = 0
+        for name in group.names { if token_color(a, id, name).is_some() { rows += 1 } }
+        if rows > 0 { h += HEADING_H + rows.to_f32() * TOKEN_ROW_H }
+    }
+    h
+}
+
+const TITLE_ROW_H: f32 = 20.0
+const TABS_H: f32 = 32.0
+
+fn color_height(p: ColorPicker, a: core.App) -> f32 {
+    let h = PICKER_PAD * 2.0 + TITLE_ROW_H + PICKER_GAP
+    if themed(p, a) { h += TABS_H + PICKER_GAP }
+    if custom(p, a) { h + editor_h(p) + PICKER_GAP + ROW_H } else { h + theme_list_h(p, a) + PICKER_GAP + 0.5 + PICKER_GAP + EDIT_ROW_H }
+}
+
+/// Where the colour picker is: beside the inspector, level with what it was opened from; or beside that, in the theme editor.
+fn color_rect(p: ColorPicker, a: core.App) -> ui.Rect {
+    let h = color_height(p, a)
+    let anchor = p.ask.anchor
+    let y = anchor.y.min(a.window.h - h - core.INSET).max(core.TITLE_H)
+    if in_editor(p, a) {
+        let right = anchor.x + anchor.w + 8.0
+        return ui.Rect.new(if right + PICKER_W > a.window.w - core.INSET { anchor.x - PICKER_W - 8.0 } else { right }, y, PICKER_W, h)
+    }
+    let x = core.inspector_rect(a).x - core.INSET - PICKER_W
+    ui.Rect.new(if of_shadows(p) { x - EDITOR_POP_W - core.INSET } else { x }, y, PICKER_W, h)
+}
+
+/// The panel both pickers are in.
+fn panel_look() -> ui.Style {
+    ui.Style {
+        radius: theme.RADIUS_XL
+        bg: .Some(kit.ink(theme.SURFACE))
+        border_w: 0.5
+        border: .Some(kit.ink(theme.LINE))
+        shadow_blur: 32.0
+        shadow_dy: 12.0
+        shadow_alpha: shade(90.0 / 255.0)
+    }
+}
+
+/// How dark a shadow has to be, which `ui` blends in linear light, to look `a` dark over the canvas.
+fn shade(a: f32) -> f32 {
+    let under = theme.CANVAS
+    1.0 - kit.ink_over(under, design.Color { r: 0, g: 0, b: 0, a: channel_byte(a) }).g / kit.ink(under).g
+}
+
+fn color_draw<M: Host + kit.Host + std.Clone + std.Storable>(s: State, a: core.App, k: kit.State, mut v: ui.View<M>) {
+    let .Some(p) = s.color else { return }
+    let at = color_rect(p, a)
+    let style = v.style(panel_look())
+    kit.layer(mut v, "color-picker", at, ui.Box { w: pt(at.w), h: .Hug, gap: PICKER_GAP, pad: ui.Insets.all(PICKER_PAD), style }) { mut v =>
+        color_title(s, p, a, mut v)
+        if themed(p, a) {
+            kit.segmented(mut v, "tabs", ["Theme", "Custom"], if p.theme_tab { 0 } else { 1 }) { i => to_color(.Tab(i)) }
+        }
+        if custom(p, a) {
+            color_editor(p, mut v)
+            color_values(p, k, mut v)
+        } else { theme_list(s, p, a, mut v) }
+    }
+    if custom(p, a) { bar_tip(p, at, themed(p, a), mut v) }
+}
+
+fn to_color<M: Host>(move m: ColorMsg) -> M { Host.from_pickers<M>(.Color(move m)) }
+
+fn color_title<M: Host + std.Clone>(s: State, p: ColorPicker, a: core.App, mut v: ui.View<M>) {
+    v.row("title", ui.Box { gap: 4.0, ..line_box(TITLE_ROW_H) }) { mut v =>
+        kit.label(mut v, p.ask.title, kit.Text { variant: .Label, weight: .Semibold, tone: .Secondary, width: .Fill })
+        if p.ask.target is .ThemeVar(name) && in_editor(p, a) {
+            kit.label(mut v, "--$name · ${if s.theme.dark { "dark" } else { "light" }}", kit.Text { variant: .Label, tone: .Muted })
+        } else {
+            if custom(p, a) && !(p.ask.target is .ThemeVar(_)) {
+                kit.icon_button(mut v, "eyedropper", .Eyedropper, kit.IconButton { tip: "Pick a color from the canvas", on: p.eyedropping, size: 20.0 }, to_color(.Eyedropper))
+            }
+            kit.icon_button(mut v, "close", .Close, kit.IconButton { tip: "Close", size: 20.0 }, Host.from_pickers<M>(.Close))
+        }
+    }
+}
+
+/// The square, the bars and the page's colours.
+fn color_editor<M: Host + std.Clone>(p: ColorPicker, mut v: ui.View<M>) {
+    v.col("editor", ui.Box { w: .Fill, h: .Hug, gap: PARTS_GAP }) { mut v =>
+        color_area(p, mut v)
+        color_bar_of(p, .Hue, mut v)
+        if p.ask.target is .ThemeVar(_) { return }
+        color_bar_of(p, .Alpha, mut v)
+        if p.page_colors.len() == 0 { return }
+        v.row("page-colors", ui.Box { gap: 6.0, ..line_box(PAGE_SWATCH) }) { mut v =>
+            for i in 0..p.page_colors.len() { page_swatch(mut v, i, p.page_colors[i], p.page_colors[i] == p.ask.color) }
+        }
+    }
+}
+
+fn page_swatch<M: Host + std.Clone>(mut v: ui.View<M>, i: u64, color: design.Color, on: bool) {
+    let under = kit.ink_over(theme.SURFACE, color)
+    let line = kit.ink(theme.INK)
+    let faint = if color.a == 255 { kit.ink_over(color, kit.alpha(theme.INK, 40)) } else { kit.ink(kit.alpha(theme.INK, 40)) }
+    let style = v.style(ui.Style { radius: PAGE_SWATCH / 2.0, bg: .Some(under), border_w: if on { 2.0 } else { 1.0 }, border: .Some(if on { line } else { faint }) })
+    v.row_ix(i, ui.Box { w: pt(PAGE_SWATCH), h: pt(PAGE_SWATCH), align: .Center, justify: .Center, style }) { mut v =>
+        if on { kit.icon(mut v, .Check, 14.0, theme.WHITE) }
+    }
+    v.describe(if on { ui.SELECTED } else { 0 }, hex_text(color))
+    v.on_click(to_color<M>(.Pick(color)))
+}
+
+/// Something at the middle of `x`, `y` in a stack, also part out of it.
+@inline
+fn centred<M>(mut v: ui.View<M>, key: str, x: f32, y: f32, body: |mut ui.View<M>| -> ()) {
+    v.row(key, ui.Box { w: pt(x * 2.0), h: pt(y * 2.0), align: .Center, justify: .Center }) { mut v => body(mut v) }
+}
+
+fn thumb<M>(mut v: ui.View<M>, of: ui.Id, x: f32, y: f32, color: design.Color, dark: f32, blur: f32) {
+    let style = v.style(ui.Style {
+        radius: THUMB / 2.0
+        bg: .Some(kit.ink(color))
+        border_w: 2.0
+        border: .Some(kit.ink(theme.WHITE))
+        shadow_blur: blur
+        shadow_alpha: dark
+    })
+    centred(mut v, "thumb", x, y) { mut v =>
+        v.stack("thumb", ui.Box { w: pt(THUMB), h: pt(THUMB), style }) { mut v => if !of.is_none() { focus_ring(mut v, of, THUMB / 2.0) } }
+    }
+}
+
+/// Says that the ring of the control `id`, while it has the keyboard, goes around this stack.
+fn focus_ring<M>(mut v: ui.View<M>, id: ui.Id, radius: f32) {
+    v.spacer_styled("focus", .Fill, .Fill, v.style(ui.Style { focus_for: id, opacity: 0.0, border_w: 1.0, radius }))
+    v.decorative()
+}
+
+/// Saturation across and brightness up, at the hue.
+fn color_area<M: Host>(p: ColorPicker, mut v: ui.View<M>) {
+    let id = v.scope_id().child("area")
+    let now = p.hsv
+    let x = now.sat * AREA_W
+    let y = (1.0 - now.val) * AREA_H
+    let clip = v.style(ui.Style { radius: 6.0, clip_children: true })
+    v.stack("area", ui.Box { w: pt(AREA_W), h: pt(AREA_H) }) { mut v =>
+        v.stack("colors", ui.Box { w: pt(AREA_W), h: pt(AREA_H), style: clip }) { mut v => v.tris(area_mesh(now.hue)) }
+        thumb(mut v, id, x, y, hsv_color(Hsv { alpha: 1.0, ..now }), 120.0 / 255.0, 3.0)
+    }
+    v.describe(0, "Saturation ${percent(now.sat)}%, brightness ${percent(now.val)}%")
+    let held = p.held
+    let grab = p.grab
+    let axis = p.axis
+    v.on_input { move e => match e.kind {
+        .Down { button, .. } => {
+            if !(button is .Left) { .Pass }
+            else {
+                let dx = e.x - x
+                let dy = e.y - y
+                // The thumb moves from where it was taken, so a click on it keeps the colour.
+                if dx * dx + dy * dy <= THUMB * THUMB / 4.0 { .Send(to_color(.Hold { part: .Sat, to: now, grab: [dx, dy] })) }
+                else { .Send(to_color(.Hold { part: .Sat, to: area_at(now, e.x, e.y), grab: [0.0, 0.0] })) }
+            }
+        }
+        .Move => if held { .Send(to_color(.Slide { part: .Sat, to: area_at(now, e.x - grab[0], e.y - grab[1]) })) } else { .Pass }
+        .Key { key, .. } => part_key(now, axis, key, e.mods)
+        _ => .Pass
+    } }
+}
+
+fn area_at(now: Hsv, x: f32, y: f32) -> Hsv { Hsv { sat: round_step(x / AREA_W), val: round_step(1.0 - y / AREA_H), ..now } }
+
+fn part_key<M: Host>(now: Hsv, part: Part, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<M> {
+    if mods.cmd || mods.ctrl || mods.opt { return .Pass }
+    match hsv_key(now, part, key, mods.shift) {
+        .Some((to, on)) => .Send(to_color(.Step { part: on, to }))
+        .None => .Pass
+    }
+}
+
+/// The bar of the hue, or of the opacity.
+fn color_bar_of<M: Host>(p: ColorPicker, part: Part, mut v: ui.View<M>) {
+    let hue = part == .Hue
+    let key = if hue { "hue" } else { "alpha" }
+    let id = v.scope_id().child(key)
+    let now = p.hsv
+    let solid = hsv_color(Hsv { alpha: 1.0, ..now })
+    let color = if hue { hsv_color(Hsv { hue: now.hue, sat: 1.0, val: 1.0 }) } else { solid }
+    let at = if hue { now.hue / 360.0 } else { now.alpha }
+    let red = design.Color { r: 255, g: 0, b: 0, a: 255 }
+    let left = v.style(ui.Style { radius: BAR_H / 2.0, bg: if hue { .Some(kit.ink(red)) } else { .None } })
+    let right = v.style(ui.Style { radius: BAR_H / 2.0, bg: .Some(kit.ink(if hue { red } else { solid })) })
+    let line = v.style(ui.Style { radius: BAR_H / 2.0, border_w: 1.0, border: .Some(kit.ink(theme.LINE)) })
+    let whole: ui.Box = ui.Box { w: pt(AREA_W), h: pt(BAR_H) }
+    v.stack(key, whole) { mut v =>
+        v.row("caps", ui.Box { justify: .SpaceBetween, ..whole }) { mut v =>
+            v.rect("left", ui.Box { w: pt(BAR_H), h: pt(BAR_H), style: left })
+            v.rect("right", ui.Box { w: pt(BAR_H), h: pt(BAR_H), style: right })
+        }
+        v.stack("colors", whole) { mut v => v.tris(if hue { hue_mesh() } else { alpha_mesh(solid) }) }
+        thumb(mut v, ui.Id.none(), THUMB / 2.0 + at * (AREA_W - THUMB), BAR_H / 2.0, color, 90.0 / 255.0, 2.0)
+        v.rect("line", ui.Box { style: line, ..whole })
+        focus_ring(mut v, id, BAR_H / 2.0)
+    }
+    v.describe(0, if hue { "Hue ${bar_text(now, part)}" } else { "Opacity ${bar_text(now, part)}" })
+    let held = p.held
+    v.on_input { move e => match e.kind {
+        .Down { button, .. } => if button is .Left { .Send(to_color(.Hold { part, to: bar_at(now, part, e.x), grab: [0.0, 0.0] })) } else { .Pass }
+        .Move => if held { .Send(to_color(.Slide { part, to: bar_at(now, part, e.x) })) } else { .Pass }
+        .Key { key, .. } => part_key(now, part, key, e.mods)
+        .Blur => .Send(to_color(.Left(part)))
+        _ => .Pass
+    } }
+}
+
+fn bar_at(now: Hsv, part: Part, x: f32) -> Hsv { hsv_with(now, part, if part == .Hue { std.f32.round(clamp01(x / AREA_W) * 360.0) } else { round_step(x / AREA_W) }) }
+
+fn bar_text(now: Hsv, part: Part) -> str { if part == .Hue { "${std.f32.round(now.hue).to_i64()}°" } else { "${percent(now.alpha)}%" } }
+
+/// The value of the bar last moved, above it.
+fn bar_tip<M: std.Storable + std.Clone>(p: ColorPicker, at: ui.Rect, tabs: bool, mut v: ui.View<M>) {
+    let .Some(part) = p.tip else { return }
+    let y = at.y + PICKER_PAD + TITLE_ROW_H + PICKER_GAP + (if tabs { TABS_H + PICKER_GAP } else { 0.0 }) + AREA_H + PARTS_GAP
+    if part == .Alpha { y += BAR_H + PARTS_GAP }
+    let t = kit.Text { variant: .Label }
+    let text = bar_text(p.hsv, part)
+    let size = ui.Size { w: kit.text_width(mut v, text, t) + 16.0, h: kit.text_line(t) + 8.0 }
+    let spot = kit.place(ui.Rect.new(at.x + PICKER_PAD, y, AREA_W, BAR_H), size, v.vp(), kit.Place { side: .Top, align: .Center, offset: 6.0 })
+    let style = v.style(kit.surface(.Tip))
+    kit.layer(mut v, "color-tip", spot, ui.Box { w: pt(spot.w), h: .Hug, pad: ui.Insets.xy(8.0, 4.0), style }) { mut v =>
+        kit.label(mut v, bar_text(p.hsv, part), kit.Text { variant: .Label, width: .Fill })
+    }
+}
+
+fn color_values<M: Host + kit.Host + std.Clone>(p: ColorPicker, k: kit.State, mut v: ui.View<M>) {
+    color_bar(mut v, "values", false) { mut v =>
+        swatch(mut v, "swatch", p.ask.color, 16.0)
+        hex_input(mut v, k, "hex", p.ask.color, "Hex", 0) { move typed => to_color(.Hex(move typed)) }
+        if !of_shadows(p) { alpha_input(mut v, k, "alpha", p.ask.color.a, 0) { move typed => to_color(.Alpha(move typed)) } }
+    }
+}
+
+// The theme's colours
+
+struct TokenList { name: str, names: Vec<str> }
+
+/// The theme's colours that suit a property, in groups.
+fn token_lists(prop: str) -> Vec<TokenList> {
+    match prop {
+        "background" => [
+            TokenList { name: "Brand", names: ["primary", "secondary", "accent"] },
+            TokenList { name: "Surfaces", names: ["background", "card", "popover", "muted"] },
+            TokenList { name: "Feedback", names: ["destructive"] },
+        ]
+        "border-color" => [
+            TokenList { name: "Lines", names: ["border", "input", "ring"] },
+            TokenList { name: "Brand", names: ["primary", "secondary", "accent"] },
+            TokenList { name: "Feedback", names: ["destructive"] },
+        ]
+        _ => [
+            TokenList { name: "Text", names: ["foreground", "muted-foreground", "card-foreground", "popover-foreground"] },
+            TokenList { name: "On colour", names: ["primary-foreground", "secondary-foreground", "accent-foreground", "destructive-foreground"] },
+            TokenList { name: "Brand", names: ["primary", "destructive"] },
+        ]
+    }
+}
+
+/// A theme's colour as the frame of a layer shows it.
+fn token_color(a: core.App, id: str, name: str) -> Option<design.Color> {
+    let dark = if core.design_at(a, core.frame_of_node(a, id)) is .Some(at) { a.designs.doc(at).dark } else { false }
+    design.theme_color(a.designs.env.theme, name, dark)
+}
+
+/// Whether the list starts with "None".
+fn has_none(a: core.App, id: str, prop: str) -> bool { prop != "color" && current_color(a, id, prop).is_some() }
+
+fn theme_list<M: Host + std.Clone>(s: State, p: ColorPicker, a: core.App, mut v: ui.View<M>) {
+    let .Style { id, prop } = p.ask.target else { return }
+    let current = current_token(a, id, prop)
+    v.col("tokens", ui.Box { w: .Fill }) { mut v =>
+        if has_none(a, id, prop) {
+            token_row(mut v, "none", false, EDIT_ROW_H - 2.0, to_color<M>(.Clear)) { mut v =>
+                kit.icon(mut v, .SquareDashed, 14.0, theme.MUTED)
+                kit.label(mut v, "None", kit.Text { variant: .Compact, tone: .Muted, width: .Fill })
+            }
+        }
+        for group in token_lists(prop) {
+            let shown = false
+            for name in group.names {
+                let color = token_color(a, id, name) ?? continue
+                if !shown { menu_heading(mut v, "heading:${group.name}", group.name) }
+                shown = true
+                token_row(mut v, "${group.name}:$name", name == current, TOKEN_ROW_H, to_color<M>(.Token(name.clone()))) { mut v =>
+                    swatch(mut v, "swatch", color, 14.0)
+                    kit.label(mut v, name, kit.Text { variant: .Compact, width: .Fill })
+                    kit.label(mut v, color_text(color), kit.Text { variant: .Label, tone: .Muted, face: face(s, MONO_FONT, 400) })
+                }
+            }
+        }
+    }
+    kit.rule(mut v, theme.LINE)
+    token_row(mut v, "edit", false, EDIT_ROW_H, to_color<M>(.EditTheme)) { mut v =>
+        kit.icon(mut v, .Pencil, 16.0, theme.MUTED)
+        kit.label(mut v, "Edit theme", kit.Text { width: .Fill })
+    }
+}
+
+@inline
+fn token_row<M: std.Clone>(mut v: ui.View<M>, key: str, on: bool, h: f32, move msg: M, body: |mut ui.View<M>| -> ()) {
+    let lit = if on { theme.ACCENT_SOFT } else { theme.FILL_STRONG }
+    let style = v.style(ui.Style { radius: 6.0, bg: if on { .Some(kit.ink(lit)) } else { .None }, hover_bg: .Some(kit.ink(lit)) })
+    v.row(key, ui.Box { gap: 10.0, pad: ui.Insets.xy(8.0, 0.0), style, ..line_box(h) }) { mut v => body(mut v) }
+    v.describe(if on { ui.SELECTED } else { 0 }, "")
+    v.on_click(move msg)
+}
+
+// Colours of the square and the bars
+
+/// Where the square is cut into cells, whose corners are exact: closer together where it's dark and by its white edge.
+const CUTS: [f32; 13] = [0.0, 0.03, 0.07, 0.12, 0.18, 0.26, 0.35, 0.45, 0.56, 0.67, 0.78, 0.89, 1.0]
+const SHARP: u32 = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+
+fn mesh_color(r: f32, g: f32, b: f32) -> ui.Color { ui.Color.srgb(channel_byte(r), channel_byte(g), channel_byte(b), 1.0) }
+
+/// A cell with a colour in each corner: top left, top right, bottom left, bottom right.
+fn mesh_cell(mut out: Vec<ui.engine.TriInst>, x0: f32, y0: f32, x1: f32, y1: f32, c: [ui.Color; 4]) {
+    out.push(ui.engine.tri_inst(x0, y0, x1, y0, x0, y1, c[0], c[1], c[2], 1.0, ui.engine.NO_CLIP, SHARP))
+    out.push(ui.engine.tri_inst(x1, y0, x1, y1, x0, y1, c[1], c[3], c[2], 1.0, ui.engine.NO_CLIP, SHARP))
+}
+
+fn area_color(full: [f32; 3], sat: f32, val: f32) -> ui.Color {
+    mesh_color(val * (1.0 - sat + sat * full[0]), val * (1.0 - sat + sat * full[1]), val * (1.0 - sat + sat * full[2]))
+}
+
+fn area_mesh(hue: f32) -> Vec<ui.engine.TriInst> {
+    let full = hue_channels(hue)
+    let out: Vec<ui.engine.TriInst> = []
+    for row in 0..12u64 {
+        let low = CUTS[row]
+        let high = CUTS[row + 1]
+        for column in 0..12u64 {
+            // Colours dim to the right, so that's where the cells are small.
+            let from = 1.0 - CUTS[12 - column]
+            let to = 1.0 - CUTS[11 - column]
+            mesh_cell(mut out, from * AREA_W, (1.0 - high) * AREA_H, to * AREA_W, (1.0 - low) * AREA_H, [area_color(full, from, high), area_color(full, to, high), area_color(full, from, low), area_color(full, to, low)])
+        }
+    }
+    out
+}
+
+/// The part of a bar between its round ends.
+@inline
+fn bar_mesh(cells: u64, at: |f32| -> ui.Color) -> Vec<ui.engine.TriInst> {
+    let out: Vec<ui.engine.TriInst> = []
+    let each = (AREA_W - BAR_H) / cells.to_f32()
+    let left = ui.Color.clear()
+    for i in 0..=cells {
+        let right = at(i.to_f32() / cells.to_f32())
+        let x = BAR_H / 2.0 + i.to_f32() * each
+        if i > 0 { mesh_cell(mut out, x - each, 0.0, x, BAR_H, [left, right, left, right]) }
+        left = right
+    }
+    out
+}
+
+fn hue_mesh() -> Vec<ui.engine.TriInst> {
+    bar_mesh(48) { x =>
+        let c = hue_channels(x * 360.0)
+        mesh_color(c[0], c[1], c[2])
+    }
+}
+
+/// From clear to `color`, blended over the panel.
+fn alpha_mesh(color: design.Color) -> Vec<ui.engine.TriInst> { bar_mesh(16) { x => kit.ink_over(theme.SURFACE, design.Color { a: channel_byte(x), ..color }) } }

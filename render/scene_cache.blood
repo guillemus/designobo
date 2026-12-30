@@ -1,0 +1,379 @@
+namespace render
+
+// The scene, everything the frames show, is recorded once and drawn again while nothing in it changes. A pan
+// moves the recording by whole pixels, up to the margin drawn around the window.
+
+priv const SCENE_MARGIN: f32 = 0.25
+
+pub struct SceneCache {
+    pub batch: gfx.Batch = gfx.Batch {}
+    priv textures: Vec<u32> = []
+    priv buffer: gfx.GpuBuffer = gfx.GpuBuffer {}
+    priv solo: str = ""
+    priv camera: Camera = Camera {}
+    priv size: [f32; 3] = [0.0, 0.0, 0.0]
+    priv options: CanvasOptions = CanvasOptions {}
+    priv view_of: Rect = Rect {}
+    priv scene_gen: u64 = 0
+    priv resource_gen: u64 = 0
+    /// How far the recording is moved: a scale, then x and y in px.
+    pub reuse: [f32; 3] = [1.0, 0.0, 0.0]
+    priv valid: bool = false
+    /// Everything in it is at final quality.
+    priv last: bool = false
+    priv partial: bool = false
+    priv uploaded: bool = false
+    /// It has to be drawn by the next flush.
+    priv pending: bool = false
+    /// The live screens in it.
+    pub refs: Vec<LiveRef> = []
+    pub builds: u64 = 0
+    priv reads_around: bool = false
+    /// This frame shows it moved: it has to be recorded again where the pan ends.
+    priv drifted: bool = false
+}
+
+/// The frame's time in ms, for everything timed until the next.
+pub fn clock_set(mut c: Canvas, now: f64) {
+    c.now = now
+    c.p.text.fonts.now = now
+}
+
+/// Once a frame before anything draws: budgets, caches and layout.
+pub fn canvas_begin(mut c: Canvas) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let now = c.now
+    c.p.stats.frame_ms = 0.0
+    c.frame_start = gfx.real_ms()
+
+    let target_zoom = c.camera_target.zoom
+    c.p.zooming = c.camera.zoom != c.zoom_seen || (target_zoom > 0.0 && target_zoom != c.camera.zoom)
+    c.zoom_seen = c.camera.zoom
+
+    painter_begin(mut c.p)
+    let since_sweep = now - c.swept_at
+    if c.sweep && c.sweep_index is .None && (since_sweep > SWEEP_INTERVAL_MS || since_sweep < 0.0) {
+        c.swept_at = now
+        sweep_start(mut c)
+    }
+    sweep_step(mut c)
+    layout_dirty_frames(mut c)
+
+    if c.camera != c.camera_seen { c.moved_at = now }
+    c.moving = c.camera != c.camera_seen || c.p.zooming
+    c.camera_seen = c.camera
+    // A clock that stands still or went back would never end it.
+    c.settling = !c.moving && now > c.begun_at && now >= c.moved_at && now - c.moved_at < c.pan_settle_ms
+    c.begun_at = now
+    c.cache.drifted = false
+    previews_begin_frame(mut c)
+    c.cache.pending = false
+}
+
+/// The scene with its labels and highlights, drawn at the next flush.
+pub fn scene_push(mut c: Canvas) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let built = gfx.note_begin(c.p.gpu.sched)
+    if !scene_reuse(mut c) {
+        scene_build(mut c)
+        gfx.note_end(mut c.p.gpu.sched, "scene build", built)
+    }
+
+    c.cache.pending = true
+    let noted = gfx.note_begin(c.p.gpu.sched)
+    lives_update(mut c)
+    gfx.note_end(mut c.p.gpu.sched, "lives", noted)
+    draw_labels(mut c)
+    if !c.options.hide_highlights { draw_highlights(mut c) }
+    c.previous_camera = c.camera
+}
+
+/// What follows draws into target, over what it holds without a clear color.
+pub fn draw_begin(mut c: Canvas, target: u32, clear: Option<design.Color>) {
+    c.target = target
+    c.clear = clear
+    gfx.batch_begin(mut c.p.batch)
+}
+
+pub fn draw_end(mut c: Canvas) needs { gfx.Metal } {
+    canvas_flush(mut c)
+    // A target nothing was drawn into still gets its clear color.
+    if c.target != 0 && c.clear.is_some() {
+        let clear = clear_take(mut c)
+        if gfx.pass_begin(mut c.p.gpu, c.target, gfx.PassOptions { clear }) { gfx.pass_end(mut c.p.gpu) }
+    }
+    c.target = 0
+}
+
+/// Ends a draw without drawing what was batched, leaving the texture as it was.
+pub fn draw_skip(mut c: Canvas) {
+    gfx.batch_begin(mut c.p.batch)
+    c.cache.pending = false
+    c.clear = .None
+    c.target = 0
+}
+
+/// After the frame's command buffer was submitted. Whether something was drawn below final quality and wants
+/// another frame.
+pub fn canvas_end(mut c: Canvas) -> bool needs { gfx.Metal } {
+    media.image_cache_end_frame(mut c.p.images.cache)
+    images_release(mut c.p)
+    tints_download(mut c)
+
+    c.dirty = false
+    c.p.stats.budget_hit = c.p.glyph_budget_hit
+    c.p.stats.frame_ms = (gfx.real_ms() - c.frame_start).to_f32()
+    if c.cache.drifted { c.p.more_frames = true }
+    // Image and font loads ask for frames as they come, so only pending rasters keep us going.
+    c.p.more_frames
+}
+
+/// What the scene and the batch would draw: an equal mark draws the same pixels. None while something is
+/// still coming (rasters to upload, pictures to render, a better frame wanted).
+pub fn draw_mark(c: Canvas) -> Option<u64> needs { gfx.Metal } {
+    let coming = c.p.gpu.uploads.len() > 0 || c.previews.batch.instances.len() > 0 || bakes_waiting(c.p) || c.p.more_frames
+    if coming { return .None }
+
+    let hash = hash_words([gfx.instances_hash(c.p.batch.instances), c.p.batch.instances.len()])
+    for command in c.p.batch.commands {
+        hash = hash_word(hash_word(hash, command.first), command.count)
+        for slot in 0..command.used { hash = hash_word(hash, command.textures[slot].to_u64()) }
+    }
+    for ref in c.cache.refs {
+        let entry = ref.entry ?? { continue }
+        hash = hash_word(hash, live_words(c, entry))
+        for value in ref.transform { hash = hash_word(hash, std.f32.to_bits(value).to_u64()) }
+    }
+    for value in c.cache.reuse { hash = hash_word(hash, std.f32.to_bits(value).to_u64()) }
+    for value in [c.cache.builds, c.p.resource_gen, c.p.base_gen, c.playback.shown] { hash = hash_word(hash, value) }
+    .Some(hash_word(hash, if c.cache.pending { 1 } else { 0 }))
+}
+
+priv const HASH_START: u64 = 0xCBF29CE484222325
+
+/// The hash of some words and then `word`, from the hash of those.
+@inline
+priv fn hash_word(hash: u64, word: u64) -> u64 {
+    let mixed = (hash ^ word).wrapping_mul(0x9E3779B97F4A7C15)
+    mixed ^ (mixed >> 29)
+}
+
+priv fn hash_words(words: [u64]) -> u64 {
+    let hash = HASH_START
+    for word in words { hash = hash_word(hash, word) }
+    hash
+}
+
+/// How much more than the window to record, as a part of it.
+priv fn scene_margin(c: Canvas) -> f32 {
+    if !c.moving || c.p.zooming || c.cache.partial { return 0.0 }
+
+    let scale = c.camera.zoom * c.p.pixel_ratio.to_f64()
+    let moved_x = (c.camera.x - c.previous_camera.x).abs() * scale
+    let moved_y = (c.camera.y - c.previous_camera.y).abs() * scale
+    let device = c.device()
+    let too_far = moved_x * 4.0 > (device.w * SCENE_MARGIN).to_f64() || moved_y * 4.0 > (device.h * SCENE_MARGIN).to_f64()
+    if too_far { 0.0 } else { SCENE_MARGIN }
+}
+
+priv fn scene_size(c: Canvas) -> [f32; 3] { [c.css_w, c.css_h, c.p.pixel_ratio] }
+
+priv fn scene_batch_swap(mut c: Canvas) { std.mem.swap(mut c.p.batch, mut c.cache.batch) }
+
+priv fn scene_build(mut c: Canvas) needs { gfx.Metal, media.Svg, text.TextLib } {
+    let device = c.device()
+    let margin = scene_margin(c)
+    let view = Rect { x: -device.w * margin, y: -device.h * margin, w: device.w * (1.0 + 2.0 * margin), h: device.h * (1.0 + 2.0 * margin) }
+
+    let had_more_frames = c.p.more_frames
+    c.p.more_frames = false
+    c.p.partial = false
+    c.p.reads_around = false
+    let flushes = c.p.flushes
+
+    scene_batch_swap(mut c)
+    gfx.batch_begin(mut c.p.batch)
+    c.cache.refs.clear()
+    probe_build(mut c.probe)
+
+    previews_build_begin(mut c)
+    draw_scene(mut c, view)
+    previews_build_end(mut c)
+    gfx.batch_close(mut c.p.batch)
+    scene_batch_swap(mut c)
+
+    c.cache.reads_around = c.p.reads_around
+    c.cache.camera = c.camera
+    c.cache.size = scene_size(c)
+    c.cache.options = c.options
+    c.cache.solo = c.solo.clone()
+    c.cache.view_of = view
+    c.cache.scene_gen = c.scene_gen
+    c.cache.resource_gen = c.p.resource_gen
+    c.cache.reuse = [1.0, 0.0, 0.0]
+    c.cache.partial = c.p.partial
+    c.cache.last = !c.p.more_frames
+    c.cache.valid = c.p.flushes == flushes && !c.p.partial
+    c.cache.uploaded = false
+    c.cache.builds += 1
+
+    c.cache.textures.clear()
+    for command in c.cache.batch.commands {
+        for slot in 0..command.used {
+            let texture = command.textures[slot]
+            if !c.cache.textures.contains(texture) { c.cache.textures.push(texture) }
+        }
+    }
+    if had_more_frames { c.p.more_frames = true }
+}
+
+/// Whether the recording shows the scene as it is now, moved with the camera.
+priv fn scene_reuse(mut c: Canvas) -> bool {
+    let cache = c.cache
+    if !cache.valid || cache.scene_gen != c.scene_gen || cache.resource_gen != c.p.resource_gen { return false }
+    if cache.size != scene_size(c) || cache.options != c.options || cache.solo != c.solo || !cache.last { return false }
+
+    let reuse = [1.0f32, 0.0, 0.0]
+    if c.camera != cache.camera {
+        if !(c.moving || c.settling) || c.camera.zoom != cache.camera.zoom { return false }
+
+        let scale = c.camera.zoom * c.p.pixel_ratio.to_f64()
+        let x = ((cache.camera.x - c.camera.x) * scale).round()
+        let y = ((cache.camera.y - c.camera.y) * scale).round()
+        let device = c.device()
+        let covered = cache.view_of
+        let uncovered = -x < covered.x.to_f64()
+            || -y < covered.y.to_f64()
+            || device.w.to_f64() - x > (covered.x + covered.w).to_f64()
+            || device.h.to_f64() - y > (covered.y + covered.h).to_f64()
+        if uncovered { return false }
+
+        reuse = [1.0, x.to_f32(), y.to_f32()]
+    }
+
+    c.cache.reuse = reuse
+    if reuse != [1.0, 0.0, 0.0] {
+        // While it settles, frames that show the same needn't be drawn: canvas_end asks for the next.
+        if c.pan_settle_ms > 0.0 { c.cache.drifted = true } else { c.p.more_frames = true }
+    }
+    scene_touch(mut c)
+    true
+}
+
+/// Keeps what the recording draws from being evicted.
+priv fn scene_touch(mut c: Canvas) {
+    touch_begin(mut c.p)
+    let any = c.cache.textures.len() > 0
+    for texture in c.cache.textures { touch_texture(mut c.p, texture) }
+    if live_textures_touch(mut c) { any = true }
+    if any { touch_textures(mut c.p) }
+}
+
+priv fn touch_begin(mut p: Painter) {
+    p.touched.clear()
+    for _ in 0..p.gpu.textures.len() { p.touched.push(false) }
+}
+
+@inline
+priv fn touch_texture(mut p: Painter, texture: u32) { if texture.to_u64() < p.touched.len() { p.touched[texture.to_u64()] = true } }
+
+/// Marks pages, images and rasters whose textures were touched as drawn in this frame.
+priv fn touch_textures(mut p: Painter) {
+    let touched = std.mem.take(mut p.touched)
+    let now = p.frame_index
+    for page in mut p.atlas.shelf.pages { if touched[page.texture.to_u64()] { page.last_frame = now } }
+    for page in mut p.colors.shelf.pages { if touched[page.texture.to_u64()] { page.last_frame = now } }
+    for page in mut p.svgs.shelf.pages { if touched[page.texture.to_u64()] { page.last_frame = now } }
+    for image in mut p.images.cache.list { if image.texture != 0 && touched[image.texture.to_u64()] { image.last_frame = now } }
+    svgs_touch(mut p.svgs, touched, now)
+    p.touched = move touched
+}
+
+// Drawing it
+
+/// The color the target starts from, for the first pass that draws into it.
+priv fn clear_take(mut c: Canvas) -> Option<[u8; 4]> {
+    let .Some(clear) = std.mem.replace(mut c.clear, .None) else { return .None }
+    .Some(rgba(clear))
+}
+
+priv fn camera_of(transform: [f32; 3]) -> gfx.Camera { gfx.Camera { scale: transform[0], offset: [transform[1], transform[2]] } }
+
+/// Uploads the rasters of the frame and draws everything batched so far, in order; later instances go into a
+/// fresh batch drawn on top.
+priv fn canvas_flush(mut c: Canvas) needs { gfx.Metal } {
+    let noted = gfx.note_begin(c.p.gpu.sched)
+    let started = gfx.real_ms()
+    painter_upload(mut c.p)
+
+    // Rasters and pictures can change textures the scene's last pixels read.
+    let pictures = c.previews.batch.instances.len()
+    if c.p.gpu.uploads.len() > 0 || pictures > 0 { c.layer.stale = true }
+    if pictures > 0 { gfx.sched_unit_begin(mut c.p.gpu.sched, c.units.pics) }
+    previews_flush(mut c)
+    if pictures > 0 { gfx.sched_unit_end(mut c.p.gpu.sched, pictures >> 6) }
+    bakes_flush(mut c.p)
+    c.p.stats.flush_us += ((gfx.real_ms() - started) * 1000.0).to_u64()
+    gfx.note_end(mut c.p.gpu.sched, "flush", noted)
+    c.p.flushes += 1
+
+    if c.cache.pending {
+        c.cache.pending = false
+        let noted = gfx.note_begin(c.p.gpu.sched)
+        scene_draw(mut c)
+        gfx.note_end(mut c.p.gpu.sched, "scene draw", noted)
+    }
+
+    if c.target != 0 {
+        let clear = clear_take(mut c)
+        let own = c.p.own()
+        gfx.draw_batch(mut c.p.gpu, mut c.p.batch, c.target, gfx.PassOptions { clear, own })
+    }
+    c.p.stats.instances += c.p.batch.instances.len()
+    c.p.stats.draw_calls += c.p.batch.commands.len()
+    gfx.batch_begin(mut c.p.batch)
+}
+
+priv fn scene_draw(mut c: Canvas) needs { gfx.Metal } {
+    if (c.cache.batch.instances.len() == 0 && c.cache.refs.len() == 0) || c.target == 0 { return }
+
+    if !c.cache.uploaded {
+        gfx.buffer_write(mut c.p.gpu, mut c.cache.buffer, c.cache.batch.instances)
+        c.cache.uploaded = true
+    }
+    c.p.stats.instances += c.cache.batch.instances.len()
+    c.p.stats.draw_calls += c.cache.batch.commands.len()
+    if layer_draw(mut c) { return }
+
+    let clear = clear_take(mut c)
+    if !scene_pass_begin(mut c, c.target, clear) { return }
+    scene_commands(mut c, .None)
+    gfx.pass_end(mut c.p.gpu)
+}
+
+priv fn scene_pass_begin(mut c: Canvas, target: u32, clear: Option<[u8; 4]>) -> bool needs { gfx.Metal } {
+    let own = c.p.own()
+    gfx.pass_begin(mut c.p.gpu, target, gfx.PassOptions { camera: camera_of(c.cache.reuse), clear, own, buffer: c.cache.buffer.handle })
+}
+
+/// In a pass on the scene's buffer: its commands with the live screens in between. With a strip, the pass's scissor,
+/// live screens that draw nothing there are left out.
+priv fn scene_commands(mut c: Canvas, strip: Option<[f32; 4]>) needs { gfx.Metal } {
+    let next: u64 = 0
+    for index in 0..c.cache.batch.commands.len() {
+        let skip = false
+        while next < c.cache.refs.len() && c.cache.refs[next].command <= index {
+            let ref = c.cache.refs[next]
+            next += 1
+            if ref.entry is .Some(entry) {
+                if live_reaches(c, entry, ref.transform, strip) { live_draw(mut c, entry, ref.transform) }
+                // Drawn or left out, the recording is there: what stands in for it isn't drawn.
+                if ref.fallback && ref.command == index { skip = true }
+            }
+        }
+        if !skip { gfx.draw_commands(mut c.p.gpu, c.cache.batch.commands[index..index + 1]) }
+    }
+    while next < c.cache.refs.len() {
+        let ref = c.cache.refs[next]
+        next += 1
+        if ref.entry is .Some(entry) { if live_reaches(c, entry, ref.transform, strip) { live_draw(mut c, entry, ref.transform) } }
+    }
+}

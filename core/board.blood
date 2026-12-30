@@ -1,0 +1,31 @@
+namespace core
+
+// The arrows between the page's frames.
+
+/// The routes of `App.arrows`, in its order. They're in page units, so a pan keeps them.
+pub struct ArrowRoutes {
+    routes: Vec<pagemap.Route> = []
+    ok: bool = false
+    scene_gen: u64 = 0
+    zoom: f64 = 0.0
+}
+
+/// For a change the scene's generation doesn't show: other arrows, or a frame's kind or parent.
+fn arrow_routes_forget(mut a: App) { a.arrow_routes.ok = false }
+
+/// Draws the page's arrows over the scene, in the middle of a canvas's frame.
+pub fn draw_board_arrows(mut a: App) needs { Host } {
+    if a.screen != .Editor || a.arrows.len() == 0 { return }
+    render.layout_dirty_frames(mut a.c)
+    let zoom = a.c.camera.zoom
+    if !a.arrow_routes.ok || a.arrow_routes.scene_gen != a.c.scene_gen || a.arrow_routes.zoom != zoom {
+        let frames: Vec<u64> = []
+        for id in a.frames { if design_at(a, id) is .Some(at) { frames.push(at) } }
+        let page = pagemap.PageScene { frames: move frames, arrows: a.arrows.clone() }
+        let noted = gfx.note_begin(a.c.p.gpu.sched)
+        let routes = pagemap.route_arrows(mut a.c, a.designs, page)
+        gfx.note_end(mut a.c.p.gpu.sched, "route arrows", noted)
+        a.arrow_routes = ArrowRoutes { routes: move routes, ok: true, scene_gen: a.c.scene_gen, zoom }
+    }
+    pagemap.draw_arrows(mut a.c, a.arrows, a.arrow_routes.routes)
+}
