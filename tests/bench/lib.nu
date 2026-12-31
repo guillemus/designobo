@@ -27,7 +27,6 @@ export def build-ref [ref: string, key: string, build: closure] {
     let tree = ^mktemp -d -t designobo-bench | str trim
     let failure = try {
         ^git -C $repo worktree add --detach --force $tree $commit o+e> /dev/null
-        ^ln -sf $"($repo)/libs/dui/libdui_darwin_arm64.a" $"($tree)/libs/dui/libdui_darwin_arm64.a"
         mkdir $"($tree)/build"
         ^ln -s $"($repo)/build/lib" $"($tree)/build/lib"
 

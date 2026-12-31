@@ -1,0 +1,16 @@
+[package]
+name = "resvg_ffi"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+# No text, fonts or raster images.
+resvg = { version = "=0.50.0", default-features = false }
+
+[profile.release]
+lto = true
+codegen-units = 1

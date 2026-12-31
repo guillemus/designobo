@@ -28,7 +28,7 @@
 DESIGNOBO_DB = "{{ get_env(name='DESIGNOBO_DB', default=config_root ~ '/tmp/dev.db') }}"
 
 [tasks."build:native"]
-description = "Prepare prebuilt native libraries and headers for the Blood packages"
+description = "Build the native libraries from deps/ and headers for the Blood packages"
 run = "tools/blood-native.nu"
 
 [tasks.build]
@@ -141,14 +141,6 @@ description = "Time the app on generated boards and compare with the baseline"
 depends = ["build:native"]
 raw_args = true
 run = "tests/bench/canvas.nu"
-
-[tasks."libs:dui"]
-description = "Download dui's library from its release, if libs/dui doesn't have that one"
-run = "tools/dui-lib.nu"
-
-[tasks."libs:sync"]
-description = "Copy the local dui checkout's built library into libs/dui"
-run = "tools/libs-sync.nu"
 
 [tasks.release]
 description = "Build HEAD in a clean checkout, sign, notarize and publish Designobo.dmg as a GitHub release: mise run release 0.0.2, or mise run release nightly"

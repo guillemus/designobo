@@ -38,11 +38,13 @@ def build-key [] {
         | path relative-to $repo
         | sort
         | each {|file| $"(open --raw $file | hash sha256)  ($file)" }
-    let dui_hash = try { open --raw libs/dui/libdui_darwin_arm64.a | hash sha256 } catch { "" }
+    let native_hash = try {
+        (open --raw build/deps/libtext_deps.a | hash sha256) + (open --raw build/deps/libresvg_ffi.a | hash sha256)
+    } catch { "" }
 
     let inputs = [
         $"(optimization)"
-        $dui_hash
+        $native_hash
         ...$source_hashes
     ]
     $inputs | str join "\n" | hash sha256 | str substring 0..15

@@ -1,6 +1,6 @@
 #!/usr/bin/env nu
-# Copies the prebuilt dui static library into the Blood packages that link it, so no package reads
-# outside itself. Up to date, it runs no commands at all.
+# Builds the native libraries from deps/ and copies them into the Blood packages that link them,
+# so no package reads outside itself. Up to date, it runs no commands at all.
 use lib.nu repo
 
 # Copies src to dst unless dst is already a copy of it.
@@ -14,18 +14,16 @@ def sync-binary [src: string, dst: string] {
     ^cp -cpf $src $dst
 }
 
-def ensure-dui-lib [] {
-    let source = $repo | path join libs/dui/libdui_darwin_arm64.a
-    if not ($source | path exists) {
-        ^$nu.current-exe --no-config-file ($repo | path join tools/dui-lib.nu)
-        if not ($source | path exists) { error make {msg: $"($source) is still missing after tools/dui-lib.nu"} }
-    }
-    sync-binary $source ($repo | path join text/native/lib/libdui_darwin_arm64.a)
-    sync-binary $source ($repo | path join media/native/lib/libdui_darwin_arm64.a)
-}
-
 export def ensure-blood-native [] {
-    ensure-dui-lib
+    ^$nu.current-exe --no-config-file ($repo | path join deps/build.nu)
+    sync-binary ($repo | path join build/deps/libtext_deps.a) ($repo | path join text/native/lib/libtext_deps.a)
+    sync-binary ($repo | path join build/deps/libresvg_ffi.a) ($repo | path join media/native/lib/libresvg_ffi.a)
+    for stale in [
+        ($repo | path join text/native/lib/libdui_darwin_arm64.a)
+        ($repo | path join media/native/lib/libdui_darwin_arm64.a)
+    ] {
+        if ($stale | path exists) { rm -f $stale }
+    }
 }
 
 def main [] { ensure-blood-native }

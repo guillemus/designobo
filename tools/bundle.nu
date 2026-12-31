@@ -24,7 +24,6 @@ def main [binary = "build/designobo", --release] {
   cp assets/icon.icns $"($contents)/Resources/Designobo.icns"
   cp -r licenses $"($contents)/Resources/licenses"
   cp LICENSE $"($contents)/Resources/licenses/Designobo-LICENSE.txt"
-  cp libs/dui/LICENSE $"($contents)/Resources/licenses/dui-LICENSE.txt"
   for license in [Inter-LICENSE.txt FunnelDisplay-OFL.txt Noto-Emoji-LICENSE.txt] {
     cp $"assets/fonts/($license)" $"($contents)/Resources/licenses/($license)"
   }

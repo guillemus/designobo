@@ -1,5 +1,5 @@
-// What the text engine does with FreeType, HarfBuzz, SheenBidi and libunibreak, all in dui's library
-// (libs/dui). Their headers aren't in the repo, so what is used of them is declared here, as dui's
+// What the text engine does with FreeType, HarfBuzz, SheenBidi and libunibreak, all built from deps/
+// (deps/build.nu). Their headers aren't in the repo, so what is used of them is declared here, as dui's
 // bindings do. Handles are pointers as u64, 0 for none.
 
 #include <fcntl.h>
@@ -227,7 +227,7 @@ void set_wordbreaks_utf8(const uint8_t *text, size_t length, const char *lang, u
 
 #define TAG(a, b, c, d) ((uint32_t)(a) << 24 | (uint32_t)(b) << 16 | (uint32_t)(c) << 8 | (uint32_t)(d))
 
-// dui's HarfBuzz and SheenBidi are built without threads: two calls at once crash, even with nothing
+// HarfBuzz and SheenBidi from deps/ are built without threads: two calls at once crash, even with nothing
 // shared between them. Everything below that calls them holds this; shape.blood holds it for a whole
 // paragraph, so that threads don't pass it on at every character.
 static pthread_mutex_t shaping = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;

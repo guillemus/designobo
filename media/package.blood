@@ -19,10 +19,10 @@ Package {
             "kCGColorSpaceSRGB", "kCFBooleanTrue", "kCFTypeDictionaryKeyCallBacks",
             "kCFTypeDictionaryValueCallBacks",
         ]
-        // native/lib holds a copy of libs/dui's library: tools/blood-native.nu puts it there.
+        // native/lib holds resvg built from deps/: tools/blood-native.nu puts it there.
         macos: Link {
             lib_dirs: ["native/lib"]
-            libs: ["dui_darwin_arm64"]
+            libs: ["resvg_ffi"]
             frameworks: ["Accelerate", "CoreFoundation", "CoreGraphics", "ImageIO"]
         }
     }
