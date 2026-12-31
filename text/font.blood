@@ -70,7 +70,7 @@ pub struct FontFile {
     pub state: FontState = .Idle
     priv retrying: bool = false
     priv failed_at: f64 = 0.0
-    /// The sfnt bytes, native/text.c's copy.
+    /// The sfnt bytes, native_impl.blood's copy.
     priv data: u64 = 0
     /// Sorted; the characters this slice serves.
     pub ranges: Vec<(u32, u32)> = []
@@ -571,7 +571,7 @@ pub fn font_metrics(mut fonts: FontStore, id: u64) -> FontMetrics needs { TextLi
 }
 
 /// A copy for laying out text in another thread, with the same faces, which the original owns: it
-/// has to outlive the copy. Threads shape with them in turns (native/text.c).
+/// has to outlive the copy. Threads shape with them in turns (native_impl.blood).
 pub fn fonts_for_maker(fonts: FontStore) -> FontStore {
     let copy = fonts.clone()
     copy.style_requests.clear()

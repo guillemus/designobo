@@ -35,7 +35,7 @@ extern service ShellEvents {
     fn ui_ime_preedit(host: u64, @ptr mut out: [u8], cap: u64) -> u64 = "blood_ui_ime_preedit";
     fn ui_ime_commit(host: u64, @ptr mut out: [u8], cap: u64) -> u64 = "blood_ui_ime_commit";
     fn mac_nswindow(host: u64) -> u64 = "blood_mac_nswindow";
-    fn switch_stack(save: u64, load: u64) = "dz_shell_switch_stack";
+    fn switch_stack(save: u64, load: u64) = "do_shell_switch_stack";
     fn c_mmap(addr: u64, len: u64, prot: i32, flags: i32, fd: i32, offset: i64) -> u64 = "mmap";
     fn c_mprotect(addr: u64, len: u64, prot: i32) -> i32 = "mprotect";
     fn c_open(path: u64, flags: i32) -> i32 = "open";
@@ -87,16 +87,16 @@ extern service ShellEvents {
     @c_symbol("NSWindowDidBecomeKeyNotification") fn key_become_key() -> std.ffi.Ptr<u64>;
     @c_symbol("NSWindowDidResignKeyNotification") fn key_resign_key() -> std.ffi.Ptr<u64>;
 
-    @c_symbol("dz_shell_pump_main") fn pump_main_cb() -> std.ffi.CFn<fn() -> ()>;
-    @c_symbol("dz_shell_window_init") fn window_init_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, move mac.NsRect, u64, u64, bool) -> std.ffi.Ptr<u8>>;
-    @c_symbol("dz_shell_view_init") fn view_init_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, move mac.NsRect) -> std.ffi.Ptr<u8>>;
-    @c_symbol("dz_shell_modal_tick") fn modal_tick_cb() -> std.ffi.CFn<fn(u64, Option<std.ffi.Ptr<u8>>) -> ()>;
-    @c_symbol("dz_shell_watch_event") fn watch_event_cb() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>;
-    @c_symbol("dz_shell_watch_cancel") fn watch_cancel_cb() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>;
-    @c_symbol("dz_shell_watch_tell") fn watch_tell_cb() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>;
-    @c_symbol("dz_shell_modal_async") fn modal_async_cb() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>;
-    @c_symbol("dz_shell_observer") fn observer_cb() -> std.ffi.CFn<fn(u64, u64, Option<std.ffi.Ptr<u8>>) -> ()>;
-    @c_symbol("dz_shell_open_urls") fn open_urls_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, std.ffi.Ptr<u8>, mac.Obj) -> ()>;
+    @c_symbol("do_shell_pump_main") fn pump_main_cb() -> std.ffi.CFn<fn() -> ()>;
+    @c_symbol("do_shell_window_init") fn window_init_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, move mac.NsRect, u64, u64, bool) -> std.ffi.Ptr<u8>>;
+    @c_symbol("do_shell_view_init") fn view_init_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, move mac.NsRect) -> std.ffi.Ptr<u8>>;
+    @c_symbol("do_shell_modal_tick") fn modal_tick_cb() -> std.ffi.CFn<fn(u64, Option<std.ffi.Ptr<u8>>) -> ()>;
+    @c_symbol("do_shell_watch_event") fn watch_event_cb() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>;
+    @c_symbol("do_shell_watch_cancel") fn watch_cancel_cb() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>;
+    @c_symbol("do_shell_watch_tell") fn watch_tell_cb() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>;
+    @c_symbol("do_shell_modal_async") fn modal_async_cb() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>;
+    @c_symbol("do_shell_observer") fn observer_cb() -> std.ffi.CFn<fn(u64, u64, Option<std.ffi.Ptr<u8>>) -> ()>;
+    @c_symbol("do_shell_open_urls") fn open_urls_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, std.ffi.Ptr<u8>, mac.Obj) -> ()>;
 
     @objc_class("NSApplication")
     fn nsapplication_cls() -> mac.Cls;
@@ -635,8 +635,8 @@ priv fn yield_to_app() -> bool needs { std.Unsafe, mac.Runtime, ShellCommon, She
     true
 }
 
-@c_fn("dz_shell_pump_main")
-pub fn dz_shell_pump_main() {
+@c_fn("do_shell_pump_main")
+pub fn do_shell_pump_main() {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         while true {
             let addr = globals()
@@ -691,8 +691,8 @@ priv fn pump(wait_ms: u64, out: u64, cap: u64) -> u64 needs { std.Unsafe, mac.Ru
     count
 }
 
-@c_fn("dz_shell_window_init")
-pub fn dz_shell_window_init(this: std.ffi.Ptr<u8>, cmd: mac.Sel, move rect: mac.NsRect, style: u64, backing: u64, defer_: bool) -> std.ffi.Ptr<u8> {
+@c_fn("do_shell_window_init")
+pub fn do_shell_window_init(this: std.ffi.Ptr<u8>, cmd: mac.Sel, move rect: mac.NsRect, style: u64, backing: u64, defer_: bool) -> std.ffi.Ptr<u8> {
     provide { std.Unsafe, ShellCallbacks, ShellServices } { provide { mac.Runtime, ShellCommon, ShellEvents, ShellInitCall, ShellCallbacks, ShellServices } {
         let g = load_g(globals())
         if g.opening != 0u64 {
@@ -705,8 +705,8 @@ pub fn dz_shell_window_init(this: std.ffi.Ptr<u8>, cmd: mac.Sel, move rect: mac.
     } }
 }
 
-@c_fn("dz_shell_view_init")
-pub fn dz_shell_view_init(this: std.ffi.Ptr<u8>, cmd: mac.Sel, move frame: mac.NsRect) -> std.ffi.Ptr<u8> {
+@c_fn("do_shell_view_init")
+pub fn do_shell_view_init(this: std.ffi.Ptr<u8>, cmd: mac.Sel, move frame: mac.NsRect) -> std.ffi.Ptr<u8> {
     provide { std.Unsafe, ShellCallbacks, ShellServices } { provide { mac.Runtime, ShellCommon, ShellEvents, ShellInitCall, ShellCallbacks, ShellServices } {
         let g = load_g(globals())
         if g.opening != 0u64 {
@@ -806,42 +806,42 @@ priv fn view_class() -> mac.Cls needs { std.Unsafe, mac.Runtime, ShellCommon, Sh
 }
 
 extern service ShellCallbacks {
-    @c_symbol("dz_shell_app_set_activation") fn app_set_activation_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, i64) -> bool>;
-    @c_symbol("dz_shell_app_activate") fn app_activate_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, bool) -> ()>;
-    @c_symbol("dz_shell_app_set_delegate") fn app_set_delegate_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, Option<mac.Obj>) -> ()>;
-    @c_symbol("dz_shell_app_update_windows") fn app_update_windows_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> ()>;
-    @c_symbol("dz_shell_app_next_event") fn app_next_event_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, u64, mac.Obj, mac.Obj, bool) -> Option<mac.Obj>>;
-    @c_symbol("dz_shell_window_send_event") fn window_send_event_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> ()>;
-    @c_symbol("dz_shell_window_order") fn window_order_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, i64, i64) -> ()>;
-    @c_symbol("dz_shell_window_make_key_order_front") fn window_make_key_order_front_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, Option<std.ffi.Ptr<u8>>) -> ()>;
-    @c_symbol("dz_shell_window_make_key") fn window_make_key_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> ()>;
-    @c_symbol("dz_shell_window_order_front") fn window_order_front_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, Option<std.ffi.Ptr<u8>>) -> ()>;
-    @c_symbol("dz_shell_window_order_front_regardless") fn window_order_front_regardless_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> ()>;
-    @c_symbol("dz_shell_view_insert_text") fn view_insert_text_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj, move mac.NsRange) -> ()>;
-    @c_symbol("dz_shell_view_set_marked") fn view_set_marked_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj, move mac.NsRange, move mac.NsRange) -> ()>;
-    @c_symbol("dz_shell_view_unmark") fn view_unmark_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> ()>;
-    @c_symbol("dz_shell_view_do_command") fn view_do_command_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Sel) -> ()>;
-    @c_symbol("dz_shell_view_mouse_can_move") fn view_mouse_can_move_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> bool>;
-    @c_symbol("dz_shell_view_opaque") fn view_opaque_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> mac.NsRect>;
-    @c_symbol("dz_shell_view_mouse_down") fn view_mouse_down_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> ()>;
-    @c_symbol("dz_shell_view_mouse_exited") fn view_mouse_exited_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> ()>;
-    @c_symbol("dz_shell_view_set_frame_size") fn view_set_frame_size_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, move mac.NsSize) -> ()>;
-    @c_symbol("dz_shell_view_reset_cursor_rects") fn view_reset_cursor_rects_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> ()>;
-    @c_symbol("dz_shell_view_cursor_update") fn view_cursor_update_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> ()>;
-    @c_symbol("dz_shell_view_validate_ui") fn view_validate_ui_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> bool>;
-    @c_symbol("dz_shell_view_delete") fn view_delete_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, Option<std.ffi.Ptr<u8>>) -> ()>;
-    @c_symbol("dz_shell_view_drag_entered") fn view_drag_entered_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> u64>;
-    @c_symbol("dz_shell_view_drag_updated") fn view_drag_updated_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> u64>;
-    @c_symbol("dz_shell_view_drag_exited") fn view_drag_exited_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> ()>;
-    @c_symbol("dz_shell_view_perform_drop") fn view_perform_drop_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> bool>;
+    @c_symbol("do_shell_app_set_activation") fn app_set_activation_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, i64) -> bool>;
+    @c_symbol("do_shell_app_activate") fn app_activate_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, bool) -> ()>;
+    @c_symbol("do_shell_app_set_delegate") fn app_set_delegate_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, Option<mac.Obj>) -> ()>;
+    @c_symbol("do_shell_app_update_windows") fn app_update_windows_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> ()>;
+    @c_symbol("do_shell_app_next_event") fn app_next_event_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, u64, mac.Obj, mac.Obj, bool) -> Option<mac.Obj>>;
+    @c_symbol("do_shell_window_send_event") fn window_send_event_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> ()>;
+    @c_symbol("do_shell_window_order") fn window_order_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, i64, i64) -> ()>;
+    @c_symbol("do_shell_window_make_key_order_front") fn window_make_key_order_front_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, Option<std.ffi.Ptr<u8>>) -> ()>;
+    @c_symbol("do_shell_window_make_key") fn window_make_key_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> ()>;
+    @c_symbol("do_shell_window_order_front") fn window_order_front_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, Option<std.ffi.Ptr<u8>>) -> ()>;
+    @c_symbol("do_shell_window_order_front_regardless") fn window_order_front_regardless_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> ()>;
+    @c_symbol("do_shell_view_insert_text") fn view_insert_text_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj, move mac.NsRange) -> ()>;
+    @c_symbol("do_shell_view_set_marked") fn view_set_marked_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj, move mac.NsRange, move mac.NsRange) -> ()>;
+    @c_symbol("do_shell_view_unmark") fn view_unmark_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> ()>;
+    @c_symbol("do_shell_view_do_command") fn view_do_command_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Sel) -> ()>;
+    @c_symbol("do_shell_view_mouse_can_move") fn view_mouse_can_move_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> bool>;
+    @c_symbol("do_shell_view_opaque") fn view_opaque_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> mac.NsRect>;
+    @c_symbol("do_shell_view_mouse_down") fn view_mouse_down_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> ()>;
+    @c_symbol("do_shell_view_mouse_exited") fn view_mouse_exited_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> ()>;
+    @c_symbol("do_shell_view_set_frame_size") fn view_set_frame_size_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, move mac.NsSize) -> ()>;
+    @c_symbol("do_shell_view_reset_cursor_rects") fn view_reset_cursor_rects_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> ()>;
+    @c_symbol("do_shell_view_cursor_update") fn view_cursor_update_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> ()>;
+    @c_symbol("do_shell_view_validate_ui") fn view_validate_ui_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> bool>;
+    @c_symbol("do_shell_view_delete") fn view_delete_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, Option<std.ffi.Ptr<u8>>) -> ()>;
+    @c_symbol("do_shell_view_drag_entered") fn view_drag_entered_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> u64>;
+    @c_symbol("do_shell_view_drag_updated") fn view_drag_updated_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> u64>;
+    @c_symbol("do_shell_view_drag_exited") fn view_drag_exited_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> ()>;
+    @c_symbol("do_shell_view_perform_drop") fn view_perform_drop_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> bool>;
 }
 
 priv fn opt_obj_from_ptr(p: Option<std.ffi.Ptr<u8>>) -> Option<mac.Obj> {
     match p { .Some(v) => .Some(mac.obj_from(v.raw())), .None => .None }
 }
 
-@c_fn("dz_shell_app_set_activation")
-pub fn dz_shell_app_set_activation(this: std.ffi.Ptr<u8>, cmd: mac.Sel, policy: i64) -> bool {
+@c_fn("do_shell_app_set_activation")
+pub fn do_shell_app_set_activation(this: std.ffi.Ptr<u8>, cmd: mac.Sel, policy: i64) -> bool {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         let g = load_g(globals())
         let self_obj = mac.obj_from(this.raw())
@@ -850,8 +850,8 @@ pub fn dz_shell_app_set_activation(this: std.ffi.Ptr<u8>, cmd: mac.Sel, policy: 
     }
 }
 
-@c_fn("dz_shell_app_activate")
-pub fn dz_shell_app_activate(this: std.ffi.Ptr<u8>, cmd: mac.Sel, flag: bool) {
+@c_fn("do_shell_app_activate")
+pub fn do_shell_app_activate(this: std.ffi.Ptr<u8>, cmd: mac.Sel, flag: bool) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         let g = load_g(globals())
         if g.hidden == 0u64 {
@@ -862,8 +862,8 @@ pub fn dz_shell_app_activate(this: std.ffi.Ptr<u8>, cmd: mac.Sel, flag: bool) {
     }
 }
 
-@c_fn("dz_shell_app_set_delegate")
-pub fn dz_shell_app_set_delegate(this: std.ffi.Ptr<u8>, cmd: mac.Sel, delegate: Option<mac.Obj>) {
+@c_fn("do_shell_app_set_delegate")
+pub fn do_shell_app_set_delegate(this: std.ffi.Ptr<u8>, cmd: mac.Sel, delegate: Option<mac.Obj>) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         if delegate is .Some(d) {
             if mac.Runtime.object_class(d) is .Some(dcls) {
@@ -877,8 +877,8 @@ pub fn dz_shell_app_set_delegate(this: std.ffi.Ptr<u8>, cmd: mac.Sel, delegate: 
     }
 }
 
-@c_fn("dz_shell_app_update_windows")
-pub fn dz_shell_app_update_windows(this: std.ffi.Ptr<u8>, cmd: mac.Sel) {
+@c_fn("do_shell_app_update_windows")
+pub fn do_shell_app_update_windows(this: std.ffi.Ptr<u8>, cmd: mac.Sel) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         let g = load_g(globals())
         if g.drain == 0u64 {
@@ -889,8 +889,8 @@ pub fn dz_shell_app_update_windows(this: std.ffi.Ptr<u8>, cmd: mac.Sel) {
     }
 }
 
-@c_fn("dz_shell_app_next_event")
-pub fn dz_shell_app_next_event(this: std.ffi.Ptr<u8>, cmd: mac.Sel, mask: u64, date: mac.Obj, mode: mac.Obj, dequeue: bool) -> Option<mac.Obj> {
+@c_fn("do_shell_app_next_event")
+pub fn do_shell_app_next_event(this: std.ffi.Ptr<u8>, cmd: mac.Sel, mask: u64, date: mac.Obj, mode: mac.Obj, dequeue: bool) -> Option<mac.Obj> {
     provide { std.Unsafe, ShellCallbacks, ShellServices } { provide { mac.Runtime, mac.Foundation, ShellCommon, ShellEvents, ShellCall, ShellCallbacks, ShellServices, objc.BlockSys } {
         let g = load_g(globals())
         if g.drain != 0u64 { return .None }
@@ -923,8 +923,8 @@ pub fn dz_shell_app_next_event(this: std.ffi.Ptr<u8>, cmd: mac.Sel, mask: u64, d
     } }
 }
 
-@c_fn("dz_shell_window_send_event")
-pub fn dz_shell_window_send_event(this: std.ffi.Ptr<u8>, cmd: mac.Sel, event: mac.Obj) {
+@c_fn("do_shell_window_send_event")
+pub fn do_shell_window_send_event(this: std.ffi.Ptr<u8>, cmd: mac.Sel, event: mac.Obj) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellServices, ShellCallbacks } {
         let g = load_g(globals())
         if g.hidden != 0u64 && ShellServices.event_type(event) == 1u64 && over_view(event) {
@@ -937,8 +937,8 @@ pub fn dz_shell_window_send_event(this: std.ffi.Ptr<u8>, cmd: mac.Sel, event: ma
     }
 }
 
-@c_fn("dz_shell_window_order")
-pub fn dz_shell_window_order(this: std.ffi.Ptr<u8>, cmd: mac.Sel, place: i64, other: i64) {
+@c_fn("do_shell_window_order")
+pub fn do_shell_window_order(this: std.ffi.Ptr<u8>, cmd: mac.Sel, place: i64, other: i64) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         let g = load_g(globals())
         if g.hidden == 0u64 || place == 0i64 {
@@ -949,8 +949,8 @@ pub fn dz_shell_window_order(this: std.ffi.Ptr<u8>, cmd: mac.Sel, place: i64, ot
     }
 }
 
-@c_fn("dz_shell_window_make_key_order_front")
-pub fn dz_shell_window_make_key_order_front(this: std.ffi.Ptr<u8>, cmd: mac.Sel, sender: Option<std.ffi.Ptr<u8>>) {
+@c_fn("do_shell_window_make_key_order_front")
+pub fn do_shell_window_make_key_order_front(this: std.ffi.Ptr<u8>, cmd: mac.Sel, sender: Option<std.ffi.Ptr<u8>>) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         let g = load_g(globals())
         if g.hidden == 0u64 {
@@ -961,8 +961,8 @@ pub fn dz_shell_window_make_key_order_front(this: std.ffi.Ptr<u8>, cmd: mac.Sel,
     }
 }
 
-@c_fn("dz_shell_window_make_key")
-pub fn dz_shell_window_make_key(this: std.ffi.Ptr<u8>, cmd: mac.Sel) {
+@c_fn("do_shell_window_make_key")
+pub fn do_shell_window_make_key(this: std.ffi.Ptr<u8>, cmd: mac.Sel) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         let g = load_g(globals())
         if g.hidden == 0u64 {
@@ -973,8 +973,8 @@ pub fn dz_shell_window_make_key(this: std.ffi.Ptr<u8>, cmd: mac.Sel) {
     }
 }
 
-@c_fn("dz_shell_window_order_front")
-pub fn dz_shell_window_order_front(this: std.ffi.Ptr<u8>, cmd: mac.Sel, sender: Option<std.ffi.Ptr<u8>>) {
+@c_fn("do_shell_window_order_front")
+pub fn do_shell_window_order_front(this: std.ffi.Ptr<u8>, cmd: mac.Sel, sender: Option<std.ffi.Ptr<u8>>) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         let g = load_g(globals())
         if g.hidden == 0u64 {
@@ -985,8 +985,8 @@ pub fn dz_shell_window_order_front(this: std.ffi.Ptr<u8>, cmd: mac.Sel, sender: 
     }
 }
 
-@c_fn("dz_shell_window_order_front_regardless")
-pub fn dz_shell_window_order_front_regardless(this: std.ffi.Ptr<u8>, cmd: mac.Sel) {
+@c_fn("do_shell_window_order_front_regardless")
+pub fn do_shell_window_order_front_regardless(this: std.ffi.Ptr<u8>, cmd: mac.Sel) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         let g = load_g(globals())
         if g.hidden == 0u64 {
@@ -997,8 +997,8 @@ pub fn dz_shell_window_order_front_regardless(this: std.ffi.Ptr<u8>, cmd: mac.Se
     }
 }
 
-@c_fn("dz_shell_view_insert_text")
-pub fn dz_shell_view_insert_text(this: std.ffi.Ptr<u8>, cmd: mac.Sel, text: mac.Obj, move range: mac.NsRange) {
+@c_fn("do_shell_view_insert_text")
+pub fn do_shell_view_insert_text(this: std.ffi.Ptr<u8>, cmd: mac.Sel, text: mac.Obj, move range: mac.NsRange) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         if load_g(globals()).warming == 0u64 {
             let self_obj = mac.obj_from(this.raw())
@@ -1008,8 +1008,8 @@ pub fn dz_shell_view_insert_text(this: std.ffi.Ptr<u8>, cmd: mac.Sel, text: mac.
     }
 }
 
-@c_fn("dz_shell_view_set_marked")
-pub fn dz_shell_view_set_marked(this: std.ffi.Ptr<u8>, cmd: mac.Sel, text: mac.Obj, move selected: mac.NsRange, move range: mac.NsRange) {
+@c_fn("do_shell_view_set_marked")
+pub fn do_shell_view_set_marked(this: std.ffi.Ptr<u8>, cmd: mac.Sel, text: mac.Obj, move selected: mac.NsRange, move range: mac.NsRange) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         if load_g(globals()).warming == 0u64 {
             let self_obj = mac.obj_from(this.raw())
@@ -1019,8 +1019,8 @@ pub fn dz_shell_view_set_marked(this: std.ffi.Ptr<u8>, cmd: mac.Sel, text: mac.O
     }
 }
 
-@c_fn("dz_shell_view_unmark")
-pub fn dz_shell_view_unmark(this: std.ffi.Ptr<u8>, cmd: mac.Sel) {
+@c_fn("do_shell_view_unmark")
+pub fn do_shell_view_unmark(this: std.ffi.Ptr<u8>, cmd: mac.Sel) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         if load_g(globals()).warming == 0u64 {
             let self_obj = mac.obj_from(this.raw())
@@ -1030,8 +1030,8 @@ pub fn dz_shell_view_unmark(this: std.ffi.Ptr<u8>, cmd: mac.Sel) {
     }
 }
 
-@c_fn("dz_shell_view_do_command")
-pub fn dz_shell_view_do_command(this: std.ffi.Ptr<u8>, cmd: mac.Sel, sel: mac.Sel) {
+@c_fn("do_shell_view_do_command")
+pub fn do_shell_view_do_command(this: std.ffi.Ptr<u8>, cmd: mac.Sel, sel: mac.Sel) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         if load_g(globals()).warming == 0u64 {
             let self_obj = mac.obj_from(this.raw())
@@ -1041,16 +1041,16 @@ pub fn dz_shell_view_do_command(this: std.ffi.Ptr<u8>, cmd: mac.Sel, sel: mac.Se
     }
 }
 
-@c_fn("dz_shell_view_mouse_can_move")
-pub fn dz_shell_view_mouse_can_move(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> bool { false }
+@c_fn("do_shell_view_mouse_can_move")
+pub fn do_shell_view_mouse_can_move(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> bool { false }
 
-@c_fn("dz_shell_view_opaque")
-pub fn dz_shell_view_opaque(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> mac.NsRect {
+@c_fn("do_shell_view_opaque")
+pub fn do_shell_view_opaque(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> mac.NsRect {
     provide { mac.Runtime, ShellEvents, ShellCallbacks, ShellServices } { ShellEvents.view_bounds(mac.obj_from(this.raw())) }
 }
 
-@c_fn("dz_shell_view_mouse_down")
-pub fn dz_shell_view_mouse_down(this: std.ffi.Ptr<u8>, cmd: mac.Sel, event: mac.Obj) {
+@c_fn("do_shell_view_mouse_down")
+pub fn do_shell_view_mouse_down(this: std.ffi.Ptr<u8>, cmd: mac.Sel, event: mac.Obj) {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellEvents, ShellServices, ShellCallbacks } {
         let addr = globals()
         let g = load_g(addr)
@@ -1072,8 +1072,8 @@ pub fn dz_shell_view_mouse_down(this: std.ffi.Ptr<u8>, cmd: mac.Sel, event: mac.
     }
 }
 
-@c_fn("dz_shell_view_mouse_exited")
-pub fn dz_shell_view_mouse_exited(this: std.ffi.Ptr<u8>, cmd: mac.Sel, event: mac.Obj) {
+@c_fn("do_shell_view_mouse_exited")
+pub fn do_shell_view_mouse_exited(this: std.ffi.Ptr<u8>, cmd: mac.Sel, event: mac.Obj) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         if load_g(globals()).held == 0u64 { note_later(native_event(DZ_LEAVE, 0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0, 0, 0, 0)) }
         let self_obj = mac.obj_from(this.raw())
@@ -1082,8 +1082,8 @@ pub fn dz_shell_view_mouse_exited(this: std.ffi.Ptr<u8>, cmd: mac.Sel, event: ma
     }
 }
 
-@c_fn("dz_shell_view_set_frame_size")
-pub fn dz_shell_view_set_frame_size(this: std.ffi.Ptr<u8>, cmd: mac.Sel, move size: mac.NsSize) {
+@c_fn("do_shell_view_set_frame_size")
+pub fn do_shell_view_set_frame_size(this: std.ffi.Ptr<u8>, cmd: mac.Sel, move size: mac.NsSize) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         let self_obj = mac.obj_from(this.raw())
         let old = ShellEvents.view_frame(self_obj).size
@@ -1095,8 +1095,8 @@ pub fn dz_shell_view_set_frame_size(this: std.ffi.Ptr<u8>, cmd: mac.Sel, move si
     }
 }
 
-@c_fn("dz_shell_view_reset_cursor_rects")
-pub fn dz_shell_view_reset_cursor_rects(this: std.ffi.Ptr<u8>, cmd: mac.Sel) {
+@c_fn("do_shell_view_reset_cursor_rects")
+pub fn do_shell_view_reset_cursor_rects(this: std.ffi.Ptr<u8>, cmd: mac.Sel) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         let g = load_g(globals())
         let self_obj = mac.obj_from(this.raw())
@@ -1109,8 +1109,8 @@ pub fn dz_shell_view_reset_cursor_rects(this: std.ffi.Ptr<u8>, cmd: mac.Sel) {
     }
 }
 
-@c_fn("dz_shell_view_cursor_update")
-pub fn dz_shell_view_cursor_update(this: std.ffi.Ptr<u8>, cmd: mac.Sel, event: mac.Obj) {
+@c_fn("do_shell_view_cursor_update")
+pub fn do_shell_view_cursor_update(this: std.ffi.Ptr<u8>, cmd: mac.Sel, event: mac.Obj) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         let g = load_g(globals())
         if g.cursor != 0u64 {
@@ -1131,8 +1131,8 @@ priv fn selector_copy() -> mac.Sel needs { mac.Runtime } { mac.sel_static(std.ff
 priv fn selector_paste() -> mac.Sel needs { mac.Runtime } { mac.sel_static(std.ffi.cstr_static("paste:")) }
 priv fn selector_select_all() -> mac.Sel needs { mac.Runtime } { mac.sel_static(std.ffi.cstr_static("selectAll:")) }
 
-@c_fn("dz_shell_view_validate_ui")
-pub fn dz_shell_view_validate_ui(this: std.ffi.Ptr<u8>, cmd: mac.Sel, item: mac.Obj) -> bool {
+@c_fn("do_shell_view_validate_ui")
+pub fn do_shell_view_validate_ui(this: std.ffi.Ptr<u8>, cmd: mac.Sel, item: mac.Obj) -> bool {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellEvents, ShellServices, ShellCallbacks } {
         let g = load_g(globals())
         let caps = if g.in_field != 0u64 { 0u32 } else { g.caps.to_u32() }
@@ -1166,8 +1166,8 @@ pub fn dz_shell_view_validate_ui(this: std.ffi.Ptr<u8>, cmd: mac.Sel, item: mac.
     }
 }
 
-@c_fn("dz_shell_view_delete")
-pub fn dz_shell_view_delete(this: std.ffi.Ptr<u8>, cmd: mac.Sel, sender: Option<std.ffi.Ptr<u8>>) {
+@c_fn("do_shell_view_delete")
+pub fn do_shell_view_delete(this: std.ffi.Ptr<u8>, cmd: mac.Sel, sender: Option<std.ffi.Ptr<u8>>) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellCallbacks, ShellServices } { push_key(0, 127, 51) }
 }
 
@@ -1192,24 +1192,24 @@ priv fn note_drag(info: mac.Obj) needs { std.Unsafe, mac.Runtime, mac.Foundation
     note_later(native_event(DZ_DRAG_OVER, 0, mods, 0, p.x.to_f32(), p.y.to_f32(), 0.0, 0.0, kind, 0, 0, 0))
 }
 
-@c_fn("dz_shell_view_drag_entered")
-pub fn dz_shell_view_drag_entered(this: std.ffi.Ptr<u8>, cmd: mac.Sel, info: mac.Obj) -> u64 {
+@c_fn("do_shell_view_drag_entered")
+pub fn do_shell_view_drag_entered(this: std.ffi.Ptr<u8>, cmd: mac.Sel, info: mac.Obj) -> u64 {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellEvents, ShellServices, ShellCallbacks } {
         note_drag(info)
         drop_operation(info)
     }
 }
 
-@c_fn("dz_shell_view_drag_updated")
-pub fn dz_shell_view_drag_updated(this: std.ffi.Ptr<u8>, cmd: mac.Sel, info: mac.Obj) -> u64 {
+@c_fn("do_shell_view_drag_updated")
+pub fn do_shell_view_drag_updated(this: std.ffi.Ptr<u8>, cmd: mac.Sel, info: mac.Obj) -> u64 {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellEvents, ShellServices, ShellCallbacks } {
         note_drag(info)
         drop_operation(info)
     }
 }
 
-@c_fn("dz_shell_view_drag_exited")
-pub fn dz_shell_view_drag_exited(this: std.ffi.Ptr<u8>, cmd: mac.Sel, info: mac.Obj) {
+@c_fn("do_shell_view_drag_exited")
+pub fn do_shell_view_drag_exited(this: std.ffi.Ptr<u8>, cmd: mac.Sel, info: mac.Obj) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellCallbacks, ShellServices } {
         note_later(native_event(DZ_DRAG_LEFT, 0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0, 0, 0, 0))
     }
@@ -1226,8 +1226,8 @@ priv fn dropped_files(board: mac.Obj) -> mac.Obj needs { std.Unsafe, mac.Runtime
     urls
 }
 
-@c_fn("dz_shell_view_perform_drop")
-pub fn dz_shell_view_perform_drop(this: std.ffi.Ptr<u8>, cmd: mac.Sel, info: mac.Obj) -> bool {
+@c_fn("do_shell_view_perform_drop")
+pub fn do_shell_view_perform_drop(this: std.ffi.Ptr<u8>, cmd: mac.Sel, info: mac.Obj) -> bool {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellEvents, ShellServices, ShellCallbacks } {
         let g = load_g(globals())
         let loc = ShellServices.dragging_info_location(info)
@@ -1253,8 +1253,8 @@ pub fn dz_shell_view_perform_drop(this: std.ffi.Ptr<u8>, cmd: mac.Sel, info: mac
     }
 }
 
-@c_fn("dz_shell_open_urls")
-pub fn dz_shell_open_urls(this: std.ffi.Ptr<u8>, cmd: mac.Sel, app: std.ffi.Ptr<u8>, urls: mac.Obj) {
+@c_fn("do_shell_open_urls")
+pub fn do_shell_open_urls(this: std.ffi.Ptr<u8>, cmd: mac.Sel, app: std.ffi.Ptr<u8>, urls: mac.Obj) {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellEvents, ShellServices, ShellCallbacks } {
         let count = mac.nsarray_count(urls)
         let i: u64 = 0
@@ -1385,8 +1385,8 @@ priv fn replace_method(cls: mac.Cls, sel: mac.Sel, imp: u64) -> u64 needs { mac.
     old
 }
 
-@export("dz_shell_prepare")
-pub fn dz_shell_prepare(hidden: bool) -> bool {
+@export("do_shell_prepare")
+pub fn do_shell_prepare(hidden: bool) -> bool {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         let addr = globals()
         let g = load_g(addr)
@@ -1424,8 +1424,8 @@ pub fn dz_shell_prepare(hidden: bool) -> bool {
     }
 }
 
-@export("dz_shell_attach")
-pub fn dz_shell_attach(host: u64, custom_titlebar: bool, maximized: bool) -> bool {
+@export("do_shell_attach")
+pub fn do_shell_attach(host: u64, custom_titlebar: bool, maximized: bool) -> bool {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellEvents, ShellServices, ShellCallbacks } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -1481,12 +1481,12 @@ pub fn dz_shell_attach(host: u64, custom_titlebar: bool, maximized: bool) -> boo
     }
 }
 
-@export("dz_shell_detach")
-pub fn dz_shell_detach() {
+@export("do_shell_detach")
+pub fn do_shell_detach() {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellEvents } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
-        dz_shell_unwatch()
+        do_shell_unwatch()
         let addr = globals()
         let g = load_g(addr)
         if g.window != 0u64 { mac.release_obj(mac.obj_from(g.window)) }
@@ -1509,8 +1509,8 @@ pub fn dz_shell_detach() {
     }
 }
 
-@export("dz_shell_info")
-pub fn dz_shell_info(out: u64, count: u64) -> () {
+@export("do_shell_info")
+pub fn do_shell_info(out: u64, count: u64) -> () {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents } {
         if count < 12u64 { return }
         let pool = mac.pool_push()
@@ -1558,8 +1558,8 @@ pub fn dz_shell_info(out: u64, count: u64) -> () {
     }
 }
 
-@export("dz_shell_poll")
-pub fn dz_shell_poll(wait_ms: u64, out: u64, cap: u64) -> u64 {
+@export("do_shell_poll")
+pub fn do_shell_poll(wait_ms: u64, out: u64, cap: u64) -> u64 {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellEvents, ShellServices } {
         let addr = globals()
         let g = load_g(addr)
@@ -1592,8 +1592,8 @@ pub fn dz_shell_poll(wait_ms: u64, out: u64, cap: u64) -> u64 {
     }
 }
 
-@export("dz_shell_events")
-pub fn dz_shell_events(out: u64, cap: u64) -> u64 {
+@export("do_shell_events")
+pub fn do_shell_events(out: u64, cap: u64) -> u64 {
     provide { std.Unsafe, mac.Runtime, ShellCommon } {
         let addr = globals()
         let g = load_g(addr)
@@ -1610,8 +1610,8 @@ pub fn dz_shell_events(out: u64, cap: u64) -> u64 {
     }
 }
 
-@export("dz_shell_text")
-pub fn dz_shell_text(id: u32, out: u64, cap: u64) -> u64 {
+@export("do_shell_text")
+pub fn do_shell_text(id: u32, out: u64, cap: u64) -> u64 {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -1621,18 +1621,18 @@ pub fn dz_shell_text(id: u32, out: u64, cap: u64) -> u64 {
     }
 }
 
-@export("dz_shell_now")
-pub fn dz_shell_now() -> u64 {
+@export("do_shell_now")
+pub fn do_shell_now() -> u64 {
     provide { std.Unsafe, mac.Runtime, ShellCommon } { now_ns() }
 }
 
-@export("dz_shell_wake")
-pub fn dz_shell_wake() {
+@export("do_shell_wake")
+pub fn do_shell_wake() {
     provide { std.Unsafe, mac.Runtime, ShellCommon } { wake() }
 }
 
-@export("dz_shell_active")
-pub fn dz_shell_active(on: bool) {
+@export("do_shell_active")
+pub fn do_shell_active(on: bool) {
     provide { std.Unsafe, mac.Runtime, ShellCommon } {
         let addr = globals()
         let g = load_g(addr)
@@ -1642,8 +1642,8 @@ pub fn dz_shell_active(on: bool) {
     }
 }
 
-@export("dz_shell_input")
-pub fn dz_shell_input(text: bool, keys: bool, in_field: bool) {
+@export("do_shell_input")
+pub fn do_shell_input(text: bool, keys: bool, in_field: bool) {
     provide { std.Unsafe, mac.Runtime, ShellCommon } {
         let addr = globals()
         let g = load_g(addr)
@@ -1654,8 +1654,8 @@ pub fn dz_shell_input(text: bool, keys: bool, in_field: bool) {
     }
 }
 
-@export("dz_shell_drop_answer")
-pub fn dz_shell_drop_answer(answer: u32) {
+@export("do_shell_drop_answer")
+pub fn do_shell_drop_answer(answer: u32) {
     provide { std.Unsafe, mac.Runtime, ShellCommon } {
         let addr = globals()
         let g = load_g(addr)
@@ -1664,8 +1664,8 @@ pub fn dz_shell_drop_answer(answer: u32) {
     }
 }
 
-@export("dz_shell_drag_areas")
-pub fn dz_shell_drag_areas(areas: u64, area_count: u64, holes: u64, hole_count: u64) {
+@export("do_shell_drag_areas")
+pub fn do_shell_drag_areas(areas: u64, area_count: u64, holes: u64, hole_count: u64) {
     provide { std.Unsafe, mac.Runtime, ShellCommon } {
         let addr = globals()
         let g = load_g(addr)
@@ -1714,8 +1714,8 @@ priv fn private_cursor(name: str) -> mac.Obj needs { std.Unsafe, mac.Runtime, st
     ShellEvents.perform_selector(cls_obj, sel) ?? mac.obj_from(0)
 }
 
-@export("dz_shell_cursor")
-pub fn dz_shell_cursor(kind: u32) {
+@export("do_shell_cursor")
+pub fn do_shell_cursor(kind: u32) {
     provide { std.Unsafe, mac.Runtime, std.mem.Arena, ShellCommon, ShellEvents, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -1743,8 +1743,8 @@ pub fn dz_shell_cursor(kind: u32) {
     }
 }
 
-@export("dz_shell_show")
-pub fn dz_shell_show() {
+@export("do_shell_show")
+pub fn do_shell_show() {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents } {
         let g = load_g(globals())
         if g.hidden == 0u64 && g.window != 0u64 && ShellEvents.window_miniaturized(mac.obj_from(g.window)) {
@@ -1753,8 +1753,8 @@ pub fn dz_shell_show() {
     }
 }
 
-@export("dz_shell_text_warm")
-pub fn dz_shell_text_warm() -> bool {
+@export("do_shell_text_warm")
+pub fn do_shell_text_warm() -> bool {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellEvents, ShellServices } {
         let addr = globals()
         let g = load_g(addr)
@@ -1800,8 +1800,8 @@ priv fn watch_tell_later() needs { std.Unsafe, mac.Runtime, ShellCommon, ShellEv
     ShellEvents.dispatch_after_f(when, g.watch_queue, 0, ShellEvents.watch_tell_cb())
 }
 
-@c_fn("dz_shell_watch_tell")
-pub fn dz_shell_watch_tell(ctx: Option<std.ffi.Ptr<u8>>) {
+@c_fn("do_shell_watch_tell")
+pub fn do_shell_watch_tell(ctx: Option<std.ffi.Ptr<u8>>) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         let addr = globals()
         let g = load_g(addr)
@@ -1816,8 +1816,8 @@ pub fn dz_shell_watch_tell(ctx: Option<std.ffi.Ptr<u8>>) {
     }
 }
 
-@c_fn("dz_shell_watch_event")
-pub fn dz_shell_watch_event(ctx: Option<std.ffi.Ptr<u8>>) {
+@c_fn("do_shell_watch_event")
+pub fn do_shell_watch_event(ctx: Option<std.ffi.Ptr<u8>>) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         let addr = globals()
         let g = load_g(addr)
@@ -1830,8 +1830,8 @@ pub fn dz_shell_watch_event(ctx: Option<std.ffi.Ptr<u8>>) {
     }
 }
 
-@c_fn("dz_shell_watch_cancel")
-pub fn dz_shell_watch_cancel(ctx: Option<std.ffi.Ptr<u8>>) {
+@c_fn("do_shell_watch_cancel")
+pub fn do_shell_watch_cancel(ctx: Option<std.ffi.Ptr<u8>>) {
     provide { ShellEvents, ShellCallbacks, ShellServices } {
         match ctx {
             .Some(p) => { let _ = ShellEvents.c_close(p.raw().to_i32()) }
@@ -1840,8 +1840,8 @@ pub fn dz_shell_watch_cancel(ctx: Option<std.ffi.Ptr<u8>>) {
     }
 }
 
-@export("dz_shell_unwatch")
-pub fn dz_shell_unwatch() {
+@export("do_shell_unwatch")
+pub fn do_shell_unwatch() {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents } {
         let addr = globals()
         let g = load_g(addr)
@@ -1851,13 +1851,13 @@ pub fn dz_shell_unwatch() {
     }
 }
 
-@export("dz_shell_watch")
-pub fn dz_shell_watch(path: u64, len: u64) -> bool {
+@export("do_shell_watch")
+pub fn do_shell_watch(path: u64, len: u64) -> bool {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents } {
         let addr = globals()
         let g = load_g(addr)
         if g.watch != 0u64 && atomic_load(file_gone_cell()) == 0 { return true }
-        dz_shell_unwatch()
+        do_shell_unwatch()
         if len == 0u64 || len >= 1024u64 { return false }
         let buf = ShellCommon.malloc(len + 1u64)
         let _ = ShellCommon.memcpy(buf, path, len)
@@ -1888,15 +1888,15 @@ pub fn dz_shell_watch(path: u64, len: u64) -> bool {
     }
 }
 
-@export("dz_shell_watched")
-pub fn dz_shell_watched() -> bool {
+@export("do_shell_watched")
+pub fn do_shell_watched() -> bool {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents } {
         atomic_exchange(file_written_cell(), 0) != 0
     }
 }
 
-@c_fn("dz_shell_modal_tick")
-pub fn dz_shell_modal_tick(timer: u64, info: Option<std.ffi.Ptr<u8>>) {
+@c_fn("do_shell_modal_tick")
+pub fn do_shell_modal_tick(timer: u64, info: Option<std.ffi.Ptr<u8>>) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         let g = load_g(globals())
         if g.active != 0u64 || g.note_count > 0u64 || atomic_load(woken_cell()) != 0 {
@@ -1913,15 +1913,15 @@ priv fn modal_timer_install() needs { std.Unsafe, mac.Runtime, ShellCommon, Shel
     ShellEvents.cf_release(timer)
 }
 
-@c_fn("dz_shell_observer")
-pub fn dz_shell_observer(observer: u64, activity: u64, info: Option<std.ffi.Ptr<u8>>) {
+@c_fn("do_shell_observer")
+pub fn do_shell_observer(observer: u64, activity: u64, info: Option<std.ffi.Ptr<u8>>) {
     provide { ShellEvents, ShellCallbacks, ShellServices } {
         if info is .Some(p) { let _ = ShellEvents.dispatch_semaphore_signal(p.raw()) }
     }
 }
 
-@export("dz_test_asleep")
-pub fn dz_test_asleep() -> bool {
+@export("do_test_asleep")
+pub fn do_test_asleep() -> bool {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents } {
         let sema = ShellEvents.dispatch_semaphore_create(0)
         let ctx = ShellCommon.malloc(40u64)
@@ -1972,8 +1972,8 @@ priv fn place_cg(cg: u64, x: f32, y: f32) needs { std.Unsafe, mac.Runtime, Shell
     }
 }
 
-@export("dz_test_clock")
-pub fn dz_test_clock(on: bool, now: u64) {
+@export("do_test_clock")
+pub fn do_test_clock(on: bool, now: u64) {
     provide { std.Unsafe, mac.Runtime, ShellCommon } {
         let addr = globals()
         let g = load_g(addr)
@@ -1983,8 +1983,8 @@ pub fn dz_test_clock(on: bool, now: u64) {
     }
 }
 
-@export("dz_test_mouse")
-pub fn dz_test_mouse(kind: u32, button: u32, x: f32, y: f32, mods: u32, clicks: u32) {
+@export("do_test_mouse")
+pub fn do_test_mouse(kind: u32, button: u32, x: f32, y: f32, mods: u32, clicks: u32) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -2011,8 +2011,8 @@ pub fn dz_test_mouse(kind: u32, button: u32, x: f32, y: f32, mods: u32, clicks: 
     }
 }
 
-@export("dz_test_wheel")
-pub fn dz_test_wheel(x: f32, y: f32, dx: f32, dy: f32, mods: u32, precise: bool, phase: u32, momentum: bool) {
+@export("do_test_wheel")
+pub fn do_test_wheel(x: f32, y: f32, dx: f32, dy: f32, mods: u32, precise: bool, phase: u32, momentum: bool) {
     provide { std.Unsafe } { provide { mac.Runtime, ShellCommon, ShellEvents, ShellCall, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -2033,8 +2033,8 @@ pub fn dz_test_wheel(x: f32, y: f32, dx: f32, dy: f32, mods: u32, precise: bool,
     } }
 }
 
-@export("dz_test_pinch")
-pub fn dz_test_pinch(x: f32, y: f32, amount: f32, phase: u32) {
+@export("do_test_pinch")
+pub fn do_test_pinch(x: f32, y: f32, amount: f32, phase: u32) {
     provide { std.Unsafe } { provide { mac.Runtime, ShellCommon, ShellEvents, ShellCall, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -2051,8 +2051,8 @@ pub fn dz_test_pinch(x: f32, y: f32, amount: f32, phase: u32) {
     } }
 }
 
-@export("dz_test_key")
-pub fn dz_test_key(down: bool, code: u32, chars: u64, chars_len: u64, base: u64, base_len: u64, mods: u32, repeat: bool) {
+@export("do_test_key")
+pub fn do_test_key(down: bool, code: u32, chars: u64, chars_len: u64, base: u64, base_len: u64, mods: u32, repeat: bool) {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellEvents, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -2073,8 +2073,8 @@ pub fn dz_test_key(down: bool, code: u32, chars: u64, chars_len: u64, base: u64,
     }
 }
 
-@export("dz_test_focus")
-pub fn dz_test_focus(on: bool) {
+@export("do_test_focus")
+pub fn do_test_focus(on: bool) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -2085,8 +2085,8 @@ pub fn dz_test_focus(on: bool) {
     }
 }
 
-@export("dz_test_mods")
-pub fn dz_test_mods(mods: u32) {
+@export("do_test_mods")
+pub fn do_test_mods(mods: u32) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -2113,8 +2113,8 @@ priv fn compose_block_body(typed_raw: u64, sel_from: u32, sel_len: u32, commit: 
     }
 }
 
-@export("dz_test_compose")
-pub fn dz_test_compose(text: u64, len: u64, sel_from: u32, sel_len: u32, commit: bool) {
+@export("do_test_compose")
+pub fn do_test_compose(text: u64, len: u64, sel_from: u32, sel_len: u32, commit: bool) {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellEvents, ShellBlocks, objc.BlockSys, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -2142,8 +2142,8 @@ pub fn dz_test_compose(text: u64, len: u64, sel_from: u32, sel_len: u32, commit:
     }
 }
 
-@export("dz_test_open_url")
-pub fn dz_test_open_url(url: u64, len: u64) {
+@export("do_test_open_url")
+pub fn do_test_open_url(url: u64, len: u64) {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellEvents, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -2161,8 +2161,8 @@ pub fn dz_test_open_url(url: u64, len: u64) {
     }
 }
 
-@export("dz_test_close")
-pub fn dz_test_close(quit: bool) {
+@export("do_test_close")
+pub fn do_test_close(quit: bool) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -2180,8 +2180,8 @@ pub fn dz_test_close(quit: bool) {
     }
 }
 
-@export("dz_test_size")
-pub fn dz_test_size(w: f32, h: f32) {
+@export("do_test_size")
+pub fn do_test_size(w: f32, h: f32) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -2190,8 +2190,8 @@ pub fn dz_test_size(w: f32, h: f32) {
     }
 }
 
-@c_fn("dz_shell_modal_async")
-pub fn dz_shell_modal_async(ctx: Option<std.ffi.Ptr<u8>>) {
+@c_fn("do_shell_modal_async")
+pub fn do_shell_modal_async(ctx: Option<std.ffi.Ptr<u8>>) {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellEvents, ShellCallbacks, ShellServices } {
         let ms = match ctx {
             .Some(p) => {
@@ -2212,8 +2212,8 @@ pub fn dz_shell_modal_async(ctx: Option<std.ffi.Ptr<u8>>) {
     }
 }
 
-@export("dz_test_modal")
-pub fn dz_test_modal(ms: u32) {
+@export("do_test_modal")
+pub fn do_test_modal(ms: u32) {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellEvents } {
         let ctx = ShellCommon.malloc(8)
         write_u64(ctx, ms.to_u64())
@@ -2222,7 +2222,7 @@ pub fn dz_test_modal(ms: u32) {
     }
 }
 
-@export("dz_test_cpu_ns")
-pub fn dz_test_cpu_ns() -> u64 {
+@export("do_test_cpu_ns")
+pub fn do_test_cpu_ns() -> u64 {
     provide { ShellCommon } { ShellCommon.clock_gettime_nsec_np(12u32) }
 }

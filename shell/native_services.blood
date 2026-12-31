@@ -274,29 +274,29 @@ extern service ShellServices {
     @objc("locationInWindow")
     fn event_location(event: mac.Obj) -> mac.NsPoint;
 
-    @c_symbol("dz_menu_perform_key") fn menu_perform_key_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> bool>;
-    @c_symbol("dz_menu_target_pick") fn menu_pick_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> ()>;
-    @c_symbol("dz_menu_target_validate") fn menu_validate_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> bool>;
-    @c_symbol("dz_drag_source_mask") fn drag_mask_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj, i64) -> u64>;
-    @c_symbol("dz_drag_source_ended") fn drag_ended_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj, move mac.NsPoint, u64) -> ()>;
-    @c_symbol("dz_test_drag_destination") fn test_drag_dest_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> u64>;
-    @c_symbol("dz_test_drag_mask") fn test_drag_mask_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> u64>;
-    @c_symbol("dz_test_drag_image_location") fn test_drag_loc_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> mac.NsPoint>;
-    @c_symbol("dz_test_drag_image") fn test_drag_image_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> u64>;
-    @c_symbol("dz_test_drag_source") fn test_drag_source_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> u64>;
-    @c_symbol("dz_test_drag_sequence") fn test_drag_seq_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> i64>;
-    @c_symbol("dz_test_drag_slide") fn test_drag_slide_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, move mac.NsPoint) -> ()>;
-    @c_symbol("dz_test_drag_spring") fn test_drag_spring_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> i64>;
-    @c_symbol("dz_test_drag_reset") fn test_drag_reset_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> ()>;
-    @c_symbol("dz_test_drag_enumerate") fn test_drag_enum_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, u64, u64, u64, u64, u64) -> ()>;
-    @c_symbol("dz_test_drag_pasteboard") fn test_drag_board_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> u64>;
-    @c_symbol("dz_test_drag_location") fn test_drag_location_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> mac.NsPoint>;
-    @c_symbol("dz_test_drag_formation") fn test_drag_formation_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> i64>;
-    @c_symbol("dz_test_drag_set_formation") fn test_drag_set_formation_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, i64) -> ()>;
-    @c_symbol("dz_test_drag_animates") fn test_drag_animates_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> bool>;
-    @c_symbol("dz_test_drag_set_animates") fn test_drag_set_animates_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, bool) -> ()>;
-    @c_symbol("dz_test_drag_count") fn test_drag_count_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> i64>;
-    @c_symbol("dz_test_drag_set_count") fn test_drag_set_count_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, i64) -> ()>;
+    @c_symbol("do_menu_perform_key") fn menu_perform_key_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> bool>;
+    @c_symbol("do_menu_target_pick") fn menu_pick_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> ()>;
+    @c_symbol("do_menu_target_validate") fn menu_validate_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj) -> bool>;
+    @c_symbol("do_drag_source_mask") fn drag_mask_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj, i64) -> u64>;
+    @c_symbol("do_drag_source_ended") fn drag_ended_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, mac.Obj, move mac.NsPoint, u64) -> ()>;
+    @c_symbol("do_test_drag_destination") fn test_drag_dest_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> u64>;
+    @c_symbol("do_test_drag_mask") fn test_drag_mask_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> u64>;
+    @c_symbol("do_test_drag_image_location") fn test_drag_loc_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> mac.NsPoint>;
+    @c_symbol("do_test_drag_image") fn test_drag_image_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> u64>;
+    @c_symbol("do_test_drag_source") fn test_drag_source_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> u64>;
+    @c_symbol("do_test_drag_sequence") fn test_drag_seq_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> i64>;
+    @c_symbol("do_test_drag_slide") fn test_drag_slide_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, move mac.NsPoint) -> ()>;
+    @c_symbol("do_test_drag_spring") fn test_drag_spring_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> i64>;
+    @c_symbol("do_test_drag_reset") fn test_drag_reset_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> ()>;
+    @c_symbol("do_test_drag_enumerate") fn test_drag_enum_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, u64, u64, u64, u64, u64) -> ()>;
+    @c_symbol("do_test_drag_pasteboard") fn test_drag_board_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> u64>;
+    @c_symbol("do_test_drag_location") fn test_drag_location_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> mac.NsPoint>;
+    @c_symbol("do_test_drag_formation") fn test_drag_formation_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> i64>;
+    @c_symbol("do_test_drag_set_formation") fn test_drag_set_formation_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, i64) -> ()>;
+    @c_symbol("do_test_drag_animates") fn test_drag_animates_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> bool>;
+    @c_symbol("do_test_drag_set_animates") fn test_drag_set_animates_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, bool) -> ()>;
+    @c_symbol("do_test_drag_count") fn test_drag_count_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> i64>;
+    @c_symbol("do_test_drag_set_count") fn test_drag_set_count_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel, i64) -> ()>;
 }
 
 priv fn read_ivar_u64(this: std.ffi.Ptr<u8>, name: std.ffi.CStr) -> u64 needs { std.Unsafe, mac.Runtime } {
@@ -395,11 +395,11 @@ priv fn test_drag_class() -> mac.Cls needs { mac.Runtime, ShellServices } {
     b
 }
 
-@c_fn("dz_menu_perform_key")
-pub fn dz_menu_perform_key(this: std.ffi.Ptr<u8>, cmd: mac.Sel, event: mac.Obj) -> bool { false }
+@c_fn("do_menu_perform_key")
+pub fn do_menu_perform_key(this: std.ffi.Ptr<u8>, cmd: mac.Sel, event: mac.Obj) -> bool { false }
 
-@c_fn("dz_menu_target_pick")
-pub fn dz_menu_target_pick(this: std.ffi.Ptr<u8>, cmd: mac.Sel, item: mac.Obj) -> () {
+@c_fn("do_menu_target_pick")
+pub fn do_menu_target_pick(this: std.ffi.Ptr<u8>, cmd: mac.Sel, item: mac.Obj) -> () {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
         let tag = ShellServices.item_tag(item)
         if tag == TAG_PASTE_MATCH {
@@ -434,20 +434,20 @@ priv fn validate_menu_item(item: mac.Obj) -> bool needs { std.Unsafe, mac.Runtim
     ((g.handled.to_u32() >> tag.to_u32()) & 1u32) != 0u32
 }
 
-@c_fn("dz_menu_target_validate")
-pub fn dz_menu_target_validate(this: std.ffi.Ptr<u8>, cmd: mac.Sel, item: mac.Obj) -> bool {
+@c_fn("do_menu_target_validate")
+pub fn do_menu_target_validate(this: std.ffi.Ptr<u8>, cmd: mac.Sel, item: mac.Obj) -> bool {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
         validate_menu_item(item)
     }
 }
 
-@c_fn("dz_drag_source_mask")
-pub fn dz_drag_source_mask(this: std.ffi.Ptr<u8>, cmd: mac.Sel, session: mac.Obj, context: i64) -> u64 {
+@c_fn("do_drag_source_mask")
+pub fn do_drag_source_mask(this: std.ffi.Ptr<u8>, cmd: mac.Sel, session: mac.Obj, context: i64) -> u64 {
     if context == 0 { 1 } else { 17 }
 }
 
-@c_fn("dz_drag_source_ended")
-pub fn dz_drag_source_ended(this: std.ffi.Ptr<u8>, cmd: mac.Sel, session: mac.Obj, move point: mac.NsPoint, operation: u64) {
+@c_fn("do_drag_source_ended")
+pub fn do_drag_source_ended(this: std.ffi.Ptr<u8>, cmd: mac.Sel, session: mac.Obj, move point: mac.NsPoint, operation: u64) {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
         let how: i32 = if (operation & 16u64) != 0u64 { 2 } else if operation != 0u64 { 1 } else { 0 }
         let g = load_g(globals())
@@ -468,54 +468,54 @@ pub fn dz_drag_source_ended(this: std.ffi.Ptr<u8>, cmd: mac.Sel, session: mac.Ob
     }
 }
 
-@c_fn("dz_test_drag_destination")
-pub fn dz_test_drag_destination(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> u64 {
+@c_fn("do_test_drag_destination")
+pub fn do_test_drag_destination(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> u64 {
     provide { std.Unsafe, mac.Runtime, ShellCommon } { load_g(globals()).window }
 }
-@c_fn("dz_test_drag_mask")
-pub fn dz_test_drag_mask(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> u64 { 21 }
-@c_fn("dz_test_drag_image_location")
-pub fn dz_test_drag_image_location(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> mac.NsPoint {
+@c_fn("do_test_drag_mask")
+pub fn do_test_drag_mask(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> u64 { 21 }
+@c_fn("do_test_drag_image_location")
+pub fn do_test_drag_image_location(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> mac.NsPoint {
     provide { std.Unsafe, mac.Runtime } {
         mac.NsPoint { x: read_ivar_f64(this, std.ffi.cstr_static("_locx")), y: read_ivar_f64(this, std.ffi.cstr_static("_locy")) }
     }
 }
-@c_fn("dz_test_drag_image")
-pub fn dz_test_drag_image(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> u64 { 0 }
-@c_fn("dz_test_drag_source")
-pub fn dz_test_drag_source(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> u64 { 0 }
-@c_fn("dz_test_drag_sequence")
-pub fn dz_test_drag_sequence(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> i64 { 1 }
-@c_fn("dz_test_drag_slide")
-pub fn dz_test_drag_slide(this: std.ffi.Ptr<u8>, cmd: mac.Sel, move point: mac.NsPoint) {}
-@c_fn("dz_test_drag_spring")
-pub fn dz_test_drag_spring(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> i64 { 0 }
-@c_fn("dz_test_drag_reset")
-pub fn dz_test_drag_reset(this: std.ffi.Ptr<u8>, cmd: mac.Sel) {}
-@c_fn("dz_test_drag_enumerate")
-pub fn dz_test_drag_enumerate(this: std.ffi.Ptr<u8>, cmd: mac.Sel, opts: u64, view: u64, classes: u64, search: u64, block: u64) {}
-@c_fn("dz_test_drag_pasteboard")
-pub fn dz_test_drag_pasteboard(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> u64 {
+@c_fn("do_test_drag_image")
+pub fn do_test_drag_image(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> u64 { 0 }
+@c_fn("do_test_drag_source")
+pub fn do_test_drag_source(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> u64 { 0 }
+@c_fn("do_test_drag_sequence")
+pub fn do_test_drag_sequence(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> i64 { 1 }
+@c_fn("do_test_drag_slide")
+pub fn do_test_drag_slide(this: std.ffi.Ptr<u8>, cmd: mac.Sel, move point: mac.NsPoint) {}
+@c_fn("do_test_drag_spring")
+pub fn do_test_drag_spring(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> i64 { 0 }
+@c_fn("do_test_drag_reset")
+pub fn do_test_drag_reset(this: std.ffi.Ptr<u8>, cmd: mac.Sel) {}
+@c_fn("do_test_drag_enumerate")
+pub fn do_test_drag_enumerate(this: std.ffi.Ptr<u8>, cmd: mac.Sel, opts: u64, view: u64, classes: u64, search: u64, block: u64) {}
+@c_fn("do_test_drag_pasteboard")
+pub fn do_test_drag_pasteboard(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> u64 {
     provide { std.Unsafe, mac.Runtime } { read_ivar_u64(this, std.ffi.cstr_static("_pasteboard")) }
 }
-@c_fn("dz_test_drag_location")
-pub fn dz_test_drag_location(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> mac.NsPoint {
+@c_fn("do_test_drag_location")
+pub fn do_test_drag_location(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> mac.NsPoint {
     provide { std.Unsafe, mac.Runtime } {
         mac.NsPoint { x: read_ivar_f64(this, std.ffi.cstr_static("_locx")), y: read_ivar_f64(this, std.ffi.cstr_static("_locy")) }
     }
 }
-@c_fn("dz_test_drag_formation")
-pub fn dz_test_drag_formation(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> i64 { 0 }
-@c_fn("dz_test_drag_set_formation")
-pub fn dz_test_drag_set_formation(this: std.ffi.Ptr<u8>, cmd: mac.Sel, v: i64) {}
-@c_fn("dz_test_drag_animates")
-pub fn dz_test_drag_animates(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> bool { false }
-@c_fn("dz_test_drag_set_animates")
-pub fn dz_test_drag_set_animates(this: std.ffi.Ptr<u8>, cmd: mac.Sel, v: bool) {}
-@c_fn("dz_test_drag_count")
-pub fn dz_test_drag_count(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> i64 { 0 }
-@c_fn("dz_test_drag_set_count")
-pub fn dz_test_drag_set_count(this: std.ffi.Ptr<u8>, cmd: mac.Sel, v: i64) {}
+@c_fn("do_test_drag_formation")
+pub fn do_test_drag_formation(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> i64 { 0 }
+@c_fn("do_test_drag_set_formation")
+pub fn do_test_drag_set_formation(this: std.ffi.Ptr<u8>, cmd: mac.Sel, v: i64) {}
+@c_fn("do_test_drag_animates")
+pub fn do_test_drag_animates(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> bool { false }
+@c_fn("do_test_drag_set_animates")
+pub fn do_test_drag_set_animates(this: std.ffi.Ptr<u8>, cmd: mac.Sel, v: bool) {}
+@c_fn("do_test_drag_count")
+pub fn do_test_drag_count(this: std.ffi.Ptr<u8>, cmd: mac.Sel) -> i64 { 0 }
+@c_fn("do_test_drag_set_count")
+pub fn do_test_drag_set_count(this: std.ffi.Ptr<u8>, cmd: mac.Sel, v: i64) {}
 
 priv fn nsstring_or_empty(s: str) -> mac.Obj needs { mac.Runtime, mac.Foundation } {
     mac.nsstring_str(s) ?? mac.obj_from(0)
@@ -715,8 +715,8 @@ priv fn menus_install() needs { std.Unsafe, mac.Runtime, mac.Foundation, ShellCo
     ShellServices.app_set_help_menu(app_obj, help_menu)
 }
 
-@export("dz_menu_state")
-pub fn dz_menu_state(caps: u32, handled: u32, closes_tab: bool) {
+@export("do_menu_state")
+pub fn do_menu_state(caps: u32, handled: u32, closes_tab: bool) {
     provide { std.Unsafe, mac.Runtime, ShellCommon } {
         let addr = globals()
         let g = load_g(addr)
@@ -727,8 +727,8 @@ pub fn dz_menu_state(caps: u32, handled: u32, closes_tab: bool) {
     }
 }
 
-@export("dz_menu_help")
-pub fn dz_menu_help(titles: u64, len: u64) {
+@export("do_menu_help")
+pub fn do_menu_help(titles: u64, len: u64) {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -764,8 +764,8 @@ priv fn find_item(menu: mac.Obj, title: mac.Obj) -> Option<mac.Obj> needs { mac.
     .None
 }
 
-@export("dz_test_menu")
-pub fn dz_test_menu(title: u64, len: u64) -> u32 {
+@export("do_test_menu")
+pub fn do_test_menu(title: u64, len: u64) -> u32 {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices, ShellEvents } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -798,8 +798,8 @@ pub fn dz_test_menu(title: u64, len: u64) -> u32 {
 
 // File panels
 
-@export("dz_panel_show")
-pub fn dz_panel_show(kind: u32, multiple: bool, texts: u64, len: u64, filters: u64, filters_len: u64) -> bool {
+@export("do_panel_show")
+pub fn do_panel_show(kind: u32, multiple: bool, texts: u64, len: u64, filters: u64, filters_len: u64) -> bool {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices, objc.BlockSys, ShellBlocks } {
         let addr = globals()
         let g = load_g(addr)
@@ -863,8 +863,8 @@ pub fn dz_panel_show(kind: u32, multiple: bool, texts: u64, len: u64, filters: u
     }
 }
 
-@export("dz_test_pick")
-pub fn dz_test_pick(paths: u64, len: u64) {
+@export("do_test_pick")
+pub fn do_test_pick(paths: u64, len: u64) {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon } {
         let addr = globals()
         let g = load_g(addr)
@@ -876,13 +876,13 @@ pub fn dz_test_pick(paths: u64, len: u64) {
     }
 }
 
-@export("dz_panel_is_open")
-pub fn dz_panel_is_open() -> bool {
+@export("do_panel_is_open")
+pub fn do_panel_is_open() -> bool {
     provide { std.Unsafe, mac.Runtime, ShellCommon } { load_g(globals()).panel_open != 0u64 }
 }
 
-@export("dz_panel_cancel")
-pub fn dz_panel_cancel() {
+@export("do_panel_cancel")
+pub fn do_panel_cancel() {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellServices } {
         let g = load_g(globals())
         if g.panel != 0u64 && g.window != 0u64 {
@@ -932,8 +932,8 @@ priv fn board() -> mac.Obj needs { std.Unsafe, mac.Runtime, mac.Foundation, Shel
     ShellServices.general_pasteboard(ShellServices.pasteboard_cls())
 }
 
-@export("dz_clip_private")
-pub fn dz_clip_private(on: bool) {
+@export("do_clip_private")
+pub fn do_clip_private(on: bool) {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
         let addr = globals()
         let g = load_g(addr)
@@ -951,8 +951,8 @@ pub fn dz_clip_private(on: bool) {
     }
 }
 
-@export("dz_clip_count")
-pub fn dz_clip_count() -> i64 {
+@export("do_clip_count")
+pub fn do_clip_count() -> i64 {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -960,8 +960,8 @@ pub fn dz_clip_count() -> i64 {
     }
 }
 
-@export("dz_clip_clear")
-pub fn dz_clip_clear() {
+@export("do_clip_clear")
+pub fn do_clip_clear() {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -969,8 +969,8 @@ pub fn dz_clip_clear() {
     }
 }
 
-@export("dz_clip_add")
-pub fn dz_clip_add(kind: u64, kind_len: u64, bytes: u64, bytes_len: u64) -> bool {
+@export("do_clip_add")
+pub fn do_clip_add(kind: u64, kind_len: u64, bytes: u64, bytes_len: u64) -> bool {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -982,8 +982,8 @@ pub fn dz_clip_add(kind: u64, kind_len: u64, bytes: u64, bytes_len: u64) -> bool
     }
 }
 
-@export("dz_clip_read")
-pub fn dz_clip_read(kind: u64, kind_len: u64, out: u64, cap: u64) -> u64 {
+@export("do_clip_read")
+pub fn do_clip_read(kind: u64, kind_len: u64, out: u64, cap: u64) -> u64 {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -996,8 +996,8 @@ pub fn dz_clip_read(kind: u64, kind_len: u64, out: u64, cap: u64) -> u64 {
     }
 }
 
-@export("dz_clip_text")
-pub fn dz_clip_text(out: u64, cap: u64) -> u64 {
+@export("do_clip_text")
+pub fn do_clip_text(out: u64, cap: u64) -> u64 {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -1039,8 +1039,8 @@ priv fn join_url_paths(urls: mac.Obj) -> mac.Obj needs { mac.Runtime, mac.Founda
     mac.nsdata_from_bytes(bytes.view_of())
 }
 
-@export("dz_clip_files")
-pub fn dz_clip_files(out: u64, cap: u64) -> u64 {
+@export("do_clip_files")
+pub fn do_clip_files(out: u64, cap: u64) -> u64 {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -1057,8 +1057,8 @@ pub fn dz_clip_files(out: u64, cap: u64) -> u64 {
     }
 }
 
-@export("dz_clip_write_files")
-pub fn dz_clip_write_files(paths: u64, len: u64) -> bool {
+@export("do_clip_write_files")
+pub fn do_clip_write_files(paths: u64, len: u64) -> bool {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -1098,8 +1098,8 @@ priv fn text_image(text: mac.Obj) -> mac.Obj needs { std.Unsafe, mac.Runtime, ma
     img
 }
 
-@export("dz_drag_out")
-pub fn dz_drag_out(paths: u64, paths_len: u64, text: u64, text_len: u64, png: u64, png_len: u64, rect: u64, rect_len: u64) -> bool {
+@export("do_drag_out")
+pub fn do_drag_out(paths: u64, paths_len: u64, text: u64, text_len: u64, png: u64, png_len: u64, rect: u64, rect_len: u64) -> bool {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -1200,8 +1200,8 @@ pub fn dz_drag_out(paths: u64, paths_len: u64, text: u64, text_len: u64, png: u6
     }
 }
 
-@export("dz_test_drag_items")
-pub fn dz_test_drag_items(out: u64, cap: u64) -> u64 {
+@export("do_test_drag_items")
+pub fn do_test_drag_items(out: u64, cap: u64) -> u64 {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -1231,8 +1231,8 @@ pub fn dz_test_drag_items(out: u64, cap: u64) -> u64 {
     }
 }
 
-@export("dz_test_drop")
-pub fn dz_test_drop(step: u32, x: f32, y: f32, paths: u64, paths_len: u64, text: u64, text_len: u64) -> u32 {
+@export("do_test_drop")
+pub fn do_test_drop(step: u32, x: f32, y: f32, paths: u64, paths_len: u64, text: u64, text_len: u64) -> u32 {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -1289,8 +1289,8 @@ pub fn dz_test_drop(step: u32, x: f32, y: f32, paths: u64, paths_len: u64, text:
     }
 }
 
-@export("dz_open_url")
-pub fn dz_open_url(url: u64, len: u64) -> bool {
+@export("do_open_url")
+pub fn do_open_url(url: u64, len: u64) -> bool {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -1303,8 +1303,8 @@ pub fn dz_open_url(url: u64, len: u64) -> bool {
     }
 }
 
-@export("dz_reveal")
-pub fn dz_reveal(path: u64, len: u64) {
+@export("do_reveal")
+pub fn do_reveal(path: u64, len: u64) {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, ShellCommon, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -1321,8 +1321,8 @@ pub fn dz_reveal(path: u64, len: u64) {
     }
 }
 
-@export("dz_reduce_motion")
-pub fn dz_reduce_motion() -> bool {
+@export("do_reduce_motion")
+pub fn do_reduce_motion() -> bool {
     provide { std.Unsafe, mac.Runtime, ShellCommon, ShellServices } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)

@@ -7,7 +7,7 @@ Package {
     test_deps: [Dep { name: "gfx", source: .Path { path: "../gpu" }, allow_ffi: true }]
     ffi: Ffi {
         symbols: [
-            "dz_movie_*",
+            "do_movie_*",
             "calloc", "free", "memcpy", "CFRelease", "CMTimeGetSeconds", "CMTimeMakeWithSeconds",
             "CMTimeMake", "CACurrentMediaTime", "CFRunLoopRunInMode", "CVMetalTextureCacheCreate",
             "CVMetalTextureCacheCreateTextureFromImage", "CVMetalTextureCacheFlush", "CVMetalTextureGetTexture",

@@ -23,7 +23,7 @@ def make-libraries [app: string, dir: string] {
 }
 
 # Launch the real app with a visible window (--show) on a fresh DB to catch
-# visible-only AppKit/Metal issues (e.g. wrong ObjC selectors in dz_shell_show) without moving the pointer.
+# visible-only AppKit/Metal issues (e.g. wrong ObjC selectors in do_shell_show) without moving the pointer.
 def visible-smoke [app: string, dir: string] {
     let db = $"($dir)/smoke.db"
     rm-db $db

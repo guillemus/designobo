@@ -23,83 +23,83 @@ pub struct NativeRect { x: f32, y: f32, w: f32, h: f32 }
 
 /// Native shell entry points.
 pub extern service Native {
-    fn prepare(hidden: bool) -> bool = "dz_shell_prepare"
-    fn attach(host: u64, custom_titlebar: bool, maximized: bool) -> bool = "dz_shell_attach"
-    fn detach() -> () = "dz_shell_detach"
-    fn info(mut out: [f32]) -> () = "dz_shell_info"
-    fn poll(wait_ms: u64, mut out: [ui.engine.HostEvent]) -> u64 = "dz_shell_poll"
-    fn events(mut out: [NativeEvent]) -> u64 = "dz_shell_events"
-    fn text(id: u32, mut out: [u8]) -> u64 = "dz_shell_text"
-    fn now() -> u64 = "dz_shell_now"
-    fn active(on: bool) -> () = "dz_shell_active"
-    fn input(text: bool, keys: bool, in_field: bool) -> () = "dz_shell_input"
-    fn drop_answer(answer: u32) -> () = "dz_shell_drop_answer"
-    fn drag_areas(areas: [NativeRect], holes: [NativeRect]) -> () = "dz_shell_drag_areas"
-    fn cursor(kind: u32) -> () = "dz_shell_cursor"
-    fn show() -> () = "dz_shell_show"
+    fn prepare(hidden: bool) -> bool = "do_shell_prepare"
+    fn attach(host: u64, custom_titlebar: bool, maximized: bool) -> bool = "do_shell_attach"
+    fn detach() -> () = "do_shell_detach"
+    fn info(mut out: [f32]) -> () = "do_shell_info"
+    fn poll(wait_ms: u64, mut out: [ui.engine.HostEvent]) -> u64 = "do_shell_poll"
+    fn events(mut out: [NativeEvent]) -> u64 = "do_shell_events"
+    fn text(id: u32, mut out: [u8]) -> u64 = "do_shell_text"
+    fn now() -> u64 = "do_shell_now"
+    fn active(on: bool) -> () = "do_shell_active"
+    fn input(text: bool, keys: bool, in_field: bool) -> () = "do_shell_input"
+    fn drop_answer(answer: u32) -> () = "do_shell_drop_answer"
+    fn drag_areas(areas: [NativeRect], holes: [NativeRect]) -> () = "do_shell_drag_areas"
+    fn cursor(kind: u32) -> () = "do_shell_cursor"
+    fn show() -> () = "do_shell_show"
     /// Has macOS load what the first typed key would wait for. False when it can't yet: ask again later.
-    fn text_warm() -> bool = "dz_shell_text_warm"
+    fn text_warm() -> bool = "do_shell_text_warm"
 
     /// Ends the wait of `poll` when this file is written, by any process. False while there's no such file: ask
     /// again later. It costs nothing when it's watched already.
     ///
     /// Never watch SQLite's database file: closing a file drops every lock the process has on it, SQLite's too. Its
     /// `-wal` has none.
-    fn watch(path: [u8]) -> bool = "dz_shell_watch"
+    fn watch(path: [u8]) -> bool = "do_shell_watch"
     /// Whether the watched file was written since the last call.
-    fn watched() -> bool = "dz_shell_watched"
-    fn unwatch() -> () = "dz_shell_unwatch"
+    fn watched() -> bool = "do_shell_watched"
+    fn unwatch() -> () = "do_shell_unwatch"
 
-    fn menu_state(caps: u32, handled: u32, closes_tab: bool) -> () = "dz_menu_state"
-    fn menu_help(titles: [u8]) -> () = "dz_menu_help"
+    fn menu_state(caps: u32, handled: u32, closes_tab: bool) -> () = "do_menu_state"
+    fn menu_help(titles: [u8]) -> () = "do_menu_help"
 
-    fn panel_show(kind: u32, multiple: bool, texts: [u8], filters: [u8]) -> bool = "dz_panel_show"
-    fn panel_is_open() -> bool = "dz_panel_is_open"
-    fn panel_cancel() -> () = "dz_panel_cancel"
+    fn panel_show(kind: u32, multiple: bool, texts: [u8], filters: [u8]) -> bool = "do_panel_show"
+    fn panel_is_open() -> bool = "do_panel_is_open"
+    fn panel_cancel() -> () = "do_panel_cancel"
 
-    fn clip_private(on: bool) -> () = "dz_clip_private"
-    fn clip_count() -> i64 = "dz_clip_count"
-    fn clip_clear() -> () = "dz_clip_clear"
-    fn clip_add(kind: [u8], bytes: [u8]) -> bool = "dz_clip_add"
-    fn clip_read(kind: [u8], mut out: [u8]) -> u64 = "dz_clip_read"
-    fn clip_text(mut out: [u8]) -> u64 = "dz_clip_text"
-    fn clip_files(mut out: [u8]) -> u64 = "dz_clip_files"
-    fn clip_write_files(paths: [u8]) -> bool = "dz_clip_write_files"
+    fn clip_private(on: bool) -> () = "do_clip_private"
+    fn clip_count() -> i64 = "do_clip_count"
+    fn clip_clear() -> () = "do_clip_clear"
+    fn clip_add(kind: [u8], bytes: [u8]) -> bool = "do_clip_add"
+    fn clip_read(kind: [u8], mut out: [u8]) -> u64 = "do_clip_read"
+    fn clip_text(mut out: [u8]) -> u64 = "do_clip_text"
+    fn clip_files(mut out: [u8]) -> u64 = "do_clip_files"
+    fn clip_write_files(paths: [u8]) -> bool = "do_clip_write_files"
 
-    fn drag_out(paths: [u8], text: [u8], png: [u8], rect: [f32]) -> bool = "dz_drag_out"
+    fn drag_out(paths: [u8], text: [u8], png: [u8], rect: [f32]) -> bool = "do_drag_out"
 
-    fn font_load(bytes: [u8]) -> u32 = "dz_font_load"
-    fn font_fallbacks(fonts: [u32]) -> () = "dz_font_fallbacks"
+    fn font_load(bytes: [u8]) -> u32 = "do_font_load"
+    fn font_fallbacks(fonts: [u32]) -> () = "do_font_fallbacks"
 
-    fn open_url(url: [u8]) -> bool = "dz_open_url"
-    fn reveal(path: [u8]) -> () = "dz_reveal"
-    fn reduce_motion() -> bool = "dz_reduce_motion"
+    fn open_url(url: [u8]) -> bool = "do_open_url"
+    fn reveal(path: [u8]) -> () = "do_reveal"
+    fn reduce_motion() -> bool = "do_reduce_motion"
 
-    fn test_clock(on: bool, now_ns: u64) -> () = "dz_test_clock"
-    fn test_mouse(kind: u32, button: u32, x: f32, y: f32, mods: u32, clicks: u32) -> () = "dz_test_mouse"
-    fn test_wheel(x: f32, y: f32, dx: f32, dy: f32, mods: u32, precise: bool, phase: u32, momentum: bool) -> () = "dz_test_wheel"
-    fn test_pinch(x: f32, y: f32, amount: f32, phase: u32) -> () = "dz_test_pinch"
-    fn test_key(down: bool, code: u32, chars: [u8], base: [u8], mods: u32, repeat: bool) -> () = "dz_test_key"
-    fn test_mods(mods: u32) -> () = "dz_test_mods"
-    fn test_focus(on: bool) -> () = "dz_test_focus"
-    fn test_compose(text: [u8], sel_from: u32, sel_len: u32, commit: bool) -> () = "dz_test_compose"
-    fn test_open_url(url: [u8]) -> () = "dz_test_open_url"
-    fn test_pick(paths: [u8]) -> () = "dz_test_pick"
-    fn test_close(quit: bool) -> () = "dz_test_close"
-    fn test_size(w: f32, h: f32) -> () = "dz_test_size"
-    fn test_modal(ms: u32) -> () = "dz_test_modal"
-    fn test_menu(title: [u8]) -> u32 = "dz_test_menu"
-    fn test_drag_items(mut out: [u8]) -> u64 = "dz_test_drag_items"
-    fn test_drop(step: u32, x: f32, y: f32, paths: [u8], text: [u8]) -> u32 = "dz_test_drop"
-    fn test_cpu_ns() -> u64 = "dz_test_cpu_ns"
+    fn test_clock(on: bool, now_ns: u64) -> () = "do_test_clock"
+    fn test_mouse(kind: u32, button: u32, x: f32, y: f32, mods: u32, clicks: u32) -> () = "do_test_mouse"
+    fn test_wheel(x: f32, y: f32, dx: f32, dy: f32, mods: u32, precise: bool, phase: u32, momentum: bool) -> () = "do_test_wheel"
+    fn test_pinch(x: f32, y: f32, amount: f32, phase: u32) -> () = "do_test_pinch"
+    fn test_key(down: bool, code: u32, chars: [u8], base: [u8], mods: u32, repeat: bool) -> () = "do_test_key"
+    fn test_mods(mods: u32) -> () = "do_test_mods"
+    fn test_focus(on: bool) -> () = "do_test_focus"
+    fn test_compose(text: [u8], sel_from: u32, sel_len: u32, commit: bool) -> () = "do_test_compose"
+    fn test_open_url(url: [u8]) -> () = "do_test_open_url"
+    fn test_pick(paths: [u8]) -> () = "do_test_pick"
+    fn test_close(quit: bool) -> () = "do_test_close"
+    fn test_size(w: f32, h: f32) -> () = "do_test_size"
+    fn test_modal(ms: u32) -> () = "do_test_modal"
+    fn test_menu(title: [u8]) -> u32 = "do_test_menu"
+    fn test_drag_items(mut out: [u8]) -> u64 = "do_test_drag_items"
+    fn test_drop(step: u32, x: f32, y: f32, paths: [u8], text: [u8]) -> u32 = "do_test_drop"
+    fn test_cpu_ns() -> u64 = "do_test_cpu_ns"
 }
 
 /// The one call other threads may make.
 pub shareable extern service Waker {
     /// Ends the wait of `Shell.turn`, or keeps the next one from starting.
-    fn wake() -> () = "dz_shell_wake"
+    fn wake() -> () = "do_shell_wake"
     /// Waits until the main thread's loop is about to sleep, or already is. False if that takes more than 5 seconds.
-    priv fn test_asleep() -> bool = "dz_test_asleep"
+    priv fn test_asleep() -> bool = "do_test_asleep"
 }
 
 priv fn bytes_of(s: str) -> Vec<u8> {

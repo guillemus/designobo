@@ -20,8 +20,8 @@ priv const CURLINFO_RESPONSE_CODE: i32 = 2097154
 
 /// Direct POSIX and libcurl calls.
 pub shareable extern service Native {
-    priv fn login_shell(mut out: [u8]) -> u64 = "dz_lib_login_shell"
-    priv fn curl_init() -> () = "dz_lib_curl_init"
+    priv fn login_shell(mut out: [u8]) -> u64 = "do_lib_login_shell"
+    priv fn curl_init() -> () = "do_lib_curl_init"
     priv fn gethostname(@ptr mut out: [u8], len: u64) -> i32 = "gethostname"
     priv fn getppid() -> i32 = "getppid"
     priv fn sysconf(name: i32) -> i64 = "sysconf"
@@ -35,7 +35,7 @@ pub shareable extern service Native {
     priv fn curl_easy_getinfo_long(curl: u64, info: i32, ...mut out: i64) -> i32 = "curl_easy_getinfo"
     priv fn curl_slist_append(list: u64, item: std.ffi.CStr) -> u64 = "curl_slist_append"
     priv fn curl_slist_free_all(list: u64) -> () = "curl_slist_free_all"
-    @c_symbol("dz_lib_body_write")
+    @c_symbol("do_lib_body_write")
     priv fn body_write_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, u64, u64, u64) -> u64>
 }
 
@@ -45,8 +45,8 @@ priv extern service LibHelpers {
     fn getpwuid(uid: u32) -> Option<std.ffi.Ptr<u8>> = "getpwuid"
 }
 
-@c_fn("dz_lib_body_write")
-pub fn dz_lib_body_write(data: std.ffi.Ptr<u8>, size: u64, count: u64, user: u64) -> u64 {
+@c_fn("do_lib_body_write")
+pub fn do_lib_body_write(data: std.ffi.Ptr<u8>, size: u64, count: u64, user: u64) -> u64 {
     let more = size * count
     if more == 0 { return 0 }
     provide { LibHelpers } {
@@ -59,8 +59,8 @@ pub fn dz_lib_body_write(data: std.ffi.Ptr<u8>, size: u64, count: u64, user: u64
     }
 }
 
-@export("dz_lib_login_shell")
-pub fn dz_lib_login_shell(mut out: [u8]) -> u64 {
+@export("do_lib_login_shell")
+pub fn do_lib_login_shell(mut out: [u8]) -> u64 {
     provide { std.Unsafe } {
         provide { LibHelpers } {
             let .Some(pw) = LibHelpers.getpwuid(LibHelpers.getuid()) else { return 0 }
@@ -85,8 +85,8 @@ pub linear struct Http { priv handle: u64 }
 
 pub struct HttpResponse { pub status: i64, pub body: Vec<u8> }
 
-@export("dz_lib_curl_init")
-pub fn dz_lib_curl_init() {
+@export("do_lib_curl_init")
+pub fn do_lib_curl_init() {
     provide { mac.Runtime, Native } {
         let key = mac.sel_static(std.ffi.cstr_static("dz.curl.started"))
         if mac.state_get(key) != 0u64 { return }

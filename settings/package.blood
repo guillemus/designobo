@@ -26,7 +26,7 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
-            "dz_set_*",
+            "do_set_*",
             "calloc", "OSAtomicAdd64", "OSAtomicCompareAndSwap64", "access",
             "fopen", "fclose",
             "curl_global_init", "curl_easy_init", "curl_easy_setopt", "curl_easy_perform", "curl_easy_cleanup",

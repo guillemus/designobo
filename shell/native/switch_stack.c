@@ -1,6 +1,6 @@
 // Switches stacks for ui's poll, which runs on its own stack while AppKit runs its own loops.
 #if defined(__arm64__)
-__attribute__((naked, noinline)) void dz_shell_switch_stack(void **save, void *load) {
+__attribute__((naked, noinline)) void do_shell_switch_stack(void **save, void *load) {
     __asm__ volatile(
         "sub sp, sp, #160\n"
         "stp x19, x20, [sp, #0]\n stp x21, x22, [sp, #16]\n stp x23, x24, [sp, #32]\n"

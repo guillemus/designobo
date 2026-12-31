@@ -33,8 +33,8 @@ extern service CardFfi {
 }
 
 /// 0 if Metal refuses it.
-@export("dz_set_card_pipeline")
-pub fn dz_set_card_pipeline(device: u64, format: u32) -> u64 {
+@export("do_set_card_pipeline")
+pub fn do_set_card_pipeline(device: u64, format: u32) -> u64 {
     provide { mac.Runtime, mac.Foundation, CardFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -64,8 +64,8 @@ pub fn dz_set_card_pipeline(device: u64, format: u32) -> u64 {
     }
 }
 
-@export("dz_set_card_draw")
-pub fn dz_set_card_draw(pass: u64, pipeline: u64, face: u64, uniforms: [f32]) {
+@export("do_set_card_draw")
+pub fn do_set_card_draw(pass: u64, pipeline: u64, face: u64, uniforms: [f32]) {
     provide { mac.Runtime, CardFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)

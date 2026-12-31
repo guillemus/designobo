@@ -191,3 +191,109 @@ test "makers shape at the same time with the same faces" {
         text_free(mut t)
     }
 }
+
+test "native C ABI struct sizes match FreeType and HarfBuzz" {
+    assert std.mem.size_of<FtPaletteData>() == 40
+    assert std.mem.size_of<FtColrPaint>() == 88
+    assert std.mem.size_of<FtColorStop>() == 16
+    assert std.mem.size_of<ShapedGlyph>() == 24
+    assert std.mem.size_of<FtVector>() == 16
+    assert std.mem.size_of<FtOutline>() == 40
+    assert std.mem.size_of<FtFaceRec>() == 160
+}
+
+test "mmap font_file_faces matches in-memory font_faces and handles bad paths" {
+    provide { std.sys.Host, TextLib } {
+        let written = std.sys.Fs.read_text("text/testdata/faces.txt")?.trim()
+        let checked: u64 = 0
+        for line in written.split("\n") {
+            if !line.starts_with("file\t") { continue }
+            let path = line.split("\t")[1].clone()
+            let bytes = std.sys.Fs.read_regular_bounded(path, 1 << 28)?
+            let from_bytes = font_faces(bytes.view_of())
+            let from_path = font_file_faces(path)
+            assert from_path.len() == from_bytes.len() && from_path.len() > 0
+            for i in 0..from_bytes.len() {
+                assert from_path[i] == from_bytes[i]
+            }
+            checked += 1
+        }
+        assert checked > 0
+        assert font_file_faces("text/testdata/does-not-exist.ttf").len() == 0
+        assert font_file_faces("text/testdata/faces.txt").len() == 0
+        assert font_file_faces("").len() == 0
+    }
+}
+
+test "raster_outline renders glyph coverage inside its cell without touching neighbours" {
+    provide { std.sys.Host, TextLib } {
+        let host = test_host()?
+        let t = Text {}
+        let font = font_intern(mut t.fonts, "Inter", 400, false).to_u16()
+        let _ = host_poll(mut t.fonts, mut host)
+
+        let out = TextOutput {}
+        let _ = layout_text(mut t, TextInfo { text: "A", font }, 200.0, true, mut out)
+        assert out.glyphs.len() == 1
+        let glyph = out.glyphs[0].id
+
+        let outline = Outline {}
+        assert glyph_outline(t.fonts, font, glyph, mut outline)
+        let scale = 32.0 * t.fonts.fonts[font.to_u64()].em_per_unit
+        let box = outline_box(outline, scale, 0.0)
+        let w = box.x1 - box.x0
+        let h = box.y1 - box.y0
+        assert w > 0 && h > 0
+
+        let pad: u64 = 4
+        let pitch = (w.to_u64() + pad * 2).to_u32()
+        let total_rows = h.to_u64() + pad * 2
+        let pixels: Vec<u8> = []
+        for _ in 0..(pitch.to_u64() * total_rows) { pixels.push(0xAA) }
+
+        let at = pad * pitch.to_u64() + pad
+        let cell = [box.x0, box.y0, w, h]
+        raster_outline(t.fonts, font, scale, 0.0, cell, at, pitch, mut pixels)
+
+        let non_zero: u64 = 0
+        let bright: u64 = 0
+        for row in 0..total_rows {
+            for col in 0..pitch.to_u64() {
+                let v = pixels[row * pitch.to_u64() + col]
+                let inside = row >= pad && row < pad + h.to_u64() && col >= pad && col < pad + w.to_u64()
+                if !inside {
+                    assert v == 0xAA
+                } else {
+                    if v > 0 { non_zero += 1 }
+                    if v > 200 { bright += 1 }
+                }
+            }
+        }
+        assert non_zero > 20 && bright > 10
+
+        // Subpixel shift produces a distinct antialiased bitmap.
+        let box2 = outline_box(outline, scale, 0.5)
+        let cell2 = [box2.x0, box2.y0, box2.x1 - box2.x0, box2.y1 - box2.y0]
+        let pitch2 = (cell2[2].to_u64() + pad * 2).to_u32()
+        let shifted_buf = std.Vec.zeroed_u8(pitch2.to_u64() * (cell2[3].to_u64() + pad * 2))
+        raster_outline(t.fonts, font, scale, 0.5, cell2, pad * pitch2.to_u64() + pad, pitch2, mut shifted_buf)
+        if pixels.len() == shifted_buf.len() {
+            let differs = false
+            for row in 0..h.to_u64() {
+                for col in 0..w.to_u64() {
+                    if pixels[(row + pad) * pitch.to_u64() + col + pad] != shifted_buf[(row + pad) * pitch2.to_u64() + col + pad] {
+                        differs = true
+                    }
+                }
+            }
+            assert differs
+        }
+
+        // Out-of-bounds offset is ignored safely.
+        let small = std.Vec.zeroed_u8(4)
+        raster_outline(t.fonts, font, scale, 0.0, cell, 100, pitch, mut small)
+        assert small == [0u8, 0, 0, 0]
+
+        text_free(mut t)
+    }
+}

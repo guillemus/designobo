@@ -37,16 +37,16 @@ pub trait Host { fn from_settings(move m: Msg) -> Self }
 
 /// What native/ does: the download, and the license card's drawing.
 pub shareable extern service Native {
-    fn begin() -> () = "dz_set_begin"
-    fn report(now: i64, total: i64) -> () = "dz_set_report"
-    fn progress(mut now: i64, mut total: i64) -> () = "dz_set_progress"
-    fn stop() -> () = "dz_set_stop"
-    fn stopped() -> u32 = "dz_set_stopped"
-    fn wait(ms: u32) -> () = "dz_set_wait"
-    fn writable(path: std.ffi.CStr) -> u32 = "dz_set_writable"
-    fn download(url: std.ffi.CStr, path: std.ffi.CStr) -> u32 = "dz_set_download"
-    fn card_pipeline(device: u64, format: u32) -> u64 = "dz_set_card_pipeline"
-    fn card_draw(pass: u64, pipeline: u64, face: u64, uniforms: [f32]) -> () = "dz_set_card_draw"
+    fn begin() -> () = "do_set_begin"
+    fn report(now: i64, total: i64) -> () = "do_set_report"
+    fn progress(mut now: i64, mut total: i64) -> () = "do_set_progress"
+    fn stop() -> () = "do_set_stop"
+    fn stopped() -> u32 = "do_set_stopped"
+    fn wait(ms: u32) -> () = "do_set_wait"
+    fn writable(path: std.ffi.CStr) -> u32 = "do_set_writable"
+    fn download(url: std.ffi.CStr, path: std.ffi.CStr) -> u32 = "do_set_download"
+    fn card_pipeline(device: u64, format: u32) -> u64 = "do_set_card_pipeline"
+    fn card_draw(pass: u64, pipeline: u64, face: u64, uniforms: [f32]) -> () = "do_set_card_draw"
 }
 
 pub struct State {

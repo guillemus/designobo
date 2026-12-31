@@ -215,8 +215,8 @@ priv fn track_of(st_addr: u64) -> u64 needs { std.Unsafe, mac.Runtime, ProfFfi }
     track_addr
 }
 
-@export("dz_prof_thread_id")
-pub fn dz_prof_thread_id() -> u64 {
+@export("do_prof_thread_id")
+pub fn do_prof_thread_id() -> u64 {
     provide { ProfFfi } {
         let id = 0u64
         let _ = ProfFfi.pthread_threadid_np(0, mut id)
@@ -224,8 +224,8 @@ pub fn dz_prof_thread_id() -> u64 {
     }
 }
 
-@export("dz_prof_thread_label")
-pub fn dz_prof_thread_label(name: u64, size: u64) {
+@export("do_prof_thread_label")
+pub fn do_prof_thread_label(name: u64, size: u64) {
     provide { std.Unsafe, ProfFfi } {
         let buf = Vec.filled<u8>(NAME_SIZE, 0u8)
         let n = if size >= NAME_SIZE { NAME_SIZE - 1 } else { size }
@@ -235,16 +235,16 @@ pub fn dz_prof_thread_label(name: u64, size: u64) {
     }
 }
 
-@export("dz_prof_on")
-pub fn dz_prof_on() -> u32 {
+@export("do_prof_on")
+pub fn do_prof_on() -> u32 {
     provide { std.Unsafe, mac.Runtime, ProfFfi } {
         let st = load_state(state())
         if enabled_load(st.enabled) { 1 } else { 0 }
     }
 }
 
-@export("dz_prof_zone_add")
-pub fn dz_prof_zone_add(name: u64, size: u64, start: u64, end: u64) {
+@export("do_prof_zone_add")
+pub fn do_prof_zone_add(name: u64, size: u64, start: u64, end: u64) {
     provide { std.Unsafe, mac.Runtime, ProfFfi } {
         let st_addr = state()
         let st = load_state(st_addr)
@@ -264,8 +264,8 @@ pub fn dz_prof_zone_add(name: u64, size: u64, start: u64, end: u64) {
     }
 }
 
-@export("dz_prof_start")
-pub fn dz_prof_start() {
+@export("do_prof_start")
+pub fn do_prof_start() {
     provide { std.Unsafe, mac.Runtime, ProfFfi } {
         let st_addr = state()
         let st = load_state(st_addr)
@@ -285,16 +285,16 @@ pub fn dz_prof_start() {
     }
 }
 
-@export("dz_prof_stop")
-pub fn dz_prof_stop() {
+@export("do_prof_stop")
+pub fn do_prof_stop() {
     provide { std.Unsafe, mac.Runtime, ProfFfi } {
         let st = load_state(state())
         enabled_store(st.enabled, false)
     }
 }
 
-@export("dz_prof_take_begin")
-pub fn dz_prof_take_begin() -> u32 {
+@export("do_prof_take_begin")
+pub fn do_prof_take_begin() -> u32 {
     provide { std.Unsafe, mac.Runtime, ProfFfi } {
         let st_addr = state()
         let st = load_state(st_addr)
@@ -303,8 +303,8 @@ pub fn dz_prof_take_begin() -> u32 {
     }
 }
 
-@export("dz_prof_take_end")
-pub fn dz_prof_take_end() {
+@export("do_prof_take_end")
+pub fn do_prof_take_end() {
     provide { std.Unsafe, mac.Runtime, ProfFfi } {
         let st = load_state(state())
         let _ = ProfFfi.pthread_mutex_unlock(st.lock)
@@ -317,8 +317,8 @@ priv fn name_out(name: u64, size: u64, out: u64, out_size: u64) -> u64 needs { P
     n
 }
 
-@export("dz_prof_take_track")
-pub fn dz_prof_take_track(index: u32, info: u64, name: u64, name_size: u64) {
+@export("do_prof_take_track")
+pub fn do_prof_take_track(index: u32, info: u64, name: u64, name_size: u64) {
     provide { std.Unsafe, mac.Runtime, ProfFfi } {
         let st = load_state(state())
         let track_addr = read_u64(st.tracks + index.to_u64() * 8)
@@ -336,8 +336,8 @@ pub fn dz_prof_take_track(index: u32, info: u64, name: u64, name_size: u64) {
     }
 }
 
-@export("dz_prof_take_name_size")
-pub fn dz_prof_take_name_size(index: u32, name: u32) -> u32 {
+@export("do_prof_take_name_size")
+pub fn do_prof_take_name_size(index: u32, name: u32) -> u32 {
     provide { std.Unsafe, mac.Runtime, ProfFfi } {
         let st = load_state(state())
         let track_addr = read_u64(st.tracks + index.to_u64() * 8)
@@ -348,8 +348,8 @@ pub fn dz_prof_take_name_size(index: u32, name: u32) -> u32 {
     }
 }
 
-@export("dz_prof_take_name")
-pub fn dz_prof_take_name(index: u32, name: u32, out: u64, out_size: u64) {
+@export("do_prof_take_name")
+pub fn do_prof_take_name(index: u32, name: u32, out: u64, out_size: u64) {
     provide { std.Unsafe, mac.Runtime, ProfFfi } {
         let st = load_state(state())
         let track_addr = read_u64(st.tracks + index.to_u64() * 8)
@@ -360,8 +360,8 @@ pub fn dz_prof_take_name(index: u32, name: u32, out: u64, out_size: u64) {
     }
 }
 
-@export("dz_prof_take_events")
-pub fn dz_prof_take_events(index: u32, out: u64, out_count: u64) {
+@export("do_prof_take_events")
+pub fn do_prof_take_events(index: u32, out: u64, out_count: u64) {
     provide { std.Unsafe, mac.Runtime, ProfFfi } {
         let st = load_state(state())
         let track_addr = read_u64(st.tracks + index.to_u64() * 8)
@@ -378,8 +378,8 @@ pub fn dz_prof_take_events(index: u32, out: u64, out_count: u64) {
     }
 }
 
-@export("dz_prof_take_track_end")
-pub fn dz_prof_take_track_end(index: u32) {
+@export("do_prof_take_track_end")
+pub fn do_prof_take_track_end(index: u32) {
     provide { std.Unsafe, mac.Runtime, ProfFfi } {
         let st = load_state(state())
         let track_addr = read_u64(st.tracks + index.to_u64() * 8)
@@ -390,13 +390,13 @@ pub fn dz_prof_take_track_end(index: u32) {
     }
 }
 
-@export("dz_prof_thread_cpu_ns")
-pub fn dz_prof_thread_cpu_ns() -> u64 {
+@export("do_prof_thread_cpu_ns")
+pub fn do_prof_thread_cpu_ns() -> u64 {
     provide { ProfFfi } { ProfFfi.clock_gettime_nsec_np(16u32) }
 }
 
-@export("dz_prof_footprint")
-pub fn dz_prof_footprint() -> u64 {
+@export("do_prof_footprint")
+pub fn do_prof_footprint() -> u64 {
     provide { ProfFfi } {
         let buf = Vec.filled<u8>(96, 0u8)
         if ProfFfi.proc_pid_rusage(ProfFfi.getpid(), 0, mut buf) != 0 { return 0 }
@@ -404,13 +404,13 @@ pub fn dz_prof_footprint() -> u64 {
     }
 }
 
-@export("dz_prof_release_memory")
-pub fn dz_prof_release_memory() {
+@export("do_prof_release_memory")
+pub fn do_prof_release_memory() {
     provide { ProfFfi } { let _ = ProfFfi.malloc_zone_pressure_relief(0, 0) }
 }
 
-@export("dz_prof_gpu_allocated")
-pub fn dz_prof_gpu_allocated() -> u64 {
+@export("do_prof_gpu_allocated")
+pub fn do_prof_gpu_allocated() -> u64 {
     provide { mac.Runtime, ProfFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -446,8 +446,8 @@ priv fn number_in(dict: u64, key: std.ffi.CStr) -> i64 needs { ProfFfi } {
     if ProfFfi.cf_number_get_value(number, 4, mut value) != 0u8 { value } else { 0 }
 }
 
-@export("dz_prof_gpu_stats")
-pub fn dz_prof_gpu_stats(out: u64) {
+@export("do_prof_gpu_stats")
+pub fn do_prof_gpu_stats(out: u64) {
     provide { std.Unsafe, mac.Runtime, ProfFfi } {
         let _ = ProfFfi.memset(out, 0, 32)
         let acc = accelerator()
@@ -510,8 +510,8 @@ priv fn client_creator(client: u32, mut name: [u8]) -> Option<i32> needs { std.U
     .Some(pid)
 }
 
-@export("dz_prof_gpu_clients")
-pub fn dz_prof_gpu_clients(pids: u64, gpu_ns: u64, names: u64, max: u32) -> u32 {
+@export("do_prof_gpu_clients")
+pub fn do_prof_gpu_clients(pids: u64, gpu_ns: u64, names: u64, max: u32) -> u32 {
     provide { std.Unsafe, mac.Runtime, ProfFfi } {
         let acc = accelerator()
         if acc == 0u32 { return 0 }
@@ -546,8 +546,8 @@ pub fn dz_prof_gpu_clients(pids: u64, gpu_ns: u64, names: u64, max: u32) -> u32 
     }
 }
 
-@export("dz_prof_threads")
-pub fn dz_prof_threads(ids: u64, cpu_ns: u64, names: u64, max: u32) -> u32 {
+@export("do_prof_threads")
+pub fn do_prof_threads(ids: u64, cpu_ns: u64, names: u64, max: u32) -> u32 {
     provide { std.Unsafe, mac.Runtime, ProfFfi } {
         let task = ProfFfi.mach_task_self_ptr().read()
         let list: u64 = 0

@@ -1,5 +1,5 @@
 /// ImageIO, Core Graphics and vImage calls for `decode.blood`: source and image handles own a
-/// reference (0 for none) and are given back with `dz_media_release`.
+/// reference (0 for none) and are given back with `do_media_release`.
 namespace media
 
 @repr(C)
@@ -53,16 +53,16 @@ priv fn number(dict: u64, key: u64) -> f64 needs { std.Unsafe, ImageIoFfi } {
     if ImageIoFfi.cf_number_get_value(found, 13, mut value) != 0u8 { value } else { 0.0 }
 }
 
-@export("dz_media_release")
-pub fn dz_media_release(handle: u64) {
+@export("do_media_release")
+pub fn do_media_release(handle: u64) {
     provide { ImageIoFfi } {
         if handle != 0u64 { ImageIoFfi.cf_release(handle) }
     }
 }
 
 /// Copies the bytes: an image made from them may read them later.
-@export("dz_media_source_new")
-pub fn dz_media_source_new(bytes: [u8]) -> u64 {
+@export("do_media_source_new")
+pub fn do_media_source_new(bytes: [u8]) -> u64 {
     provide { ImageIoFfi } {
         if bytes.len() == 0 { return 0 }
         let data = ImageIoFfi.cf_data_create(0, bytes, bytes.len().to_i64())
@@ -73,8 +73,8 @@ pub fn dz_media_source_new(bytes: [u8]) -> u64 {
     }
 }
 
-@export("dz_media_properties")
-pub fn dz_media_properties(source: u64, mut out: ImageProperties) -> u32 {
+@export("do_media_properties")
+pub fn do_media_properties(source: u64, mut out: ImageProperties) -> u32 {
     provide { std.Unsafe, ImageIoFfi } {
         let found = ImageIoFfi.cg_image_source_properties(source, 0, 0)
         if found == 0 { return 0 }
@@ -89,8 +89,8 @@ pub fn dz_media_properties(source: u64, mut out: ImageProperties) -> u32 {
 
 /// The first image of a source: upright with its longest side at max_px at most, or as it is in the
 /// file when max_px is 0. size gets its width and height.
-@export("dz_media_image_new")
-pub fn dz_media_image_new(source: u64, max_px: i32, size: u64) -> u64 {
+@export("do_media_image_new")
+pub fn do_media_image_new(source: u64, max_px: i32, size: u64) -> u64 {
     provide { std.Unsafe, ImageIoFfi } {
         let image = 0u64
         if max_px > 0 {
@@ -122,8 +122,8 @@ pub fn dz_media_image_new(source: u64, max_px: i32, size: u64) -> u64 {
 }
 
 /// Draws an image into w x h zeroed pixels, as premultiplied sRGB RGBA.
-@export("dz_media_image_draw")
-pub fn dz_media_image_draw(image: u64, w: u64, h: u64, pixels: u64) -> u32 {
+@export("do_media_image_draw")
+pub fn do_media_image_draw(image: u64, w: u64, h: u64, pixels: u64) -> u32 {
     provide { std.Unsafe, ImageIoFfi } {
         let srgb = ImageIoFfi.cg_color_space_create(global_u64(ImageIoFfi.key_srgb()))
         let context = ImageIoFfi.cg_bitmap_context_create(pixels, w, h, 8, w * 4, srgb, 16385)
@@ -139,8 +139,8 @@ pub fn dz_media_image_draw(image: u64, w: u64, h: u64, pixels: u64) -> u32 {
 }
 
 /// Scales the sw x sh RGBA pixels at `from` to the dw x dh ones at `to` in the same buffer.
-@export("dz_media_scale")
-pub fn dz_media_scale(pixels: u64, from_: u64, sw: u64, sh: u64, to: u64, dw: u64, dh: u64) {
+@export("do_media_scale")
+pub fn do_media_scale(pixels: u64, from_: u64, sw: u64, sh: u64, to: u64, dw: u64, dh: u64) {
     provide { ImageIoFfi } {
         let source = VImageBuffer { data: pixels + from_, height: sh, width: sw, row_bytes: sw * 4 }
         let scaled = VImageBuffer { data: pixels + to, height: dh, width: dw, row_bytes: dw * 4 }

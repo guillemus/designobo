@@ -12,7 +12,7 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
-            "dz_kit_*",
+            "do_kit_*",
             "CFRelease", "CFErrorGetCode", "CTFontManagerRegisterFontsForURL",
             "writeToURL:atomically:",
         ]

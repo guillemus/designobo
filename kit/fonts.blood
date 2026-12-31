@@ -3,7 +3,7 @@
 namespace kit
 
 extern service KitFonts {
-    fn register(bytes: [u8]) -> i32 = "dz_kit_font_register";
+    fn register(bytes: [u8]) -> i32 = "do_kit_font_register";
 }
 
 /// Puts Designobo's font, read from its .ttf file, in the window's face slots.
@@ -69,8 +69,8 @@ priv fn rename_font(mut p: [u8], at: u64, size: u64) {
     }
 }
 
-@export("dz_kit_font_register")
-pub fn dz_kit_font_register(bytes: [u8], size: u64) -> i32 {
+@export("do_kit_font_register")
+pub fn do_kit_font_register(bytes: [u8], size: u64) -> i32 {
     provide { mac.Runtime, mac.Foundation, FontsFfi } {
         if size < 12 { return 0 }
         let pool = mac.pool_push()

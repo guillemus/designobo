@@ -6,21 +6,21 @@ namespace movie
 
 /// AVFoundation, one call each: see native_impl.blood. Stills and bookmarks can be made on any thread.
 pub shareable extern service AvFoundation {
-    priv fn open(path: [u8], device: u64, mut movie: u64, mut seconds: f64) -> i32 = "dz_movie_open"
-    priv fn close(movie: u64) -> () = "dz_movie_close"
-    priv fn play(movie: u64) -> () = "dz_movie_play"
-    priv fn pause(movie: u64) -> () = "dz_movie_pause"
-    priv fn time(movie: u64) -> f64 = "dz_movie_time"
-    priv fn seek(movie: u64, seconds: f64) -> () = "dz_movie_seek"
-    priv fn mute(movie: u64, muted: u32) -> () = "dz_movie_mute"
-    priv fn rate(movie: u64) -> f32 = "dz_movie_rate"
-    priv fn failure(movie: u64, mut len: u64) -> u64 = "dz_movie_failure"
-    priv fn frame(movie: u64, mut size: FrameSize) -> u64 = "dz_movie_frame"
-    priv fn still(path: [u8], mut still: StillData) -> i32 = "dz_movie_still"
-    priv fn pump(seconds: f64) -> () = "dz_movie_pump"
-    priv fn data_take(data: u64, @ptr mut out: [u8]) -> () = "dz_movie_data_take"
-    priv fn bookmark_make(path: [u8], mut len: u64) -> u64 = "dz_movie_bookmark_make"
-    priv fn bookmark_path(bookmark: [u8], mut len: u64) -> u64 = "dz_movie_bookmark_path"
+    priv fn open(path: [u8], device: u64, mut movie: u64, mut seconds: f64) -> i32 = "do_movie_open"
+    priv fn close(movie: u64) -> () = "do_movie_close"
+    priv fn play(movie: u64) -> () = "do_movie_play"
+    priv fn pause(movie: u64) -> () = "do_movie_pause"
+    priv fn time(movie: u64) -> f64 = "do_movie_time"
+    priv fn seek(movie: u64, seconds: f64) -> () = "do_movie_seek"
+    priv fn mute(movie: u64, muted: u32) -> () = "do_movie_mute"
+    priv fn rate(movie: u64) -> f32 = "do_movie_rate"
+    priv fn failure(movie: u64, mut len: u64) -> u64 = "do_movie_failure"
+    priv fn frame(movie: u64, mut size: FrameSize) -> u64 = "do_movie_frame"
+    priv fn still(path: [u8], mut still: StillData) -> i32 = "do_movie_still"
+    priv fn pump(seconds: f64) -> () = "do_movie_pump"
+    priv fn data_take(data: u64, @ptr mut out: [u8]) -> () = "do_movie_data_take"
+    priv fn bookmark_make(path: [u8], mut len: u64) -> u64 = "do_movie_bookmark_make"
+    priv fn bookmark_path(bookmark: [u8], mut len: u64) -> u64 = "do_movie_bookmark_path"
 }
 
 @repr(C)

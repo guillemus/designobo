@@ -13,7 +13,7 @@ namespace render
 //     else { let slot = render.put_made(mut c, move made, root) }
 //
 // Fonts belong to the main thread, which publishes a copy whenever they changed. Makers lay out with the last one and
-// never wait for the main thread, nor it for them, but for the lock around HarfBuzz (native/text.c). A frame that needs
+// never wait for the main thread, nor it for them, but for the lock around HarfBuzz (text/native_impl.blood). A frame that needs
 // a font nobody asked for comes back without its layout; once the main thread has asked, a maker lays it out again.
 
 /// Glyphs a maker keeps shaped.

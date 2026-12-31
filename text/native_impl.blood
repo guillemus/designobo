@@ -1,0 +1,1336 @@
+/// FreeType, HarfBuzz, SheenBidi and libunibreak bridge for `native.blood`.
+namespace text
+
+// FreeType structs (layouts match deps/ FreeType 2.15.0 on 64-bit macOS).
+
+@repr(C)
+@derive(Copy)
+priv struct FtVector {
+    x: i64 = 0
+    y: i64 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtMatrix {
+    xx: i64 = 0
+    xy: i64 = 0
+    yx: i64 = 0
+    yy: i64 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtOutline {
+    n_contours: u16 = 0
+    n_points: u16 = 0
+    points: u64 = 0
+    tags: u64 = 0
+    contours: u64 = 0
+    flags: i32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtGlyphSlot {
+    library: u64 = 0
+    face: u64 = 0
+    next: u64 = 0
+    glyph_index: u32 = 0
+    generic: [u64; 2] = [0; 2]
+    metrics: [i64; 8] = [0; 8]
+    linear_hori_advance: i64 = 0
+    linear_vert_advance: i64 = 0
+    advance: FtVector = FtVector {}
+    format: u32 = 0
+    bitmap: [u8; 40] = [0; 40]
+    bitmap_left: i32 = 0
+    bitmap_top: i32 = 0
+    outline: FtOutline = FtOutline {}
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtFaceRec {
+    num_faces: i64 = 0
+    face_index: i64 = 0
+    face_flags: i64 = 0
+    style_flags: i64 = 0
+    num_glyphs: i64 = 0
+    family_name: u64 = 0
+    style_name: u64 = 0
+    num_fixed_sizes: i32 = 0
+    available_sizes: u64 = 0
+    num_charmaps: i32 = 0
+    charmaps: u64 = 0
+    generic: [u64; 2] = [0; 2]
+    bbox: [i64; 4] = [0; 4]
+    units_per_em: u16 = 0
+    ascender: i16 = 0
+    descender: i16 = 0
+    height: i16 = 0
+    max_advance_width: i16 = 0
+    max_advance_height: i16 = 0
+    underline_position: i16 = 0
+    underline_thickness: i16 = 0
+    glyph: u64 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtVarAxis {
+    name: u64 = 0
+    minimum: i64 = 0
+    def_val: i64 = 0
+    maximum: i64 = 0
+    tag: u64 = 0
+    strid: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtMmVar {
+    num_axis: u32 = 0
+    num_designs: u32 = 0
+    num_namedstyles: u32 = 0
+    axis: u64 = 0
+    namedstyle: u64 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtOutlineFuncs {
+    move_to: u64 = 0
+    line_to: u64 = 0
+    conic_to: u64 = 0
+    cubic_to: u64 = 0
+    shift: i32 = 0
+    delta: i64 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtBitmap {
+    rows: u32 = 0
+    width: u32 = 0
+    pitch: i32 = 0
+    buffer: u64 = 0
+    num_grays: u16 = 0
+    pixel_mode: u8 = 0
+    palette_mode: u8 = 0
+    palette: u64 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtRasterParams {
+    target: u64 = 0
+    source: u64 = 0
+    flags: i32 = 0
+    spans: [u64; 4] = [0; 4]
+    user: u64 = 0
+    clip_box: [i64; 4] = [0; 4]
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtColor {
+    b: u8 = 0
+    g: u8 = 0
+    r: u8 = 0
+    a: u8 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtPaletteData {
+    num_palettes: u16 = 0
+    palette_name_ids: u64 = 0
+    palette_flags: u64 = 0
+    num_palette_entries: u16 = 0
+    palette_entry_name_ids: u64 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtOpaquePaint {
+    p: u64 = 0
+    insert_root_transform: u8 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtLayerIterator {
+    num_layers: u32 = 0
+    layer: u32 = 0
+    p: u64 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtColorStopIterator {
+    num_color_stops: u32 = 0
+    current_color_stop: u32 = 0
+    p: u64 = 0
+    read_variable: u8 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtColorIndex {
+    palette_index: u16 = 0
+    alpha: i16 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtColorStop {
+    stop_offset: i64 = 0
+    color: FtColorIndex = FtColorIndex {}
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtColorLine {
+    extend: i32 = 0
+    stops: FtColorStopIterator = FtColorStopIterator {}
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtPaintGlyph {
+    paint: FtOpaquePaint = FtOpaquePaint {}
+    id: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtPaintGradient {
+    line: FtColorLine = FtColorLine {}
+    v: [i64; 6] = [0; 6]
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtPaintTransform {
+    paint: FtOpaquePaint = FtOpaquePaint {}
+    v: [i64; 6] = [0; 6]
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FtPaintComposite {
+    source: FtOpaquePaint = FtOpaquePaint {}
+    mode: i32 = 0
+    backdrop: FtOpaquePaint = FtOpaquePaint {}
+}
+
+// 88 bytes: int format + 4-byte pad + 80-byte union payload.
+@repr(C)
+@derive(Copy)
+priv struct FtColrPaint {
+    format: i32 = 0
+    _pad: i32 = 0
+    u: [u64; 10] = [0; 10]
+}
+
+// HarfBuzz structs.
+
+@repr(C)
+@derive(Copy)
+priv struct HbGlyphInfo {
+    codepoint: u32 = 0
+    mask: u32 = 0
+    cluster: u32 = 0
+    var1: u32 = 0
+    var2: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct HbGlyphPosition {
+    x_advance: i32 = 0
+    y_advance: i32 = 0
+    x_offset: i32 = 0
+    y_offset: i32 = 0
+    var_val: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct HbVariation {
+    tag: u32 = 0
+    value: f32 = 0.0
+}
+
+// SheenBidi structs.
+
+@repr(C)
+@derive(Copy)
+priv struct SbCodepointSequence {
+    encoding: u32 = 0
+    buffer: u64 = 0
+    length: u64 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct SbScriptAgent {
+    offset: u64 = 0
+    length: u64 = 0
+    script: u8 = 0
+}
+
+// Internal native state structs.
+
+@repr(C)
+@derive(Copy)
+priv struct TextState {
+    shaping: u64 = 0
+    maker_turn: u64 = 0
+    shaping_wanted: u64 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct NativeFace {
+    face: u64 = 0
+    shaping: u64 = 0
+    synth_italic: u32 = 0
+    palette: u64 = 0
+    segments: u64 = 0
+    segment_count: u64 = 0
+    segment_cap: u64 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct NativeShaper {
+    buffer: u64 = 0
+    scripts: u64 = 0
+}
+
+// Constants.
+
+// NO_SCALE | NO_HINTING | NO_BITMAP | IGNORE_TRANSFORM
+priv const LOAD_FLAGS: i32 = 2059
+priv const FACE_FLAG_MULTIPLE_MASTERS: i64 = 256
+priv const NO_ROOT_TRANSFORM: i32 = 1
+priv const PIXEL_MODE_GRAY: u8 = 2
+priv const RASTER_FLAG_AA: i32 = 1
+
+priv const HB_READONLY: i32 = 1
+priv const HB_LTR: i32 = 4
+priv const HB_RTL: i32 = 5
+priv const HB_BOT: u32 = 1
+priv const HB_EOT: u32 = 2
+
+priv const SB_LEVEL_DEFAULT_LTR: u8 = 254
+
+priv const O_RDONLY_CLOEXEC: i32 = 0x01000000
+priv const SEEK_END: i32 = 2
+priv const PROT_READ: i32 = 1
+priv const MAP_PRIVATE: i32 = 2
+priv const MAP_FAILED: u64 = 0xFFFFFFFFFFFFFFFF
+priv const PTHREAD_MUTEX_RECURSIVE: i32 = 2
+
+priv const TAG_OUTL: u32 = 0x6F75746C
+priv const TAG_WGHT: u32 = 0x77676874
+priv const TAG_COLR: u64 = 0x434F4C52
+priv const TAG_OS2: u64 = 0x4F532F32
+
+extern service TextFfi {
+    // FreeType
+    fn ft_init_freetype(mut library: u64) -> i32 = "FT_Init_FreeType";
+    fn ft_done_freetype(library: u64) -> i32 = "FT_Done_FreeType";
+    fn ft_new_memory_face_raw(library: u64, base: u64, size: i64, index: i64, mut face: u64) -> i32 = "FT_New_Memory_Face";
+    fn ft_new_memory_face_slice(library: u64, @ptr base: [u8], size: i64, index: i64, mut face: u64) -> i32 = "FT_New_Memory_Face";
+    fn ft_done_face(face: u64) -> i32 = "FT_Done_Face";
+    fn ft_get_mm_var(face: u64, mut master: u64) -> i32 = "FT_Get_MM_Var";
+    fn ft_done_mm_var(library: u64, master: u64) -> i32 = "FT_Done_MM_Var";
+    fn ft_set_var_design_coordinates(face: u64, count: u32, @ptr coords: [i64]) -> i32 = "FT_Set_Var_Design_Coordinates";
+    fn ft_load_glyph(face: u64, glyph: u32, flags: i32) -> i32 = "FT_Load_Glyph";
+    fn ft_outline_transform(outline: u64, matrix: FtMatrix) = "FT_Outline_Transform";
+    fn ft_outline_decompose(outline: u64, funcs: FtOutlineFuncs, user: u64) -> i32 = "FT_Outline_Decompose";
+    fn ft_load_sfnt_table(face: u64, tag: u64, offset: i64, @ptr mut buffer: [u8], mut length: u64) -> i32 = "FT_Load_Sfnt_Table";
+    fn ft_set_pixel_sizes(face: u64, width: u32, height: u32) -> i32 = "FT_Set_Pixel_Sizes";
+    fn ft_palette_data_get(face: u64, mut data: FtPaletteData) -> i32 = "FT_Palette_Data_Get";
+    fn ft_palette_select(face: u64, index: u16, mut palette: u64) -> i32 = "FT_Palette_Select";
+    fn ft_outline_render(library: u64, outline: u64, params: u64) -> i32 = "FT_Outline_Render";
+    fn ft_get_color_glyph_paint(face: u64, glyph: u32, root_transform: i32, mut paint: FtOpaquePaint) -> u8 = "FT_Get_Color_Glyph_Paint";
+    fn ft_get_color_glyph_clip_box(face: u64, glyph: u32, @ptr mut corners: [FtVector]) -> u8 = "FT_Get_Color_Glyph_ClipBox";
+    fn ft_get_paint_layers(face: u64, mut iterator: FtLayerIterator, mut paint: FtOpaquePaint) -> u8 = "FT_Get_Paint_Layers";
+    fn ft_get_colorline_stops(face: u64, mut stop: FtColorStop, mut iterator: FtColorStopIterator) -> u8 = "FT_Get_Colorline_Stops";
+    fn ft_get_paint(face: u64, move opaque: FtOpaquePaint, paint: u64) -> u8 = "FT_Get_Paint";
+
+    // HarfBuzz
+    fn hb_blob_create(data: u64, length: u32, mode: i32, user: u64, destroy: u64) -> u64 = "hb_blob_create";
+    fn hb_blob_destroy(blob: u64) = "hb_blob_destroy";
+    fn hb_face_create(blob: u64, index: u32) -> u64 = "hb_face_create";
+    fn hb_face_destroy(face: u64) = "hb_face_destroy";
+    fn hb_font_create(face: u64) -> u64 = "hb_font_create";
+    fn hb_font_destroy(font: u64) = "hb_font_destroy";
+    fn hb_font_set_variations(font: u64, variations: HbVariation, count: u32) = "hb_font_set_variations";
+    fn hb_font_get_nominal_glyph(font: u64, codepoint: u32, mut glyph: u32) -> i32 = "hb_font_get_nominal_glyph";
+    fn hb_font_get_glyph_h_advance(font: u64, glyph: u32) -> i32 = "hb_font_get_glyph_h_advance";
+    fn hb_buffer_create() -> u64 = "hb_buffer_create";
+    fn hb_buffer_destroy(buffer: u64) = "hb_buffer_destroy";
+    fn hb_buffer_clear_contents(buffer: u64) = "hb_buffer_clear_contents";
+    fn hb_buffer_add_utf8(buffer: u64, @ptr text: [u8], length: i32, offset: u32, count: i32) = "hb_buffer_add_utf8";
+    fn hb_buffer_set_direction(buffer: u64, direction: i32) = "hb_buffer_set_direction";
+    fn hb_buffer_set_script(buffer: u64, script: u32) = "hb_buffer_set_script";
+    fn hb_buffer_set_flags(buffer: u64, flags: u32) = "hb_buffer_set_flags";
+    fn hb_buffer_get_glyph_infos(buffer: u64, mut count: u32) -> u64 = "hb_buffer_get_glyph_infos";
+    fn hb_buffer_get_glyph_positions(buffer: u64, mut count: u32) -> u64 = "hb_buffer_get_glyph_positions";
+    fn hb_script_from_iso15924_tag(tag: u32) -> u32 = "hb_script_from_iso15924_tag";
+    fn hb_shape(font: u64, buffer: u64, @ptr features: [Feature], count: u32) = "hb_shape";
+
+    // SheenBidi
+    fn sb_algorithm_create(sequence: SbCodepointSequence) -> u64 = "SBAlgorithmCreate";
+    fn sb_algorithm_release(algorithm: u64) = "SBAlgorithmRelease";
+    fn sb_algorithm_create_paragraph(algorithm: u64, offset: u64, length: u64, base_level: u8) -> u64 = "SBAlgorithmCreateParagraph";
+    fn sb_paragraph_get_length(paragraph: u64) -> u64 = "SBParagraphGetLength";
+    fn sb_paragraph_get_base_level(paragraph: u64) -> u8 = "SBParagraphGetBaseLevel";
+    fn sb_paragraph_get_levels_ptr(paragraph: u64) -> u64 = "SBParagraphGetLevelsPtr";
+    fn sb_paragraph_release(paragraph: u64) = "SBParagraphRelease";
+    fn sb_script_locator_create() -> u64 = "SBScriptLocatorCreate";
+    fn sb_script_locator_release(locator: u64) = "SBScriptLocatorRelease";
+    fn sb_script_locator_load_codepoints(locator: u64, sequence: SbCodepointSequence) = "SBScriptLocatorLoadCodepoints";
+    fn sb_script_locator_move_next(locator: u64) -> u8 = "SBScriptLocatorMoveNext";
+    fn sb_script_locator_get_agent(locator: u64) -> u64 = "SBScriptLocatorGetAgent";
+    fn sb_script_get_unicode_tag(script: u8) -> u32 = "SBScriptGetUnicodeTag";
+
+    // libunibreak
+    fn set_linebreaks_utf8(@ptr text: [u8], length: u64, lang: u64, @ptr mut breaks: [u8]) = "set_linebreaks_utf8";
+    fn set_graphemebreaks_utf8(@ptr text: [u8], length: u64, lang: u64, @ptr mut breaks: [u8]) = "set_graphemebreaks_utf8";
+    fn set_wordbreaks_utf8(@ptr text: [u8], length: u64, lang: u64, @ptr mut breaks: [u8]) = "set_wordbreaks_utf8";
+
+    // C / POSIX / Darwin
+    fn malloc(n: u64) -> u64 = "malloc";
+    fn calloc(n: u64, size: u64) -> u64 = "calloc";
+    fn realloc(p: u64, size: u64) -> u64 = "realloc";
+    fn free(p: u64) = "free";
+    fn memcpy_raw(dst: u64, src: u64, n: u64) -> u64 = "memcpy";
+    fn memcpy_from_slice(dst: u64, @ptr src: [u8], n: u64) -> u64 = "memcpy";
+    fn memcpy_to_slice(@ptr mut dst: [u8], src: u64, n: u64) -> u64 = "memcpy";
+    fn strlen(s: u64) -> u64 = "strlen";
+    fn open_file(path: u64, flags: i32) -> i32 = "open";
+    fn lseek_file(fd: i32, offset: i64, whence: i32) -> i64 = "lseek";
+    fn close_file(fd: i32) -> i32 = "close";
+    fn mmap_file(addr: u64, len: u64, prot: i32, flags: i32, fd: i32, offset: i64) -> u64 = "mmap";
+    fn munmap_file(addr: u64, len: u64) -> i32 = "munmap";
+    fn pthread_mutex_init(lock: u64, attr: u64) -> i32 = "pthread_mutex_init";
+    fn pthread_mutex_lock(lock: u64) -> i32 = "pthread_mutex_lock";
+    fn pthread_mutex_unlock(lock: u64) -> i32 = "pthread_mutex_unlock";
+    fn pthread_mutexattr_init(attr: u64) -> i32 = "pthread_mutexattr_init";
+    fn pthread_mutexattr_settype(attr: u64, kind: i32) -> i32 = "pthread_mutexattr_settype";
+    fn pthread_mutexattr_destroy(attr: u64) -> i32 = "pthread_mutexattr_destroy";
+    fn sched_yield() -> i32 = "sched_yield";
+    fn os_atomic_add(amount: i64, ptr: u64) -> i64 = "OSAtomicAdd64";
+
+    // Outline decompose callbacks exported below.
+    @c_symbol("do_text_move_to") fn cb_move_to() -> std.ffi.CFn<fn(std.ffi.Ptr<FtVector>, u64) -> i32>;
+    @c_symbol("do_text_line_to") fn cb_line_to() -> std.ffi.CFn<fn(std.ffi.Ptr<FtVector>, u64) -> i32>;
+    @c_symbol("do_text_conic_to") fn cb_conic_to() -> std.ffi.CFn<fn(std.ffi.Ptr<FtVector>, std.ffi.Ptr<FtVector>, u64) -> i32>;
+    @c_symbol("do_text_cubic_to") fn cb_cubic_to() -> std.ffi.CFn<fn(std.ffi.Ptr<FtVector>, std.ffi.Ptr<FtVector>, std.ffi.Ptr<FtVector>, u64) -> i32>;
+}
+
+// Memory helpers.
+
+priv fn read_u64(addr: u64) -> u64 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u64>(addr).read() }
+priv fn write_u64(addr: u64, v: u64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(addr).write(v) }
+priv fn mem_read_u32(addr: u64) -> u32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u32>(addr).read() }
+priv fn read_i32(addr: u64) -> i32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<i32>(addr).read() }
+priv fn write_i32(addr: u64, v: i32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<i32>(addr).write(v) }
+priv fn read_u8(addr: u64) -> u8 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u8>(addr).read() }
+priv fn write_u8(addr: u64, v: u8) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u8>(addr).write(v) }
+
+priv fn load_face(addr: u64) -> NativeFace needs { std.Unsafe } { std.ffi.Ptr.from_raw<NativeFace>(addr).read() }
+priv fn store_face(addr: u64, move f: NativeFace) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<NativeFace>(addr).write(f) }
+priv fn load_ft_face(addr: u64) -> FtFaceRec needs { std.Unsafe } { std.ffi.Ptr.from_raw<FtFaceRec>(addr).read() }
+priv fn load_ft_slot(addr: u64) -> FtGlyphSlot needs { std.Unsafe } { std.ffi.Ptr.from_raw<FtGlyphSlot>(addr).read() }
+priv fn load_shaper(addr: u64) -> NativeShaper needs { std.Unsafe } { std.ffi.Ptr.from_raw<NativeShaper>(addr).read() }
+
+// Process-wide shaping lock. HarfBuzz and SheenBidi from deps/ are built without threads: two calls
+// at once crash, even with nothing shared between them.
+
+priv fn text_state_key() -> mac.Sel needs { mac.Runtime } { mac.sel_static(std.ffi.cstr_static("dz.text.state")) }
+
+priv fn text_state() -> TextState needs { std.Unsafe, mac.Runtime, TextFfi } {
+    let raw = mac.state_get(text_state_key())
+    if raw != 0u64 { return std.ffi.Ptr.from_raw<TextState>(raw).read() }
+    mac.state_lock()
+    defer mac.state_unlock()
+    let again = mac.state_get(text_state_key())
+    if again != 0u64 { return std.ffi.Ptr.from_raw<TextState>(again).read() }
+
+    let attr = TextFfi.calloc(1, 64)
+    let _ = TextFfi.pthread_mutexattr_init(attr)
+    let _ = TextFfi.pthread_mutexattr_settype(attr, PTHREAD_MUTEX_RECURSIVE)
+    let shaping = TextFfi.calloc(1, 64)
+    let _ = TextFfi.pthread_mutex_init(shaping, attr)
+    let _ = TextFfi.pthread_mutexattr_destroy(attr)
+    TextFfi.free(attr)
+
+    let maker_turn = TextFfi.calloc(1, 64)
+    let _ = TextFfi.pthread_mutex_init(maker_turn, 0)
+    let shaping_wanted = TextFfi.calloc(1, 8)
+
+    let st = TextState { shaping, maker_turn, shaping_wanted }
+    let addr = TextFfi.calloc(1, std.mem.size_of<TextState>())
+    std.ffi.MutPtr.from_raw<TextState>(addr).write(st)
+    mac.state_set(text_state_key(), addr)
+    st
+}
+
+priv fn shaping_begin_inner() needs { std.Unsafe, mac.Runtime, TextFfi } {
+    let st = text_state()
+    let _ = TextFfi.os_atomic_add(1, st.shaping_wanted)
+    let _ = TextFfi.pthread_mutex_lock(st.shaping)
+    let _ = TextFfi.os_atomic_add(-1, st.shaping_wanted)
+}
+
+priv fn shaping_end_inner() needs { std.Unsafe, mac.Runtime, TextFfi } {
+    let st = text_state()
+    let _ = TextFfi.pthread_mutex_unlock(st.shaping)
+}
+
+@export("do_text_shaping_begin")
+pub fn do_text_shaping_begin() {
+    provide { std.Unsafe, mac.Runtime, TextFfi } { shaping_begin_inner() }
+}
+
+@export("do_text_shaping_end")
+pub fn do_text_shaping_end() {
+    provide { std.Unsafe, mac.Runtime, TextFfi } { shaping_end_inner() }
+}
+
+// Makers come one at a time and let the main thread through first: macOS's mutexes aren't fair,
+// and with several makers taking turns it waited for many paragraphs.
+@export("do_text_maker_shaping_begin")
+pub fn do_text_maker_shaping_begin() {
+    provide { std.Unsafe, mac.Runtime, TextFfi } {
+        let st = text_state()
+        let _ = TextFfi.pthread_mutex_lock(st.maker_turn)
+        while TextFfi.os_atomic_add(0, st.shaping_wanted) > 0 {
+            let _ = TextFfi.sched_yield()
+        }
+        let _ = TextFfi.pthread_mutex_lock(st.shaping)
+    }
+}
+
+@export("do_text_maker_shaping_end")
+pub fn do_text_maker_shaping_end() {
+    provide { std.Unsafe, mac.Runtime, TextFfi } {
+        let st = text_state()
+        let _ = TextFfi.pthread_mutex_unlock(st.shaping)
+        let _ = TextFfi.pthread_mutex_unlock(st.maker_turn)
+    }
+}
+
+// Library and font files.
+
+@export("do_text_library_new")
+pub fn do_text_library_new() -> u64 {
+    provide { TextFfi } {
+        let library = 0u64
+        if TextFfi.ft_init_freetype(mut library) != 0 { return 0 }
+        library
+    }
+}
+
+@export("do_text_library_free")
+pub fn do_text_library_free(library: u64) {
+    provide { TextFfi } {
+        if library != 0 { let _ = TextFfi.ft_done_freetype(library) }
+    }
+}
+
+// FreeType and HarfBuzz read a face's file as long as it lives, so it is kept here (8-byte size + bytes).
+@export("do_text_file_new")
+pub fn do_text_file_new(bytes: [u8]) -> u64 {
+    provide { std.Unsafe, TextFfi } {
+        let size = bytes.len()
+        let ptr = TextFfi.malloc(8 + size)
+        if ptr == 0 { return 0 }
+        write_u64(ptr, size)
+        if size > 0 { let _ = TextFfi.memcpy_from_slice(ptr + 8, bytes, size) }
+        ptr
+    }
+}
+
+@export("do_text_file_free")
+pub fn do_text_file_free(file: u64) {
+    provide { TextFfi } {
+        if file != 0 { TextFfi.free(file) }
+    }
+}
+
+@export("do_text_file_size")
+pub fn do_text_file_size(file: u64) -> u64 {
+    provide { std.Unsafe } {
+        if file != 0 { read_u64(file) } else { 0 }
+    }
+}
+
+@export("do_text_file_read")
+pub fn do_text_file_read(handle: u64, mut out: [u8]) {
+    provide { std.Unsafe, TextFfi } {
+        if handle == 0 || out.len() == 0 { return }
+        if out.len() <= read_u64(handle) {
+            let _ = TextFfi.memcpy_to_slice(mut out, handle + 8, out.len())
+        }
+    }
+}
+
+// Faces.
+
+priv fn set_weight(library: u64, ft_face: u64, shaping: u64, wght: f32) needs { std.Unsafe, TextFfi } {
+    let rec = load_ft_face(ft_face)
+    if (rec.face_flags & FACE_FLAG_MULTIPLE_MASTERS) == 0 { return }
+
+    let var_ptr = 0u64
+    if TextFfi.ft_get_mm_var(ft_face, mut var_ptr) != 0 { return }
+    let mm = std.ffi.Ptr.from_raw<FtMmVar>(var_ptr).read()
+
+    let coords = [0i64; 16]
+    let count = if mm.num_axis < 16 { mm.num_axis } else { 16 }
+    let found = false
+    let axis_size = std.mem.size_of<FtVarAxis>()
+    for i in 0..count.to_u64() {
+        let axis = std.ffi.Ptr.from_raw<FtVarAxis>(mm.axis + i * axis_size).read()
+        coords[i] = axis.def_val
+        if axis.tag != TAG_WGHT.to_u64() { continue }
+
+        let at = (wght * 65536.0).to_i64()
+        if at < axis.minimum { at = axis.minimum }
+        if at > axis.maximum { at = axis.maximum }
+        coords[i] = at
+        found = true
+    }
+    let _ = TextFfi.ft_done_mm_var(library, var_ptr)
+    if !found { return }
+
+    let _ = TextFfi.ft_set_var_design_coordinates(ft_face, count, coords)
+    TextFfi.hb_font_set_variations(shaping, HbVariation { tag: TAG_WGHT, value: wght }, 1)
+}
+
+// Returns the address of slot->outline inside ft_face->glyph, or 0.
+priv fn load_outline_addr(face: NativeFace, glyph: u32) -> u64 needs { std.Unsafe, TextFfi } {
+    if TextFfi.ft_load_glyph(face.face, glyph, LOAD_FLAGS) != 0 { return 0 }
+    let slot_addr = load_ft_face(face.face).glyph
+    let slot = load_ft_slot(slot_addr)
+    if slot.format != TAG_OUTL { return 0 }
+    if slot.outline.n_points == 0 || slot.outline.n_contours == 0 { return 0 }
+
+    let outline_addr = slot_addr + 200u64
+    if face.synth_italic != 0 {
+        // Browsers shear upright faces by a quarter for italic when the family has none.
+        let skew = FtMatrix { xx: 65536, xy: 16384, yx: 0, yy: 65536 }
+        TextFfi.ft_outline_transform(outline_addr, skew)
+    }
+    outline_addr
+}
+
+priv fn glyph_top(face: NativeFace, letter: u32) -> i32 needs { std.Unsafe, TextFfi } {
+    let glyph = 0u32
+    let _ = TextFfi.hb_font_get_nominal_glyph(face.shaping, letter, mut glyph)
+    let outline_addr = load_outline_addr(face, glyph)
+    if outline_addr == 0 { return -1 }
+
+    let outline = std.ffi.Ptr.from_raw<FtOutline>(outline_addr).read()
+    let top = 0i64
+    let vec_size = std.mem.size_of<FtVector>()
+    for i in 0..outline.n_points.to_u64() {
+        let p = std.ffi.Ptr.from_raw<FtVector>(outline.points + i * vec_size).read()
+        if p.y > top { top = p.y }
+    }
+    top.to_i32()
+}
+
+priv fn has_colr(ft_face: u64, units_per_em: u16) -> u32 needs { TextFfi } {
+    let head = [0u8; 4]
+    let size = 4u64
+    if TextFfi.ft_load_sfnt_table(ft_face, TAG_COLR, 0, mut head, mut size) != 0 || head[1] < 1 { return 0 }
+    let _ = TextFfi.ft_set_pixel_sizes(ft_face, units_per_em.to_u32(), units_per_em.to_u32())
+    1
+}
+
+@export("do_text_face_new")
+pub fn do_text_face_new(library: u64, file_handle: u64, wght: f32, synth_italic: u32, mut metrics: FaceMetrics) -> u64 {
+    provide { std.Unsafe, mac.Runtime, TextFfi } {
+        if library == 0 || file_handle == 0 { return 0 }
+        let file_size = read_u64(file_handle)
+        let file_bytes = file_handle + 8
+
+        let ft_face = 0u64
+        if TextFfi.ft_new_memory_face_raw(library, file_bytes, file_size.to_i64(), 0, mut ft_face) != 0 { return 0 }
+        let rec = load_ft_face(ft_face)
+        if rec.units_per_em == 0 {
+            let _ = TextFfi.ft_done_face(ft_face)
+            return 0
+        }
+
+        shaping_begin_inner()
+        let blob = TextFfi.hb_blob_create(file_bytes, file_size.to_u32(), HB_READONLY, 0, 0)
+        let hb_face = TextFfi.hb_face_create(blob, 0)
+        let shaping = TextFfi.hb_font_create(hb_face)
+        TextFfi.hb_face_destroy(hb_face)
+        TextFfi.hb_blob_destroy(blob)
+
+        if wght != 0.0 { set_weight(library, ft_face, shaping, wght) }
+
+        let face = NativeFace { face: ft_face, shaping, synth_italic }
+        let space = 0u32
+        let _ = TextFfi.hb_font_get_nominal_glyph(shaping, 32, mut space)
+        metrics = FaceMetrics {
+            units_per_em: rec.units_per_em.to_u32(),
+            colr: has_colr(ft_face, rec.units_per_em),
+            ascender: rec.ascender.to_i32(),
+            descender: rec.descender.to_i32(),
+            height: rec.height.to_i32(),
+            space_advance: TextFfi.hb_font_get_glyph_h_advance(shaping, space),
+            x_top: glyph_top(face, 120),
+            cap_top: glyph_top(face, 72),
+        }
+        shaping_end_inner()
+
+        let addr = TextFfi.calloc(1, std.mem.size_of<NativeFace>())
+        store_face(addr, face)
+        addr
+    }
+}
+
+@export("do_text_face_free")
+pub fn do_text_face_free(handle: u64) {
+    provide { std.Unsafe, mac.Runtime, TextFfi } {
+        if handle == 0 { return }
+        let face = load_face(handle)
+        shaping_begin_inner()
+        TextFfi.hb_font_destroy(face.shaping)
+        shaping_end_inner()
+        let _ = TextFfi.ft_done_face(face.face)
+        if face.segments != 0 { TextFfi.free(face.segments) }
+        TextFfi.free(handle)
+    }
+}
+
+@export("do_text_face_has")
+pub fn do_text_face_has(handle: u64, codepoint: u32) -> u32 {
+    provide { std.Unsafe, mac.Runtime, TextFfi } {
+        let face = load_face(handle)
+        let glyph = 0u32
+        shaping_begin_inner()
+        let found = TextFfi.hb_font_get_nominal_glyph(face.shaping, codepoint, mut glyph)
+        shaping_end_inner()
+        if found != 0 { 1 } else { 0 }
+    }
+}
+
+// Outlines.
+
+priv fn segment_put(face_addr: u64, kind: u32, a: Point, b: Point, c: Point) -> i32 needs { std.Unsafe, TextFfi } {
+    let face = load_face(face_addr)
+    let seg_size = std.mem.size_of<Segment>()
+    if face.segment_count == face.segment_cap {
+        let cap = if face.segment_cap != 0 { face.segment_cap * 2 } else { 64 }
+        let grown = TextFfi.realloc(face.segments, cap * seg_size)
+        if grown == 0 { return 1 }
+        face.segments = grown
+        face.segment_cap = cap
+    }
+    let at = face.segments + face.segment_count * seg_size
+    std.ffi.MutPtr.from_raw<Segment>(at).write(Segment { kind, a, b, c })
+    face.segment_count += 1
+    store_face(face_addr, face)
+    0
+}
+
+priv fn pt_of(v: std.ffi.Ptr<FtVector>) -> Point needs { std.Unsafe } {
+    let p = v.read()
+    Point { x: p.x.to_f32(), y: p.y.to_f32() }
+}
+
+@c_fn("do_text_move_to")
+pub fn do_text_move_to(to: std.ffi.Ptr<FtVector>, user: u64) -> i32 {
+    provide { std.Unsafe, TextFfi } { segment_put(user, 0, pt_of(to), Point {}, Point {}) }
+}
+
+@c_fn("do_text_line_to")
+pub fn do_text_line_to(to: std.ffi.Ptr<FtVector>, user: u64) -> i32 {
+    provide { std.Unsafe, TextFfi } { segment_put(user, 1, pt_of(to), Point {}, Point {}) }
+}
+
+@c_fn("do_text_conic_to")
+pub fn do_text_conic_to(c: std.ffi.Ptr<FtVector>, to: std.ffi.Ptr<FtVector>, user: u64) -> i32 {
+    provide { std.Unsafe, TextFfi } { segment_put(user, 2, pt_of(c), pt_of(to), Point {}) }
+}
+
+@c_fn("do_text_cubic_to")
+pub fn do_text_cubic_to(c: std.ffi.Ptr<FtVector>, d: std.ffi.Ptr<FtVector>, to: std.ffi.Ptr<FtVector>, user: u64) -> i32 {
+    provide { std.Unsafe, TextFfi } { segment_put(user, 3, pt_of(c), pt_of(d), pt_of(to)) }
+}
+
+@export("do_text_outline")
+pub fn do_text_outline(handle: u64, glyph: u32) -> u64 {
+    provide { std.Unsafe, TextFfi } {
+        let face = load_face(handle)
+        face.segment_count = 0
+        store_face(handle, face)
+
+        let outline_addr = load_outline_addr(face, glyph)
+        if outline_addr == 0 { return 0 }
+
+        let funcs = FtOutlineFuncs {
+            move_to: TextFfi.cb_move_to().raw(),
+            line_to: TextFfi.cb_line_to().raw(),
+            conic_to: TextFfi.cb_conic_to().raw(),
+            cubic_to: TextFfi.cb_cubic_to().raw(),
+        }
+        if TextFfi.ft_outline_decompose(outline_addr, funcs, handle) != 0 { return 0 }
+        load_face(handle).segment_count
+    }
+}
+
+@export("do_text_outline_read")
+pub fn do_text_outline_read(handle: u64, mut out: [Segment]) {
+    provide { std.Unsafe } {
+        let face = load_face(handle)
+        if out.len() == 0 || out.len() > face.segment_count { return }
+        let seg_size = std.mem.size_of<Segment>()
+        for i in 0..out.len() {
+            out[i] = std.ffi.Ptr.from_raw<Segment>(face.segments + i * seg_size).read()
+        }
+    }
+}
+
+@export("do_text_points")
+pub fn do_text_points(handle: u64, glyph: u32) -> u64 {
+    provide { std.Unsafe, TextFfi } {
+        let outline_addr = load_outline_addr(load_face(handle), glyph)
+        if outline_addr == 0 { return 0 }
+        let outline = std.ffi.Ptr.from_raw<FtOutline>(outline_addr).read()
+        (outline.n_contours.to_u64() << 32) | outline.n_points.to_u64()
+    }
+}
+
+@export("do_text_points_read")
+pub fn do_text_points_read(handle: u64, xy: u64, tags: u64, contours: u64) {
+    provide { std.Unsafe, TextFfi } {
+        let slot_addr = load_ft_face(load_face(handle).face).glyph
+        let outline = std.ffi.Ptr.from_raw<FtOutline>(slot_addr + 200u64).read()
+        let vec_size = std.mem.size_of<FtVector>()
+        for i in 0..outline.n_points.to_u64() {
+            let p = std.ffi.Ptr.from_raw<FtVector>(outline.points + i * vec_size).read()
+            write_i32(xy + (2 * i) * 4, p.x.to_i32())
+            write_i32(xy + (2 * i + 1) * 4, p.y.to_i32())
+            write_u8(tags + i, read_u8(outline.tags + i))
+        }
+        if outline.n_contours > 0 {
+            let _ = TextFfi.memcpy_raw(contours, outline.contours, outline.n_contours.to_u64() * 2)
+        }
+    }
+}
+
+@export("do_text_raster")
+pub fn do_text_raster(library: u64, handle: u64, scale: f32, shift_x: f32, cell: u64, at: u64, pitch: u32, mut pixels: [u8]) {
+    provide { std.Unsafe, TextFfi } {
+        let slot_addr = load_ft_face(load_face(handle).face).glyph
+        let from = std.ffi.Ptr.from_raw<FtOutline>(slot_addr + 200u64).read()
+        let x0 = read_i32(cell)
+        let y0 = read_i32(cell + 4)
+        let w = read_i32(cell + 8)
+        let h = read_i32(cell + 12)
+        if w <= 0 || h <= 0 { return }
+        let wu = w.to_u64()
+        let hu = h.to_u64()
+        if at + (hu - 1) * pitch.to_u64() + wu > pixels.len() { return }
+
+        let vec_size = std.mem.size_of<FtVector>()
+        let points = TextFfi.malloc(from.n_points.to_u64() * vec_size)
+        if points == 0 { return }
+        defer TextFfi.free(points)
+
+        let offset_x = (shift_x - x0.to_f32()) * 64.0
+        let offset_y = (y0 + h).to_f32() * 64.0
+        let scale_26_6 = scale * 64.0
+        for i in 0..from.n_points.to_u64() {
+            let p = std.ffi.Ptr.from_raw<FtVector>(from.points + i * vec_size).read()
+            let sx = p.x.to_f32() * scale_26_6
+            let sy = p.y.to_f32() * scale_26_6
+            let dst = FtVector { x: (sx + offset_x).round().to_i64(), y: (sy + offset_y).round().to_i64() }
+            std.ffi.MutPtr.from_raw<FtVector>(points + i * vec_size).write(dst)
+        }
+
+        let buf = TextFfi.calloc(wu * hu, 1)
+        if buf == 0 { return }
+        defer TextFfi.free(buf)
+
+        let outline_box = TextFfi.calloc(1, std.mem.size_of<FtOutline>())
+        let bitmap_box = TextFfi.calloc(1, std.mem.size_of<FtBitmap>())
+        let params_box = TextFfi.calloc(1, std.mem.size_of<FtRasterParams>())
+        defer TextFfi.free(outline_box)
+        defer TextFfi.free(bitmap_box)
+        defer TextFfi.free(params_box)
+        if outline_box == 0 || bitmap_box == 0 || params_box == 0 { return }
+
+        let outline = FtOutline {
+            n_contours: from.n_contours,
+            n_points: from.n_points,
+            points,
+            tags: from.tags,
+            contours: from.contours,
+            flags: 0,
+        }
+        std.ffi.MutPtr.from_raw<FtOutline>(outline_box).write(outline)
+
+        let target = FtBitmap {
+            rows: h.to_u32(),
+            width: w.to_u32(),
+            pitch: w,
+            buffer: buf,
+            num_grays: 256,
+            pixel_mode: PIXEL_MODE_GRAY,
+        }
+        std.ffi.MutPtr.from_raw<FtBitmap>(bitmap_box).write(target)
+
+        let params = FtRasterParams {
+            target: bitmap_box,
+            source: outline_box,
+            flags: RASTER_FLAG_AA,
+        }
+        std.ffi.MutPtr.from_raw<FtRasterParams>(params_box).write(params)
+
+        let _ = TextFfi.ft_outline_render(library, outline_box, params_box)
+
+        for row in 0..hu {
+            let dst_base = at + row * pitch.to_u64()
+            let src_base = buf + row * wu
+            for col in 0..wu {
+                pixels[dst_base + col] = read_u8(src_base + col)
+            }
+        }
+    }
+}
+
+// Shaping.
+
+@export("do_text_shaper_new")
+pub fn do_text_shaper_new() -> u64 {
+    provide { std.Unsafe, mac.Runtime, TextFfi } {
+        let addr = TextFfi.malloc(std.mem.size_of<NativeShaper>())
+        if addr == 0 { return 0 }
+        shaping_begin_inner()
+        let shaper = NativeShaper {
+            buffer: TextFfi.hb_buffer_create(),
+            scripts: TextFfi.sb_script_locator_create(),
+        }
+        shaping_end_inner()
+        std.ffi.MutPtr.from_raw<NativeShaper>(addr).write(shaper)
+        addr
+    }
+}
+
+@export("do_text_shaper_free")
+pub fn do_text_shaper_free(handle: u64) {
+    provide { std.Unsafe, mac.Runtime, TextFfi } {
+        if handle == 0 { return }
+        let shaper = load_shaper(handle)
+        shaping_begin_inner()
+        TextFfi.hb_buffer_destroy(shaper.buffer)
+        TextFfi.sb_script_locator_release(shaper.scripts)
+        shaping_end_inner()
+        TextFfi.free(handle)
+    }
+}
+
+@export("do_text_linebreaks")
+pub fn do_text_linebreaks(text: [u8], mut breaks: [u8]) {
+    provide { TextFfi } {
+        if breaks.len() >= text.len() && text.len() > 0 {
+            TextFfi.set_linebreaks_utf8(text, text.len(), 0, mut breaks)
+        }
+    }
+}
+
+@export("do_text_graphemebreaks")
+pub fn do_text_graphemebreaks(text: [u8], mut breaks: [u8]) {
+    provide { TextFfi } {
+        if breaks.len() >= text.len() && text.len() > 0 {
+            TextFfi.set_graphemebreaks_utf8(text, text.len(), 0, mut breaks)
+        }
+    }
+}
+
+@export("do_text_wordbreaks")
+pub fn do_text_wordbreaks(text: [u8], mut breaks: [u8]) {
+    provide { TextFfi } {
+        if breaks.len() >= text.len() && text.len() > 0 {
+            TextFfi.set_wordbreaks_utf8(text, text.len(), 0, mut breaks)
+        }
+    }
+}
+
+@export("do_text_bidi")
+pub fn do_text_bidi(text: [u8], base_level: u32, mut levels: [u8]) -> u32 {
+    provide { std.Unsafe, mac.Runtime, TextFfi } {
+        let size = text.len()
+        if levels.len() < size || size == 0 { return 0 }
+
+        let copy = TextFfi.malloc(size)
+        if copy == 0 { return 0 }
+        defer TextFfi.free(copy)
+        let _ = TextFfi.memcpy_from_slice(copy, text, size)
+
+        let sequence = SbCodepointSequence { encoding: 0, buffer: copy, length: size }
+        shaping_begin_inner()
+        let algorithm = TextFfi.sb_algorithm_create(sequence)
+        let level = base_level.to_u8()
+        let first_level = 0u32
+        let offset = 0u64
+        while offset < size {
+            let paragraph = TextFfi.sb_algorithm_create_paragraph(algorithm, offset, size - offset, level)
+            if paragraph == 0 {
+                let fill = if level == SB_LEVEL_DEFAULT_LTR { 0u8 } else { level }
+                for i in offset..size { levels[i] = fill }
+                break
+            }
+
+            if offset == 0 {
+                level = TextFfi.sb_paragraph_get_base_level(paragraph)
+                first_level = level.to_u32()
+            }
+            let length = TextFfi.sb_paragraph_get_length(paragraph)
+            let src = TextFfi.sb_paragraph_get_levels_ptr(paragraph)
+            for i in 0..length { levels[offset + i] = read_u8(src + i) }
+            TextFfi.sb_paragraph_release(paragraph)
+            offset += if length > 0 { length } else { 1 }
+        }
+        TextFfi.sb_algorithm_release(algorithm)
+        shaping_end_inner()
+        first_level
+    }
+}
+
+@export("do_text_scripts")
+pub fn do_text_scripts(shaper_handle: u64, text: [u8], mut scripts: [u32]) {
+    provide { std.Unsafe, mac.Runtime, TextFfi } {
+        let size = text.len()
+        if scripts.len() < size || size == 0 { return }
+
+        let copy = TextFfi.malloc(size)
+        if copy == 0 { return }
+        defer TextFfi.free(copy)
+        let _ = TextFfi.memcpy_from_slice(copy, text, size)
+
+        let sequence = SbCodepointSequence { encoding: 0, buffer: copy, length: size }
+        let locator = load_shaper(shaper_handle).scripts
+        shaping_begin_inner()
+        TextFfi.sb_script_locator_load_codepoints(locator, sequence)
+        while TextFfi.sb_script_locator_move_next(locator) != 0 {
+            let agent = std.ffi.Ptr.from_raw<SbScriptAgent>(TextFfi.sb_script_locator_get_agent(locator)).read()
+            let script = TextFfi.hb_script_from_iso15924_tag(TextFfi.sb_script_get_unicode_tag(agent.script))
+            for i in 0..agent.length { scripts[agent.offset + i] = script }
+        }
+        shaping_end_inner()
+    }
+}
+
+@export("do_text_shape")
+pub fn do_text_shape(
+    shaper_handle: u64,
+    face_handle: u64,
+    text: [u8],
+    from: u64,
+    to: u64,
+    rtl: u32,
+    script: u32,
+    features: [Feature],
+) -> u64 {
+    provide { std.Unsafe, mac.Runtime, TextFfi } {
+        let buffer = load_shaper(shaper_handle).buffer
+        let shaping = load_face(face_handle).shaping
+        let flags = (if from == 0 { HB_BOT } else { 0u32 }) | (if to == text.len() { HB_EOT } else { 0u32 })
+
+        shaping_begin_inner()
+        TextFfi.hb_buffer_clear_contents(buffer)
+        TextFfi.hb_buffer_add_utf8(buffer, text, text.len().to_i32(), from.to_u32(), (to - from).to_i32())
+        TextFfi.hb_buffer_set_direction(buffer, if rtl != 0 { HB_RTL } else { HB_LTR })
+        TextFfi.hb_buffer_set_script(buffer, script)
+        TextFfi.hb_buffer_set_flags(buffer, flags)
+        TextFfi.hb_shape(shaping, buffer, features, features.len().to_u32())
+        shaping_end_inner()
+
+        let count = 0u32
+        let _ = TextFfi.hb_buffer_get_glyph_infos(buffer, mut count)
+        count.to_u64()
+    }
+}
+
+@export("do_text_shaped")
+pub fn do_text_shaped(shaper_handle: u64, rtl: u32, em_per_unit: f32, font: u32, level: u32, mut out: [ShapedGlyph]) {
+    provide { std.Unsafe, TextFfi } {
+        let buffer = load_shaper(shaper_handle).buffer
+        let count = 0u32
+        let infos = TextFfi.hb_buffer_get_glyph_infos(buffer, mut count)
+        let pos_count = 0u32
+        let positions = TextFfi.hb_buffer_get_glyph_positions(buffer, mut pos_count)
+        let n = count.to_u64()
+        if n > out.len() { n = out.len() }
+
+        let info_size = std.mem.size_of<HbGlyphInfo>()
+        let pos_size = std.mem.size_of<HbGlyphPosition>()
+        for i in 0..n {
+            let at = if rtl != 0 { n - 1 - i } else { i }
+            let info = std.ffi.Ptr.from_raw<HbGlyphInfo>(infos + at * info_size).read()
+            let pos = std.ffi.Ptr.from_raw<HbGlyphPosition>(positions + at * pos_size).read()
+            out[i] = ShapedGlyph {
+                id: info.codepoint,
+                cluster: info.cluster,
+                advance: pos.x_advance.to_f32() * em_per_unit,
+                offset_x: pos.x_offset.to_f32() * em_per_unit,
+                offset_y: pos.y_offset.to_f32() * em_per_unit,
+                font: font.to_u16(),
+                level: level.to_u8(),
+                flags: 0,
+            }
+        }
+    }
+}
+
+// Color glyphs (COLR v1).
+
+priv fn ref_of(paint: FtOpaquePaint) -> PaintRef {
+    PaintRef { at: paint.p, root: paint.insert_root_transform.to_u64() }
+}
+
+@export("do_text_paint_root")
+pub fn do_text_paint_root(face_handle: u64, glyph: u32, mut out: PaintRef) -> u32 {
+    provide { std.Unsafe, TextFfi } {
+        let paint = FtOpaquePaint {}
+        if TextFfi.ft_get_color_glyph_paint(load_face(face_handle).face, glyph, NO_ROOT_TRANSFORM, mut paint) == 0 {
+            return 0
+        }
+        out = ref_of(paint)
+        1
+    }
+}
+
+@export("do_text_palette_select")
+pub fn do_text_palette_select(handle: u64) -> u32 {
+    provide { std.Unsafe, TextFfi } {
+        let face = load_face(handle)
+        let data = FtPaletteData {}
+        if TextFfi.ft_palette_data_get(face.face, mut data) != 0 { return 0 }
+        let palette = 0u64
+        if TextFfi.ft_palette_select(face.face, 0, mut palette) != 0 || palette == 0 { return 0 }
+        face.palette = palette
+        store_face(handle, face)
+        1 + data.num_palette_entries.to_u32()
+    }
+}
+
+@export("do_text_palette_color")
+pub fn do_text_palette_color(handle: u64, index: u32) -> u32 {
+    provide { std.Unsafe } {
+        let face = load_face(handle)
+        let color = std.ffi.Ptr.from_raw<FtColor>(face.palette + index.to_u64() * 4).read()
+        color.r.to_u32() | (color.g.to_u32() << 8) | (color.b.to_u32() << 16) | (color.a.to_u32() << 24)
+    }
+}
+
+@export("do_text_clip_box")
+pub fn do_text_clip_box(face_handle: u64, glyph: u32, mut out: [i64]) -> u32 {
+    provide { std.Unsafe, TextFfi } {
+        if out.len() < 8 { return 0 }
+        let corners = [FtVector {}; 4]
+        if TextFfi.ft_get_color_glyph_clip_box(load_face(face_handle).face, glyph, mut corners) == 0 { return 0 }
+        for i in 0..4u64 {
+            out[2 * i] = corners[i].x
+            out[2 * i + 1] = corners[i].y
+        }
+        1
+    }
+}
+
+@export("do_text_paint")
+pub fn do_text_paint(face_handle: u64, ref_in: PaintRef, mut out: PaintNode) -> u32 {
+    provide { std.Unsafe, TextFfi } {
+        let paint_box = TextFfi.calloc(1, std.mem.size_of<FtColrPaint>())
+        if paint_box == 0 { return 0 }
+        defer TextFfi.free(paint_box)
+
+        let opaque = FtOpaquePaint { p: ref_in.at, insert_root_transform: ref_in.root.to_u8() }
+        if TextFfi.ft_get_paint(load_face(face_handle).face, opaque, paint_box) == 0 { return 0 }
+
+        let format = read_i32(paint_box)
+        let u_addr = paint_box + 8
+        out = PaintNode { format }
+        if format == PAINT_COLR_LAYERS {
+            let layers = std.ffi.Ptr.from_raw<FtLayerIterator>(u_addr).read()
+            out.iterator[0] = layers.num_layers.to_u64()
+            out.iterator[1] = layers.layer.to_u64()
+            out.iterator[2] = layers.p
+        } else if format == PAINT_SOLID {
+            let solid = std.ffi.Ptr.from_raw<FtColorIndex>(u_addr).read()
+            out.palette_index = solid.palette_index.to_u32()
+            out.alpha = solid.alpha.to_i32()
+        } else if format == PAINT_LINEAR || format == PAINT_RADIAL || format == PAINT_SWEEP {
+            let grad = std.ffi.Ptr.from_raw<FtPaintGradient>(u_addr).read()
+            out.extend = grad.line.extend
+            out.iterator[0] = grad.line.stops.num_color_stops.to_u64()
+            out.iterator[1] = grad.line.stops.current_color_stop.to_u64()
+            out.iterator[2] = grad.line.stops.p
+            out.iterator[3] = grad.line.stops.read_variable.to_u64()
+            let count = if format == PAINT_SWEEP { 4u64 } else { 6u64 }
+            for i in 0..count { out.values[i] = grad.v[i] }
+        } else if format == PAINT_GLYPH {
+            let g = std.ffi.Ptr.from_raw<FtPaintGlyph>(u_addr).read()
+            out.child = ref_of(g.paint)
+            out.glyph = g.id
+        } else if format == PAINT_COLR_GLYPH {
+            out.glyph = mem_read_u32(u_addr)
+        } else if format == PAINT_COMPOSITE {
+            let comp = std.ffi.Ptr.from_raw<FtPaintComposite>(u_addr).read()
+            out.child = ref_of(comp.source)
+            out.mode = comp.mode.to_u32()
+            out.backdrop = ref_of(comp.backdrop)
+        } else {
+            let tr = std.ffi.Ptr.from_raw<FtPaintTransform>(u_addr).read()
+            out.child = ref_of(tr.paint)
+            for i in 0..6u64 { out.values[i] = tr.v[i] }
+        }
+        1
+    }
+}
+
+@export("do_text_paint_layer")
+pub fn do_text_paint_layer(face_handle: u64, iterator: u64, mut out: PaintRef) -> u32 {
+    provide { std.Unsafe, TextFfi } {
+        let layers = FtLayerIterator {
+            num_layers: read_u64(iterator).to_u32(),
+            layer: read_u64(iterator + 8).to_u32(),
+            p: read_u64(iterator + 16),
+        }
+        let paint = FtOpaquePaint {}
+        let found = TextFfi.ft_get_paint_layers(load_face(face_handle).face, mut layers, mut paint)
+        write_u64(iterator + 8, layers.layer.to_u64())
+        write_u64(iterator + 16, layers.p)
+        out = ref_of(paint)
+        found.to_u32()
+    }
+}
+
+@export("do_text_paint_stop")
+pub fn do_text_paint_stop(face_handle: u64, iterator: u64, mut out: PaintStop) -> u32 {
+    provide { std.Unsafe, TextFfi } {
+        let stops = FtColorStopIterator {
+            num_color_stops: read_u64(iterator).to_u32(),
+            current_color_stop: read_u64(iterator + 8).to_u32(),
+            p: read_u64(iterator + 16),
+            read_variable: read_u64(iterator + 24).to_u8(),
+        }
+        let stop = FtColorStop {}
+        let found = TextFfi.ft_get_colorline_stops(load_face(face_handle).face, mut stop, mut stops)
+        write_u64(iterator + 8, stops.current_color_stop.to_u64())
+        write_u64(iterator + 16, stops.p)
+        out = PaintStop {
+            offset: stop.stop_offset,
+            palette_index: stop.color.palette_index.to_u32(),
+            alpha: stop.color.alpha.to_i32(),
+        }
+        found.to_u32()
+    }
+}
+
+// Font file metadata.
+
+priv fn read_face_info(library: u64, ft_face: u64, mut info: FaceInfo, mut name: [u8]) needs { std.Unsafe, TextFfi } {
+    let rec = load_ft_face(ft_face)
+    info.faces = rec.num_faces.to_u32()
+    info.units_per_em = rec.units_per_em.to_u32()
+    info.style_flags = rec.style_flags.to_u32()
+    if rec.family_name != 0 {
+        let length = TextFfi.strlen(rec.family_name)
+        let n = if length < name.len() { length } else { name.len() }
+        info.name_size = n.to_u32()
+        if n > 0 { let _ = TextFfi.memcpy_to_slice(mut name, rec.family_name, n) }
+    }
+
+    let os2 = [0u8; 8]
+    let os2_size = 8u64
+    if TextFfi.ft_load_sfnt_table(ft_face, TAG_OS2, 0, mut os2, mut os2_size) == 0 {
+        info.os2_size = os2_size.to_u32()
+        info.os2 = os2
+    }
+
+    let var_ptr = 0u64
+    if (rec.face_flags & FACE_FLAG_MULTIPLE_MASTERS) != 0 && TextFfi.ft_get_mm_var(ft_face, mut var_ptr) == 0 {
+        let mm = std.ffi.Ptr.from_raw<FtMmVar>(var_ptr).read()
+        let axis_size = std.mem.size_of<FtVarAxis>()
+        for i in 0..mm.num_axis.to_u64() {
+            let axis = std.ffi.Ptr.from_raw<FtVarAxis>(mm.axis + i * axis_size).read()
+            if axis.tag != TAG_WGHT.to_u64() { continue }
+            info.variable = 1
+            info.wght_min = axis.minimum.to_f32() / 65536.0
+            info.wght_default = axis.def_val.to_f32() / 65536.0
+            info.wght_max = axis.maximum.to_f32() / 65536.0
+        }
+        let _ = TextFfi.ft_done_mm_var(library, var_ptr)
+    }
+}
+
+@export("do_text_face_info")
+pub fn do_text_face_info(bytes: [u8], index: u32, mut info: FaceInfo, mut name: [u8]) -> u32 {
+    provide { std.Unsafe, TextFfi } {
+        info = FaceInfo {}
+        let library = 0u64
+        if TextFfi.ft_init_freetype(mut library) != 0 { return 0 }
+        defer { let _ = TextFfi.ft_done_freetype(library) }
+
+        let ft_face = 0u64
+        if TextFfi.ft_new_memory_face_slice(library, bytes, bytes.len().to_i64(), index.to_i64(), mut ft_face) != 0 {
+            return 0
+        }
+        read_face_info(library, ft_face, mut info, mut name)
+        let _ = TextFfi.ft_done_face(ft_face)
+        1
+    }
+}
+
+@export("do_text_file_face_info")
+pub fn do_text_file_face_info(path: [u8], index: u32, mut info: FaceInfo, mut name: [u8]) -> u32 {
+    provide { std.Unsafe, TextFfi } {
+        info = FaceInfo {}
+        if path.len() == 0 { return 0 }
+
+        let cpath = TextFfi.malloc(path.len() + 1)
+        if cpath == 0 { return 0 }
+        defer TextFfi.free(cpath)
+        let _ = TextFfi.memcpy_from_slice(cpath, path, path.len())
+        write_u8(cpath + path.len(), 0)
+
+        let fd = TextFfi.open_file(cpath, O_RDONLY_CLOEXEC)
+        if fd < 0 { return 0 }
+        let file_size = TextFfi.lseek_file(fd, 0, SEEK_END)
+        let bytes = MAP_FAILED
+        if file_size > 0 {
+            bytes = TextFfi.mmap_file(0, file_size.to_u64(), PROT_READ, MAP_PRIVATE, fd, 0)
+        }
+        let _ = TextFfi.close_file(fd)
+        if bytes == MAP_FAILED { return 0 }
+        defer { let _ = TextFfi.munmap_file(bytes, file_size.to_u64()) }
+
+        let library = 0u64
+        if TextFfi.ft_init_freetype(mut library) != 0 { return 0 }
+        defer { let _ = TextFfi.ft_done_freetype(library) }
+
+        let ft_face = 0u64
+        if TextFfi.ft_new_memory_face_raw(library, bytes, file_size, index.to_i64(), mut ft_face) != 0 {
+            return 0
+        }
+        read_face_info(library, ft_face, mut info, mut name)
+        let _ = TextFfi.ft_done_face(ft_face)
+        1
+    }
+}

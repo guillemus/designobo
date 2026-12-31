@@ -1,5 +1,5 @@
 /// What movie.blood does with AVFoundation, which decodes what macOS plays: mp4 and mov. A handle
-/// owns a reference: a player's goes back with dz_movie_close, data's with dz_movie_data_take.
+/// owns a reference: a player's goes back with do_movie_close, data's with do_movie_data_take.
 namespace movie
 
 priv const OPENED: i32 = 0
@@ -236,8 +236,8 @@ priv fn asset_composition(asset: mac.Obj, track: u64) -> u64 needs { std.Unsafe,
     mac.obj_raw(comp)
 }
 
-@export("dz_movie_open")
-pub fn dz_movie_open(path: u64, path_len: u64, device: u64, movie: u64, seconds: u64) -> i32 {
+@export("do_movie_open")
+pub fn do_movie_open(path: u64, path_len: u64, device: u64, movie: u64, seconds: u64) -> i32 {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, MovieFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -297,8 +297,8 @@ pub fn dz_movie_open(path: u64, path_len: u64, device: u64, movie: u64, seconds:
     }
 }
 
-@export("dz_movie_close")
-pub fn dz_movie_close(movie: u64) {
+@export("do_movie_close")
+pub fn do_movie_close(movie: u64) {
     provide { std.Unsafe, mac.Runtime, MovieFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -316,32 +316,32 @@ pub fn dz_movie_close(movie: u64) {
     }
 }
 
-@export("dz_movie_play")
-pub fn dz_movie_play(movie: u64) {
+@export("do_movie_play")
+pub fn do_movie_play(movie: u64) {
     provide { std.Unsafe, MovieFfi } {
         let st = load_state(movie)
         MovieFfi.player_play(mac.obj_from(st.player))
     }
 }
 
-@export("dz_movie_pause")
-pub fn dz_movie_pause(movie: u64) {
+@export("do_movie_pause")
+pub fn do_movie_pause(movie: u64) {
     provide { std.Unsafe, MovieFfi } {
         let st = load_state(movie)
         MovieFfi.player_pause(mac.obj_from(st.player))
     }
 }
 
-@export("dz_movie_time")
-pub fn dz_movie_time(movie: u64) -> f64 {
+@export("do_movie_time")
+pub fn do_movie_time(movie: u64) -> f64 {
     provide { std.Unsafe, MovieFfi } {
         let st = load_state(movie)
         MovieFfi.cm_time_get_seconds(MovieFfi.player_current_time(mac.obj_from(st.player)))
     }
 }
 
-@export("dz_movie_seek")
-pub fn dz_movie_seek(movie: u64, seconds: f64) {
+@export("do_movie_seek")
+pub fn do_movie_seek(movie: u64, seconds: f64) {
     provide { std.Unsafe, MovieFfi } {
         let st = load_state(movie)
         let zero = MovieFfi.key_time_zero().read()
@@ -353,24 +353,24 @@ pub fn dz_movie_seek(movie: u64, seconds: f64) {
     }
 }
 
-@export("dz_movie_mute")
-pub fn dz_movie_mute(movie: u64, muted: u32) {
+@export("do_movie_mute")
+pub fn do_movie_mute(movie: u64, muted: u32) {
     provide { std.Unsafe, MovieFfi } {
         let st = load_state(movie)
         MovieFfi.player_set_muted(mac.obj_from(st.player), muted != 0u32)
     }
 }
 
-@export("dz_movie_rate")
-pub fn dz_movie_rate(movie: u64) -> f32 {
+@export("do_movie_rate")
+pub fn do_movie_rate(movie: u64) -> f32 {
     provide { std.Unsafe, MovieFfi } {
         let st = load_state(movie)
         MovieFfi.player_rate(mac.obj_from(st.player))
     }
 }
 
-@export("dz_movie_failure")
-pub fn dz_movie_failure(movie: u64, len: u64) -> u64 {
+@export("do_movie_failure")
+pub fn do_movie_failure(movie: u64, len: u64) -> u64 {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, MovieFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -383,15 +383,15 @@ pub fn dz_movie_failure(movie: u64, len: u64) -> u64 {
     }
 }
 
-@export("dz_movie_pump")
-pub fn dz_movie_pump(seconds: f64) {
+@export("do_movie_pump")
+pub fn do_movie_pump(seconds: f64) {
     provide { std.Unsafe, MovieFfi } {
         let _ = MovieFfi.cf_run_loop_run_in_mode(global_u64(MovieFfi.key_default_mode()), seconds, false)
     }
 }
 
-@export("dz_movie_frame")
-pub fn dz_movie_frame(movie: u64, size_ptr: u64) -> u64 {
+@export("do_movie_frame")
+pub fn do_movie_frame(movie: u64, size_ptr: u64) -> u64 {
     provide { std.Unsafe, mac.Runtime, MovieFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -421,8 +421,8 @@ pub fn dz_movie_frame(movie: u64, size_ptr: u64) -> u64 {
     }
 }
 
-@export("dz_movie_still")
-pub fn dz_movie_still(path: u64, path_len: u64, still_ptr: u64) -> i32 {
+@export("do_movie_still")
+pub fn do_movie_still(path: u64, path_len: u64, still_ptr: u64) -> i32 {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, MovieFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -480,8 +480,8 @@ pub fn dz_movie_still(path: u64, path_len: u64, still_ptr: u64) -> i32 {
     }
 }
 
-@export("dz_movie_data_take")
-pub fn dz_movie_data_take(handle: u64, out: u64) {
+@export("do_movie_data_take")
+pub fn do_movie_data_take(handle: u64, out: u64) {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, MovieFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -493,8 +493,8 @@ pub fn dz_movie_data_take(handle: u64, out: u64) {
     }
 }
 
-@export("dz_movie_bookmark_make")
-pub fn dz_movie_bookmark_make(path: u64, path_len: u64, data_len: u64) -> u64 {
+@export("do_movie_bookmark_make")
+pub fn do_movie_bookmark_make(path: u64, path_len: u64, data_len: u64) -> u64 {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, MovieFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -505,8 +505,8 @@ pub fn dz_movie_bookmark_make(path: u64, path_len: u64, data_len: u64) -> u64 {
     }
 }
 
-@export("dz_movie_bookmark_path")
-pub fn dz_movie_bookmark_path(bookmark: u64, bookmark_len: u64, data_len: u64) -> u64 {
+@export("do_movie_bookmark_path")
+pub fn do_movie_bookmark_path(bookmark: u64, bookmark_len: u64, data_len: u64) -> u64 {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, MovieFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)

@@ -75,12 +75,12 @@ static const struct { const uint8_t *bytes; size_t len; } ASSETS[] = {
     {TOUR_PROJECT, sizeof TOUR_PROJECT},
 };
 
-size_t dz_embed_len(uint32_t id) {
+size_t do_embed_len(uint32_t id) {
     if (id >= sizeof ASSETS / sizeof *ASSETS) return 0;
     return ASSETS[id].len;
 }
 
-void dz_embed_copy(uint32_t id, uint8_t *out, size_t cap) {
+void do_embed_copy(uint32_t id, uint8_t *out, size_t cap) {
     if (id >= sizeof ASSETS / sizeof *ASSETS) return;
     size_t len = ASSETS[id].len;
     memcpy(out, ASSETS[id].bytes, cap < len ? cap : len);

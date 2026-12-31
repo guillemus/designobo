@@ -6,7 +6,7 @@ Package {
     deps: [Dep { name: "mac", source: .Path { path: "../mac" }, allow_ffi: true }]
     ffi: Ffi {
         symbols: [
-            "dz_media_*", "resvg_ffi_*",
+            "do_media_*", "resvg_ffi_*",
             "CFRelease", "CFDataCreate", "CGImageSourceCreateWithData", "CGImageSourceCopyPropertiesAtIndex",
             "CFDictionaryGetValue", "CFNumberGetValue", "CFNumberCreate", "CFDictionaryCreate",
             "CGImageSourceCreateThumbnailAtIndex", "CGImageSourceCreateImageAtIndex",

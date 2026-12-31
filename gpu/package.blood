@@ -6,7 +6,7 @@ Package {
     deps: [Dep { name: "mac", source: .Path { path: "../mac" }, allow_ffi: true }]
     ffi: Ffi {
         symbols: [
-            "dz_gpu_*", "dz_gpu_mark_dealloc",
+            "do_gpu_*", "do_gpu_mark_dealloc",
             "memcpy", "malloc", "free", "OSAtomicAdd64", "MTLCreateSystemDefaultDevice",
             "NSObject", "new",
             "newCommandQueue", "newSharedEvent", "newSamplerStateWithDescriptor:",

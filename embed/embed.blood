@@ -22,8 +22,8 @@ pub enum Asset {
 }
 
 pub shareable extern service Assets {
-    priv fn len(id: u32) -> u64 = "dz_embed_len"
-    priv fn copy(id: u32, mut out: [u8]) -> () = "dz_embed_copy"
+    priv fn len(id: u32) -> u64 = "do_embed_len"
+    priv fn copy(id: u32, mut out: [u8]) -> () = "do_embed_copy"
 }
 
 priv fn asset_id(asset: Asset) -> u32 {

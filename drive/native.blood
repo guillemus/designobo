@@ -20,7 +20,7 @@ pub shareable extern service Native {
     fn alarm(seconds: u32) -> u32 = "alarm"
     fn signal(sig: i32, handler: u64) -> u64 = "signal"
     fn exit_now(code: i32) = "_exit"
-    @c_symbol("dz_drive_timed_out") fn timed_out_fn() -> std.ffi.CFn<fn(i32) -> ()>;
+    @c_symbol("do_drive_timed_out") fn timed_out_fn() -> std.ffi.CFn<fn(i32) -> ()>;
 
     fn open_path(@ptr path: [u8], flags: i32, ...mode: u32) -> i32 fails { std.os.Errno } = "open"
     fn flock(fd: i32, operation: i32) -> i32 fails { std.os.Errno } = "flock"
@@ -63,13 +63,13 @@ pub shareable extern service Native {
     fn cf_release(handle: u64) = "CFRelease"
     fn cg_image_release(image: u64) = "CGImageRelease"
     @c_symbol("kCFAllocatorNull") fn alloc_null_ptr() -> std.ffi.Ptr<u64>;
-    fn null_allocator() -> u64 = "dz_drive_null_allocator";
+    fn null_allocator() -> u64 = "do_drive_null_allocator";
 }
 
-@c_fn("dz_drive_timed_out", signal_safe: true)
+@c_fn("do_drive_timed_out", signal_safe: true)
 fn timed_out(_signal: i32) needs { Native } { Native.exit_now(TIMED_OUT) }
 
-@export("dz_drive_null_allocator")
+@export("do_drive_null_allocator")
 fn null_allocator_export() -> u64 { provide { Native, std.Unsafe } { Native.alloc_null_ptr().read() } }
 
 /// What timeout(1) exits with when it ran out.

@@ -1,5 +1,5 @@
 /// The Metal calls gpu/*.blood makes, one function each: what to draw, and when, is decided there.
-/// Objects cross as u64 handles that own a reference, given back with dz_gpu_release.
+/// Objects cross as u64 handles that own a reference, given back with do_gpu_release.
 namespace gfx
 
 priv const INSTANCE_BUFFER: u64 = 14
@@ -12,7 +12,7 @@ extern service GpuFfi {
     fn os_atomic_add(amount: i64, ptr: u64) -> i64 = "OSAtomicAdd64";
     fn mtl_create_default_device() -> u64 = "MTLCreateSystemDefaultDevice";
 
-    @c_symbol("dz_gpu_mark_dealloc")
+    @c_symbol("do_gpu_mark_dealloc")
     fn mark_dealloc_cb() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, mac.Sel) -> ()>;
 
     @objc_class("NSObject")
@@ -223,8 +223,8 @@ extern service GpuFfi {
     fn compute_dispatch(encoder: mac.Obj, move groups: mac.MtlSize, move threads: mac.MtlSize);
 }
 
-@c_fn("dz_gpu_mark_dealloc")
-pub fn dz_gpu_mark_dealloc(this: std.ffi.Ptr<u8>, cmd: mac.Sel) {
+@c_fn("do_gpu_mark_dealloc")
+pub fn do_gpu_mark_dealloc(this: std.ffi.Ptr<u8>, cmd: mac.Sel) {
     provide { std.Unsafe, mac.Runtime, GpuFfi } {
         let self_obj = mac.obj_from(this.raw())
         let cls = mac.Runtime.object_class(self_obj) ?? { return }
@@ -280,58 +280,58 @@ priv fn print_error(prefix: str, error: u64) needs { mac.Runtime, mac.Foundation
     mac.eprint("${prefix}${mac.nsstring_to_str(desc)}")
 }
 
-@export("dz_gpu_release")
-pub fn dz_gpu_release(handle: u64) {
+@export("do_gpu_release")
+pub fn do_gpu_release(handle: u64) {
     provide { mac.Runtime } {
         if handle != 0u64 { mac.release_obj(mac.obj_from(handle)) }
     }
 }
 
-@export("dz_gpu_retain")
-pub fn dz_gpu_retain(handle: u64) -> u64 {
+@export("do_gpu_retain")
+pub fn do_gpu_retain(handle: u64) -> u64 {
     provide { mac.Runtime } {
         if handle != 0u64 { mac.obj_raw(mac.retain_obj(mac.obj_from(handle))) } else { 0 }
     }
 }
 
-@export("dz_gpu_device_new")
-pub fn dz_gpu_device_new() -> u64 {
+@export("do_gpu_device_new")
+pub fn do_gpu_device_new() -> u64 {
     provide { GpuFfi } { GpuFfi.mtl_create_default_device() }
 }
 
-@export("dz_gpu_device_unified")
-pub fn dz_gpu_device_unified(device: u64) -> u64 {
+@export("do_gpu_device_unified")
+pub fn do_gpu_device_unified(device: u64) -> u64 {
     provide { GpuFfi } { if GpuFfi.device_unified(mac.obj_from(device)) { 1 } else { 0 } }
 }
 
-@export("dz_gpu_queue_new")
-pub fn dz_gpu_queue_new(device: u64) -> u64 {
+@export("do_gpu_queue_new")
+pub fn do_gpu_queue_new(device: u64) -> u64 {
     provide { GpuFfi } {
         let q = GpuFfi.device_new_queue(mac.obj_from(device)) ?? { return 0 }
         mac.obj_raw(q)
     }
 }
 
-@export("dz_gpu_event_new")
-pub fn dz_gpu_event_new(device: u64) -> u64 {
+@export("do_gpu_event_new")
+pub fn do_gpu_event_new(device: u64) -> u64 {
     provide { GpuFfi } {
         let e = GpuFfi.device_new_event(mac.obj_from(device)) ?? { return 0 }
         mac.obj_raw(e)
     }
 }
 
-@export("dz_gpu_event_value")
-pub fn dz_gpu_event_value(event: u64) -> u64 {
+@export("do_gpu_event_value")
+pub fn do_gpu_event_value(event: u64) -> u64 {
     provide { GpuFfi } { GpuFfi.event_value(mac.obj_from(event)) }
 }
 
-@export("dz_gpu_event_wait")
-pub fn dz_gpu_event_wait(event: u64, value: u64, ms: u64) -> u64 {
+@export("do_gpu_event_wait")
+pub fn do_gpu_event_wait(event: u64, value: u64, ms: u64) -> u64 {
     provide { GpuFfi } { if GpuFfi.event_wait(mac.obj_from(event), value, ms) { 1 } else { 0 } }
 }
 
-@export("dz_gpu_sampler_new")
-pub fn dz_gpu_sampler_new(device: u64) -> u64 {
+@export("do_gpu_sampler_new")
+pub fn do_gpu_sampler_new(device: u64) -> u64 {
     provide { mac.Runtime, GpuFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -466,8 +466,8 @@ priv fn pipelines_cache() -> mac.Obj needs { mac.Runtime, mac.Foundation } {
     cache
 }
 
-@export("dz_gpu_pipelines")
-pub fn dz_gpu_pipelines(device_handle: u64, format: u32, out: u64, count: u64) -> u64 {
+@export("do_gpu_pipelines")
+pub fn do_gpu_pipelines(device_handle: u64, format: u32, out: u64, count: u64) -> u64 {
     provide { std.Unsafe, mac.Runtime, mac.Foundation, GpuFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -499,8 +499,8 @@ pub fn dz_gpu_pipelines(device_handle: u64, format: u32, out: u64, count: u64) -
     }
 }
 
-@export("dz_gpu_buffer_new")
-pub fn dz_gpu_buffer_new(device: u64, size: u64) -> u64 {
+@export("do_gpu_buffer_new")
+pub fn do_gpu_buffer_new(device: u64, size: u64) -> u64 {
     provide { GpuFfi } {
         let length = if size < 16u64 { 16 } else { size }
         let buf = GpuFfi.device_new_buffer(mac.obj_from(device), length, 0) ?? { return 0 }
@@ -508,30 +508,30 @@ pub fn dz_gpu_buffer_new(device: u64, size: u64) -> u64 {
     }
 }
 
-@export("dz_gpu_buffer_size")
-pub fn dz_gpu_buffer_size(buffer: u64) -> u64 {
+@export("do_gpu_buffer_size")
+pub fn do_gpu_buffer_size(buffer: u64) -> u64 {
     provide { GpuFfi } { GpuFfi.buffer_length(mac.obj_from(buffer)) }
 }
 
-@export("dz_gpu_buffer_write")
-pub fn dz_gpu_buffer_write(buffer: u64, at: u64, data: u64, size: u64) {
+@export("do_gpu_buffer_write")
+pub fn do_gpu_buffer_write(buffer: u64, at: u64, data: u64, size: u64) {
     provide { GpuFfi } {
         let contents = GpuFfi.buffer_contents(mac.obj_from(buffer))
         let _ = GpuFfi.memcpy(contents + at, data, size)
     }
 }
 
-@export("dz_gpu_buffer_write_instances")
-pub fn dz_gpu_buffer_write_instances(buffer: u64, at: u64, data: u64, count: u64) {
+@export("do_gpu_buffer_write_instances")
+pub fn do_gpu_buffer_write_instances(buffer: u64, at: u64, data: u64, count: u64) {
     provide { GpuFfi } {
         let contents = GpuFfi.buffer_contents(mac.obj_from(buffer))
         let _ = GpuFfi.memcpy(contents + at, data, count * INSTANCE_BYTES)
     }
 }
 
-@export("dz_gpu_instances_hash")
+@export("do_gpu_instances_hash")
 @overflow(wrap)
-pub fn dz_gpu_instances_hash(data: u64, count: u64) -> u64 {
+pub fn do_gpu_instances_hash(data: u64, count: u64) -> u64 {
     provide { std.Unsafe } {
         let hash: u64 = 0xCBF29CE484222325
         let words = count * INSTANCE_BYTES / 4u64
@@ -546,32 +546,32 @@ pub fn dz_gpu_instances_hash(data: u64, count: u64) -> u64 {
     }
 }
 
-@export("dz_gpu_buffer_write_words")
-pub fn dz_gpu_buffer_write_words(buffer: u64, first: u64, data: u64, count: u64) {
+@export("do_gpu_buffer_write_words")
+pub fn do_gpu_buffer_write_words(buffer: u64, first: u64, data: u64, count: u64) {
     provide { GpuFfi } {
         let contents = GpuFfi.buffer_contents(mac.obj_from(buffer))
         let _ = GpuFfi.memcpy(contents + first * 4u64, data + first * 4u64, (count - first) * 4u64)
     }
 }
 
-@export("dz_gpu_buffer_write_floats")
-pub fn dz_gpu_buffer_write_floats(buffer: u64, first: u64, data: u64, count: u64) {
+@export("do_gpu_buffer_write_floats")
+pub fn do_gpu_buffer_write_floats(buffer: u64, first: u64, data: u64, count: u64) {
     provide { GpuFfi } {
         let contents = GpuFfi.buffer_contents(mac.obj_from(buffer))
         let _ = GpuFfi.memcpy(contents + first * 16u64, data + first * 16u64, (count - first) * 16u64)
     }
 }
 
-@export("dz_gpu_buffer_read")
-pub fn dz_gpu_buffer_read(buffer: u64, out: u64, size: u64) {
+@export("do_gpu_buffer_read")
+pub fn do_gpu_buffer_read(buffer: u64, out: u64, size: u64) {
     provide { GpuFfi } {
         let contents = GpuFfi.buffer_contents(mac.obj_from(buffer))
         let _ = GpuFfi.memcpy(out, contents, size)
     }
 }
 
-@export("dz_gpu_texture_new")
-pub fn dz_gpu_texture_new(device: u64, format: u32, w: u32, h: u32, levels: u32, shared: u64) -> u64 {
+@export("do_gpu_texture_new")
+pub fn do_gpu_texture_new(device: u64, format: u32, w: u32, h: u32, levels: u32, shared: u64) -> u64 {
     provide { mac.Runtime, GpuFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -588,8 +588,8 @@ pub fn dz_gpu_texture_new(device: u64, format: u32, w: u32, h: u32, levels: u32,
     }
 }
 
-@export("dz_gpu_texture_replace")
-pub fn dz_gpu_texture_replace(texture: u64, rect: u64, level: u32, pixels: u64, size: u64) {
+@export("do_gpu_texture_replace")
+pub fn do_gpu_texture_replace(texture: u64, rect: u64, level: u32, pixels: u64, size: u64) {
     provide { std.Unsafe, GpuFfi } {
         let x = read_u32(rect)
         let y = read_u32(rect + 4)
@@ -603,8 +603,8 @@ pub fn dz_gpu_texture_replace(texture: u64, rect: u64, level: u32, pixels: u64, 
     }
 }
 
-@export("dz_gpu_use_new")
-pub fn dz_gpu_use_new() -> u64 {
+@export("do_gpu_use_new")
+pub fn do_gpu_use_new() -> u64 {
     provide { mac.Runtime, GpuFfi } {
         let obj = GpuFfi.new_obj(use_class())
         mac.obj_raw(obj)
@@ -617,8 +617,8 @@ priv fn views_addr(use_raw: u64) -> u64 needs { std.Unsafe, mac.Runtime } {
     use_raw + mac.Runtime.ivar_offset(iv).to_u64()
 }
 
-@export("dz_gpu_use_views")
-pub fn dz_gpu_use_views(use_of: u64) -> u64 {
+@export("do_gpu_use_views")
+pub fn do_gpu_use_views(use_of: u64) -> u64 {
     provide { std.Unsafe, mac.Runtime, GpuFfi } {
         let addr = views_addr(use_of)
         if addr == 0u64 { return 0 }
@@ -626,8 +626,8 @@ pub fn dz_gpu_use_views(use_of: u64) -> u64 {
     }
 }
 
-@export("dz_gpu_view_new")
-pub fn dz_gpu_view_new(texture: u64, format: u32, use_of: u64) -> u64 {
+@export("do_gpu_view_new")
+pub fn do_gpu_view_new(texture: u64, format: u32, use_of: u64) -> u64 {
     provide { std.Unsafe, mac.Runtime, GpuFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -646,8 +646,8 @@ pub fn dz_gpu_view_new(texture: u64, format: u32, use_of: u64) -> u64 {
     }
 }
 
-@export("dz_gpu_commands_new")
-pub fn dz_gpu_commands_new(queue: u64) -> u64 {
+@export("do_gpu_commands_new")
+pub fn do_gpu_commands_new(queue: u64) -> u64 {
     provide { mac.Runtime, GpuFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -656,8 +656,8 @@ pub fn dz_gpu_commands_new(queue: u64) -> u64 {
     }
 }
 
-@export("dz_gpu_commit")
-pub fn dz_gpu_commit(commands: u64, event: u64, serial: u64) {
+@export("do_gpu_commit")
+pub fn do_gpu_commit(commands: u64, event: u64, serial: u64) {
     provide { mac.Runtime, GpuFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -667,8 +667,8 @@ pub fn dz_gpu_commit(commands: u64, event: u64, serial: u64) {
     }
 }
 
-@export("dz_gpu_wait")
-pub fn dz_gpu_wait(commands: u64) {
+@export("do_gpu_wait")
+pub fn do_gpu_wait(commands: u64) {
     provide { mac.Runtime, GpuFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -676,8 +676,8 @@ pub fn dz_gpu_wait(commands: u64) {
     }
 }
 
-@export("dz_gpu_took")
-pub fn dz_gpu_took(commands: u64) -> f64 {
+@export("do_gpu_took")
+pub fn do_gpu_took(commands: u64) -> f64 {
     provide { mac.Runtime, mac.Foundation, GpuFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -695,8 +695,8 @@ pub fn dz_gpu_took(commands: u64) -> f64 {
     }
 }
 
-@export("dz_gpu_pass_new")
-pub fn dz_gpu_pass_new(commands: u64, texture: u64, level: u32, load: u32, clear: u64, area: u64) -> u64 {
+@export("do_gpu_pass_new")
+pub fn do_gpu_pass_new(commands: u64, texture: u64, level: u32, load: u32, clear: u64, area: u64) -> u64 {
     provide { std.Unsafe, mac.Runtime, GpuFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -723,8 +723,8 @@ pub fn dz_gpu_pass_new(commands: u64, texture: u64, level: u32, load: u32, clear
     }
 }
 
-@export("dz_gpu_pass_end")
-pub fn dz_gpu_pass_end(pass: u64) {
+@export("do_gpu_pass_end")
+pub fn do_gpu_pass_end(pass: u64) {
     provide { mac.Runtime, GpuFfi } {
         let encoder = mac.obj_from(pass)
         GpuFfi.encoder_end(encoder)
@@ -732,38 +732,38 @@ pub fn dz_gpu_pass_end(pass: u64) {
     }
 }
 
-@export("dz_gpu_pass_pipeline")
-pub fn dz_gpu_pass_pipeline(pass: u64, pipeline: u64) {
+@export("do_gpu_pass_pipeline")
+pub fn do_gpu_pass_pipeline(pass: u64, pipeline: u64) {
     provide { GpuFfi } { GpuFfi.encoder_set_pipeline(mac.obj_from(pass), mac.obj_from(pipeline)) }
 }
 
-@export("dz_gpu_pass_instances")
-pub fn dz_gpu_pass_instances(pass: u64, buffer: u64, at: u64) {
+@export("do_gpu_pass_instances")
+pub fn do_gpu_pass_instances(pass: u64, buffer: u64, at: u64) {
     provide { GpuFfi } { GpuFfi.encoder_set_vertex_buffer(mac.obj_from(pass), mac.obj_from(buffer), at, INSTANCE_BUFFER) }
 }
 
-@export("dz_gpu_pass_vertex_view")
-pub fn dz_gpu_pass_vertex_view(pass: u64, view_of: u64) {
+@export("do_gpu_pass_vertex_view")
+pub fn do_gpu_pass_vertex_view(pass: u64, view_of: u64) {
     provide { GpuFfi } { GpuFfi.encoder_set_vertex_bytes(mac.obj_from(pass), view_of, 32, 0) }
 }
 
-@export("dz_gpu_pass_fragment_buffer")
-pub fn dz_gpu_pass_fragment_buffer(pass: u64, buffer: u64, slot: u32) {
+@export("do_gpu_pass_fragment_buffer")
+pub fn do_gpu_pass_fragment_buffer(pass: u64, buffer: u64, slot: u32) {
     provide { GpuFfi } { GpuFfi.encoder_set_fragment_buffer(mac.obj_from(pass), mac.obj_from(buffer), 0, slot.to_u64()) }
 }
 
-@export("dz_gpu_pass_fragment_words")
-pub fn dz_gpu_pass_fragment_words(pass: u64, words: u64, slot: u32) {
+@export("do_gpu_pass_fragment_words")
+pub fn do_gpu_pass_fragment_words(pass: u64, words: u64, slot: u32) {
     provide { GpuFfi } { GpuFfi.encoder_set_fragment_bytes(mac.obj_from(pass), words, 16, slot.to_u64()) }
 }
 
-@export("dz_gpu_pass_fragment_floats")
-pub fn dz_gpu_pass_fragment_floats(pass: u64, floats: u64, slot: u32) {
+@export("do_gpu_pass_fragment_floats")
+pub fn do_gpu_pass_fragment_floats(pass: u64, floats: u64, slot: u32) {
     provide { GpuFfi } { GpuFfi.encoder_set_fragment_bytes(mac.obj_from(pass), floats, 16, slot.to_u64()) }
 }
 
-@export("dz_gpu_pass_upload_region")
-pub fn dz_gpu_pass_upload_region(pass: u64, offset: u32, width: u32, bytes: u32, x: f32, y: f32) {
+@export("do_gpu_pass_upload_region")
+pub fn do_gpu_pass_upload_region(pass: u64, offset: u32, width: u32, bytes: u32, x: f32, y: f32) {
     provide { std.Unsafe, GpuFfi } {
         let buf = GpuFfi.malloc(32)
         defer GpuFfi.free(buf)
@@ -779,20 +779,20 @@ pub fn dz_gpu_pass_upload_region(pass: u64, offset: u32, width: u32, bytes: u32,
     }
 }
 
-@export("dz_gpu_pass_sampler")
-pub fn dz_gpu_pass_sampler(pass: u64, sampler: u64) {
+@export("do_gpu_pass_sampler")
+pub fn do_gpu_pass_sampler(pass: u64, sampler: u64) {
     provide { GpuFfi } { GpuFfi.encoder_set_fragment_sampler(mac.obj_from(pass), mac.obj_from(sampler), 0) }
 }
 
-@export("dz_gpu_pass_textures")
-pub fn dz_gpu_pass_textures(pass: u64, textures: u64, count: u64) {
+@export("do_gpu_pass_textures")
+pub fn do_gpu_pass_textures(pass: u64, textures: u64, count: u64) {
     provide { GpuFfi } {
         GpuFfi.encoder_set_fragment_textures(mac.obj_from(pass), textures, mac.NsRange { location: 0, length: count })
     }
 }
 
-@export("dz_gpu_pass_viewport")
-pub fn dz_gpu_pass_viewport(pass: u64, rect: u64) {
+@export("do_gpu_pass_viewport")
+pub fn do_gpu_pass_viewport(pass: u64, rect: u64) {
     provide { std.Unsafe, GpuFfi } {
         let viewport = mac.MtlViewport {
             origin_x: read_f32(rect).to_f64(),
@@ -806,8 +806,8 @@ pub fn dz_gpu_pass_viewport(pass: u64, rect: u64) {
     }
 }
 
-@export("dz_gpu_pass_scissor")
-pub fn dz_gpu_pass_scissor(pass: u64, rect: u64) {
+@export("do_gpu_pass_scissor")
+pub fn do_gpu_pass_scissor(pass: u64, rect: u64) {
     provide { std.Unsafe, GpuFfi } {
         let scissor = mac.MtlScissorRect {
             x: read_u32(rect).to_u64(),
@@ -819,13 +819,13 @@ pub fn dz_gpu_pass_scissor(pass: u64, rect: u64) {
     }
 }
 
-@export("dz_gpu_pass_draw")
-pub fn dz_gpu_pass_draw(pass: u64, first: u64, count: u64) {
+@export("do_gpu_pass_draw")
+pub fn do_gpu_pass_draw(pass: u64, first: u64, count: u64) {
     provide { GpuFfi } { GpuFfi.encoder_draw(mac.obj_from(pass), 4, 0, 4, count, first) }
 }
 
-@export("dz_gpu_blit")
-pub fn dz_gpu_blit(commands: u64, from_texture: u64, to_texture: u64, copy: u64) {
+@export("do_gpu_blit")
+pub fn do_gpu_blit(commands: u64, from_texture: u64, to_texture: u64, copy: u64) {
     provide { std.Unsafe, mac.Runtime, GpuFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -848,8 +848,8 @@ pub fn dz_gpu_blit(commands: u64, from_texture: u64, to_texture: u64, copy: u64)
     }
 }
 
-@export("dz_gpu_download")
-pub fn dz_gpu_download(commands: u64, pipeline: u64, texture: u64, buffer: u64, rect: u64) {
+@export("do_gpu_download")
+pub fn do_gpu_download(commands: u64, pipeline: u64, texture: u64, buffer: u64, rect: u64) {
     provide { std.Unsafe, mac.Runtime, GpuFfi } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)

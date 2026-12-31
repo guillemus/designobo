@@ -22,12 +22,12 @@ namespace media
 
 /// ImageIO, Core Graphics and vImage, one call each: see imageio.blood.
 pub shareable extern service ImageIo {
-    priv fn release(handle: u64) -> () = "dz_media_release"
-    priv fn source_new(bytes: [u8]) -> u64 = "dz_media_source_new"
-    priv fn properties(source: u64, mut out: ImageProperties) -> u32 = "dz_media_properties"
-    priv fn image_new(source: u64, max_px: i32, @ptr mut size: [u64]) -> u64 = "dz_media_image_new"
-    priv fn image_draw(image: u64, w: u64, h: u64, @ptr mut pixels: [u8]) -> u32 = "dz_media_image_draw"
-    priv fn scale(@ptr mut pixels: [u8], from_: u64, sw: u64, sh: u64, to: u64, dw: u64, dh: u64) -> () = "dz_media_scale"
+    priv fn release(handle: u64) -> () = "do_media_release"
+    priv fn source_new(bytes: [u8]) -> u64 = "do_media_source_new"
+    priv fn properties(source: u64, mut out: ImageProperties) -> u32 = "do_media_properties"
+    priv fn image_new(source: u64, max_px: i32, @ptr mut size: [u64]) -> u64 = "do_media_image_new"
+    priv fn image_draw(image: u64, w: u64, h: u64, @ptr mut pixels: [u8]) -> u32 = "do_media_image_draw"
+    priv fn scale(@ptr mut pixels: [u8], from_: u64, sw: u64, sh: u64, to: u64, dw: u64, dh: u64) -> () = "do_media_scale"
 }
 
 /// What a file says of its first image, 0 where it says nothing.

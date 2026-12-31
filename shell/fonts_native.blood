@@ -91,8 +91,8 @@ priv fn face_named(name: mac.Obj) -> u64 needs { std.Unsafe, mac.Runtime, mac.Fo
 }
 
 /// The font's number from 1, or 0 when the bytes aren't one.
-@export("dz_font_load")
-pub fn dz_font_load(bytes: [u8]) -> u32 {
+@export("do_font_load")
+pub fn do_font_load(bytes: [u8]) -> u32 {
     provide { mac.Runtime, mac.Foundation, FontsNative } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -108,8 +108,8 @@ pub fn dz_font_load(bytes: [u8]) -> u32 {
 }
 
 /// The fonts that draw what a face lacks, before the system's. Counts for the faces set afterwards.
-@export("dz_font_fallbacks")
-pub fn dz_font_fallbacks(fonts: [u32]) -> () {
+@export("do_font_fallbacks")
+pub fn do_font_fallbacks(fonts: [u32]) -> () {
     provide { mac.Runtime, mac.Foundation, FontsNative } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)
@@ -130,7 +130,7 @@ pub fn dz_font_fallbacks(fonts: [u32]) -> () {
 /// Interposed CoreText lookup: faces named "dz-face <font> <weight>" are ours; the rest go to the
 /// real CoreText function.
 @export("CTFontDescriptorCreateMatchingFontDescriptor")
-pub fn dz_font_matching(want: u64, mandatory: u64) -> u64 {
+pub fn do_font_matching(want: u64, mandatory: u64) -> u64 {
     provide { std.Unsafe } { provide { mac.Runtime, mac.Foundation, FontsNative, FontsCall } {
         let pool = mac.pool_push()
         defer mac.pool_pop(pool)

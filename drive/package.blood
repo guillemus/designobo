@@ -22,7 +22,7 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
-            "alarm", "signal", "_exit", "dz_drive_timed_out", "dz_drive_null_allocator",
+            "alarm", "signal", "_exit", "do_drive_timed_out", "do_drive_null_allocator",
             "open", "flock", "tmpfile", "fwrite", "fflush", "rewind", "fileno", "dup2", "fclose",
             "socket", "setsockopt", "fcntl", "bind", "listen", "accept", "connect", "recv", "send",
             "close", "write", "memcpy",
