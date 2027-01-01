@@ -85,7 +85,7 @@ v.col("card", ui.Box { pad: ui.Insets.all(16.0), style: v.style(kit.surface(.Car
 A box at a place of the window, for what goes over the canvas. Put it in a stack that fills the window:
 
 ```blood
-kit.at(mut v, "play", ui.Rect.new(x, y, 48.0, 48.0), ui.Box { align: .Center, justify: .Center }) { mut v => .. }
+kit.at(mut v, "panel", ui.Rect.new(x, y, 200.0, 48.0), ui.Box { style }) { mut v => .. }
 ```
 
 ## Text

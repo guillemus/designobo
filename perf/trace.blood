@@ -36,8 +36,8 @@ priv struct TraceCounts {
 }
 
 priv struct Trace {
-    /// -1 when there's no trace.
-    file: i32 = -1
+    /// Empty when there's no trace.
+    path: str = ""
     screens: Map<i64, TraceScreen> = Map.new()
     /// The page that's open, and how many were.
     page: i64 = -1
@@ -65,21 +65,22 @@ priv fn bit(on: bool) -> str { if on { "1" } else { "0" } }
 priv fn trace_init(mut t: Trace, mut a: core.App) needs { prof.Prof, std.sys.Fs } {
     if a.config.trace == "" { return }
     let fd = std.sys.Fs.open(a.config.trace, std.sys.OpenHow.Truncate) ?? { return }
-    t.file = std.os.into_raw(move fd)
+    std.sys.Fs.close_quiet(move fd)
+    t.path = a.config.trace.clone()
     a.c.probe.on = true
     prof.start()
 }
 
 priv fn trace_write(t: Trace, lines: str) needs { std.sys.Fs } {
-    if lines == "" || t.file < 0 { return }
-    let fd = std.os.from_raw(t.file)
+    if lines == "" || t.path == "" { return }
+    let fd = std.sys.Fs.open(t.path, std.sys.OpenHow.Append) ?? { return }
+    defer std.sys.Fs.close_quiet(move fd)
     std.sys.Fs.write_all(fd, std.bytes.of_str(lines)) ?? {}
-    let _ = std.os.into_raw(move fd)
 }
 
 /// A script starts a step.
 pub fn trace_step(mut s: State, index: u64, step: str) needs { prof.Prof, std.sys.Clock, std.sys.Fs } {
-    if s.trace.file < 0 { return }
+    if s.trace.path == "" { return }
     let started = gfx.real_ms()
     trace_write(s.trace, "step\t${fixed(wall_ms(), 3)}\t$index\t${prof.footprint()}\t$step\n")
     s.trace.spent += gfx.real_ms() - started
@@ -90,7 +91,7 @@ pub fn trace_shot(mut s: State, name: str) { s.trace.shot = name.clone() }
 
 /// How the screens in view were just drawn.
 priv fn trace_probe(mut t: Trace, a: core.App) {
-    if t.file < 0 { return }
+    if t.path == "" { return }
     let started = gfx.real_ms()
     t.counts = TraceCounts {}
     t.found = ""
@@ -215,7 +216,7 @@ priv fn image_bytes(c: render.Canvas) -> u64 { c.p.images.cache.bytes.to_u64() }
 
 /// The CPU time of a turn that did nothing, which isn't the next frame's, and the memory in use.
 priv fn trace_idle(mut t: Trace) needs { prof.Prof, std.sys.Clock, std.sys.Fs } {
-    if t.file < 0 { return }
+    if t.path == "" { return }
     let spent = prof.thread_cpu_ns() - t.cpu_ns
     trace_write(t, "idle\t${fixed(wall_ms(), 3)}\t${fixed(spent.to_f64() / 1e6, 3)}\t${prof.footprint()}\n")
     t.cpu_ns = prof.thread_cpu_ns()
@@ -223,7 +224,7 @@ priv fn trace_idle(mut t: Trace) needs { prof.Prof, std.sys.Clock, std.sys.Fs } 
 
 /// The frame's lines.
 priv fn trace_frame(mut t: Trace, a: core.App, frame: Frame, notes: [Note]) needs { prof.Prof, std.sys.Clock, std.sys.Fs } {
-    if t.file < 0 { return }
+    if t.path == "" { return }
     let started = gfx.real_ms()
     let now = wall_ms()
     let began = now - (started - frame.began)

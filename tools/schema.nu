@@ -152,23 +152,24 @@ def table-html [place: record, schema: record] {
 }
 
 def legend-html [] {
-    let card = '<div style="width:44px; height:24px; flex-shrink:0; border-radius:6px; background:#2a2c33; border:3px solid #44464f"></div>'
-    let line = '<div style="width:44px; height:4px; flex-shrink:0; background:#c9cad0"></div>'
-    let dash = '<div style="width:12px; height:4px; background:#c9cad0"></div>'
+    let card = '<div style="width:44px; height:24px; flex-shrink:0; border-radius:6px; background:var(--surface-raised); border:3px solid var(--border)"></div>'
+    let line = '<div style="width:44px; height:4px; flex-shrink:0; background:var(--foreground-secondary)"></div>'
+    let dash = '<div style="width:12px; height:4px; background:var(--foreground-secondary)"></div>'
     let dashes = $'<div style="display:flex; flex-direction:row; gap:4px; width:44px; height:4px; flex-shrink:0">($dash)($dash)($dash)</div>'
+    let fg = 'var(--foreground)'
     let rows = [
         [$card "Table in schema.sql"]
         [$line "Foreign key declared in the schema"]
         [$dashes "Link kept only in code"]
     ] | each {|row|
-        $'<div style="display:flex; flex-direction:row; align-items:center; gap:14px">($row.0)<p style="margin:0; font:500 18px/24px Inter, sans-serif; color:#f2f2f4">($row.1)</p></div>'
+        $'<div style="display:flex; flex-direction:row; align-items:center; gap:14px">($row.0)<p style="margin:0; font:500 18px/24px Inter, sans-serif; color:($fg)">($row.1)</p></div>'
     }
 
     [
-        '<div style="display:flex; flex-direction:column; gap:10px; padding:24px; background:#17181b; border-radius:12px">'
-        '<p style="margin:0 0 4px; font:700 24px/30px Inter, sans-serif; color:#ffffff">Legend</p>'
+        '<div style="display:flex; flex-direction:column; gap:10px; padding:24px; background:var(--card); border:2px solid var(--border); border-radius:12px">'
+        '<p style="margin:0 0 4px; font:700 24px/30px Inter, sans-serif; color:var(--foreground)">Legend</p>'
         ...$rows
-        '<p style="margin:4px 0 0; font:400 16px/23px Inter, sans-serif; color:#a3a5ab">Arrows point from the column to the table it names. In the cards, blue is a declared key and purple a link only code knows.</p>'
+        '<p style="margin:4px 0 0; font:400 16px/23px Inter, sans-serif; color:var(--muted-foreground)">Arrows point from the column to the table it names. In the cards, blue is a declared key and purple a link only code knows.</p>'
         '</div>'
     ] | str join
 }

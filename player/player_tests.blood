@@ -43,3 +43,52 @@ test "a paused loaded video keeps its bar on hover, then returns to Play once le
     // Dragging the scrubber outside the video keeps the bar open.
     assert loaded_shows(mut s, "1-1", false, true, outside, rect) == .Some(.Bar)
 }
+
+enum TestMsg { Player(Msg) }
+
+impl Host for TestMsg { fn from_player(move m: Msg) -> TestMsg { .Player(m) } }
+
+struct ButtonCase {
+    shows: Shows
+    at: ui.Rect
+}
+
+fn draw_button(c: ButtonCase, mut v: ui.View<TestMsg>) {
+    let ctrl = Controls { id: "1-1", path: "a.mp4", rect: render.Rect { x: 0.0, y: 0.0, w: 300.0, h: 200.0 }, shows: c.shows, at: c.at }
+    v.stack("root", ui.Box.fill()) { mut v =>
+        match c.shows {
+            .Play => play_button(mut v, ctrl, .Play, "Play video")
+            .Pause => play_button(mut v, ctrl, .Pause, "Pause video")
+            _ => {}
+        }
+    }
+}
+
+fn icon_rect(shows: Shows) -> Option<ui.Rect> {
+    let w = ui.Scene.new<TestMsg>(400.0, 300.0)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let _ = w.step_with(ButtonCase { shows, at: ui.Rect.new(100.0, 100.0, 48.0, 48.0) }, mut sh, text, draw_button)
+    let shown = w.slab.shown
+    for i in 0..shown.presented.len() {
+        let r = shown.presented[i]
+        if r.w == 20.0 && r.h == 20.0 { return .Some(r) }
+    }
+    .None
+}
+
+test "play and pause icons sit centered inside the round button" {
+    let play = icon_rect(.Play) ?? {
+        assert false
+        return
+    }
+    assert play.y == 114.0
+    assert play.x == 115.5
+
+    let pause = icon_rect(.Pause) ?? {
+        assert false
+        return
+    }
+    assert pause.y == 114.0
+    assert pause.x == 114.0
+}

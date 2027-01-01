@@ -19,7 +19,7 @@ Free for personal use. Development is funded by [licenses](https://designobo.com
 
 ## Build from source
 
-You need a Mac with Apple silicon, Xcode's command line tools, [mise](https://mise.jdx.dev), [Nushell](https://www.nushell.sh), [Rust](https://rustup.rs) (pinned by `deps/resvg_ffi/rust-toolchain.toml`) and [Blood](https://github.com/anomalyco/blood/releases) 0.0.28 (the `toolchain` in `workspace.blood`).
+You need a Mac with Apple silicon, Xcode's command line tools, [mise](https://mise.jdx.dev), [Nushell](https://www.nushell.sh), [Rust](https://rustup.rs) (pinned by `deps/resvg_ffi/rust-toolchain.toml`) and [Blood](https://github.com/anomalyco/blood/releases) 0.0.30 (the `toolchain` in `workspace.blood`).
 
 ```sh
 git clone https://github.com/guillemus/designobo
